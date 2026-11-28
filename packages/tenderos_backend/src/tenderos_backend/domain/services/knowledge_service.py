@@ -44,6 +44,7 @@ from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.repositories.knowledge import KNOWLEDGE_ITEM_ARCHIVED
 from tenderos_backend.db.storage import storage
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain import import_failures
 from tenderos_backend.domain.events.outbox_events import (
     AGGREGATE_DOCUMENT,
     AGGREGATE_KNOWLEDGE_IMPORT_ITEM,
@@ -231,7 +232,21 @@ class ImportItemStrongMatchError(Exception):
 
 class ImportItemTypeUnsupportedError(Exception):
     """Plan item 111: picking an employee or importing as a new person is for
-    resume items (plan item 112 adds the employee master)."""
+    resume items (plan item 112 adds the employee master). Plan item 122: so
+    is a retry; a spreadsheet's failed row or a capability statement's failed
+    batch is re-imported by uploading the file again."""
+
+
+class ImportItemNotFailedError(Exception):
+    """Plan item 122: only a failed item is retried. An item already
+    imported (approved), in review, rejected, or pending (a retry already
+    queued, so a second click lands here) is refused before any event is
+    written, so a retry can never repeat a paid call for an item that
+    imported."""
+
+    def __init__(self, status: str) -> None:
+        super().__init__(status)
+        self.status = status
 
 
 class TenderNotFoundError(Exception):
@@ -263,6 +278,135 @@ class CrossOrganizationTenderError(Exception):
 
 def _fingerprint(*parts: str) -> str:
     return sha256_hex("|".join(parts).encode("utf-8"))
+
+
+def resume_source_ref(document_id: uuid.UUID, filename: str) -> str:
+    """A resume item's source_ref (plan item 80, Q7). The document id makes
+    it unique in its batch: (batch_id, source_ref) is unique, and with the
+    file name alone a second, different "CV.pdf" in the same upload claimed
+    the first one's finished item and was dropped with no error (observed).
+    The review screen shows the file name (talentImportValues.ts,
+    sourceRefLabel). Plan item 122: moved here from the import job, since the
+    upload now writes the item and the job finds it by this same string."""
+    return f"{document_id}/{filename}"
+
+
+def knowledge_import_job_id(document_id: uuid.UUID | str, event_id: uuid.UUID | str) -> str:
+    """The RQ job id of a KnowledgeDocumentUploaded event's import job. The
+    event id is part of it: one document can have several such events (a
+    replaced resume, a retry), and with RQ's unique=True a shared id made
+    every later import silently "already dispatched" while an earlier job's
+    hash existed. Plan item 122: built here so the dispatcher and the import
+    item reaper ask RQ about the same job."""
+    return f"knowledge_import_{document_id}_{event_id}"
+
+
+async def _queue_resume_import_in_uow(
+    uow: UnitOfWork, batch_id: uuid.UUID, document_id: uuid.UUID, filename: str
+) -> KnowledgeImportItem:
+    """Plan item 122: a resume's pending item and the event that imports it,
+    in the caller's transaction, the item naming the event. Before, the item
+    appeared only after the job's model call had answered, so a failed call
+    left nothing for the batch to count. A fresh request id on every event
+    (the B13 fix: two files in one upload can share a document)."""
+    event = await uow.outbox.create(
+        aggregate_type=AGGREGATE_DOCUMENT,
+        aggregate_id=document_id,
+        event_type=EVENT_KNOWLEDGE_DOCUMENT_UPLOADED,
+        payload=knowledge_document_uploaded_payload(document_id, batch_id),
+        idempotency_key=knowledge_document_uploaded_idempotency_key(document_id, uuid.uuid4()),
+    )
+    return await uow.knowledge.create_import_item(
+        batch_id=batch_id,
+        source_ref=resume_source_ref(document_id, filename),
+        source_document_id=document_id,
+        import_event_id=event.id,
+    )
+
+
+async def create_resume_import_batch(
+    organization_id: uuid.UUID,
+    created_by: uuid.UUID,
+    documents: list[tuple[uuid.UUID, str]],
+) -> "ImportBatchProgress":
+    """Plan item 122 (Q7 a): the bulk resume upload's batch, one pending item
+    per (document, file name) and one event per item, in one transaction,
+    after the route has validated and stored every file. So the batch's total
+    is the resumes uploaded from its first read, and a file the route refused
+    leaves no batch at all. The same file twice under the same name is one
+    item (its source_ref is the same); under two names it is two, as before.
+    Returns the computed progress (total N, processing), not the batch row's
+    dead columns."""
+    async with UnitOfWork() as uow:
+        batch = await uow.knowledge.create_import_batch(
+            organization_id=organization_id,
+            import_type="bulk_resumes",
+            source_document_id=None,
+            created_by=created_by,
+        )
+        queued: dict[str, tuple[uuid.UUID, str]] = {}
+        for document_id, filename in documents:
+            queued.setdefault(resume_source_ref(document_id, filename), (document_id, filename))
+        items = [
+            await _queue_resume_import_in_uow(uow, batch.id, document_id, filename)
+            for document_id, filename in queued.values()
+        ]
+        await uow.commit()
+        return _compute_batch_progress(batch, items)
+
+
+async def claim_resume_import(
+    batch_id: uuid.UUID,
+    document_id: uuid.UUID,
+    filename: str,
+    import_event_id: uuid.UUID | None,
+) -> KnowledgeImportItem:
+    """The import job's first step for a resume (plan item 122): the item it
+    is to end. Normally the upload wrote it; an event written before
+    migration 048 has none, so the job writes it now, pending under its own
+    event (or none, for a job enqueued before this change). A concurrent
+    insert of the same row is read back."""
+    source_ref = resume_source_ref(document_id, filename)
+    async with UnitOfWork() as uow:
+        existing = await uow.knowledge.get_import_item_by_source_ref(batch_id, source_ref)
+        if existing is not None:
+            return existing
+        try:
+            item = await uow.knowledge.create_import_item(
+                batch_id=batch_id,
+                source_ref=source_ref,
+                source_document_id=document_id,
+                import_event_id=import_event_id,
+            )
+            await uow.commit()
+            return item
+        except IntegrityError:
+            await uow.rollback()
+    async with UnitOfWork() as uow:
+        reread = await uow.knowledge.get_import_item_by_source_ref(batch_id, source_ref)
+    if reread is None:
+        raise RuntimeError(f"import item {source_ref} in batch {batch_id} vanished")
+    return reread
+
+
+async def fail_import_item(
+    item_id: uuid.UUID, import_event_id: uuid.UUID | None, error_code: str
+) -> bool:
+    """Ends a pending item failed with its code's fixed message, only while
+    it still names `import_event_id` (plan item 122). False when it does not:
+    a retry superseded this job, the reaper already ended it, or the job's
+    own resolution did (a failure after the item imported, in WORKED_ON,
+    leaves the imported item alone)."""
+    async with UnitOfWork() as uow:
+        failed = await uow.knowledge.finish_import_item(
+            item_id,
+            import_event_id,
+            status="failed",
+            error_code=error_code,
+            error_message=import_failures.MESSAGES[error_code],
+        )
+        await uow.commit()
+        return failed is not None
 
 
 async def _claim_or_resume_import_item(
@@ -1025,6 +1169,7 @@ async def import_resume(
     resume_document_id: uuid.UUID,
     profile: ExtractedEmployeeProfile,
     resume_chunk_ids: list[uuid.UUID],
+    import_event_id: uuid.UUID | None = None,
 ) -> KnowledgeImportItem:
     """One resume's already-extracted profile (agents/knowledge/extract.py's
     output) -> one knowledge_import_items row, same dedup-adjudication shape
@@ -1057,12 +1202,44 @@ async def import_resume(
     uq_knowledge_import_item_source_ref and crashed outright, every time -
     a real, separate, pre-existing gap this refactor closes as a side
     effect, not something the original finding named.
+
+    Plan item 122: the item now usually exists before this is called (the
+    upload writes it pending, with an empty payload), so every branch writes
+    the profile into extracted_payload itself; before, only the insert did,
+    and an item found pending kept {} (the review screen would show no
+    fields, and a merge approval could not read it back as a profile). Each
+    branch ends the item through finish_import_item, which writes only while
+    the item is pending under `import_event_id`: a job a person's retry has
+    superseded, even one already past its guard, rolls back its whole
+    resolution (the merge, the chunk links, the audit row) and returns the
+    item as it stands. One write is outside that transaction:
+    _create_or_get_employee commits on its own, so a superseded NEW branch
+    can leave the employee it made; the retry's job converges on that same
+    row through its fingerprint (this resume's document), so no duplicate.
     """
     import_item, needs_resolution = await _claim_or_resume_import_item(
         batch_id, source_ref, profile.model_dump(), source_document_id=resume_document_id
     )
     if not needs_resolution:
         return import_item
+    payload = profile.model_dump()
+
+    async def finish(uow: UnitOfWork, **fields: object) -> KnowledgeImportItem:
+        finished = await uow.knowledge.finish_import_item(
+            import_item.id, import_event_id, extracted_payload=payload, **fields
+        )
+        if finished is None:
+            await uow.rollback()
+            logger.info(
+                "resume import item %s is no longer pending under event %s; nothing written",
+                import_item.id,
+                import_event_id,
+            )
+            async with UnitOfWork() as reread:
+                current = await reread.knowledge.get_import_item(import_item.id)
+            return current if current is not None else import_item
+        await uow.commit()
+        return finished
 
     async with UnitOfWork() as uow:
         candidates = await uow.knowledge.find_employee_duplicate_candidates(organization_id)
@@ -1075,8 +1252,8 @@ async def import_resume(
         )
 
         if resolution.verdict == DuplicateVerdict.NEEDS_REVIEW:
-            updated = await uow.knowledge.update_import_item(
-                import_item.id,
+            return await finish(
+                uow,
                 status="needs_review",
                 error_message=resolution.reason,
                 target_knowledge_item_id=(
@@ -1085,8 +1262,6 @@ async def import_resume(
                     else None
                 ),
             )
-            await uow.commit()
-            return updated
 
         if resolution.verdict == DuplicateVerdict.DUPLICATE:
             assert resolution.matched_employee is not None
@@ -1104,8 +1279,8 @@ async def import_resume(
                 # Q3: a verified profile changes only after a person has
                 # seen the change. Filling a blank, or adding chunks, is not
                 # one, so those still merge on their own.
-                updated = await uow.knowledge.update_import_item(
-                    import_item.id,
+                return await finish(
+                    uow,
                     status="needs_review",
                     target_knowledge_item_id=target_id,
                     error_message=(
@@ -1115,8 +1290,6 @@ async def import_resume(
                         + "; approve to apply it"
                     ),
                 )
-                await uow.commit()
-                return updated
             await _merge_resume_into_employee(
                 uow,
                 organization_id,
@@ -1128,22 +1301,14 @@ async def import_resume(
                 actor_id=_RESUME_IMPORT_ACTOR,
                 import_item_id=import_item.id,
             )
-            updated = await uow.knowledge.update_import_item(
-                import_item.id, status="approved", target_knowledge_item_id=target_id
-            )
-            await uow.commit()
-            return updated
+            return await finish(uow, status="approved", target_knowledge_item_id=target_id)
 
         # NEW
         fingerprint = resume_employee_fingerprint(organization_id, resume_document_id)
         fields = resume_employee_fields(profile, resume_document_id)
         knowledge_item_id = await _create_or_get_employee(organization_id, fingerprint, **fields)
         await uow.knowledge.associate_knowledge_item_chunks(knowledge_item_id, resume_chunk_ids)
-        updated = await uow.knowledge.update_import_item(
-            import_item.id, status="approved", target_knowledge_item_id=knowledge_item_id
-        )
-        await uow.commit()
-        return updated
+        return await finish(uow, status="approved", target_knowledge_item_id=knowledge_item_id)
 
 
 async def import_worked_on_relationship(
@@ -1544,8 +1709,22 @@ async def import_certification_row(
 _BATCH_PARSE_FAILURE_SOURCE_REF = "_batch_parse_failure"
 
 
+async def batch_failure_recorded(batch_id: uuid.UUID) -> bool:
+    """Whether record_batch_parse_failure has ended this batch: a later
+    delivery of a capability statement whose import failed then stops
+    before its model call (plan item 122), as one that finished stops on
+    completed_at."""
+    async with UnitOfWork() as uow:
+        return (
+            await uow.knowledge.get_import_item_by_source_ref(
+                batch_id, _BATCH_PARSE_FAILURE_SOURCE_REF
+            )
+            is not None
+        )
+
+
 async def record_batch_parse_failure(
-    batch_id: uuid.UUID, error_message: str
+    batch_id: uuid.UUID, error_message: str, error_code: str | None = None
 ) -> KnowledgeImportItem:
     """Called when the parse step itself raises, before any per-row
     knowledge_import_items row ever gets created - process_knowledge_
@@ -1561,6 +1740,12 @@ async def record_batch_parse_failure(
     every per-row import function uses, since a retried job re-running the
     same broken file would otherwise hit this function a second time and
     collide with its own sentinel row.
+
+    Plan item 122 (Q4 a): also a capability statement whose extraction
+    failed, which left the batch with no items and no completed_at, reading
+    Queued for good. It passes an import_failures code, and the message is
+    that code's fixed sentence; the talent library then says the import
+    failed. There is no retry: uploading the file again starts a new batch.
     """
     async with UnitOfWork() as uow:
         existing = await uow.knowledge.get_import_item_by_source_ref(
@@ -1575,7 +1760,7 @@ async def record_batch_parse_failure(
             extracted_payload={},
         )
         updated = await uow.knowledge.update_import_item(
-            import_item.id, status="failed", error_message=error_message
+            import_item.id, status="failed", error_code=error_code, error_message=error_message
         )
         await uow.commit()
         return updated
@@ -2645,6 +2830,66 @@ async def reject_import_item(
         return updated
 
 
+async def retry_import_item(
+    item_id: uuid.UUID, organization_id: uuid.UUID, actor_user_id: uuid.UUID
+) -> KnowledgeImportItem:
+    """Plan item 122 (Q1 a): a person retries one failed resume. In one
+    transaction, under the item's row lock: a new KnowledgeDocumentUploaded
+    event, the item back to pending under it (its error cleared, its clock
+    for the reaper's cap reset), and an audit row. The new job runs the
+    resume's import from the start; a parse that failed before is parsed
+    again (ingestion skips only a completed run).
+
+    Refused, before anything is written:
+    - an item that is not failed (ImportItemNotFailedError): an imported,
+      in-review or rejected item, or one a first click already re-queued;
+    - an item outside a resume batch (ImportItemTypeUnsupportedError);
+    - a resume whose document is gone (ImportItemSourceMissingError)."""
+    async with UnitOfWork() as uow:
+        item = await uow.knowledge.get_import_item_for_update(item_id)
+        if item is None:
+            raise ImportItemNotFoundError()
+        if item.status != "failed":
+            raise ImportItemNotFailedError(item.status)
+        batch = await uow.knowledge.get_import_batch(item.batch_id)
+        if batch is None or batch.import_type != "bulk_resumes":
+            raise ImportItemTypeUnsupportedError()
+        document = (
+            await uow.documents.get(item.source_document_id)
+            if item.source_document_id is not None
+            else None
+        )
+        if document is None:
+            raise ImportItemSourceMissingError()
+        before = {"status": item.status, "error_code": item.error_code}
+        event = await uow.outbox.create(
+            aggregate_type=AGGREGATE_DOCUMENT,
+            aggregate_id=document.id,
+            event_type=EVENT_KNOWLEDGE_DOCUMENT_UPLOADED,
+            payload=knowledge_document_uploaded_payload(document.id, batch.id),
+            idempotency_key=knowledge_document_uploaded_idempotency_key(document.id, uuid.uuid4()),
+        )
+        if not await uow.knowledge.requeue_failed_import_item(item_id, event.id):
+            # Unreachable under the row lock; kept so a change to the lock
+            # cannot quietly write an event for an item that stayed failed.
+            raise ImportItemNotFailedError(item.status)
+        await uow.audit.create(
+            organization_id=organization_id,
+            actor_type="user",
+            actor_id=str(actor_user_id),
+            action="knowledge_import_item_retry",
+            target_type="knowledge_import_item",
+            target_id=item_id,
+            before=before,
+            after={"status": "pending", "import_event_id": str(event.id)},
+        )
+        await uow.commit()
+    async with UnitOfWork() as uow:
+        retried = await uow.knowledge.get_import_item(item_id)
+    assert retried is not None
+    return retried
+
+
 @dataclass(frozen=True)
 class ImportItemTarget:
     """The employee a resume item names, as the review panel shows it (plan
@@ -3211,17 +3456,11 @@ async def replace_employee_resume(
             created_by=actor_user_id,
         )
 
-        await uow.outbox.create(
-            aggregate_type=AGGREGATE_DOCUMENT,
-            aggregate_id=document.id,
-            event_type=EVENT_KNOWLEDGE_DOCUMENT_UPLOADED,
-            payload=knowledge_document_uploaded_payload(document.id, batch.id),
-            # Fresh request_id always, not just when `existing` was reused
-            # above - simpler than branching, and harmless for the
-            # genuinely-new-document case (a brand new document_id can
-            # never collide regardless of suffix).
-            idempotency_key=knowledge_document_uploaded_idempotency_key(document.id, uuid.uuid4()),
-        )
+        # Plan item 122: the batch's pending item and its event, in this
+        # transaction, as the bulk upload's (a fresh request id on the event
+        # either way, so a reused document never collides). The file name is
+        # the document row's: a reused document keeps its first name.
+        await _queue_resume_import_in_uow(uow, batch.id, document.id, document.filename)
         await uow.audit.create(
             organization_id=organization_id,
             actor_type="user",

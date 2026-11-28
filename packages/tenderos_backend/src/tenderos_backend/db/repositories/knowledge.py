@@ -1,6 +1,6 @@
 import uuid
 from collections.abc import Collection, Iterable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import func, or_, select, union, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -21,6 +21,7 @@ from tenderos_backend.db.models.knowledge import (
     PastProject,
     TenderKnowledgeSelection,
 )
+from tenderos_backend.db.models.outbox import OutboxEvent
 from tenderos_backend.db.models.proposal import (
     ProposalClaim,
     ProposalClaimEmployee,
@@ -127,16 +128,133 @@ class KnowledgeRepository:
         source_ref: str,
         extracted_payload: dict | None = None,
         source_document_id: uuid.UUID | None = None,
+        import_event_id: uuid.UUID | None = None,
     ) -> KnowledgeImportItem:
         item = KnowledgeImportItem(
             batch_id=batch_id,
             source_ref=source_ref,
             extracted_payload=extracted_payload or {},
             source_document_id=source_document_id,
+            import_event_id=import_event_id,
         )
         self._session.add(item)
         await self._session.flush()
         return item
+
+    # Plan item 122: the writes that end or re-queue a resume's item. Each is
+    # one conditional UPDATE: the item must still be pending (or, for a
+    # retry, failed) and still name the event its caller checked, so a job a
+    # retry has superseded, or a reaper that read before a job finished,
+    # changes nothing. IS NOT DISTINCT FROM, so a caller with no event (a job
+    # enqueued before migration 048, or a test calling import_resume
+    # directly) matches only an item that has none either.
+
+    async def finish_import_item(
+        self, item_id: uuid.UUID, import_event_id: uuid.UUID | None, **fields: object
+    ) -> KnowledgeImportItem | None:
+        """Ends a pending item under its event: the resolution's approved
+        or needs_review, or the job's failed. None when the item is no
+        longer pending under that event, and then nothing is written."""
+        result = await self._session.execute(
+            update(KnowledgeImportItem)
+            .where(
+                KnowledgeImportItem.id == item_id,
+                KnowledgeImportItem.status == "pending",
+                KnowledgeImportItem.import_event_id.is_not_distinct_from(import_event_id),
+            )
+            .values(**fields)
+            .returning(KnowledgeImportItem.id)
+            .execution_options(synchronize_session=False)
+        )
+        if result.scalar_one_or_none() is None:
+            return None
+        return await self._session.get(KnowledgeImportItem, item_id, populate_existing=True)
+
+    async def requeue_failed_import_item(
+        self, item_id: uuid.UUID, import_event_id: uuid.UUID
+    ) -> bool:
+        """A person's retry: a failed item back to pending under its new
+        event, its error cleared. updated_at is set here, not left to the
+        column's onupdate, because the reaper's 6-hour cap reads it: a
+        retried item's clock starts again (user's Q2 condition)."""
+        result = await self._session.execute(
+            update(KnowledgeImportItem)
+            .where(KnowledgeImportItem.id == item_id, KnowledgeImportItem.status == "failed")
+            .values(
+                status="pending",
+                error_code=None,
+                error_message=None,
+                import_event_id=import_event_id,
+                updated_at=func.now(),
+            )
+            .returning(KnowledgeImportItem.id)
+            .execution_options(synchronize_session=False)
+        )
+        return result.scalar_one_or_none() is not None
+
+    async def list_pending_import_items_to_check(
+        self, batch_size: int
+    ) -> list[tuple[uuid.UUID, uuid.UUID, dict]]:
+        """(item id, its event id, the event's payload) for pending items
+        whose event the dispatcher has enqueued, oldest first. An event still
+        pending (the outbox retrying it, or a retry just written) is left
+        out: its job does not exist yet, so RQ not knowing it means nothing
+        (the run reaper's rule for queued runs). The payload is the job's own
+        arguments, so the reaper builds the same job id the dispatcher did."""
+        result = await self._session.execute(
+            select(KnowledgeImportItem.id, KnowledgeImportItem.import_event_id, OutboxEvent.payload)
+            .join(OutboxEvent, OutboxEvent.id == KnowledgeImportItem.import_event_id)
+            .where(KnowledgeImportItem.status == "pending", OutboxEvent.status == "dispatched")
+            .order_by(KnowledgeImportItem.updated_at, KnowledgeImportItem.id)
+            .limit(batch_size)
+        )
+        return [(row[0], row[1], row[2]) for row in result.all() if row[1] is not None]
+
+    async def list_pending_import_items_older_than(
+        self, age: timedelta, batch_size: int
+    ) -> list[tuple[uuid.UUID, uuid.UUID | None, dict | None]]:
+        """(item id, its event id, the event's payload) for items pending
+        for longer than `age` by the database clock, oldest first: the
+        reaper's cap. The payload (the job's own arguments) is there only
+        when the event's row still exists and was dispatched, so its job
+        exists for RQ to be asked about; None for an item with no event, an
+        event not enqueued yet, or a row the retention pruned (PR 41's
+        review: the cap then applies without asking)."""
+        result = await self._session.execute(
+            select(
+                KnowledgeImportItem.id,
+                KnowledgeImportItem.import_event_id,
+                OutboxEvent.payload,
+                OutboxEvent.status,
+            )
+            .outerjoin(OutboxEvent, OutboxEvent.id == KnowledgeImportItem.import_event_id)
+            .where(
+                KnowledgeImportItem.status == "pending",
+                KnowledgeImportItem.updated_at < func.now() - age,
+            )
+            .order_by(KnowledgeImportItem.updated_at, KnowledgeImportItem.id)
+            .limit(batch_size)
+        )
+        return [
+            (row[0], row[1], row[2] if row[3] == "dispatched" else None) for row in result.all()
+        ]
+
+    async def fail_pending_import_items_for_event(
+        self, import_event_id: uuid.UUID, error_code: str, error_message: str
+    ) -> list[uuid.UUID]:
+        """A dead-lettered event's items, failed in the dispatcher's own
+        transaction: their job will never be enqueued."""
+        result = await self._session.execute(
+            update(KnowledgeImportItem)
+            .where(
+                KnowledgeImportItem.import_event_id == import_event_id,
+                KnowledgeImportItem.status == "pending",
+            )
+            .values(status="failed", error_code=error_code, error_message=error_message)
+            .returning(KnowledgeImportItem.id)
+            .execution_options(synchronize_session=False)
+        )
+        return list(result.scalars().all())
 
     async def get_import_item(self, item_id: uuid.UUID) -> KnowledgeImportItem | None:
         return await self._session.get(KnowledgeImportItem, item_id)

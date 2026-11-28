@@ -8,6 +8,7 @@ import {
   listImportBatches,
   listImportItems,
   rejectImportItem,
+  retryImportItem,
   uploadCertifications,
   uploadEmployeeMaster,
   uploadResumes,
@@ -46,8 +47,11 @@ import {
 import "./TalentImportReview.css";
 
 // Screen 3 (Part J). Three upload routes feed one shared batch/review
-// queue. A freshly created batch sits at "queued" (0 items) until the
-// worker picks up the KnowledgeDocumentUploaded event. Plan item 78: the
+// queue. A freshly created spreadsheet batch sits at "queued" (0 items)
+// until the worker picks up the KnowledgeDocumentUploaded event; a resume
+// batch has one pending item per resume from its upload (plan item 122), so
+// it reads Processing until every resume has ended, and a failed resume's
+// row says why and offers Retry. Plan item 78: the
 // page follows a batch's progress on its own (it said "reload it to see a
 // batch's progress", observed in the item 66 walk). No event stream covers
 // imports, so while any batch is queued or processing the batch list, and
@@ -102,7 +106,7 @@ export function TalentImportReview() {
   // button carries aria-busy, and both of that row's buttons are disabled.
   const [acting, setActing] = useState<{
     itemId: string;
-    action: "approve" | "reject" | "pick" | "new" | "apply" | "record";
+    action: "approve" | "reject" | "pick" | "new" | "apply" | "record" | "retry";
     employeeId?: string;
   } | null>(null);
   // Plan item 112: a certification batch's holder choice (the organization's
@@ -392,6 +396,23 @@ export function TalentImportReview() {
     }
   }
 
+  // Plan item 122: a failed resume goes back to pending under a new import.
+  // The items and the batches are read again: the batch reads Processing,
+  // so the poll follows it once more. A refusal (the item already
+  // re-queued, or its document gone) shows the server's message.
+  async function handleRetry(itemId: string) {
+    setError(null);
+    setActing({ itemId, action: "retry" });
+    try {
+      await retryImportItem(itemId);
+      await refreshSelectedItems();
+    } catch (err) {
+      await handleDecisionError(err, "Retry");
+    } finally {
+      setActing(null);
+    }
+  }
+
   const selectedBatch = batches?.find((b) => b.id === selectedBatchId) ?? null;
   // Plan item 80: a resume item in review merges into the employee it
   // names, so one naming none can only be rejected (Approve hidden), as
@@ -613,6 +634,16 @@ export function TalentImportReview() {
                               Reject
                             </Button>
                           </div>
+                        )}
+                        {item.status === "failed" && resumeBatch && (
+                          <Button
+                            variant="quiet"
+                            onClick={() => handleRetry(item.id)}
+                            disabled={busy}
+                            busy={busy && acting?.action === "retry"}
+                          >
+                            Retry
+                          </Button>
                         )}
                       </td>
                     </tr>

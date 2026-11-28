@@ -266,6 +266,27 @@ class ImportItemDecisionError(APIError):
             "importing as a new person for resume and employee-master items.",
         )
 
+    # Plan item 122: the retry route's refusals (routes/knowledge.py,
+    # retry_import_item). The type refusal keeps its code and says why for a
+    # retry: a spreadsheet or capability statement is imported again by
+    # uploading it again.
+    @classmethod
+    def not_failed(cls, item_status: str) -> "ImportItemDecisionError":
+        return cls(
+            409,
+            "IMPORT_ITEM_NOT_FAILED",
+            f"This import item is {item_status}; only a failed item can be retried.",
+        )
+
+    @classmethod
+    def retry_unsupported(cls) -> "ImportItemDecisionError":
+        return cls(
+            409,
+            "IMPORT_ITEM_TYPE_UNSUPPORTED",
+            "Only a resume can be retried here; upload a spreadsheet or capability statement "
+            "again to import it again.",
+        )
+
 
 class UserNotFoundError(APIError):
     def __init__(self) -> None:

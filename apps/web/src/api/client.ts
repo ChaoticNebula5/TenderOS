@@ -1162,6 +1162,14 @@ export function rejectImportItem(
   });
 }
 
+// Plan item 122: re-queue one failed resume (409 IMPORT_ITEM_NOT_FAILED once
+// it is no longer failed, so a second click queues nothing).
+export function retryImportItem(itemId: string): Promise<ImportItemResponse> {
+  return apiFetch<ImportItemResponse>(`/knowledge/import-items/${itemId}/retry`, {
+    method: "POST",
+  });
+}
+
 export function listOrganizationKnowledge(
   orgId: string,
   itemType?: string,
