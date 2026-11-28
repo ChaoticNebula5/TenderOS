@@ -124,12 +124,20 @@ class WorkflowTask(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     attempt_count: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
+    # Plan item 123a (migration 049): 4, the ceiling for a provider failure
+    # (orchestration/retry.py); an unknown exception keeps its own ceiling of
+    # 2 there. Tasks created before 049 keep the 2 they were written with.
     max_attempts: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=2, server_default="2"
+        Integer, nullable=False, default=4, server_default="4"
     )
     error_code: Mapped[str | None] = mapped_column(nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    # Plan item 123a (user, Q7 as changed): when the scheduled retry of this
+    # failed task is due. Written with the retry's scheduling (the workflow
+    # job's _handle_graph_failure); cleared when that retry starts and when
+    # the run ends (WorkflowRepository). Set only while a retry is waiting.
+    retry_due_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
 
 
 class WorkflowTaskDependency(UUIDPrimaryKeyMixin, Base):

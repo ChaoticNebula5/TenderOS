@@ -11,10 +11,15 @@ import uuid
 import pytest
 from redis import Redis
 from rq import Queue
-from tenderos_backend.agents.llm.client import ModelNotFoundError, RateLimitedError
+from tenderos_backend.agents.llm.client import (
+    LLMTimeoutError,
+    ModelNotFoundError,
+    RateLimitedError,
+)
 from tenderos_backend.core.log_context import JOB_META_KEY, log_context
 from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.tender import Tender
+from tenderos_backend.db.models.workflow import WorkflowTask
 from tenderos_backend.db.session import get_session
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services.workflow_service import retry_job_id, start_job_id
@@ -233,6 +238,43 @@ async def test_a_real_retry_is_scheduled_under_its_recorded_id():
 
     assert _scheduled_retry_job_ids(run_id) == [retry_job_id(run_id, 1)]
     assert await _current_job(run_id) == ("running", retry_job_id(run_id, 1), 1)
+
+
+async def test_a_task_with_the_default_ceiling_gets_three_provider_retries():
+    """Plan item 123a (Q4 a): a task created with no max_attempts of its own
+    (migration 049's default, 4) is retried after its first three provider
+    failures, waiting 60, 120 and 240 s, and its fourth fails the run."""
+    _org_id, tender_id = await _make_org_and_tender("RetryDefaultCeiling")
+    async with UnitOfWork() as uow:
+        run = await uow.workflow.create_run(tender_id, "v1", {})
+        task = await uow.workflow.create_task(
+            run.id, "requirement_extraction", "requirement_extraction", "requirements", 10, {}
+        )
+        run.status = "running"
+        run.current_job_id = start_job_id(run.id)
+        await uow.commit()
+        run_id, task_id = run.id, task.id
+    current = start_job_id(run_id)
+    delays: list[float] = []
+
+    for failure in range(1, 5):
+        async with UnitOfWork() as uow:
+            assert await uow.workflow.mark_task_running(task_id)
+            assert await uow.workflow.mark_task_failed(task_id, "LLMTimeoutError")
+            await uow.commit()
+        retried = await _handle_graph_failure(run_id, LLMTimeoutError("slow"), current)
+        if failure < 4:
+            assert retried, f"failure {failure} should be retried"
+            async with UnitOfWork() as uow:
+                stored = await uow.session.get(WorkflowTask, task_id)
+                assert stored is not None and stored.retry_due_at is not None
+                assert stored.completed_at is not None
+                delays.append(round((stored.retry_due_at - stored.completed_at).total_seconds()))
+            current = retry_job_id(run_id, failure)
+        else:
+            assert not retried, "the fourth failure ends the task"
+
+    assert delays == [60, 120, 240]
 
 
 @pytest.mark.parametrize("meanwhile", ["reaped", "another_job"])

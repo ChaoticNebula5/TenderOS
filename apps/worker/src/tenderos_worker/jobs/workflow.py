@@ -2,7 +2,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Coroutine
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
@@ -27,7 +27,11 @@ from tenderos_backend.domain.services.workflow_service import (
 )
 from tenderos_backend.orchestration.checkpoint import get_checkpointer
 from tenderos_backend.orchestration.graph import build_graph
-from tenderos_backend.orchestration.retry import classify_task_failure
+from tenderos_backend.orchestration.retry import (
+    RESUMABLE_AFTER_JOB_TIMEOUT,
+    JobTimedOutError,
+    classify_task_failure,
+)
 from tenderos_backend.orchestration.state import TenderState
 
 from tenderos_worker.settings import settings
@@ -113,6 +117,13 @@ async def _handle_graph_failure(run_id: uuid.UUID, exc: Exception, job_id: str |
 
     Plan item 22: the retry carries a TTL (retry_job_ttl_seconds). Once it
     lapses RQ's scheduler skips the job and removes its id, so it never runs.
+
+    Plan item 123a: the same transaction writes the failed task's
+    retry_due_at (now plus the delay), so the screen can say the task is
+    retrying and roughly when; the retry's start and the run's end clear it.
+    A JobTimedOutError (RQ killed the job) is retried only for a task type in
+    RESUMABLE_AFTER_JOB_TIMEOUT, whose re-run resumes from the adapter's
+    cache; for any other the run fails as before.
     """
     async with UnitOfWork() as uow:
         tasks = await uow.workflow.list_tasks(run_id)
@@ -128,6 +139,12 @@ async def _handle_graph_failure(run_id: uuid.UUID, exc: Exception, job_id: str |
         # any node's own try/except, or the run itself vanished) - nothing
         # to classify against, and no reliable per-task ceiling to check.
         # Not retried; the caller's own sync_run_status("failed") stands.
+        return False
+
+    if (
+        isinstance(exc, JobTimedOutError)
+        and failed_task.task_type not in RESUMABLE_AFTER_JOB_TIMEOUT
+    ):
         return False
 
     decision = classify_task_failure(
@@ -164,6 +181,9 @@ async def _handle_graph_failure(run_id: uuid.UUID, exc: Exception, job_id: str |
                 job_id,
             )
             return False
+        await uow.workflow.set_retry_due(
+            failed_task.id, datetime.now(UTC) + timedelta(seconds=decision.delay_seconds)
+        )
         await uow.commit()
 
     connection = Redis.from_url(settings.redis_url)
@@ -260,6 +280,11 @@ async def run_workflow(workflow_run_id: str) -> None:
     except RunNoLongerActiveError as exc:
         _stop_quietly(exc)
         return
+    except JobTimeoutException:
+        # Plan item 123a: RQ's timeout landing inside our own code (rather
+        # than in the event loop's select) goes to _run_sync's recovery, the
+        # one place a killed job is handled, not to the retry below.
+        raise
     except Exception as exc:
         # Individual specialist nodes mark their own WorkflowTask failed
         # before re-raising (see orchestration/nodes/compliance.py etc.),
@@ -356,6 +381,9 @@ async def resume_workflow(workflow_run_id: str, gate_id: str) -> None:
     except RunNoLongerActiveError as exc:
         _stop_quietly(exc)
         return
+    except JobTimeoutException:
+        # Plan item 123a: as in run_workflow.
+        raise
     except Exception as exc:
         # See run_workflow's identical catch above - same gap, same fix,
         # including the re-check of cancellation-during-execution.
@@ -424,6 +452,11 @@ async def retry_workflow_run(workflow_run_id: str, retry_number: int | None = No
 
     config: RunnableConfig = {"configurable": {"thread_id": run.langgraph_thread_id}}
 
+    # Plan item 123a: the wait is over; the task no longer reads Retrying.
+    async with UnitOfWork() as uow:
+        await uow.workflow.clear_retry_due(run_id)
+        await uow.commit()
+
     logger.info("retrying workflow run %s (attempt %d)", run_id, run.retry_count)
     try:
         async with get_checkpointer() as checkpointer:
@@ -433,6 +466,9 @@ async def retry_workflow_run(workflow_run_id: str, retry_number: int | None = No
     except RunNoLongerActiveError as exc:
         _stop_quietly(exc)
         return
+    except JobTimeoutException:
+        # Plan item 123a: as in run_workflow.
+        raise
     except Exception as exc:
         logger.exception("workflow run %s failed again during retry", run_id)
         if not await is_cancelled(run_id):
@@ -442,7 +478,9 @@ async def retry_workflow_run(workflow_run_id: str, retry_number: int | None = No
         raise
 
 
-def _run_sync(coro: Coroutine[Any, None, None], run_id: uuid.UUID) -> None:
+def _run_sync(
+    coro: Coroutine[Any, None, None], run_id: uuid.UUID, job_id: str | None = None
+) -> None:
     """The actual RQ job entrypoint for run_workflow/resume_workflow/
     retry_workflow_run - see outbox_dispatcher.py's own dispatch functions
     and _handle_graph_failure's enqueue_in call above, all three now point
@@ -475,6 +513,12 @@ def _run_sync(coro: Coroutine[Any, None, None], run_id: uuid.UUID) -> None:
     handling has already run, and re-raising it unchanged is what keeps it
     in RQ's own FailedJobRegistry (I4: "failed jobs remain inspectable"),
     the same reason those functions re-raise instead of swallowing.
+
+    Plan item 123a (user's addition, option a): before failing the run, the
+    recovery tries a retry (_retry_after_job_timeout): a requirement
+    extraction RQ killed is retried like a provider failure, and the retry
+    resumes from the adapter's answer cache. `job_id` is this job's own RQ
+    id, which the retry's reservation checks the run is still running under.
     """
     try:
         asyncio.run(coro)
@@ -492,19 +536,78 @@ def _run_sync(coro: Coroutine[Any, None, None], run_id: uuid.UUID) -> None:
         # ones the old loop's shutdown left behind.
         async def _recover() -> None:
             await engine.dispose()
+            if await _retry_after_job_timeout(run_id, job_id):
+                return
             await mark_run_failed_on_timeout(run_id)
 
         asyncio.run(_recover())
         raise
 
 
+# The error_code a task killed by RQ's job timeout is marked failed with:
+# the class name, as a node's own except block writes for every exception.
+JOB_TIMEOUT_TASK_ERROR = JobTimeoutException.__name__
+
+
+async def _retry_after_job_timeout(run_id: uuid.UUID, job_id: str | None) -> bool:
+    """Plan item 123a: whether a retry was scheduled for a run whose job RQ
+    killed. The killed task is either still "running" (the timeout landed in
+    the event loop, so no except block of ours ran) or already "failed" with
+    JOB_TIMEOUT_TASK_ERROR (it landed in a node's own code, whose except
+    block marked it; the job's except then re-raised it to here).
+
+    Only when every running task is of a type in RESUMABLE_AFTER_JOB_TIMEOUT
+    are they marked failed (one attempt counted, as for any failure), and
+    the retry policy then decides as for a provider failure
+    (_handle_graph_failure, with JobTimedOutError). Otherwise, or when
+    nothing was running and the latest failure was not this kill, nothing is
+    written here and the caller fails the run as before."""
+    async with UnitOfWork() as uow:
+        tasks = await uow.workflow.list_tasks(run_id)
+        running = [t for t in tasks if t.status == "running"]
+        if running:
+            if any(t.task_type not in RESUMABLE_AFTER_JOB_TIMEOUT for t in running):
+                return False
+            for task in running:
+                await uow.workflow.mark_task_failed(task.id, error_code=JOB_TIMEOUT_TASK_ERROR)
+            await uow.commit()
+        else:
+            failed = [t for t in tasks if t.status == "failed"]
+            latest = max(failed, key=lambda t: t.completed_at or t.created_at, default=None)
+            if latest is None or latest.error_code != JOB_TIMEOUT_TASK_ERROR:
+                return False
+    retried = await _handle_graph_failure(
+        run_id, JobTimedOutError(f"RQ's {WORKFLOW_JOB_TIMEOUT_SECONDS} s job timeout"), job_id
+    )
+    if retried:
+        logger.warning(
+            "workflow run %s: job %s hit RQ's %d s timeout; its task is retried and resumes "
+            "from the answer cache",
+            run_id,
+            job_id,
+            WORKFLOW_JOB_TIMEOUT_SECONDS,
+        )
+    return retried
+
+
 def run_workflow_job(workflow_run_id: str) -> None:
-    _run_sync(run_workflow(workflow_run_id), uuid.UUID(workflow_run_id))
+    run_id = uuid.UUID(workflow_run_id)
+    _run_sync(run_workflow(workflow_run_id), run_id, start_job_id(run_id))
 
 
 def resume_workflow_job(workflow_run_id: str, gate_id: str) -> None:
-    _run_sync(resume_workflow(workflow_run_id, gate_id), uuid.UUID(workflow_run_id))
+    run_id = uuid.UUID(workflow_run_id)
+    _run_sync(
+        resume_workflow(workflow_run_id, gate_id),
+        run_id,
+        resume_job_id(run_id, uuid.UUID(gate_id)),
+    )
 
 
 def retry_workflow_run_job(workflow_run_id: str, retry_number: int | None = None) -> None:
-    _run_sync(retry_workflow_run(workflow_run_id, retry_number), uuid.UUID(workflow_run_id))
+    run_id = uuid.UUID(workflow_run_id)
+    _run_sync(
+        retry_workflow_run(workflow_run_id, retry_number),
+        run_id,
+        retry_job_id(run_id, retry_number) if retry_number is not None else None,
+    )

@@ -61,5 +61,15 @@ class WorkflowTaskResponse(BaseModel):
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
+    # Plan item 123a (user, Q7 as changed): a failed task whose run is
+    # running and whose scheduled retry has not started yet (retry_due_at,
+    # migration 049) is retrying, due at retry_due_at. waiting_on_provider
+    # says the failure was the AI provider's (orchestration/retry.py
+    # PROVIDER_RETRY_ERROR_CODES), so the screen can say so. Set by the task
+    # list route (routes/workflow.py, task_response); defaulted for any
+    # other builder.
+    retry_due_at: datetime | None = None
+    retrying: bool = False
+    waiting_on_provider: bool = False
 
     model_config = {"from_attributes": True}

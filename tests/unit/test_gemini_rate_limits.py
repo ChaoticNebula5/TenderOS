@@ -173,16 +173,34 @@ def test_the_parser_reads_a_body_with_no_details_list_as_nothing_found(body):
 
 
 @pytest.mark.asyncio
-async def test_a_per_minute_429_waits_the_providers_delay_and_is_measured():
-    error = _limited(_quota_failure(_PER_MINUTE), _retry_info("0.2s"))
+async def test_a_per_minute_429_waits_the_providers_delay_and_is_measured(monkeypatch):
+    # Plan item 123a: the backoff is now the floor under the ask, so the
+    # backoff is made shorter than the ask (it asked 0.2 s under the 5 s
+    # backoff before, which is now waited as 5 s).
+    monkeypatch.setattr(gemini_adapter, "_BASE_BACKOFF_SECONDS", 0.05)
+    error = _limited(_quota_failure(_PER_MINUTE), _retry_info("0.3s"))
 
     result = await _ask(_client(_limited_then_answers(error)))
 
     assert result.attempts == 2
     assert result.rate_limited_requests == 1
-    # The provider's 0.2 s, not the fixed first backoff of 5 s.
-    assert 200 - _TICK_SLACK_MS <= result.rate_limit_wait_ms < 2_000
+    # The provider's 0.3 s, longer than the 0.05 s backoff.
+    assert 300 - _TICK_SLACK_MS <= result.rate_limit_wait_ms < 2_000
     assert result.latency_ms >= result.rate_limit_wait_ms
+
+
+@pytest.mark.asyncio
+async def test_a_429_asking_no_wait_waits_the_backoff_each_time(monkeypatch):
+    """Plan item 123a (Q2 a): the Gemini run's day 2 case, RetryInfo asking
+    0 s. Each retry waits the attempt's backoff (here 0.05, 0.1, 0.2 s), not
+    the 0 s asked, which spent all three retries in 3.5 s."""
+    monkeypatch.setattr(gemini_adapter, "_BASE_BACKOFF_SECONDS", 0.05)
+    error = _limited(_quota_failure(_PER_MINUTE), _retry_info("0s"))
+
+    result = await _ask(_client(_limited_then_answers(error, times=3)))
+
+    assert (result.attempts, result.rate_limited_requests) == (4, 3)
+    assert result.rate_limit_wait_ms >= 350 - 3 * _TICK_SLACK_MS
 
 
 @pytest.mark.asyncio
@@ -256,7 +274,10 @@ async def test_a_429_missing_only_its_retry_info_names_that_one(monkeypatch, cap
 
 
 @pytest.mark.asyncio
-async def test_a_well_formed_429_logs_its_retry_and_nothing_not_understood(caplog):
+async def test_a_well_formed_429_logs_its_retry_and_nothing_not_understood(monkeypatch, caplog):
+    # Plan item 123a: the 5 s backoff is the floor under the 0.01 s ask now,
+    # so it is made short to keep this test fast.
+    monkeypatch.setattr(gemini_adapter, "_BASE_BACKOFF_SECONDS", 0.01)
     error = _limited(_quota_failure(_PER_MINUTE), _retry_info("0.01s"))
 
     with caplog.at_level(logging.WARNING, logger=_LOGGER):

@@ -47,14 +47,28 @@ logger = logging.getLogger(__name__)
 #   milliseconds (types.HttpOptions.timeout) and, with no retry options set,
 #   makes one attempt and re-raises httpx.TimeoutException.
 # - _CALL_DEADLINE_SECONDS: one logical call, including this adapter's own
-#   rate-limit and 5xx retries and their 5, 10 and 20 s backoffs.
+#   rate-limit, 5xx and request-timeout retries and their 5, 10 and 20 s
+#   backoffs.
+#
+# Plan item 123a (user, Q3 a): 60 s stays for every call, requirement
+# extraction's included. Measured in the Gemini run (both days): the 40
+# extraction calls that made one request and succeeded had p95 38.7 s and
+# max 49.4 s; every timeout seen was this request timeout, and both
+# timed-out batches that were tried again answered (one in 10.7 s). So a
+# slow request is retried (Q1 a), not waited on longer. google-genai also
+# sends this value to the server as X-Server-Timeout (_api_client.py,
+# populate_server_timeout_header), so raising it lengthens the server's own
+# deadline too.
 _HTTP_TIMEOUT_MS = 60_000
 _CALL_DEADLINE_SECONDS = 180.0
 
 # PR 34: a 429's own wait is taken only when it ends this long before the
 # call deadline, so a rate-limit wait never turns into an LLMTimeoutError;
 # a longer one is raised as RateLimitedError with the provider's wait, for
-# the workflow retry policy to honour.
+# the workflow retry policy to honour. Plan item 123a: a 5xx's and a request
+# timeout's waits follow the same rule, so the error that leaves is the
+# call's own (TransientProviderError, LLMTimeoutError), not a wait the
+# deadline cut short, which read as a timeout.
 _DEADLINE_MARGIN_SECONDS = 5.0
 
 # Post-B16: agent_traces.estimated_cost_usd was NULL on all 2,455 rows ever
@@ -491,19 +505,26 @@ class GeminiClient:
         requests: _Requests,
         deadline: float,
     ) -> genai_types.GenerateContentResponse:
-        """I4's retries: a 429 and a 5xx are retried up to
-        _MAX_TRANSIENT_RETRIES times, anything else is raised at once.
+        """I4's retries: a 429, a 5xx and (plan item 123a) a request timeout
+        are retried up to _MAX_TRANSIENT_RETRIES times in all, one counter
+        for the three; anything else is raised at once.
 
-        PR 34, a 429: the wait is the provider's own RetryInfo delay when the
-        body has one (until PR 34 it was never read: google-genai's errors have
-        no retry_after attribute), else the 5, 10 and 20 s backoff. A per-day
-        quota is raised at once as DailyQuotaExhaustedError, since no wait
-        inside one call can clear it. A wait that would end within
-        _DEADLINE_MARGIN_SECONDS of `deadline` is not taken: the
-        RateLimitedError carries it to the workflow retry policy instead.
-        Each 429 is counted and each wait timed (_Requests), and every retry
-        logs one WARNING line (status, quota, wait, agent, model; never the
-        prompt or the provider's message)."""
+        PR 34, a 429: the wait reads the provider's own RetryInfo delay when
+        the body has one (until PR 34 it was never read: google-genai's errors
+        have no retry_after attribute). A per-day quota is raised at once as
+        DailyQuotaExhaustedError, since no wait inside one call can clear it.
+
+        Plan item 123a: every wait is at least the attempt's backoff (5, 10,
+        20 s; _wait_for). A RetryInfo asking less, 0 s included, is waited as
+        the backoff: in the Gemini run two asks of 0 s spent all three
+        retries in 3.5 s. A request timeout is retried like a 5xx, since a
+        fresh request usually answered where a slow one did not. A retry
+        whose wait would end within _DEADLINE_MARGIN_SECONDS of `deadline` is
+        not taken (_fits): the call raises its own error, and a
+        RateLimitedError carries the provider's wait to the workflow retry
+        policy. Each 429 is counted and each 429 wait timed (_Requests), and
+        every retry logs one WARNING line (status, quota, wait, agent, model;
+        never the prompt or the provider's message)."""
         attempt = 0
         while True:
             requests.made += 1
@@ -531,13 +552,8 @@ class GeminiClient:
                             model,
                         )
                         raise DailyQuotaExhaustedError(str(exc), limit.retry_after_seconds) from exc
-                    wait = (
-                        limit.retry_after_seconds
-                        if limit.retry_after_seconds is not None
-                        else _BASE_BACKOFF_SECONDS * (2**attempt)
-                    )
-                    left = deadline - time.monotonic() - _DEADLINE_MARGIN_SECONDS
-                    if attempt >= _MAX_TRANSIENT_RETRIES or wait > left:
+                    wait = _wait_for(attempt, limit.retry_after_seconds)
+                    if attempt >= _MAX_TRANSIENT_RETRIES or not _fits(wait, deadline):
                         raise RateLimitedError(str(exc), limit.retry_after_seconds) from exc
                     _log_retry(agent_name, model, 429, limit.quota, wait, attempt + 1)
                     await _timed_wait(wait, requests)
@@ -554,23 +570,44 @@ class GeminiClient:
                 # ProviderRequestRejectedError).
                 raise ProviderRequestRejectedError(status, _error_kind(exc)) from None
             except httpx.TimeoutException as exc:
-                raise LLMTimeoutError(
-                    f"provider request timed out after {_HTTP_TIMEOUT_MS // 1000} s"
-                ) from exc
+                wait = _wait_for(attempt)
+                if attempt >= _MAX_TRANSIENT_RETRIES or not _fits(wait, deadline):
+                    raise LLMTimeoutError(
+                        f"provider request timed out after {_HTTP_TIMEOUT_MS // 1000} s"
+                    ) from exc
+                _log_retry(agent_name, model, "timeout", "-", wait, attempt + 1)
+                await asyncio.sleep(wait)
+                attempt += 1
             except genai_errors.ServerError as exc:
-                if attempt >= _MAX_TRANSIENT_RETRIES:
+                wait = _wait_for(attempt)
+                if attempt >= _MAX_TRANSIENT_RETRIES or not _fits(wait, deadline):
                     raise TransientProviderError(str(exc)) from exc
-                wait = _BASE_BACKOFF_SECONDS * (2**attempt)
                 _log_retry(agent_name, model, getattr(exc, "code", None), "-", wait, attempt + 1)
                 await asyncio.sleep(wait)
                 attempt += 1
 
 
+def _wait_for(attempt: int, asked_seconds: float | None = None) -> float:
+    """Plan item 123a (user, Q2 a): the wait before retry number attempt + 1.
+    The attempt's backoff (5, 10, 20 s) is the floor: a 429's RetryInfo is
+    the provider's "not before", so a shorter ask (0 s included) is waited as
+    the backoff, and a longer one as asked."""
+    backoff = _BASE_BACKOFF_SECONDS * (2**attempt)
+    return backoff if asked_seconds is None else max(asked_seconds, backoff)
+
+
+def _fits(wait: float, deadline: float) -> bool:
+    """Whether a wait ends at least _DEADLINE_MARGIN_SECONDS before the call
+    deadline (a time.monotonic() reading)."""
+    return wait <= deadline - time.monotonic() - _DEADLINE_MARGIN_SECONDS
+
+
 def _log_retry(
-    agent_name: str, model: str, status: int | None, quota: str, wait: float, retry: int
+    agent_name: str, model: str, status: int | str | None, quota: str, wait: float, retry: int
 ) -> None:
     """PR 34: one WARNING per retried request, so the run's logs say which
-    calls waited, on what, and for how long."""
+    calls waited, on what, and for how long. Plan item 123a: a request
+    timeout logs status=timeout."""
     logger.warning(
         "llm retry: agent=%s model=%s status=%s quota=%s wait_s=%.1f retry=%d of %d",
         agent_name,

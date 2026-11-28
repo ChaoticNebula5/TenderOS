@@ -589,6 +589,12 @@ export interface WorkflowTaskResponse {
   created_at: string;
   started_at: string | null;
   completed_at: string | null;
+  // Plan item 123a: a failed task whose scheduled retry is waiting
+  // (retrying), when it is due, and whether the failure was the AI
+  // provider's. Optional: a cached or older response may lack them.
+  retry_due_at?: string | null;
+  retrying?: boolean;
+  waiting_on_provider?: boolean;
 }
 
 export function createWorkflowRun(

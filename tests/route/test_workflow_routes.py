@@ -18,10 +18,14 @@ broken."""
 
 import io
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import docx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import update
+from tenderos_backend.db.models.workflow import WorkflowRun, WorkflowTask
+from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_worker.jobs.ingestion import parse_and_embed_document
 
 pytestmark = pytest.mark.asyncio
@@ -244,6 +248,53 @@ async def test_workflow_run_routes_reject_a_non_member(client: TestClient, regis
         response = client.get(path, headers=outsider_headers)
         assert response.status_code == 403, f"{path}: {response.text}"
         assert response.json()["error"]["code"] == "ORG_ACCESS_DENIED"
+
+
+@pytest.mark.parametrize(
+    ("case", "error_code", "due", "run_status", "retrying", "provider"),
+    [
+        ("waiting on the provider", "RateLimitedError", True, "running", True, True),
+        ("waiting after a job timeout", "JobTimeoutException", True, "running", True, False),
+        ("no retry scheduled", "RateLimitedError", False, "running", False, False),
+        ("run no longer running", "RateLimitedError", True, "failed", False, False),
+    ],
+    ids=lambda value: value if isinstance(value, str) and " " in value else None,
+)
+async def test_a_task_reads_retrying_only_while_its_scheduled_retry_waits(
+    client: TestClient, register_actor, case, error_code, due, run_status, retrying, provider
+):
+    """Plan item 123a (Q7 as changed): retrying = failed, the run running,
+    and retry_due_at set; waiting_on_provider when the failure was the AI
+    provider's. The run's status is written straight to the row here, with
+    retry_due_at left set, so the run condition is tested on its own."""
+    headers, _, org_id = register_actor()
+    tender_id = await _tender_with_parsed_document(client, headers, org_id)
+    created = client.post(
+        f"/tenders/{tender_id}/workflow-runs",
+        headers={**headers, "Idempotency-Key": f"retrying-{uuid.uuid4()}"},
+    ).json()
+    run_id = uuid.UUID(created["id"])
+    due_at = datetime.now(UTC) + timedelta(seconds=60)
+    async with UnitOfWork() as uow:
+        task = await uow.workflow.create_task(
+            run_id, "requirement_extraction", "requirement_extraction", "requirements", 10, {}
+        )
+        await uow.session.execute(
+            update(WorkflowRun).where(WorkflowRun.id == run_id).values(status=run_status)
+        )
+        await uow.session.execute(
+            update(WorkflowTask)
+            .where(WorkflowTask.id == task.id)
+            .values(status="failed", error_code=error_code, retry_due_at=due_at if due else None)
+        )
+        await uow.commit()
+
+    response = client.get(f"/workflow-runs/{run_id}/tasks", headers=headers)
+
+    assert response.status_code == 200, response.text
+    (body,) = response.json()
+    assert (body["retrying"], body["waiting_on_provider"]) == (retrying, provider), case
+    assert (body["retry_due_at"] is not None) == due
 
 
 async def test_stream_workflow_events_rejects_a_missing_token(client: TestClient):

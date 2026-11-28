@@ -26,6 +26,7 @@ from tenderos_backend.db.session import engine, get_session
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import run_reaper
 from tenderos_backend.domain.services.workflow_service import retry_job_id, start_job_id
+from tenderos_backend.orchestration import retry as retry_policy
 from tenderos_worker.jobs import workflow as workflow_jobs
 from tenderos_worker.settings import settings
 
@@ -190,8 +191,14 @@ async def test_a_real_retry_past_its_ttl_is_dropped_by_the_scheduler(
     """The real failure handler's own enqueue_in, with only the length of the
     TTL shortened: its hash expires, and the scheduler removes the retry
     without queueing it. This is the workflow queue itself, where no worker
-    runs in the tests, so what else the pass promotes stays queued."""
+    runs in the tests, so what else the pass promotes stays queued.
+
+    Plan item 123a: a 429's ask is now waited at least the task backoff (60 s
+    after one failure), so the backoff is shortened here to keep the retry
+    due 1 s after its 1 s ask, as before; otherwise the scheduler's pass
+    rightly leaves a retry that is not due yet."""
     monkeypatch.setattr(workflow_jobs, "retry_job_ttl_seconds", lambda: 1)
+    monkeypatch.setattr(retry_policy, "_TASK_LEVEL_BASE_BACKOFF_SECONDS", 0.5)
     run_id = await _running_run_with_failed_task()
     await _schedule_real_retry(run_id)
 

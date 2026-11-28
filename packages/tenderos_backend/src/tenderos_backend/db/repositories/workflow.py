@@ -608,7 +608,11 @@ class WorkflowRepository:
         written in the same transaction, makes an open page re-read its
         tasks. Nothing reruns a terminal run's tasks (the start, resume and
         retry jobs each refuse a run that is not active), so nothing has to
-        turn "skipped" back."""
+        turn "skipped" back.
+
+        Plan item 123a: a failed task waiting for a retry no longer waits on
+        anything (the retry job refuses a run that is not active), so its
+        retry_due_at is cleared here too, in the same transaction."""
         await self._session.execute(
             sa_update(WorkflowTask)
             .where(
@@ -616,6 +620,46 @@ class WorkflowRepository:
                 WorkflowTask.status.in_(_UNFINISHED_TASK_STATUSES),
             )
             .values(status="skipped")
+        )
+        await self.clear_retry_due(run_id)
+
+    async def set_retry_due(self, task_id: uuid.UUID, due_at: datetime) -> bool:
+        """Plan item 123a: the failed task's retry is scheduled for `due_at`.
+        Called by the workflow job in the transaction that reserves the
+        retry and records its job (record_retry_job), so the two commit
+        together. Written only while the task is failed: the task the retry
+        policy classified. Returns whether it was.
+
+        The task's failure event was written before this (mark_task_failed),
+        so an open page has already re-read a task that read Failed. The
+        run's status event (still running, as the claims write it) makes it
+        read the tasks again and show Retrying, without a new event type on
+        the progress stream's wire vocabulary."""
+        result = await self._session.execute(
+            sa_update(WorkflowTask)
+            .where(WorkflowTask.id == task_id, WorkflowTask.status == "failed")
+            .values(retry_due_at=due_at)
+            .returning(WorkflowTask.workflow_run_id)
+            .execution_options(synchronize_session=False)
+        )
+        run_id = result.scalar_one_or_none()
+        if run_id is None:
+            return False
+        await self._announce_running(run_id)
+        return True
+
+    async def clear_retry_due(self, run_id: uuid.UUID) -> None:
+        """Plan item 123a: no task of this run waits on a retry any more:
+        the retry started (retry_workflow_run), or the run ended
+        (_skip_unfinished_tasks)."""
+        await self._session.execute(
+            sa_update(WorkflowTask)
+            .where(
+                WorkflowTask.workflow_run_id == run_id,
+                WorkflowTask.retry_due_at.is_not(None),
+            )
+            .values(retry_due_at=None)
+            .execution_options(synchronize_session=False)
         )
 
     async def list_tasks(self, workflow_run_id: uuid.UUID) -> list[WorkflowTask]:

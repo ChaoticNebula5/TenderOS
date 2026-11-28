@@ -23,6 +23,7 @@ from types import SimpleNamespace
 import docx
 import pytest
 from sqlalchemy import func, select, update
+from tenderos_backend.agents.llm import gemini_adapter
 from tenderos_backend.agents.llm.client import (
     DailyQuotaExhaustedError,
     LLMTimeoutError,
@@ -42,6 +43,7 @@ from tenderos_backend.domain import import_failures
 from tenderos_backend.domain.events.outbox_events import EVENT_KNOWLEDGE_DOCUMENT_UPLOADED
 from tenderos_backend.domain.services import auth_service, document_service, knowledge_service
 from tenderos_worker.jobs import ingestion, knowledge_import
+from tenderos_worker.jobs.workflow import WORKFLOW_JOB_TIMEOUT_SECONDS
 
 pytestmark = pytest.mark.asyncio
 
@@ -93,7 +95,12 @@ class _Import:
     per document, what each profile call answers in turn (a profile, or an
     exception to raise); `calls` records every profile call's document and
     `parses` every parse, so a test counts the paid calls. `during_call`
-    runs inside the profile call, before it answers."""
+    runs inside the profile call, before it answers.
+
+    Plan item 123a: the job's retry waits are recorded in `waits`, not
+    slept. WORKED_ON raises each of `worked_on_failures` in turn, then
+    `worked_on_error` every time if set, else answers; `worked_on_calls`
+    counts its calls."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.outcomes: dict[uuid.UUID, list] = {}
@@ -102,12 +109,19 @@ class _Import:
         self.parse_failures: set[str] = set()
         self.during_call = None
         self.worked_on_error: BaseException | None = None
+        self.worked_on_failures: list[BaseException] = []
+        self.worked_on_calls = 0
+        self.waits: list[float] = []
         monkeypatch.setattr(
             knowledge_import, "_build_llm_client", lambda _organization_id: SimpleNamespace()
         )
         monkeypatch.setattr(knowledge_import, "parse_and_embed_document", self._parse)
         monkeypatch.setattr(knowledge_import, "extract_employee_profile", self._profile)
         monkeypatch.setattr(knowledge_import, "extract_worked_on", self._worked_on)
+        monkeypatch.setattr(knowledge_import, "_sleep", self._wait)
+
+    async def _wait(self, seconds: float) -> None:
+        self.waits.append(seconds)
 
     async def _parse(self, document_id: str) -> None:
         self.parses.append(document_id)
@@ -126,6 +140,9 @@ class _Import:
         return outcome
 
     async def _worked_on(self, client, model, chunks, candidates, organization_id):
+        self.worked_on_calls += 1
+        if self.worked_on_failures:
+            raise self.worked_on_failures.pop(0)
         if self.worked_on_error is not None:
             raise self.worked_on_error
         return []
@@ -287,14 +304,20 @@ async def test_the_import_writes_the_profile_onto_the_item_made_at_upload(model,
 async def test_a_failure_ends_the_item_with_its_code_and_fixed_message(model, raised, code):
     """A model or file failure ends the item failed with its code and the
     code's own sentence, never the exception's text, and the job returns
-    normally (the item, the trace row and the log hold it)."""
+    normally (the item, the trace row and the log hold it).
+
+    Plan item 123a: a transient code's failure is retried in the job first,
+    so it is scripted for all 3 attempts (it was scripted once) and made 3
+    calls with waits of 60 and 120 s; any other failure makes one call and
+    no wait."""
     org_id, user_id = await _org()
     document = await _resume(org_id, user_id)
     batch_id = await _upload(org_id, user_id, [document])
+    attempts = 3 if code in import_failures.TRANSIENT_CODES else 1
     if raised is None:
         model.parse_failures.add(str(document.id))
     else:
-        model.outcomes[document.id] = [raised]
+        model.outcomes[document.id] = [raised] * attempts
 
     await _run(batch_id, document)
 
@@ -302,7 +325,8 @@ async def test_a_failure_ends_the_item_with_its_code_and_fixed_message(model, ra
     assert (item.status, item.error_code) == ("failed", code)
     assert item.error_message == import_failures.MESSAGES[code]
     assert "CONFIDENTIAL" not in item.error_message
-    assert model.calls == ([] if raised is None else [document.id])
+    assert model.calls == ([] if raised is None else [document.id] * attempts)
+    assert model.waits == ([60.0, 120.0] if attempts == 3 else [])
 
 
 async def test_one_failed_resume_of_four_is_counted_and_named(model):
@@ -314,9 +338,10 @@ async def test_one_failed_resume_of_four_is_counted_and_named(model):
     documents = [await _resume(org_id, user_id, f"cv{i}.docx") for i in range(4)]
     batch_id = await _upload(org_id, user_id, documents)
     for i, document in enumerate(documents):
-        model.outcomes[document.id] = [
-            LLMTimeoutError(_PROVIDER_TEXT) if i == 2 else _profile(f"Person {i}")
-        ]
+        # Plan item 123a: the timeout for every attempt the job now makes.
+        model.outcomes[document.id] = (
+            [LLMTimeoutError(_PROVIDER_TEXT)] * 3 if i == 2 else [_profile(f"Person {i}")]
+        )
         await _run(batch_id, document)
 
     batch = await knowledge_service.get_import_batch(batch_id)
@@ -337,7 +362,8 @@ async def test_every_resume_failing_reads_failed(model):
     documents = [await _resume(org_id, user_id, f"cv{i}.docx") for i in range(2)]
     batch_id = await _upload(org_id, user_id, documents)
     for document in documents:
-        model.outcomes[document.id] = [TransientProviderError(_PROVIDER_TEXT)]
+        # Plan item 123a: the failure for every attempt the job now makes.
+        model.outcomes[document.id] = [TransientProviderError(_PROVIDER_TEXT)] * 3
         await _run(batch_id, document)
 
     batch = await knowledge_service.get_import_batch(batch_id)
@@ -537,9 +563,13 @@ async def test_a_failed_capability_statement_reads_failed_and_is_not_called_agai
         calls.append(1)
         raise raised
 
+    async def no_wait(_seconds):
+        return None
+
     monkeypatch.setattr(knowledge_import, "parse_and_embed_document", no_parse)
     monkeypatch.setattr(knowledge_import, "extract_capability_statement", failing_extract)
     monkeypatch.setattr(knowledge_import, "_build_llm_client", lambda _o: SimpleNamespace())
+    monkeypatch.setattr(knowledge_import, "_sleep", no_wait)
 
     for _delivery in range(2):
         if code == import_failures.JOB_ERROR and not calls:
@@ -558,7 +588,10 @@ async def test_a_failed_capability_statement_reads_failed_and_is_not_called_agai
     async with UnitOfWork() as uow:
         (item,) = await uow.knowledge.list_import_items_for_batch(batch.id)
     assert (item.error_code, item.error_message) == (code, import_failures.MESSAGES[code])
-    assert calls == [1]
+    # Plan item 123a: the model failure is a transient code, retried in the
+    # job (3 calls on the first delivery; it was 1); the second delivery
+    # still makes none.
+    assert calls == ([1, 1, 1] if code in import_failures.TRANSIENT_CODES else [1])
 
 
 # --- the retry, end to end ----------------------------------------------------
@@ -574,8 +607,10 @@ async def test_a_retried_resume_imports_and_no_imported_resume_is_called_again(m
     batch_id = await _upload(org_id, user_id, documents)
     old_events = {}
     for i, document in enumerate(documents):
+        # Plan item 123a: the job retries a timeout itself now, so it fails
+        # all three of its attempts before a person's retry imports it.
         model.outcomes[document.id] = (
-            [LLMTimeoutError(_PROVIDER_TEXT), _profile("Person 1")]
+            [LLMTimeoutError(_PROVIDER_TEXT)] * 3 + [_profile("Person 1")]
             if i == 1
             else [_profile(f"Person {i}")]
         )
@@ -590,7 +625,7 @@ async def test_a_retried_resume_imports_and_no_imported_resume_is_called_again(m
     for document in documents:
         await _run(batch_id, document, event_id=old_events[document.id])
 
-    assert sorted(model.calls) == sorted([d.id for d in documents] + [documents[1].id])
+    assert sorted(model.calls) == sorted([d.id for d in documents] + [documents[1].id] * 3)
     batch = await knowledge_service.get_import_batch(batch_id)
     assert batch is not None
     assert (batch.status, batch.completed_items, batch.failed_items) == ("completed", 4, 0)
@@ -678,3 +713,210 @@ async def test_ingestion_parses_a_failed_document_again_and_skips_a_parsed_one(m
     assert [tuple(r) for r in runs] == [("completed", 1)]
     assert stored is not None and stored.parse_status == "parsed"
     assert chunks
+
+
+# --- plan item 123a: the job's own retries -----------------------------------
+
+
+@pytest.mark.parametrize(
+    "transient",
+    [
+        TransientProviderError(_PROVIDER_TEXT),
+        LLMTimeoutError(_PROVIDER_TEXT),
+        RateLimitedError(_PROVIDER_TEXT, 0.0),
+    ],
+    ids=lambda e: type(e).__name__,
+)
+async def test_a_transient_failure_then_an_answer_imports_the_resume(model, transient):
+    """Q5 a: the run's case, one slow or refused call and then an answer,
+    now imports within the job: 2 calls, one wait of 60 s (a 429's 0 s ask
+    floored), and no failure written."""
+    org_id, user_id = await _org()
+    document = await _resume(org_id, user_id)
+    batch_id = await _upload(org_id, user_id, [document])
+    model.outcomes[document.id] = [transient, _profile()]
+
+    await _run(batch_id, document)
+
+    item = await _item(batch_id, document)
+    assert (item.status, item.error_code) == ("approved", None)
+    assert model.calls == [document.id, document.id]
+    assert model.waits == [60.0]
+
+
+@pytest.mark.parametrize(
+    ("asked", "waits", "calls", "status"),
+    [(90.0, [90.0], 2, "approved"), (300.0, [], 1, "failed")],
+    ids=["asked 90 s", "asked 300 s"],
+)
+async def test_a_429s_own_wait_is_taken_up_to_120_s(model, asked, waits, calls, status):
+    """A longer ask than the schedule's is waited as asked; one over 120 s
+    fails the item at once as RATE_LIMITED rather than hold the workflow
+    worker."""
+    org_id, user_id = await _org()
+    document = await _resume(org_id, user_id)
+    batch_id = await _upload(org_id, user_id, [document])
+    model.outcomes[document.id] = [RateLimitedError(_PROVIDER_TEXT, asked), _profile()]
+
+    await _run(batch_id, document)
+
+    item = await _item(batch_id, document)
+    assert item.status == status
+    if status == "failed":
+        assert item.error_code == import_failures.RATE_LIMITED
+    assert (model.waits, len(model.calls)) == (waits, calls)
+
+
+async def test_an_item_retried_by_a_person_during_the_wait_gets_no_further_call(model, monkeypatch):
+    """The guard is read again before each attempt: the reaper failed the
+    item and a person retried it (a new event) while this job waited, so
+    this job stops, writes nothing, and the retry's own job imports it."""
+    org_id, user_id = await _org()
+    document = await _resume(org_id, user_id)
+    batch_id = await _upload(org_id, user_id, [document])
+    first = await _item(batch_id, document)
+    model.outcomes[document.id] = [TransientProviderError(_PROVIDER_TEXT), _profile()]
+
+    async def reaper_then_retry_during_the_wait(seconds: float) -> None:
+        model.waits.append(seconds)
+        async with UnitOfWork() as uow:
+            await uow.knowledge.finish_import_item(
+                first.id,
+                first.import_event_id,
+                status="failed",
+                error_code=import_failures.WORKER_LOST,
+                error_message=import_failures.MESSAGES[import_failures.WORKER_LOST],
+            )
+            await uow.commit()
+        await knowledge_service.retry_import_item(first.id, org_id, user_id)
+
+    monkeypatch.setattr(knowledge_import, "_sleep", reaper_then_retry_during_the_wait)
+
+    await _run(batch_id, document, event_id=first.import_event_id)
+
+    assert model.calls == [document.id]
+    item = await _item(batch_id, document)
+    assert item.status == "pending"
+    assert item.import_event_id != first.import_event_id
+    assert (item.error_code, item.extracted_payload) == (None, {})
+
+
+async def test_no_retry_is_taken_that_would_end_past_the_jobs_deadline(model, monkeypatch):
+    """A retry is taken only if the job, after the wait and one more call,
+    still ends 60 s before RQ's job timeout. With a 250 s timeout, the first
+    wait (60 s) and a call (180 s) would end at 240 s, past 190 s."""
+    monkeypatch.setattr(knowledge_import, "_JOB_TIMEOUT_SECONDS", 250)
+    org_id, user_id = await _org()
+    document = await _resume(org_id, user_id)
+    batch_id = await _upload(org_id, user_id, [document])
+    model.outcomes[document.id] = [LLMTimeoutError(_PROVIDER_TEXT), _profile()]
+
+    await _run(batch_id, document)
+
+    item = await _item(batch_id, document)
+    assert (item.status, item.error_code) == ("failed", import_failures.PROVIDER_TIMEOUT)
+    assert (model.calls, model.waits) == ([document.id], [])
+
+
+async def test_the_job_deadline_is_the_rq_job_timeout_and_the_adapters_call_deadline():
+    """The two numbers the deadline check reads are the ones it is about."""
+    assert knowledge_import._JOB_TIMEOUT_SECONDS == WORKFLOW_JOB_TIMEOUT_SECONDS
+    assert knowledge_import._ONE_CALL_SECONDS == gemini_adapter._CALL_DEADLINE_SECONDS
+
+
+async def test_worked_on_alone_is_retried_after_the_resume_imported(model):
+    """Q6 a: WORKED_ON's call is retried on its own; the profile is not
+    asked again and the import is not repeated."""
+    org_id, user_id = await _org()
+    document = await _resume(org_id, user_id)
+    batch_id = await _upload(org_id, user_id, [document])
+    model.outcomes[document.id] = [_profile()]
+    model.worked_on_failures = [TransientProviderError(_PROVIDER_TEXT)]
+
+    await _run(batch_id, document)
+
+    item = await _item(batch_id, document)
+    assert item.status == "approved"
+    assert model.calls == [document.id], "the profile asked once"
+    assert (model.worked_on_calls, model.waits) == (2, [60.0])
+
+
+async def test_a_merge_approvals_worked_on_is_retried_the_same_way(model):
+    org_id, user_id = await _org()
+    document = await _resume(org_id, user_id)
+    batch_id = await _upload(org_id, user_id, [document])
+    model.outcomes[document.id] = [_profile()]
+    await _run(batch_id, document)
+    item = await _item(batch_id, document)
+    assert item.status == "approved" and model.worked_on_calls == 1
+    model.worked_on_failures = [LLMTimeoutError(_PROVIDER_TEXT)]
+
+    await knowledge_import.process_resume_merge_approved(str(item.id))
+
+    assert (model.worked_on_calls, model.waits) == (3, [60.0])
+
+
+async def test_a_capability_statement_is_retried_and_completes(monkeypatch):
+    """Its extraction and its DEMONSTRATES call each fail once and are
+    retried in the job; the batch completes with its project and
+    capability."""
+    org_id, user_id = await _org()
+    document = await _resume(org_id, user_id, "capabilities.docx")
+    batch = await knowledge_service.create_import_batch(org_id, "manual", document.id, user_id)
+    calls = {"extract": 0, "demonstrates": 0}
+    waits: list[float] = []
+
+    async def no_parse(_document_id):
+        return None
+
+    async def extract_fails_once(client, model, chunks, organization_id):
+        calls["extract"] += 1
+        if calls["extract"] == 1:
+            raise TransientProviderError(_PROVIDER_TEXT)
+        chunk = chunks[0]
+        return SimpleNamespace(
+            past_projects=[
+                knowledge_service.ResolvedPastProject(
+                    name="Harbour Bridge retrofit",
+                    client="Port Authority",
+                    year="2022",
+                    description="Seismic retrofit of a harbour bridge.",
+                    source_ref="p1",
+                    chunk_id=chunk.id,
+                    document_id=document.id,
+                )
+            ],
+            capabilities=[
+                knowledge_service.ResolvedCapability(
+                    name="Seismic retrofit",
+                    description="Structural assessment and seismic retrofit.",
+                    source_ref="c1",
+                    chunk_id=chunk.id,
+                    document_id=document.id,
+                )
+            ],
+        )
+
+    async def demonstrates_fails_once(*args, **kwargs):
+        calls["demonstrates"] += 1
+        if calls["demonstrates"] == 1:
+            raise LLMTimeoutError(_PROVIDER_TEXT)
+        return []
+
+    async def record_wait(seconds: float) -> None:
+        waits.append(seconds)
+
+    monkeypatch.setattr(knowledge_import, "parse_and_embed_document", no_parse)
+    monkeypatch.setattr(knowledge_import, "extract_capability_statement", extract_fails_once)
+    monkeypatch.setattr(knowledge_import, "extract_demonstrates", demonstrates_fails_once)
+    monkeypatch.setattr(knowledge_import, "_build_llm_client", lambda _o: SimpleNamespace())
+    monkeypatch.setattr(knowledge_import, "_sleep", record_wait)
+
+    await knowledge_import.process_knowledge_document_import(str(document.id), str(batch.id))
+
+    async with UnitOfWork() as uow:
+        stored = await uow.knowledge.get_import_batch(batch.id)
+        items = await uow.knowledge.list_import_items_for_batch(batch.id)
+    assert stored is not None and stored.completed_at is not None
+    assert len(items) == 2, "the project's and the capability's items"
+    assert (calls, waits) == ({"extract": 2, "demonstrates": 2}, [60.0, 60.0])
