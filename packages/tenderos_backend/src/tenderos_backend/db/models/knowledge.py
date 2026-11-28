@@ -14,6 +14,7 @@ from sqlalchemy import (
     UniqueConstraint,
     false,
     func,
+    text,
     true,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -64,6 +65,13 @@ class KnowledgeImportItem(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
             name="ck_knowledge_import_item_status",
         ),
         UniqueConstraint("batch_id", "source_ref", name="uq_knowledge_import_item_source_ref"),
+        # Migration 048 (plan item 122): the reaper's scan of pending items,
+        # oldest first, and its 6-hour cap.
+        Index(
+            "idx_knowledge_import_items_pending",
+            "updated_at",
+            postgresql_where=text("status = 'pending'"),
+        ),
     )
 
     batch_id: Mapped[uuid.UUID] = mapped_column(
@@ -90,6 +98,13 @@ class KnowledgeImportItem(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     )
     error_code: Mapped[str | None] = mapped_column(nullable=True)
     error_message: Mapped[str | None] = mapped_column(nullable=True)
+    # Migration 048 (plan item 122): the KnowledgeDocumentUploaded event that
+    # will import this resume, written with the item at upload and moved to a
+    # new event by a person's retry. The import job and the reaper end a
+    # pending item only while it still names the event they checked. No
+    # foreign key: dispatched outbox rows are pruned, the item stays. Null
+    # for every other import type, and for rows from before 048.
+    import_event_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True),
         nullable=False,

@@ -43,7 +43,13 @@ from tenderos_backend.domain.events.outbox_events import (
     EVENT_RESUME_MERGE_APPROVED,
     EVENT_WORKFLOW_RUN_CREATED,
 )
-from tenderos_backend.domain.services import operation_service, reanalysis_service, run_reaper
+from tenderos_backend.domain.services import (
+    import_item_reaper,
+    knowledge_service,
+    operation_service,
+    reanalysis_service,
+    run_reaper,
+)
 from tenderos_backend.domain.services.workflow_service import resume_job_id, start_job_id
 
 from tenderos_worker.heartbeats import write_dispatcher_heartbeat
@@ -272,15 +278,18 @@ def _knowledge_document_uploaded_dispatch(
         # resume_workflow already justify the 1800s timeout for.
         "workflow",
         process_knowledge_document_import,
-        (document_id, batch_id),
+        # Plan item 122: the event id too, the token a resume's item is
+        # ended under (a person's retry moves the item to a new event).
+        (document_id, batch_id, str(event.id)),
         # The event id is part of the job id: one document can have several
         # KnowledgeDocumentUploaded events (replace_employee_resume re-queues
         # an existing document under a fresh request id,
         # knowledge_service.py), and with unique=True a shared id made every
         # later import silently "already dispatched" while the earlier
         # job's hash existed (500 s after it finished, a year after it
-        # failed).
-        f"knowledge_import_{document_id}_{event.id}",
+        # failed). Built by knowledge_service.knowledge_import_job_id, which
+        # the import item reaper uses to ask RQ about the same job.
+        knowledge_service.knowledge_import_job_id(document_id, event.id),
     )
 
 
@@ -659,6 +668,7 @@ async def _dispatch_claimed_event(queues: dict[str, Queue], event_id: uuid.UUID)
                 await uow.outbox.mark_failed(event_id)
                 await _fail_dead_lettered_operation(uow, event)
                 await _fail_dead_lettered_run(uow, event)
+                await import_item_reaper.fail_dead_lettered_import_items(uow, event)
                 logger.error(
                     "outbox event %s (%s/%s) failed %d attempts; marked failed "
                     "(dead letter, needs a manual re-drive)",
@@ -917,6 +927,41 @@ async def _reap_lost_runs(inspector: RunJobInspector) -> None:
         logger.exception("workflow run cap reaper failed; will retry on a later tick")
 
 
+async def _reap_lost_import_items(inspector: RunJobInspector) -> None:
+    """Plan item 122: fail pending resume import items whose RQ job will
+    never end them, then those pending past the 6-hour cap, one bounded
+    batch each, each item in its own transaction. The same inspector as the
+    run reaper's (import jobs are on the workflow queue), so an abandoned
+    job's two looks are kept across ticks. Like _reap_lost_runs, a failure
+    in either is logged and swallowed and does not skip the other: a Redis
+    outage stops only the RQ rule, never the cap. The cap asks the same
+    inspector first and leaves an item whose job may still run (PR 41's
+    review); with Redis unreachable it applies without asking."""
+    try:
+        lost = await import_item_reaper.reap_lost_import_items(REAPER_BATCH_SIZE, inspector.verdict)
+        if lost:
+            logger.warning(
+                "failed %d import item(s) whose RQ job will never end them: %s",
+                len(lost),
+                ", ".join(f"{r.item_id} ({r.error_code}, {r.rule}, job {r.job_id})" for r in lost),
+            )
+    except Exception:
+        logger.exception("import item reaper failed; will retry on a later tick")
+    try:
+        capped = await import_item_reaper.reap_import_items_past_cap(
+            REAPER_BATCH_SIZE, inspector.verdict
+        )
+        if capped:
+            logger.warning(
+                "failed %d import item(s) pending longer than the %s cap: %s",
+                len(capped),
+                import_item_reaper.MAX_PENDING_AGE,
+                ", ".join(f"{r.item_id} ({r.error_code})" for r in capped),
+            )
+    except Exception:
+        logger.exception("import item cap reaper failed; will retry on a later tick")
+
+
 async def _reap_lost_reanalyses(inspector: RunJobInspector) -> None:
     """Plan item 124: end running reanalysis claims whose job RQ says will
     never finish them, then those whose lease lapsed, one bounded batch
@@ -982,7 +1027,8 @@ async def _run_forever(stop: asyncio.Event | None = None) -> None:
     connection = _redis_connection(settings.redis_url)
     queues = _queues(connection)
     # One for the process: it holds the abandoned check's first sightings,
-    # for runs' jobs and reanalysis jobs alike (plan item 124).
+    # for runs' jobs, reanalysis jobs (plan item 124) and import jobs (plan
+    # item 122) alike.
     run_jobs = RunJobInspector(connection)
     tick = 0
     consecutive_failures = 0
@@ -1023,6 +1069,7 @@ async def _run_forever(stop: asyncio.Event | None = None) -> None:
             await _reap_lapsed_operations(connection)
             await _reap_lost_runs(run_jobs)
             await _reap_lost_reanalyses(run_jobs)
+            await _reap_lost_import_items(run_jobs)
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(stop.wait(), timeout=delay)
     logger.info("outbox dispatcher stopping after tick %d", tick)

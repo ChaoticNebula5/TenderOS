@@ -11549,6 +11549,9 @@ Resolves the entry above, "A rate-limited request (429) is shown as
      (`jobs/knowledge_import.py:176`; stamped when the import finishes),
      and `import_past_project`/`import_capability` claim or resume their
      rows instead of failing on `uq_knowledge_import_item_source_ref`.
+     Since plan item 122 a capability statement whose import failed stops
+     there too, and a resume stops before any work unless its item is
+     pending under the job's own event (the plan item 122 entry below).
   3. `verify_requirement_job` skips only when a completed verification of
      the requirement already carries this exact outbox event's id
      (`jobs/verification.py:41`; the verification trace now records
@@ -13617,3 +13620,27 @@ Resolves the entry above, "A rate-limited request (429) is shown as
     - no script or health check reads the column.
     - `eval/` was not inspected (it is outside this repository's working rules).
 - **Related, open:** re-parsing a document deletes every chunk not in the new parse, synthetic grounding chunks included, so their evidence links lose their source (plan item 83, to investigate).
+
+## [Phase 4 plan item 122, 2026-11-28, resolved; residuals accepted] A resume whose import call fails no longer disappears from its batch
+
+- **Found in:** the Gemini run, day 1 (2026-11-25). One of four resumes got 503, 503 and a 60 s request timeout. Its batch read Done, 3 of 3, 0 failed (observed for batch `aec6eb10`), and nothing on any screen named the fourth resume.
+- **Why (read in code):** a resume's import item was written only after its model call had answered (`import_resume`, after `extract_employee_profile`). A failed call, a file that could not be parsed, a lost worker or a dead-lettered event left no item, and the batch's numbers come only from its items. If every resume failed, the batch had no items and read Queued for good (observed: 3 such batches from 2026-08-31). A database error after the call left an item pending for good. The job is enqueued without RQ's Retry, so nothing ran it again.
+- **The fix:**
+  - **An item per resume at upload.** The resume upload validates and stores each file in turn, then writes the batch, one pending item per resume and one `KnowledgeDocumentUploaded` event per item in one transaction (`knowledge_service.create_resume_import_batch`). Each item names its event (`import_event_id`, migration 048). A file refused part-way leaves no batch, item or event. A replaced resume (`replace_employee_resume`) gets its item the same way.
+  - **The job always ends its item, under its own event.** Before any work it checks that the item is pending under the event it was enqueued for (the dispatcher now passes the event id); otherwise it returns, with no parse and no model call. The resolution writes the extracted profile into the item (before, an item that already existed kept an empty payload), and every write is conditional on the item still being pending under that event, so a job a person's retry has superseded writes nothing.
+  - **A failed state with a safe reason.** A failure ends the item failed with one of a closed set of codes (`domain/import_failures.py`) and that code's fixed sentence, never the exception's text: `PROVIDER_UNAVAILABLE`, `PROVIDER_TIMEOUT`, `RATE_LIMITED`, `DAILY_QUOTA`, `UNREADABLE_ANSWER`, `PROVIDER_REJECTED`, `DOCUMENT_UNREADABLE`, `WORKER_LOST`, `DISPATCH_FAILED`, `JOB_ERROR`. A model or file failure returns normally; anything else is `JOB_ERROR` and is raised again, so RQ keeps its traceback. A failure after the item imported (WORKED_ON's call) leaves it imported.
+  - **A per-item retry.** `POST /knowledge/import-items/{id}/retry`, and a Retry button on a failed resume's row. It accepts a failed resume only (409 `IMPORT_ITEM_NOT_FAILED` otherwise, so a second click queues nothing), writes a new event, moves the item to it, resets its clock for the reaper's cap, and writes an audit row (`knowledge_import_item_retry`). A retry after `DOCUMENT_UNREADABLE` parses the file again (ingestion skips only a completed run).
+  - **A reaper** on the dispatcher's tick (`domain/services/import_item_reaper.py`): a pending item whose dispatched job RQ says is failed, canceled, finished, unknown or abandoned is failed as `WORKER_LOST`, and so is one pending longer than 6 hours, unless RQ says its job is queued, started or scheduled (a large upload's resumes can legitimately wait that long behind each other on the one workflow worker); the cap applies without asking only when Redis cannot be reached or RQ cannot see the item's job; a dead-lettered event fails its items as `DISPATCH_FAILED` in the dead-letter's own transaction.
+  - **Capability statements:** a failed import writes one whole-file failed item with its code, so the batch reads Failed and the talent library says the import failed, instead of Queued for good. A later delivery makes no second model call. Re-uploading is the retry.
+- **What a person sees now:** the batch's total is the resumes uploaded from its first read; it reads Processing while any is pending, Done with failures when some failed, Failed when all did. A failed row says why and offers Retry. The screen no longer stops following a healthy batch after its first resume (each resume has its item from the start).
+- **Accepted limits:**
+  - **No automatic retry here.** A transient provider failure is final for that delivery, after the adapter's own 3 retries within its 180 s call deadline. The job's automatic retries for the transient codes are plan item 123a's (`import_failures.TRANSIENT_CODES` is the seam).
+  - **WORKED_ON's call failing after a resume imported** still leaves the employee's relationships missing with no sign on screen; the item reads approved, which is right for the import itself. Plan item 128.
+  - **A batch-level "Retry failed items" button** is not built; each failed row has its own. Recorded in plan item 66's notes.
+  - **How many files one upload may carry** is limited only by Starlette's multipart default (1,000 files, each within the upload size limit). Recorded under plan item 67.
+  - **Documents stored before a refused file stay**, referenced by nothing; a re-upload of the same files reuses them (`create_document` deduplicates by organization and content hash).
+  - **A superseded job can leave the employee it made.** `_create_or_get_employee` commits on its own, before the item's conditional write; the retry's job converges on that same employee through its fingerprint (the resume's document), so there is no duplicate (tested).
+  - **The cap is the only rule for an item with no event** (one written by a job enqueued before this change) or whose outbox row was pruned: up to 6 hours before it shows as failed. No such item existed on the dev stack when this was built (observed: no item pending).
+  - **A job RQ keeps reporting as queued or scheduled is waited on for good.** The cap trusts RQ's verdict once it can ask, so an item whose job RQ still lists, but whose worker never takes it, stays pending; `QueueHasNoWorker`, `WorkerHeartbeatStale` and `QueuedJobOld` are the alerts that see that case.
+  - **Batches from before this change are not backfilled.** The 3 itemless resume batches from 2026-08-31 still read Queued.
+  - **Spreadsheet imports** (employee master, certifications) make no model call; a crash part-way through leaves the rows already written and no failure state. Not this item.

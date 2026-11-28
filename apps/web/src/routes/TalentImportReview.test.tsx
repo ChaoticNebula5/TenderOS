@@ -23,6 +23,7 @@ vi.mock("../api/client", async (importOriginal) => {
     importItemAsNewEmployee: vi.fn(),
     listCertificateHolders: vi.fn(),
     rejectImportItem: vi.fn(),
+    retryImportItem: vi.fn(),
     uploadResumes: vi.fn(),
     uploadEmployeeMaster: vi.fn(),
     uploadCertifications: vi.fn(),
@@ -40,6 +41,7 @@ const importItemAsNewEmployee = vi.mocked(apiClient.importItemAsNewEmployee);
 const listCertificateHolders = vi.mocked(apiClient.listCertificateHolders);
 const uploadResumes = vi.mocked(apiClient.uploadResumes);
 const rejectImportItem = vi.mocked(apiClient.rejectImportItem);
+const retryImportItem = vi.mocked(apiClient.retryImportItem);
 
 function batch(overrides: Partial<ImportBatchResponse> = {}): ImportBatchResponse {
   return {
@@ -256,6 +258,8 @@ describe("TalentImportReview (restyle batch 6)", () => {
     renderScreen();
     await openItems(user);
 
+    // Plan item 122: the failed row of this resume batch offers Retry, which
+    // is no decision and does not contain "Approve" (the spec's substring).
     const rows = within(itemsSection()).getAllByRole("row").slice(1);
     expect(
       rows.map((r) =>
@@ -263,7 +267,7 @@ describe("TalentImportReview (restyle batch 6)", () => {
           .queryAllByRole("button")
           .map((b) => b.textContent),
       ),
-    ).toEqual([[], ["Approve", "Reject"], []]);
+    ).toEqual([[], ["Approve", "Reject"], ["Retry"]]);
 
     approveImportItem.mockResolvedValue(NEEDS_REVIEW);
     listImportItems.mockResolvedValue([item(), { ...NEEDS_REVIEW, status: "approved" }, FAILED]);
@@ -370,6 +374,82 @@ describe("TalentImportReview (restyle batch 6)", () => {
     const { container } = renderScreen();
     expect(await screen.findByRole("alert")).toHaveTextContent("Failed to load import batches");
     expect(container.querySelector("table")!.hasAttribute("aria-busy")).toBe(false);
+  });
+});
+
+describe("plan item 122: a failed resume says why and can be retried", () => {
+  const FAILED_RESUME = item({
+    id: "i4",
+    source_ref: "00000000-0000-4000-8000-000000000004/resume_sasha_quill.docx",
+    status: "failed",
+    error_code: "PROVIDER_TIMEOUT",
+    error_message:
+      "The model did not answer in time. Retry this resume; if the provider is busy, wait a few minutes first.",
+    extracted_payload: {},
+  });
+
+  it("shows the reason and Retry, and a retry re-reads the items and the batches", async () => {
+    listImportItems.mockResolvedValue([NEEDS_REVIEW, FAILED_RESUME]);
+    let finish: (value: Awaited<ReturnType<typeof apiClient.retryImportItem>>) => void = () => {};
+    retryImportItem.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    renderScreen();
+    await openItems(user);
+    const row = within(itemsSection()).getAllByRole("row")[2];
+    expect(row).toHaveTextContent("The model did not answer in time.");
+    expect(row.querySelector("td")!.textContent).toBe("resume_sasha_quill.docx");
+
+    const itemReads = listImportItems.mock.calls.length;
+    const batchReads = listImportBatches.mock.calls.length;
+    await user.click(within(row).getByRole("button", { name: "Retry" }));
+    expect(retryImportItem).toHaveBeenCalledWith("i4");
+    expect(within(row).getByRole("button", { name: "Retry" })).toHaveAttribute("aria-busy", "true");
+    expect(within(row).getByRole("button", { name: "Retry" })).toBeDisabled();
+
+    listImportItems.mockResolvedValue([NEEDS_REVIEW, { ...FAILED_RESUME, status: "pending" }]);
+    finish({ ...FAILED_RESUME, status: "pending", error_code: null, error_message: null });
+    await waitFor(() => expect(listImportItems.mock.calls.length).toBeGreaterThan(itemReads));
+    await waitFor(() => expect(listImportBatches.mock.calls.length).toBeGreaterThan(batchReads));
+    await waitFor(() =>
+      expect(within(itemsSection()).queryByRole("button", { name: "Retry" })).toBeNull(),
+    );
+  });
+
+  it("offers no Retry on a failed row outside a resume batch", async () => {
+    listImportBatches.mockResolvedValue([
+      batch({ import_type: "employee_master_csv", status: "failed", failed_items: 1 }),
+    ]);
+    listImportItems.mockResolvedValue([FAILED]);
+    const user = userEvent.setup();
+    renderScreen();
+    await user.click(await screen.findByRole("button", { name: "Review items" }));
+    await screen.findByText("Could not read the uploaded file.");
+    const row = within(itemsSection()).getAllByRole("row")[1];
+    expect(within(row).queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("shows a refused retry's message", async () => {
+    listImportItems.mockResolvedValue([NEEDS_REVIEW, FAILED_RESUME]);
+    retryImportItem.mockRejectedValue(
+      new apiClient.ApiError(409, {
+        error: {
+          code: "IMPORT_ITEM_NOT_FAILED",
+          message: "This import item is pending; only a failed item can be retried.",
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    renderScreen();
+    await openItems(user);
+    const row = within(itemsSection()).getAllByRole("row")[2];
+    await user.click(within(row).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Retry failed: This import item is pending; only a failed item can be retried.",
+    );
   });
 });
 

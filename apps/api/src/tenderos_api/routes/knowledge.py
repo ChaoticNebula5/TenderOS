@@ -39,45 +39,6 @@ router = APIRouter(tags=["knowledge"])
 _MANAGE = "manage_organization_knowledge"
 
 
-async def _upload_batch_document(
-    org_id: UUID,
-    actor_user_id: UUID,
-    filename: str,
-    content: bytes,
-    mime_type: str | None,
-    doc_type: str,
-    batch_id: UUID,
-) -> None:
-    document, _is_new = await document_service.create_document(
-        organization_id=org_id,
-        actor_user_id=actor_user_id,
-        filename=filename,
-        content=content,
-        mime_type=mime_type,
-        side="company",
-        doc_type=doc_type,
-    )
-    # B13: found by route testing, not by reading this file. A fresh
-    # request_id every call, not just when _is_new is False - same
-    # "simpler than branching, harmless for the genuinely-new-document
-    # case" reasoning replace_employee_resume's own call already uses.
-    # Without it: two files in the SAME bulk-resumes upload with
-    # identical content dedup to the same document (create_document's
-    # own org+hash dedup), and this function is called twice for that
-    # one document_id with no request_id - the second
-    # queue_knowledge_document_import call builds the exact same
-    # idempotency_key as the first (knowledge_document_uploaded_
-    # idempotency_key's own docstring names this collision by name), and
-    # the outbox insert 500s on outbox_events' unique idempotency_key
-    # constraint instead of silently no-oping. Caught by
-    # tests/route/test_knowledge_routes.py::
-    # test_upload_resumes_creates_one_batch_for_multiple_files uploading
-    # two byte-identical files, not by inspection.
-    await knowledge_service.queue_knowledge_document_import(
-        document.id, batch_id, request_id=uuid.uuid4()
-    )
-
-
 @router.post(
     "/organizations/{org_id}/knowledge/import-batches/employee-master",
     response_model=ImportBatchResponse,
@@ -114,8 +75,15 @@ async def upload_employee_master(
     batch = await knowledge_service.create_import_batch(
         org_id, import_type, document.id, current_user.id
     )
-    # B13: same shape as _upload_batch_document's own fix (see its
-    # comment) - queue_knowledge_document_import's idempotency key is
+    # B13, found by route testing: two files with identical content in one
+    # bulk-resumes upload dedup to the same document (create_document's own
+    # org+hash dedup), and with no request_id both events built the same
+    # idempotency key and the second outbox insert 500'd (caught by
+    # tests/route/test_knowledge_routes.py::
+    # test_upload_resumes_creates_one_batch_for_multiple_files). The resume
+    # upload now writes its events in knowledge_service.
+    # _queue_resume_import_in_uow, with a fresh request id each. The same
+    # shape here - queue_knowledge_document_import's idempotency key is
     # built from document_id alone when request_id is omitted, not
     # document_id+batch_id, so re-uploading this exact file a second
     # time (a genuinely ordinary action - starting a fresh import batch
@@ -177,23 +145,42 @@ async def upload_resumes(
     list). One batch, one document + one KnowledgeDocumentUploaded event
     per resume - each resume is processed (and can fail/retry)
     independently of the others in the same batch.
+
+    Plan item 122 (Q7 a): each file is validated and stored in turn, one at
+    a time, as before (no upload holds every file in memory at once); then
+    the batch, one pending import item per resume and their events are
+    written in one transaction at the end
+    (knowledge_service.create_resume_import_batch). A file refused part-way
+    (empty, the wrong type, too large) stops the request before that
+    transaction, so no batch, item or event exists. The documents already
+    stored stay, referenced by nothing; a re-upload of the same files reuses
+    them (create_document deduplicates by organization and content hash).
+    The answer is the batch's computed progress: total N, processing.
+
+    How many files one upload may carry is not limited here; Starlette's
+    multipart parser's own default applies (recorded under plan item 67).
     """
-    batch = await knowledge_service.create_import_batch(
-        org_id, "bulk_resumes", None, current_user.id
-    )
+    documents: list[tuple[UUID, str]] = []
     for file in files:
         filename = file.filename or "resume.docx"
         content = await _read_and_validate_upload(file, filename, file.content_type)
-        await _upload_batch_document(
-            org_id,
-            current_user.id,
-            filename,
-            content,
-            file.content_type,
-            "resume",
-            batch.id,
+        document, _is_new = await document_service.create_document(
+            organization_id=org_id,
+            actor_user_id=current_user.id,
+            filename=filename,
+            content=content,
+            mime_type=file.content_type,
+            side="company",
+            doc_type="resume",
         )
-    return ImportBatchResponse.model_validate(batch, from_attributes=True)
+        # The document row's name, not this file's: a reused document keeps
+        # its first upload's name, and the import job builds the item's
+        # source_ref from document.filename, so both must use the same one.
+        documents.append((document.id, document.filename))
+    progress = await knowledge_service.create_resume_import_batch(
+        org_id, current_user.id, documents
+    )
+    return ImportBatchResponse.model_validate(progress, from_attributes=True)
 
 
 @router.post(
@@ -388,6 +375,28 @@ async def import_item_as_new_employee(
         raise ImportItemDecisionError.strong_match() from exc
     except knowledge_service.ImportItemTypeUnsupportedError as exc:
         raise ImportItemDecisionError.type_unsupported() from exc
+    return ImportItemResponse.model_validate(updated, from_attributes=True)
+
+
+@router.post("/knowledge/import-items/{item_id}/retry", response_model=ImportItemResponse)
+async def retry_import_item(
+    item_id: UUID,
+    current_user: User = Depends(require_permission(_MANAGE)),
+) -> ImportItemResponse:
+    """Plan item 122 (Q1 a): re-queue one failed resume. The item goes back
+    to pending under a new import event (knowledge_service.retry_import_item);
+    the refusals are coded, and none writes anything. Only a failed item is
+    accepted, so a second click, or a retry of an imported item, never
+    queues a second paid call."""
+    _item, org_id = await _import_item_organization_id(item_id)
+    try:
+        updated = await knowledge_service.retry_import_item(item_id, org_id, current_user.id)
+    except knowledge_service.ImportItemNotFailedError as exc:
+        raise ImportItemDecisionError.not_failed(exc.status) from exc
+    except knowledge_service.ImportItemTypeUnsupportedError as exc:
+        raise ImportItemDecisionError.retry_unsupported() from exc
+    except knowledge_service.ImportItemSourceMissingError as exc:
+        raise ImportItemDecisionError.source_missing() from exc
     return ImportItemResponse.model_validate(updated, from_attributes=True)
 
 

@@ -31,9 +31,13 @@ from tenderos_backend.core.config import settings
 from tenderos_backend.db.models.knowledge import PastProject
 from tenderos_backend.db.storage import storage
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain import import_failures
 from tenderos_backend.domain.services.knowledge_service import (
     ResolvedCapability,
     ResolvedPastProject,
+    batch_failure_recorded,
+    claim_resume_import,
+    fail_import_item,
     import_capability,
     import_certification_row,
     import_demonstrates_relationship,
@@ -42,6 +46,12 @@ from tenderos_backend.domain.services.knowledge_service import (
     import_resume,
     import_worked_on_relationship,
     record_batch_parse_failure,
+)
+
+# Plan item 122: built in knowledge_service now (the upload writes the item
+# too); re-exported under its old name for the callers that import it here.
+from tenderos_backend.domain.services.knowledge_service import (
+    resume_source_ref as resume_source_ref,
 )
 
 from tenderos_worker.jobs.ingestion import parse_and_embed_document
@@ -57,10 +67,17 @@ def _build_llm_client(organization_id: uuid.UUID) -> LLMClient:
     return build_llm_client(organization_id=organization_id)
 
 
-async def process_knowledge_document_import(document_id: str, batch_id: str) -> None:
+async def process_knowledge_document_import(
+    document_id: str, batch_id: str, event_id: str | None = None
+) -> None:
     """Enqueued on KnowledgeDocumentUploaded (outbox_dispatcher.py) - the
     mechanical/LLM import step for one uploaded knowledge document, run
     here rather than inside the upload request (line 538).
+
+    Plan item 122: `event_id` is the outbox event this job was enqueued
+    for, passed by the dispatcher. A resume's item names the event that is
+    to import it, and the job ends that item only under its own event. A job
+    enqueued before this change has no third argument and runs as before.
 
     B13: parse_and_embed_document is now called only for the two batch
     types whose import actually reads document_chunks -
@@ -142,16 +159,17 @@ async def process_knowledge_document_import(document_id: str, batch_id: str) -> 
         # value); see knowledge_service's create_import_batch call site
         # for this same reasoning. Needs real document_chunks first -
         # _process_capability_statement reads them directly.
-        await parse_and_embed_document(document_id)
-        await _process_capability_statement(doc_id, batch_uuid, org_id)
+        await _import_capability_statement(document_id, doc_id, batch_uuid, org_id)
         return
 
     if batch.import_type == "bulk_resumes":
         # Same chunks-first need as capability statements above -
         # _process_resume reads document_chunks directly for LLM
         # extraction.
-        await parse_and_embed_document(document_id)
-        await _process_resume(doc_id, batch_uuid, org_id, document.filename)
+        event_uuid = uuid.UUID(event_id) if event_id is not None else None
+        await _import_resume_item(
+            document_id, doc_id, batch_uuid, org_id, document.filename, event_uuid
+        )
         return
 
     logger.warning(
@@ -237,18 +255,128 @@ async def _process_capability_statement(
     )
 
 
-def resume_source_ref(document_id: uuid.UUID, filename: str) -> str:
-    """A resume item's source_ref (plan item 80, Q7). The document id makes
-    it unique in its batch: (batch_id, source_ref) is unique, and with the
-    file name alone a second, different "CV.pdf" in the same upload claimed
-    the first one's finished item and was dropped with no error (observed).
-    The review screen shows the file name (talentImportValues.ts,
-    sourceRefLabel)."""
-    return f"{document_id}/{filename}"
+async def _import_capability_statement(
+    document_id: str, doc_id: uuid.UUID, batch_id: uuid.UUID, org_id: uuid.UUID
+) -> None:
+    """Plan item 122 (Q4 a): a capability statement whose import fails ends
+    its batch failed, with one whole-file item carrying the code's message,
+    instead of leaving it with no items, reading Queued for good. A model or
+    file failure returns normally (the item, the trace row and this log line
+    hold it); anything else is JOB_ERROR and is raised again, so RQ keeps
+    its traceback (Q3 a). Items the import made before failing stay, so the
+    batch then reads Done with failures. A later delivery of a batch whose
+    failure is recorded stops here, before any model call."""
+    if await batch_failure_recorded(batch_id):
+        logger.info(
+            "capability statement import for batch %s already failed; delivery skipped", batch_id
+        )
+        return
+    try:
+        await parse_and_embed_document(document_id)
+    except Exception as exc:
+        await record_batch_parse_failure(
+            batch_id,
+            import_failures.MESSAGES[import_failures.DOCUMENT_UNREADABLE],
+            error_code=import_failures.DOCUMENT_UNREADABLE,
+        )
+        logger.warning(
+            "capability statement import for batch %s failed: %s (%s)",
+            batch_id,
+            import_failures.DOCUMENT_UNREADABLE,
+            type(exc).__name__,
+        )
+        return
+    try:
+        await _process_capability_statement(doc_id, batch_id, org_id)
+    except Exception as exc:
+        code = import_failures.model_failure_code(exc)
+        await record_batch_parse_failure(batch_id, import_failures.MESSAGES[code], error_code=code)
+        if not import_failures.is_model_failure(exc):
+            raise
+        logger.warning(
+            "capability statement import for batch %s failed: %s (%s)",
+            batch_id,
+            code,
+            type(exc).__name__,
+        )
+
+
+async def _import_resume_item(
+    document_id: str,
+    doc_id: uuid.UUID,
+    batch_id: uuid.UUID,
+    org_id: uuid.UUID,
+    filename: str,
+    event_id: uuid.UUID | None,
+) -> None:
+    """Plan item 122: one resume's import, which always ends its item.
+
+    1. The guard, before any work: the item (written at upload; written
+       here for an event from before migration 048) must be pending under
+       this job's own event. An item already ended (approved, in review,
+       failed, rejected), or pending under another event (a person retried
+       it after the reaper gave up on this job), is left alone: no parse,
+       no model call. A redelivery of an imported resume costs nothing.
+    2. Parse, the model call, import_resume (whose writes are conditional
+       on the same event).
+    3. On a failure, the item is failed with its code, again only under
+       this event, so it never overwrites a retry or an imported item (a
+       WORKED_ON failure after the import leaves the item approved). A file
+       or model failure returns normally; anything else is JOB_ERROR and is
+       raised again (Q3 a)."""
+    item = await claim_resume_import(batch_id, doc_id, filename, event_id)
+    if item.status != "pending" or item.import_event_id != event_id:
+        logger.info(
+            "resume import for %s: item %s is %s under event %s, not pending under this "
+            "job's event %s; nothing to do",
+            filename,
+            item.id,
+            item.status,
+            item.import_event_id,
+            event_id,
+        )
+        return
+
+    try:
+        await parse_and_embed_document(document_id)
+    except Exception as exc:
+        await _end_failed(item.id, event_id, import_failures.DOCUMENT_UNREADABLE, filename, exc)
+        return
+    try:
+        await _process_resume(doc_id, batch_id, org_id, filename, event_id)
+    except Exception as exc:
+        code = import_failures.model_failure_code(exc)
+        await _end_failed(item.id, event_id, code, filename, exc)
+        if not import_failures.is_model_failure(exc):
+            raise
+
+
+async def _end_failed(
+    item_id: uuid.UUID,
+    event_id: uuid.UUID | None,
+    code: str,
+    filename: str,
+    exc: BaseException,
+) -> None:
+    """The failure write and its WARNING: the code and the exception's
+    class name, never its text (it can quote the provider's message)."""
+    ended = await fail_import_item(item_id, event_id, code)
+    logger.warning(
+        "resume import for %s failed: %s (%s); item %s %s",
+        filename,
+        code,
+        type(exc).__name__,
+        item_id,
+        "failed" if ended else "left as it was (no longer pending under this job's event)",
+    )
 
 
 async def _process_resume(
-    doc_id: uuid.UUID, batch_id: uuid.UUID, org_id: uuid.UUID, filename: str
+    doc_id: uuid.UUID,
+    batch_id: uuid.UUID,
+    org_id: uuid.UUID,
+    filename: str,
+    event_id: uuid.UUID | None = None,
 ) -> None:
     client = _build_llm_client(org_id)
     async with UnitOfWork() as uow:
@@ -264,6 +392,7 @@ async def _process_resume(
         doc_id,
         profile,
         [c.id for c in resume_chunks],
+        import_event_id=event_id,
     )
     # Plan item 80 (Q6): WORKED_ON only for an employee the import settled. A
     # review item names the employee it proposes, and before this its
