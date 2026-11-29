@@ -19,6 +19,9 @@ class ComplianceResponse(BaseModel):
     decided_by: str
     confidence: float | None
     human_approved: bool
+    # Plan item 127: when the requirement's words changed after this
+    # decision was made; null otherwise. Cleared by an approve or override.
+    requirement_changed_at: datetime | None
     last_evaluated_at: datetime
     updated_at: datetime
 

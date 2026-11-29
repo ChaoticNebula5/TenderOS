@@ -347,6 +347,13 @@ export function describeReopened(): StatusDescriptor {
   return { tone: "warning", label: "Reopened" };
 }
 
+// Plan item 127: a compliance decision made before its requirement's words
+// changed (an edit, a merge or a split). Warning, as Reopened: approving it
+// again is one step, and readiness blocks on it until then.
+export function describeTextChanged(): StatusDescriptor {
+  return { tone: "warning", label: "Text changed" };
+}
+
 // Candidate and knowledge-item selection (TeamWorkspace's and
 // KnowledgeSelections' Selected columns). DESIGN.md:585-587 as above.
 // chosen, not in DESIGN (tones and labels): selected -> Ready "Selected";

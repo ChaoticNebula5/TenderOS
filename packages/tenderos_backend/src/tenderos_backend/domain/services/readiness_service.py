@@ -62,6 +62,9 @@ REOPENED_COMPLIANCE_DECISION = "reopened_compliance_decision"
 # Plan item 124: a knowledge selection change whose reanalysis failed, with
 # no later completed reanalysis of the same item.
 REANALYSIS_NOT_APPLIED = "reanalysis_not_applied"
+# Plan item 127: a compliance decision made before an edit, merge or split
+# changed its requirement's words, not yet approved or overridden since.
+COMPLIANCE_DECISION_PREDATES_EDIT = "compliance_decision_predates_edit"
 
 # Every blocker-10 message ends on how to get a new run. A run still open
 # (one waiting at the final gate, say) refuses a new one (WORKFLOW_RUN_ACTIVE)
@@ -400,10 +403,31 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         awaiting_approval = 0
         without_valid_evidence = 0
         reopened = 0
+        predates_edit = 0
         display_codes = {r.id: r.display_code for r in requirements}
         for entry in compliance_entries:
             if not entry.human_approved:
                 awaiting_approval += 1
+            code = display_codes.get(entry.requirement_id, str(entry.requirement_id))
+            # Blocker 13 (plan item 127, Q1 a): the decision was made for
+            # words the requirement no longer has. It blocks whoever decided
+            # it: an analysis decision that is not approved blocks nothing
+            # else (plan item 121's finding), and the final gate recomputes
+            # this report. Only a person's approve or override clears it.
+            # It takes the place of blocker 11 for a reviewer's decision, so
+            # the entry has one blocker with the reason that applies.
+            if entry.requirement_changed_at is not None:
+                predates_edit += 1
+                blockers.append(
+                    _blocker(
+                        COMPLIANCE_DECISION_PREDATES_EDIT,
+                        "compliance_entry",
+                        entry.id,
+                        f"The requirement {code}'s text changed after its compliance decision "
+                        "was made. Check the decision against the new text on the Compliance "
+                        "page, then approve it again or change it.",
+                    )
+                )
             # Blocker 11 (plan item 121, Q2 a): a reviewer's decision that a
             # changed analysis answer reopened. An override always approves
             # (compliance_service.override_compliance_entry), so a reviewer's
@@ -411,9 +435,8 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
             # reviewer part-way through a review has no such entry. Unlike a
             # plain unapproved decision (only counted above), it blocks: its
             # status is the reviewer's, so blockers 1 and 2 may not see it.
-            if entry.decided_by == "reviewer" and not entry.human_approved:
+            elif entry.decided_by == "reviewer" and not entry.human_approved:
                 reopened += 1
-                code = display_codes.get(entry.requirement_id, str(entry.requirement_id))
                 blockers.append(
                     _blocker(
                         REOPENED_COMPLIANCE_DECISION,
@@ -441,6 +464,7 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         counts["compliance_decisions_awaiting_approval"] = awaiting_approval
         counts["requirements_lacking_valid_evidence"] = without_valid_evidence
         counts["compliance_decisions_reopened"] = reopened
+        counts["compliance_decisions_predating_edit"] = predates_edit
 
         # ------------------------------------------------------------
         # 3. Critical red-team finding (reuses B11's own repository query)

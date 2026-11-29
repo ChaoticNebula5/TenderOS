@@ -14,6 +14,10 @@ from tenderos_backend.core.evidence_validity import today_utc
 from tenderos_backend.core.hashing import sha256_hex
 from tenderos_backend.db.models.compliance import ComplianceEntry
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain.services.requirement_service import (
+    _mark_decision_predates_edit,
+    _text_changed,
+)
 
 
 class RequirementNotFoundError(Exception):
@@ -291,6 +295,8 @@ async def persist_compliance_decision(
     proposal: ComplianceProposal,
     sufficiency: SufficiencyResult,
     materialized_evidence: list[MaterializedEvidence],
+    *,
+    evaluated_text: str | None = None,
 ) -> ComplianceEntry:
     """Writes (or re-writes, on retry) the one compliance_entries row a
     requirement is allowed to have (requirement_id UNIQUE), attaches every
@@ -303,21 +309,31 @@ async def persist_compliance_decision(
     idempotent (ON CONFLICT DO NOTHING / fingerprint lookup), so a retry
     after a crash produces the same end state, not duplicates - satisfying
     the stop-gate's "retry does not duplicate evidence or compliance" test.
+
+    evaluated_text is the requirement's text the decision was made for
+    (evaluate_compliance_for_requirement passes the text it gave the model).
+    When the requirement's words have changed since (requirement_service.
+    _text_changed), the entry is marked as an edit marks it, new or existing
+    (plan item 127, user review 2026-11-29). None, as a caller that wrote the
+    decision itself passes, compares nothing.
     """
     async with UnitOfWork() as uow:
-        requirement = await uow.requirements.get(requirement_id)
-        if requirement is None:
-            raise RequirementNotFoundError()
-        tender_id = requirement.tender_id
-
         # Plan item 59: locked, so an approval or override committing while
         # this re-evaluation ran is seen here, and the clear rule below judges
         # the approval as it is now. Unlocked, an approval landing between
-        # this read and the update survived on a status nobody approved. Lock
-        # order: the entry, then the tender (the bump below).
+        # this read and the update survived on a status nobody approved.
         existing = await uow.compliance.get_compliance_entry_by_requirement_for_update(
             requirement_id
         )
+        # Plan item 127: the requirement locked after its entry and before
+        # the tender (the bump below), the order an edit keeps. An edit that
+        # has written new words and not yet committed is waited for here, so
+        # its words are the ones evaluated_text is compared with, not the
+        # old ones. populate_existing (get_for_update) reads it afresh.
+        requirement = await uow.requirements.get_for_update(requirement_id)
+        if requirement is None:
+            raise RequirementNotFoundError()
+        tender_id = requirement.tender_id
         # Computed before either branch writes anything, so it reflects
         # "did this call actually change something" rather than "did a
         # write statement run" - a brand-new entry is always a real change;
@@ -360,6 +376,10 @@ async def persist_compliance_decision(
             if not reviewer_decided:
                 update_fields["status"] = sufficiency.status
                 update_fields["reasoning_summary"] = proposal.reasoning_summary
+            # Plan item 127 (Q7 a): requirement_changed_at is never cleared
+            # here. Only a person's approve or override clears it, and this
+            # answer may have been made for the words before the edit; when
+            # it was (evaluated_text), it is set below.
             # A person's approval is of the decision the entry showed then;
             # proposal_service.py's _facts_from_compliance trusts
             # human_approved, so it must not outlive a change the person never
@@ -401,6 +421,30 @@ async def persist_compliance_decision(
                         },
                     )
             entry = await uow.compliance.update_compliance_entry(existing.id, **update_fields)
+
+        # Plan item 127 (user review 2026-11-29): this answer is for words the
+        # requirement no longer has, because an edit, merge or split committed
+        # after the evaluation read the text. The edit marked the entry that
+        # existed then; it never saw a first entry, created here, and an
+        # approval given after its mark was of the decision before this
+        # answer. Marked as the edit marks it (the approval cleared, with an
+        # audit row), so a marked entry means one thing whoever marked it. An
+        # entry still marked is left as it is.
+        if (
+            evaluated_text is not None
+            and entry.requirement_changed_at is None
+            and _text_changed(evaluated_text, requirement.requirement_text)
+        ):
+            tender = await uow.tenders.get(tender_id)
+            if tender is not None and await _mark_decision_predates_edit(
+                uow,
+                entry,
+                tender_id=tender_id,
+                organization_id=tender.organization_id,
+                cause="compliance_evaluation",
+            ):
+                # The graph's Compliance node carries the approval.
+                materially_changed = True
 
         # Plan item 88 (user condition on S2): a reused link's stored signals
         # are rewritten here, in this transaction, so the refresh and the
@@ -511,7 +555,9 @@ async def evaluate_compliance_for_requirement(
     materialized = await materialize_evidence(tender_id, prepared, proposal.evidence_refs)
     sufficiency = enforce_evidence_sufficiency(proposal, materialized)
 
-    return await persist_compliance_decision(requirement_id, proposal, sufficiency, materialized)
+    return await persist_compliance_decision(
+        requirement_id, proposal, sufficiency, materialized, evaluated_text=requirement_text
+    )
 
 
 # ----------------------------------------------------------------------
@@ -551,7 +597,12 @@ async def approve_compliance_entry_in_uow(
         raise RequirementNotFoundError()
 
     before = {"human_approved": entry.human_approved, "status": entry.status}
-    updated = await uow.compliance.update_compliance_entry(compliance_entry_id, human_approved=True)
+    # Plan item 127 (Q7 a): a person approving the decision now, with the
+    # requirement's current words on the screen, is what clears an earlier
+    # text change's mark (requirement_changed_at).
+    updated = await uow.compliance.update_compliance_entry(
+        compliance_entry_id, human_approved=True, requirement_changed_at=None
+    )
     await uow.audit.create(
         organization_id=tender.organization_id,
         actor_type="user",
@@ -625,7 +676,13 @@ async def override_compliance_entry(
         # reviewer's, and a re-evaluation writes only the analysis's own
         # columns. An override always approves, so an entry decided by a
         # reviewer is unapproved only once a changed answer reopens it.
-        fields: dict[str, object] = {"human_approved": True, "decided_by": "reviewer"}
+        # Plan item 127 (Q7 a): the override is a person's decision for the
+        # requirement's current words, so it clears a text change's mark.
+        fields: dict[str, object] = {
+            "human_approved": True,
+            "decided_by": "reviewer",
+            "requirement_changed_at": None,
+        }
         if status is not None:
             fields["status"] = status
         if reasoning_summary is not None:

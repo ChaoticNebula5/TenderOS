@@ -240,5 +240,19 @@ ALLOWED_WITHOUT_BUMP: dict[str, str] = {
 # Helpers that call a projected writer without bumping because every caller
 # bumps in the same transaction (the _in_uow shape): helper -> its callers.
 # The guard checks each named caller calls the helper and bumps, and that no
-# other function calls it. Empty today: every _in_uow helper bumps itself.
-ALLOWED_BECAUSE_CALLERS_BUMP: dict[str, frozenset[str]] = {}
+# other function calls it. Every _in_uow helper bumps itself.
+_REQUIREMENT_SERVICE = "tenderos_backend/domain/services/requirement_service.py"
+ALLOWED_BECAUSE_CALLERS_BUMP: dict[str, frozenset[str]] = {
+    # Plan item 127: clears a compliance entry's approval (projected) when
+    # the requirement's words changed. It returns whether it cleared one, and
+    # patch_requirement and persist_compliance_decision bump on that; merge
+    # and split always bump.
+    f"{_REQUIREMENT_SERVICE}::_mark_decision_predates_edit": frozenset(
+        {
+            f"{_REQUIREMENT_SERVICE}::patch_requirement",
+            f"{_REQUIREMENT_SERVICE}::merge_requirements",
+            f"{_REQUIREMENT_SERVICE}::split_requirement",
+            "tenderos_backend/domain/services/compliance_service.py::persist_compliance_decision",
+        }
+    ),
+}
