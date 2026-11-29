@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiClient from "../api/client";
 import { ApiError } from "../api/client";
 import type { DocumentResponse, WorkflowRunResponse, WorkflowTaskResponse } from "../api/client";
+import { formatDate } from "../format/date";
 import { TenderLayout } from "../shell/TenderLayout";
 import { UploadAndProcessingStatus } from "./UploadAndProcessingStatus";
 
@@ -241,6 +242,50 @@ describe("restyle batch 3: processing screen", () => {
     expect(screen.getByText("Compliance review")).toBeInTheDocument();
     expect(screen.getByText("Failed")).toHaveClass("status-badge--failed");
     expect(screen.queryByText(/requirement_extraction/)).toBeNull();
+  });
+
+  it("shows a failed task whose retry is waiting as Retrying, with why and roughly when", async () => {
+    // Plan item 123a (Q7 as changed): the API's retrying flag, from
+    // retry_due_at. A failed task whose retry is not waiting reads Failed.
+    const due = "2026-11-28T09:15:00Z";
+    listWorkflowRuns.mockResolvedValue([activeRun()]);
+    listDocuments.mockResolvedValue([]);
+    listWorkflowTasks.mockResolvedValue([
+      task({
+        id: "t1",
+        task_type: "requirement_extraction",
+        status: "failed",
+        error_code: "LLMTimeoutError",
+        retrying: true,
+        waiting_on_provider: true,
+        retry_due_at: due,
+      }),
+      task({ id: "t2", task_type: "compliance_review", status: "failed", retrying: false }),
+      task({
+        id: "t3",
+        task_type: "proposal_drafting",
+        status: "failed",
+        error_code: "JobTimeoutException",
+        retrying: true,
+        waiting_on_provider: false,
+        retry_due_at: due,
+      }),
+    ]);
+    getWorkflowRun.mockResolvedValue(activeRun());
+    mintWorkflowEventsTicket.mockResolvedValue({ ticket: "t", expires_in_seconds: 30 });
+    renderAt("tender-1");
+
+    expect(await screen.findByText("Requirement extraction")).toBeInTheDocument();
+    const retrying = screen.getAllByText("Retrying");
+    expect(retrying).toHaveLength(2);
+    retrying.forEach((badge) => expect(badge).toHaveClass("status-badge--warning"));
+    expect(screen.getByText("Failed")).toHaveClass("status-badge--failed");
+    expect(
+      screen.getByText(`Waiting on the AI provider. Retries at about ${formatDate(due)}.`),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(`Waiting to retry. Retries at about ${formatDate(due)}.`),
+    ).toBeInTheDocument();
   });
 
   it("reports the last run's status to the tender bar, from the run list it already fetches", async () => {

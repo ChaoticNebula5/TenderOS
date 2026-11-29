@@ -214,7 +214,13 @@ async def test_gemini_rate_limit_exhausted_carries_its_attempts(monkeypatch):
     assert caught.value.measurement.attempts == gemini_adapter._MAX_TRANSIENT_RETRIES + 1
 
 
-async def test_gemini_request_timeout_carries_one_attempt():
+async def test_gemini_request_timeouts_carry_every_attempt(monkeypatch):
+    # Plan item 123a: a request timeout is retried like a 5xx (it was raised
+    # after one request, and this test was named for one attempt), so every
+    # request times out here, the backoff is made short, and the
+    # measurement counts the first request and its 3 retries.
+    monkeypatch.setattr(gemini_adapter, "_BASE_BACKOFF_SECONDS", 0.01)
+
     async def hangs_up(**kwargs):
         raise httpx.ReadTimeout("fake read timeout")
 
@@ -223,7 +229,7 @@ async def test_gemini_request_timeout_carries_one_attempt():
 
     assert caught.value.measurement is not None
     assert caught.value.measurement.provider == "gemini"
-    assert caught.value.measurement.attempts == 1
+    assert caught.value.measurement.attempts == 4
 
 
 async def test_gemini_call_deadline_carries_the_attempts_started_and_the_wait(monkeypatch):

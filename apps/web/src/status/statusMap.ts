@@ -85,6 +85,10 @@ const task: FamilyMap = {
   skipped: { tone: "neutral", label: "Skipped" },
   // DESIGN.md:308 'task `blocked` -> "Blocked"'; :278 Blocked row
   blocked: { tone: "blocked", label: "Blocked" },
+  // chosen, not in DESIGN: plan item 123a. Not a stored status: the API's
+  // `retrying` flag on a failed task whose scheduled retry is waiting
+  // (migration 049's retry_due_at). Warning, not Failed: the run carries on.
+  retrying: { tone: "warning", label: "Retrying" },
 };
 
 // Document parse - db/models/document.py:25. Tones from DESIGN.md:276-279

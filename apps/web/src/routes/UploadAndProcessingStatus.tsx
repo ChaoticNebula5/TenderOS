@@ -27,6 +27,7 @@ import { Field } from "../components/ui/Field";
 import { Notice } from "../components/ui/Notice";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { TableScroll } from "../components/ui/TableScroll";
+import { formatDate } from "../format/date";
 import { humanize } from "../format/humanize";
 import { useBoundedPoll } from "../hooks/useBoundedPoll";
 import { useEventStream } from "../hooks/useEventStream";
@@ -55,6 +56,17 @@ const RUN_ERROR_SENTENCES: Record<string, string> = {
   JOB_TIMEOUT:
     "The last run stopped because one step ran past its time limit. Start processing again to run it from the beginning.",
 };
+
+// Plan item 123a: the line beside a task whose scheduled retry is waiting
+// (WorkflowTaskResponse.retrying). Says what is known: whether the AI
+// provider failed it, and roughly when the retry is due (the scheduler may
+// start it a little later).
+function retrySentence(task: WorkflowTaskResponse): string {
+  const when = task.retry_due_at ? ` Retries at about ${formatDate(task.retry_due_at)}.` : "";
+  return task.waiting_on_provider
+    ? `Waiting on the AI provider.${when}`
+    : `Waiting to retry.${when}`;
+}
 
 // Plan item 73: the cost-budget gate is decided here. It opens before a
 // run's next expensive stage once the run's LLM spend has reached
@@ -546,7 +558,10 @@ export function UploadAndProcessingStatus() {
               {(tasks ?? []).map((task) => (
                 <li key={task.id} className="task-list__item">
                   <span className="task-list__type">{humanize(task.task_type)}</span>
-                  <StatusBadge {...describeStatus("task", task.status)} />
+                  <StatusBadge
+                    {...describeStatus("task", task.retrying ? "retrying" : task.status)}
+                  />
+                  {task.retrying && <span className="task-list__retry">{retrySentence(task)}</span>}
                 </li>
               ))}
               {tasks !== null && tasks.length === 0 && <li>Waiting for tasks to start...</li>}

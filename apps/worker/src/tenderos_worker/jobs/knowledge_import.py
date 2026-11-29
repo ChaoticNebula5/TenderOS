@@ -1,5 +1,10 @@
+import asyncio
+import contextvars
+import functools
 import logging
+import time
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import date
 
 from sqlalchemy import select
@@ -24,7 +29,7 @@ from tenderos_backend.agents.knowledge.relationships import (
     resolve_demonstrates_verification,
     resolve_worked_on_verification,
 )
-from tenderos_backend.agents.llm.client import LLMClient
+from tenderos_backend.agents.llm.client import LLMClient, RateLimitedError
 from tenderos_backend.agents.llm.factory import build_llm_client
 from tenderos_backend.agents.schemas.knowledge import ExtractedEmployeeProfile
 from tenderos_backend.core.config import settings
@@ -53,10 +58,100 @@ from tenderos_backend.domain.services.knowledge_service import (
 from tenderos_backend.domain.services.knowledge_service import (
     resume_source_ref as resume_source_ref,
 )
+from tenderos_backend.orchestration.retry import provider_backoff_seconds
 
 from tenderos_worker.jobs.ingestion import parse_and_embed_document
+from tenderos_worker.jobs.workflow import WORKFLOW_JOB_TIMEOUT_SECONDS
 
 logger = logging.getLogger(__name__)
+
+# Plan item 123a (user, Q5 a and Q6 a): this job's own retries of a model
+# call whose failure can clear on its own (import_failures.TRANSIENT_CODES),
+# before any failure is written. In the job, not re-enqueued: PR 41's reaper
+# asks RQ about the job the item's event names, and a job that scheduled its
+# own retry and returned would read "finished", that is lost.
+# - Up to 3 attempts, waiting 60 and 120 s between them: the workflow
+#   tasks' schedule (orchestration/retry.py provider_backoff_seconds), so
+#   the two cannot drift.
+# - A 429's own wait is taken when longer (max of the two), but an ask over
+#   _MAX_PROVIDER_ASK_SECONDS fails the item at once as RATE_LIMITED, rather
+#   than hold the one workflow worker. The per-minute asks seen in the
+#   Gemini run were 0 to 29 s.
+# - A retry is taken only if the job, after its wait and one more call (the
+#   adapter's 180 s deadline, _ONE_CALL_SECONDS), still ends
+#   _JOB_DEADLINE_MARGIN_SECONDS before RQ's job timeout, so retries never
+#   get the job killed (the profile's three attempts and WORKED_ON's are
+#   1440 s at worst; with repair calls this check is what stops it).
+# The cost, accepted (Q9 a, KNOWN_LIMITATIONS.md): the waits hold the one
+# workflow worker, about 5 to 12 minutes per resume while the provider is
+# down.
+_IMPORT_MAX_ATTEMPTS = 3
+_MAX_PROVIDER_ASK_SECONDS = 120.0
+_ONE_CALL_SECONDS = 180.0
+_JOB_DEADLINE_MARGIN_SECONDS = 60.0
+_JOB_TIMEOUT_SECONDS = WORKFLOW_JOB_TIMEOUT_SECONDS
+
+# When this job started (time.monotonic()), for the deadline above. Set by
+# each job entry point; a call with none set (a test calling a helper)
+# counts from its first attempt.
+_job_started: contextvars.ContextVar[float | None] = contextvars.ContextVar(
+    "knowledge_import_job_started", default=None
+)
+
+# Indirections the tests replace, so a retry's wait takes no real time.
+_sleep = asyncio.sleep
+_clock = time.monotonic
+
+
+class _NoLongerPending(Exception):
+    """The resume's item stopped being pending under this job's event while
+    the job waited to retry (the reaper ended it, a person retried it): no
+    further model call and no failure write."""
+
+
+async def _with_provider_retries[T](
+    call: Callable[[], Awaitable[T]],
+    what: str,
+    still_wanted: Callable[[], Awaitable[bool]] | None = None,
+) -> T:
+    """Plan item 123a: `call` (one model call), retried as described above.
+    `still_wanted`, when given, is checked after each wait and before the
+    next attempt; False raises _NoLongerPending. The last failure is raised
+    as it came, for the caller's failure write."""
+    started = _job_started.get()
+    if started is None:
+        started = _clock()
+    attempt = 1
+    while True:
+        try:
+            return await call()
+        except Exception as exc:
+            if (
+                import_failures.model_failure_code(exc) not in import_failures.TRANSIENT_CODES
+                or attempt >= _IMPORT_MAX_ATTEMPTS
+            ):
+                raise
+            wait = provider_backoff_seconds(attempt)
+            asked = exc.retry_after_seconds if isinstance(exc, RateLimitedError) else None
+            if asked is not None:
+                if asked > _MAX_PROVIDER_ASK_SECONDS:
+                    raise
+                wait = max(asked, wait)
+            ends_at = _clock() - started + wait + _ONE_CALL_SECONDS
+            if ends_at > _JOB_TIMEOUT_SECONDS - _JOB_DEADLINE_MARGIN_SECONDS:
+                raise
+            logger.warning(
+                "knowledge import: %s failed (%s); retry %d of %d in %.0f s",
+                what,
+                type(exc).__name__,
+                attempt,
+                _IMPORT_MAX_ATTEMPTS - 1,
+                wait,
+            )
+            await _sleep(wait)
+            if still_wanted is not None and not await still_wanted():
+                raise _NoLongerPending() from None
+            attempt += 1
 
 
 def _build_llm_client(organization_id: uuid.UUID) -> LLMClient:
@@ -97,7 +192,11 @@ async def process_knowledge_document_import(
     document for the two types that would have technically "succeeded."
     Caught live: uploading a real employee-master.csv through the actual
     browser against the full Docker stack - see KNOWN_LIMITATIONS.md.
+
+    Plan item 123a: the job's start time, for the deadline its model call
+    retries keep within (_with_provider_retries).
     """
+    _job_started.set(_clock())
     doc_id = uuid.UUID(document_id)
     batch_uuid = uuid.UUID(batch_id)
 
@@ -201,8 +300,9 @@ async def _process_capability_statement(
         return
 
     client = _build_llm_client(org_id)
-    extraction = await extract_capability_statement(
-        client, settings.extractor_model, chunks, org_id
+    extraction = await _with_provider_retries(
+        lambda: extract_capability_statement(client, settings.extractor_model, chunks, org_id),
+        f"capability statement extraction for batch {batch_id}",
     )
 
     project_items: list[tuple[uuid.UUID, ResolvedPastProject]] = []
@@ -228,14 +328,18 @@ async def _process_capability_statement(
     ]
 
     for project_knowledge_item_id, project in project_items:
-        demonstrates = await extract_demonstrates(
-            client,
-            settings.extractor_model,
-            project.name,
-            project.client,
-            project.description,
-            candidate_capabilities,
-            org_id,
+        demonstrates = await _with_provider_retries(
+            functools.partial(
+                extract_demonstrates,
+                client,
+                settings.extractor_model,
+                project.name,
+                project.client,
+                project.description,
+                candidate_capabilities,
+                org_id,
+            ),
+            f"DEMONSTRATES extraction for batch {batch_id}",
         )
         for candidate in demonstrates:
             resolution = resolve_demonstrates_verification(candidate, project.description)
@@ -344,6 +448,16 @@ async def _import_resume_item(
         return
     try:
         await _process_resume(doc_id, batch_id, org_id, filename, event_id)
+    except _NoLongerPending:
+        # Plan item 123a: ended or retried while this job waited to call the
+        # model again; whatever ended it wrote its own state.
+        logger.info(
+            "resume import for %s: item %s stopped being pending under event %s while the "
+            "job waited to retry; nothing more to do",
+            filename,
+            item.id,
+            event_id,
+        )
     except Exception as exc:
         code = import_failures.model_failure_code(exc)
         await _end_failed(item.id, event_id, code, filename, exc)
@@ -382,8 +496,21 @@ async def _process_resume(
     async with UnitOfWork() as uow:
         resume_chunks = await uow.documents.list_chunks_for_document(doc_id)
 
-    profile = await extract_employee_profile(
-        client, settings.extractor_model, resume_chunks, org_id
+    async def still_pending() -> bool:
+        # The job's guard again (_import_resume_item), read only: the item
+        # must still be pending under this job's event to call again.
+        async with UnitOfWork() as uow:
+            item = await uow.knowledge.get_import_item_by_source_ref(
+                batch_id, resume_source_ref(doc_id, filename)
+            )
+        return item is not None and item.status == "pending" and item.import_event_id == event_id
+
+    # Plan item 123a: only the model call is retried, so nothing the job has
+    # written is redone, and import_resume runs once, after the answer.
+    profile = await _with_provider_retries(
+        lambda: extract_employee_profile(client, settings.extractor_model, resume_chunks, org_id),
+        f"profile extraction for {filename}",
+        still_wanted=still_pending,
     )
     item = await import_resume(
         org_id,
@@ -412,7 +539,11 @@ async def process_resume_merge_approved(import_item_id: str) -> None:
     employee, from the item's resume document and its extracted project
     mentions. Does nothing for an item that is no longer approved or names no
     employee or document. A redelivery repeats the model call only: each
-    relationship is keyed on its fingerprint (import_worked_on_relationship)."""
+    relationship is keyed on its fingerprint (import_worked_on_relationship).
+
+    Plan item 123a: its WORKED_ON call is retried like the import's
+    (_import_worked_on), within this job's own deadline."""
+    _job_started.set(_clock())
     item_uuid = uuid.UUID(import_item_id)
     async with UnitOfWork() as uow:
         item = await uow.knowledge.get_import_item(item_uuid)
@@ -467,8 +598,14 @@ async def _import_worked_on(
                 )
             )
 
-    worked_on = await extract_worked_on(
-        client, settings.extractor_model, resume_chunks, candidate_projects, org_id
+    # Plan item 123a (Q6 a): this call alone is retried; the profile is not
+    # asked again and the import is not repeated. Once its retries are spent
+    # the failure still leaves no sign (plan item 128).
+    worked_on = await _with_provider_retries(
+        lambda: extract_worked_on(
+            client, settings.extractor_model, resume_chunks, candidate_projects, org_id
+        ),
+        f"WORKED_ON extraction for employee {employee_knowledge_item_id}",
     )
     for candidate in worked_on:
         resolution = resolve_worked_on_verification(candidate, profile.project_mentions)

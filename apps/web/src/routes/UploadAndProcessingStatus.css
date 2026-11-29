@@ -56,6 +56,12 @@
   color: var(--ink);
 }
 
+/* Plan item 123a: a waiting retry's line, on its own row under the task. */
+.task-list__retry {
+  flex-basis: 100%;
+  color: var(--ink-2);
+}
+
 /* Plan item 71: a run ended by Request changes - a few lines, so its <p>s
    need their own spacing; the notes keep the reviewer's line breaks. */
 .processing__last-run-reason p {

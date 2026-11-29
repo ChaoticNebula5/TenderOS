@@ -5,7 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from tenderos_backend.db.models.outbox import OutboxEvent
 from tenderos_backend.db.models.user import User
+from tenderos_backend.db.models.workflow import WorkflowTask
 from tenderos_backend.domain.services import tender_service, workflow_service
+from tenderos_backend.orchestration.retry import PROVIDER_RETRY_ERROR_CODES
 
 from tenderos_api.dependencies import require_permission, require_permission_for_sse
 from tenderos_api.errors import DocumentsNotReadyError, WorkflowRunActiveAPIError
@@ -173,8 +175,23 @@ async def get_workflow_run(
 async def list_workflow_tasks(
     run_id: UUID, current_user: User = Depends(require_permission("view_workflow"))
 ) -> list[WorkflowTaskResponse]:
+    run = await workflow_service.get_workflow_run(run_id)
     tasks = await workflow_service.list_tasks(run_id)
-    return [WorkflowTaskResponse.model_validate(t, from_attributes=True) for t in tasks]
+    run_is_running = run is not None and run.status == "running"
+    return [task_response(t, run_is_running) for t in tasks]
+
+
+def task_response(task: WorkflowTask, run_is_running: bool) -> WorkflowTaskResponse:
+    """Plan item 123a (user, Q7 as changed): a task is retrying while it is
+    failed, its run is running, and its scheduled retry has not started
+    (retry_due_at set: written when the retry was scheduled, cleared when it
+    starts and when the run ends). Read from what is stored, not worked out
+    again from which task the retry policy picked."""
+    response = WorkflowTaskResponse.model_validate(task, from_attributes=True)
+    retrying = task.status == "failed" and run_is_running and task.retry_due_at is not None
+    response.retrying = retrying
+    response.waiting_on_provider = retrying and task.error_code in PROVIDER_RETRY_ERROR_CODES
+    return response
 
 
 @router.get("/workflow-runs/{run_id}/events", response_model=list[AuditEventResponse])

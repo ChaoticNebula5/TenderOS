@@ -10,25 +10,73 @@ from tenderos_backend.agents.llm.client import (
     TransientProviderError,
 )
 
-__all__ = ["RetryDecision", "classify_task_failure"]
+__all__ = [
+    "PROVIDER_RETRY_ERROR_CODES",
+    "RESUMABLE_AFTER_JOB_TIMEOUT",
+    "JobTimedOutError",
+    "RetryDecision",
+    "classify_task_failure",
+    "provider_backoff_seconds",
+]
 
 # Deliberately coarser than gemini_adapter.py's own _BASE_BACKOFF_SECONDS
 # (5.0) / _MAX_TRANSIENT_RETRIES (3) - by the time a TransientProviderError
 # or an un-provider-timed RateLimitedError reaches this function, that
 # call-level budget (5+10+20=35s of in-call waiting) is already spent, so a
 # task-level retry waiting the SAME short intervals would just repeat a
-# window that already failed. 30s base, doubling, capped at 120s: long
-# enough to plausibly outlast a provider blip or a per-minute quota window
-# without either constant.
+# window that already failed. 30s base, doubling. Plan item 123a (user, Q4
+# a): capped at 240 s, so the three retries of a provider failure wait 60,
+# 120 and 240 s (the attempt is counted before this runs): about 7 minutes
+# of waiting, enough to wait out an overload of a few minutes, while a
+# provider that is down fails the task in about 10 minutes (fast 5xx) to 19
+# (every request hanging), estimates in item123a-design.md section 4.
 _TASK_LEVEL_BASE_BACKOFF_SECONDS = 30.0
-_TASK_LEVEL_MAX_BACKOFF_SECONDS = 120.0
+_TASK_LEVEL_MAX_BACKOFF_SECONDS = 240.0
 
 # Unknown exceptions get one fixed, modest delay rather than exponential
 # backoff - there's no evidence the failure is transient at all, so a
-# growing wait doesn't buy anything a single retry doesn't; max_attempts's
-# own default of 2 already bounds a deterministic bug to exactly one
-# wasted retry.
+# growing wait doesn't buy anything a single retry doesn't. Plan item 123a:
+# max_attempts is now 4 (migration 049), the ceiling for provider failures,
+# so an unknown exception keeps its own ceiling of 2: a deterministic bug
+# still costs exactly one wasted retry.
 _UNKNOWN_EXCEPTION_DELAY_SECONDS = 15.0
+_UNKNOWN_EXCEPTION_MAX_ATTEMPTS = 2
+
+# Plan item 123a (user's addition, option a): the task types that a retry
+# may resume after RQ's job timeout killed their job. A retry re-runs the
+# killed super-step from its checkpoint, and the adapter's answer cache
+# (a day) answers every call the killed attempt finished, so the retry
+# resumes instead of repeating. Only a node whose every write is safe on a
+# re-run belongs here; requirement_extraction was checked for PR 42:
+# - it runs alone in its super-step (graph.py: supervisor ->
+#   requirement_extraction -> requirement_gate);
+# - persist_extraction_results, persist_submission_items and
+#   persist_clarifications look every draft up by its fingerprint first and
+#   return an existing row as it is (requirement_service.py);
+# - a verification with the same answer writes the same verdict and no
+#   state-version bump (verify.py, set_verdict_for_text "unchanged");
+# - mark_chunks_extracted and mark_task_completed are plain writes of the
+#   same values, done once at the end in one transaction.
+# Any other node keeps the old rule: a job RQ killed fails its run
+# (JOB_TIMEOUT), until its own writes are checked the same way.
+RESUMABLE_AFTER_JOB_TIMEOUT = frozenset({"requirement_extraction"})
+
+# Plan item 123a (Q7): the task error codes (a node writes the exception's
+# class name) of a failure that was the AI provider's, retried by the
+# provider rule below. The API reads it to say "Waiting on the AI provider"
+# for a task whose retry is waiting.
+PROVIDER_RETRY_ERROR_CODES = frozenset(
+    cls.__name__ for cls in (TransientProviderError, LLMTimeoutError, RateLimitedError)
+)
+
+
+class JobTimedOutError(Exception):
+    """Plan item 123a: RQ's job timeout killed the job running a task. The
+    worker (jobs/workflow.py) raises nothing of its own here; it hands this
+    to the retry policy in place of rq's JobTimeoutException, which this
+    package does not import. Retried like a provider failure, for a task
+    type in RESUMABLE_AFTER_JOB_TIMEOUT only (the worker checks that)."""
+
 
 # Phase 4 plan item 19 (decision 5): the provider's own retry-after is
 # honoured up to 15 minutes, never longer. Uncapped, a provider asking for
@@ -146,12 +194,17 @@ def classify_task_failure(
       already did.
     - `LLMTimeoutError` (PR 29): exactly the 5xx rule above. A timed-out
       call has already waited up to its 180 s deadline, its own retries and
-      backoff included; one more attempt after the task-level backoff is
-      worth a unit of budget, and a second timeout fails the task
-      (`max_attempts` defaults to 2). The workflow job classifies after
-      `mark_task_failed` has counted the failure, so the one retry waits
-      30 s x 2^1 = 60 s. It took the unknown branch below (15 s) until
-      PR 29 (Stage 1, limit 3).
+      backoff included. The workflow job classifies after `mark_task_failed`
+      has counted the failure, so retries wait 30 s x 2^attempt_count: 60,
+      120 and 240 s for attempts 1 to 3 (plan item 123a; `max_attempts` is
+      4 since migration 049, and before it the one retry waited 60 s). It
+      took the unknown branch below (15 s) until PR 29 (Stage 1, limit 3).
+    - `JobTimedOutError` (plan item 123a): exactly the 5xx rule above. The
+      worker passes it only for a task RQ's job timeout killed whose type
+      is in RESUMABLE_AFTER_JOB_TIMEOUT.
+    - A RateLimitedError's own wait (plan item 123a, Q2 a) is at least the
+      task-level backoff: an ask of 0.5 s retried the task half a second
+      later, while 0 s (falsy) fell through to the backoff by accident.
     - `MalformedOutputError`: terminal, not retried at this layer.
       `call_with_repair`'s one-repair-then-fail already ran and still
       failed. This project runs every LLM call at temperature=0
@@ -201,23 +254,27 @@ def classify_task_failure(
         return RetryDecision(should_retry=False)
 
     if isinstance(exc, RateLimitedError):
-        if exc.retry_after_seconds:
-            delay = min(exc.retry_after_seconds, MAX_PROVIDER_RETRY_AFTER_SECONDS)
-        else:
-            delay = _task_level_backoff(attempt_count)
+        delay = provider_backoff_seconds(attempt_count)
+        if exc.retry_after_seconds is not None:
+            delay = max(min(exc.retry_after_seconds, MAX_PROVIDER_RETRY_AFTER_SECONDS), delay)
         return RetryDecision(should_retry=True, delay_seconds=delay, budget_cost=1)
 
-    if isinstance(exc, TransientProviderError | LLMTimeoutError):
+    if isinstance(exc, TransientProviderError | LLMTimeoutError | JobTimedOutError):
         return RetryDecision(
-            should_retry=True, delay_seconds=_task_level_backoff(attempt_count), budget_cost=1
+            should_retry=True, delay_seconds=provider_backoff_seconds(attempt_count), budget_cost=1
         )
 
+    if attempt_count >= _UNKNOWN_EXCEPTION_MAX_ATTEMPTS:
+        return RetryDecision(should_retry=False)
     return RetryDecision(
         should_retry=True, delay_seconds=_UNKNOWN_EXCEPTION_DELAY_SECONDS, budget_cost=1
     )
 
 
-def _task_level_backoff(attempt_count: int) -> float:
+def provider_backoff_seconds(attempt_count: int) -> float:
+    """The wait before the next attempt after `attempt_count` failed ones:
+    60, 120, 240 s for 1, 2, 3 (plan item 123a). Also the knowledge import
+    job's schedule (jobs/knowledge_import.py), so the two cannot drift."""
     return min(
         _TASK_LEVEL_BASE_BACKOFF_SECONDS * (2**attempt_count), _TASK_LEVEL_MAX_BACKOFF_SECONDS
     )

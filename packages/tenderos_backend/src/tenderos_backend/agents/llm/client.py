@@ -103,8 +103,9 @@ class TransientProviderError(LLMError):
 class LLMTimeoutError(LLMError):
     """Phase 4: one HTTP request to the provider took longer than its
     request timeout, or one logical call (with the adapter's own retries and
-    backoff) passed its overall deadline. Not retried by the adapter: the
-    deadline already spans its retries."""
+    backoff) passed its overall deadline. Plan item 123a: a request timeout
+    is retried by the adapter like a 5xx, within the call deadline; this is
+    raised once those retries are spent or the deadline leaves no room."""
 
 
 class MalformedOutputError(LLMError):
