@@ -159,38 +159,34 @@ def _words(text: str) -> set[str]:
     return set(_WORD.findall(unicodedata.normalize("NFKC", text).casefold()))
 
 
-# Plan item 127 (user decision 2026-11-29, Q3 as changed): the sentence
-# punctuation and the quote marks, a fixed set. Every other character counts,
-# so a change between "≥" and "≤" or "<" and ">", or a removed "%" or
-# currency sign, is a change of the text; _WORD above would drop them all.
-_SENTENCE_MARKS = ".,;:!?\"'‘’“”"
-# A mark with a digit on each side is part of a number and counts (user
-# review 2026-11-29): 2,500 and 2.500 can be different amounts, and so can
-# 1,00,000 and 10,00,000. Only a mark with a non-digit (or the text's start
-# or end) on at least one side is sentence punctuation: "Clause 4." is
-# "Clause 4", and "A, B" is "A B".
-_SENTENCE_MARK_OUTSIDE_A_NUMBER = re.compile(
-    rf"(?<!\d)[{re.escape(_SENTENCE_MARKS)}]|[{re.escape(_SENTENCE_MARKS)}](?!\d)"
-)
+# Plan item 127 (user decision 2026-11-29, Q3 changed again after the
+# review): punctuation inside a requirement can carry meaning (2,500 against
+# 2.500, "required?" against "required.", a colon that turns a sentence into
+# a list heading), and no rule can tell a harmless punctuation fix from a
+# meaningful one, as no rule can tell a typo fix from "shall" becoming "may".
+# So only the curly quotes are read as straight ones, and one full stop at
+# the very end is dropped; every other character counts, the symbols that
+# _WORD above would drop included.
+_STRAIGHT_QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
 
 
 def _comparable(text: str) -> str:
     """A requirement's text as the "did it change" rule compares it: NFKC,
-    casefolded, each mark of _SENTENCE_MARKS outside a number a space,
-    whitespace collapsed. NFKC first, so a full-width comma, semicolon or
-    digit is the plain one, and a decomposed accent is one character, as in
+    casefolded, curly quotes straight, whitespace collapsed, and one full
+    stop at the very end removed. NFKC first, so a full-width letter, digit
+    or mark is the plain one, and a decomposed accent is one character, as in
     _words."""
-    folded = unicodedata.normalize("NFKC", text).casefold()
-    return " ".join(_SENTENCE_MARK_OUTSIDE_A_NUMBER.sub(" ", folded).split())
+    folded = unicodedata.normalize("NFKC", text).casefold().translate(_STRAIGHT_QUOTES)
+    return " ".join(folded.split()).removesuffix(".").rstrip()
 
 
 def _text_changed(before: str, after: str) -> bool:
     """Whether an edit changed what a requirement says (plan item 127): its
     compliance decision is then reopened and its verdict reset (Q4 a: one
-    rule for both). A change of spacing, capitals, sentence punctuation or
-    quote marks alone is not; any other character is, a corrected typo
-    included, since no rule can tell one from "shall" becoming "may", and so
-    is a mark inside a number (2,500 to 2.500). Also judges a compliance
+    rule for both). A change of spacing, capitals, curly against straight
+    quotes, or a full stop at the very end alone is not; any other character
+    is, a punctuation fix or a corrected typo included, since no rule can
+    tell one from "shall" becoming "may". Also judges a compliance
     decision against the words it was made for
     (compliance_service.persist_compliance_decision)."""
     return _comparable(before) != _comparable(after)
@@ -574,7 +570,7 @@ async def patch_requirement(
                     # time), under the lock above. The person can press
                     # Verify again. The same text sent again keeps it, and
                     # since plan item 127 (Q4 a) so does a change of spacing,
-                    # capitals or sentence punctuation only.
+                    # capitals, curly quotes or a final full stop only.
                     fields["verified"] = False
                     fields["verification_checked_at"] = None
             if category is not None:

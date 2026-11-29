@@ -7,9 +7,10 @@ old words.
   (compliance_decision_predates_edit) until a person approves or overrides
   it. No model call.
 - Q2 a: every entry of a changed requirement, approved or not.
-- Q3 as changed: NFKC, casefold, sentence punctuation and quote marks as
-  spaces, whitespace collapsed; every other character counts (the rule's
-  own cases are in tests/unit/test_requirement_text_change.py).
+- Q3 as changed after the review: NFKC, casefold, curly quotes straight,
+  whitespace collapsed, one full stop at the very end removed; every other
+  character counts, punctuation included (the rule's own cases are in
+  tests/unit/test_requirement_text_change.py).
 - Q4 a: the verdict reset follows the same rule.
 - Q5 a: a category or mandatory change alone reopens nothing.
 - Q7 a: only approve or override clears the mark, never a re-evaluation.
@@ -310,9 +311,13 @@ SYMBOLS = "Turnover ≥ 50% of the bid value, with delivery in < 30 days."
             "Turnover ≥ 50 of the bid value, with delivery in < 30 days.",
             id="percent-removed",
         ),
+        pytest.param(SYMBOLS.replace(",", ""), id="a-comma-removed"),
+        pytest.param(SYMBOLS.replace("bid value", '"bid value"'), id="quotes-added"),
+        pytest.param(SYMBOLS.replace("Turnover", "Turnover:"), id="a-colon-added"),
+        pytest.param(SYMBOLS.removesuffix(".") + "?", id="a-full-stop-to-a-question-mark"),
     ],
 )
-async def test_a_changed_symbol_reopens_the_decision_and_resets_the_verdict(after):
+async def test_a_changed_symbol_or_mark_reopens_the_decision_and_resets_the_verdict(after):
     bid = await _bid()
     requirement_id, entry_id = await _decided(bid, "ELIG-001", SYMBOLS, verified=True)
 
@@ -326,14 +331,12 @@ async def test_a_changed_symbol_reopens_the_decision_and_resets_the_verdict(afte
 @pytest.mark.parametrize(
     "after",
     [
-        pytest.param(SYMBOLS.replace(",", ""), id="a-comma-removed"),
-        pytest.param(SYMBOLS.rstrip("."), id="a-full-stop-removed"),
-        pytest.param(SYMBOLS.replace("bid value", '"bid value"'), id="quotes-added"),
+        pytest.param(SYMBOLS.removesuffix("."), id="the-final-full-stop-removed"),
         pytest.param(SYMBOLS.upper(), id="capitals"),
         pytest.param(SYMBOLS.replace(" ", "  ").replace(", ", ",\n"), id="extra-spaces"),
     ],
 )
-async def test_punctuation_quotes_capitals_or_spacing_alone_leave_the_decision_and_the_verdict(
+async def test_a_final_full_stop_capitals_or_spacing_alone_leave_the_decision_and_the_verdict(
     after,
 ):
     bid = await _bid()
@@ -669,9 +672,9 @@ async def test_an_answer_for_the_old_words_reopens_an_entry_approved_again_after
     assert len(mine) == 1
 
 
-async def test_an_answer_whose_words_differ_only_in_punctuation_is_not_marked(monkeypatch):
-    """The rule an edit uses: a full stop removed while the model ran is no
-    change of what the requirement says."""
+async def test_an_answer_whose_words_differ_only_by_a_final_full_stop_is_not_marked(monkeypatch):
+    """The rule an edit uses: the final full stop removed while the model ran
+    is no change of what the requirement says."""
     bid = await _bid()
     requirement_id = await _requirement(bid, "ELIG-001")
     _model_meanwhile(
