@@ -248,6 +248,25 @@ async def _check_resume_merge(
         return False, f"import item {item_id} no longer exists"
     if item.status != "approved" or item.target_knowledge_item_id is None:
         return False, f"import item {item_id} is {item.status} with no employee to extract for"
+    # Plan item 128: the job's guard. An item with a links state runs only
+    # while its links are pending under this event; the dead letter failed
+    # them (DISPATCH_FAILED), so a re-drive would do nothing, and the
+    # person's "Retry linking projects" is the way to run it again.
+    if item.project_links_status is not None and (
+        item.project_links_status != "pending" or item.project_links_event_id != event.id
+    ):
+        if item.project_links_status == "pending":
+            return False, (
+                f"import item {item_id}'s project links are pending under a later event "
+                f"{item.project_links_event_id}: nothing for this event to run"
+            )
+        code = f" ({item.project_links_error_code})" if item.project_links_error_code else ""
+        if item.project_links_status == "failed":
+            return False, (
+                f"import item {item_id}'s project links are failed{code}: use Retry linking "
+                "projects on the import screen"
+            )
+        return False, f"import item {item_id}'s project links are {item.project_links_status}"
     return True, f"import item {item_id} is approved; WORKED_ON extraction runs again"
 
 

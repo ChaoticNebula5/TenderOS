@@ -72,6 +72,23 @@ class KnowledgeImportItem(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
             "updated_at",
             postgresql_where=text("status = 'pending'"),
         ),
+        # Migration 051 (plan item 128): whether a resume's projects were
+        # linked to its employee, the reaper's scan of pending links, and the
+        # employee page's read of failed ones.
+        CheckConstraint(
+            "project_links_status IS NULL OR project_links_status IN ('pending','linked','failed')",
+            name="ck_knowledge_import_item_project_links_status",
+        ),
+        Index(
+            "idx_knowledge_import_items_links_pending",
+            "project_links_updated_at",
+            postgresql_where=text("project_links_status = 'pending'"),
+        ),
+        Index(
+            "idx_knowledge_import_items_links_failed",
+            "target_knowledge_item_id",
+            postgresql_where=text("project_links_status = 'failed'"),
+        ),
     )
 
     batch_id: Mapped[uuid.UUID] = mapped_column(
@@ -105,6 +122,21 @@ class KnowledgeImportItem(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     # foreign key: dispatched outbox rows are pruned, the item stays. Null
     # for every other import type, and for rows from before 048.
     import_event_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    # Migration 051 (plan item 128): the WORKED_ON call that links this
+    # resume's employee to the organization's past projects. `pending` is
+    # written in the transaction that approves the item, under the event
+    # whose job makes the call; that job, or the reaper, ends it `linked` or
+    # `failed` (with an import_failures code) only while it still names that
+    # event. Null for an item that never settled into an employee, and for
+    # rows from before 051. No foreign key on the event, for 048's reason.
+    project_links_status: Mapped[str | None] = mapped_column(nullable=True)
+    project_links_error_code: Mapped[str | None] = mapped_column(nullable=True)
+    project_links_event_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
+    project_links_updated_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
     updated_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True),
         nullable=False,

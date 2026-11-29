@@ -5,6 +5,7 @@ import logging
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import date
 
 from sqlalchemy import select
@@ -42,6 +43,7 @@ from tenderos_backend.domain.services.knowledge_service import (
     ResolvedPastProject,
     batch_failure_recorded,
     claim_resume_import,
+    end_project_links,
     fail_import_item,
     import_capability,
     import_certification_row,
@@ -424,10 +426,12 @@ async def _import_resume_item(
     2. Parse, the model call, import_resume (whose writes are conditional
        on the same event).
     3. On a failure, the item is failed with its code, again only under
-       this event, so it never overwrites a retry or an imported item (a
-       WORKED_ON failure after the import leaves the item approved). A file
-       or model failure returns normally; anything else is JOB_ERROR and is
-       raised again (Q3 a)."""
+       this event, so it never overwrites a retry or an imported item. A
+       file or model failure returns normally; anything else is JOB_ERROR
+       and is raised again (Q3 a).
+    4. Plan item 128: for an item the import approved, the WORKED_ON call,
+       outside step 3's handler. Its failure is the links state's
+       (_link_projects), never the item's: the item stays approved."""
     item = await claim_resume_import(batch_id, doc_id, filename, event_id)
     if item.status != "pending" or item.import_event_id != event_id:
         logger.info(
@@ -447,7 +451,7 @@ async def _import_resume_item(
         await _end_failed(item.id, event_id, import_failures.DOCUMENT_UNREADABLE, filename, exc)
         return
     try:
-        await _process_resume(doc_id, batch_id, org_id, filename, event_id)
+        imported = await _import_profile(doc_id, batch_id, org_id, filename, event_id)
     except _NoLongerPending:
         # Plan item 123a: ended or retried while this job waited to call the
         # model again; whatever ended it wrote its own state.
@@ -463,6 +467,9 @@ async def _import_resume_item(
         await _end_failed(item.id, event_id, code, filename, exc)
         if not import_failures.is_model_failure(exc):
             raise
+    else:
+        if imported is not None:
+            await _link_imported_projects(imported, event_id, filename)
 
 
 async def _end_failed(
@@ -485,6 +492,20 @@ async def _end_failed(
     )
 
 
+@dataclass(frozen=True)
+class _ImportedResume:
+    """What the WORKED_ON call needs once a resume has imported into an
+    employee: the item (whose links state it ends), the employee, and the
+    client, chunks and profile the import used."""
+
+    item_id: uuid.UUID
+    employee_id: uuid.UUID
+    org_id: uuid.UUID
+    client: LLMClient
+    chunks: list
+    profile: ExtractedEmployeeProfile
+
+
 async def _process_resume(
     doc_id: uuid.UUID,
     batch_id: uuid.UUID,
@@ -492,6 +513,23 @@ async def _process_resume(
     filename: str,
     event_id: uuid.UUID | None = None,
 ) -> None:
+    """One resume's import after its parse, then its projects' linking:
+    _import_resume_item's steps 2 and 4 without its failure handling (the
+    tests call it directly)."""
+    imported = await _import_profile(doc_id, batch_id, org_id, filename, event_id)
+    if imported is not None:
+        await _link_imported_projects(imported, event_id, filename)
+
+
+async def _import_profile(
+    doc_id: uuid.UUID,
+    batch_id: uuid.UUID,
+    org_id: uuid.UUID,
+    filename: str,
+    event_id: uuid.UUID | None,
+) -> _ImportedResume | None:
+    """The profile call and import_resume. The imported resume when its
+    projects are this job's to link, else None (logged)."""
     client = _build_llm_client(org_id)
     async with UnitOfWork() as uow:
         resume_chunks = await uow.documents.list_chunks_for_document(doc_id)
@@ -527,13 +565,84 @@ async def _process_resume(
     # approval now queues the extraction (process_resume_merge_approved).
     if item.status != "approved" or item.target_knowledge_item_id is None:
         logger.info("resume import for %s is %s, skipping WORKED_ON", filename, item.status)
-        return
+        return None
+    # Plan item 128: an item this job did not approve (a job a retry
+    # superseded, whose import wrote nothing) has links waiting on another
+    # event, or already ended: not this job's paid call. An item with no
+    # links state (approved before migration 051) links as before.
+    if item.project_links_status is not None and (
+        item.project_links_status != "pending" or item.project_links_event_id != event_id
+    ):
+        logger.info(
+            "resume import for %s: project links are %s under event %s, not pending under this "
+            "job's event %s; skipping WORKED_ON",
+            filename,
+            item.project_links_status,
+            item.project_links_event_id,
+            event_id,
+        )
+        return None
+    return _ImportedResume(
+        item_id=item.id,
+        employee_id=item.target_knowledge_item_id,
+        org_id=org_id,
+        client=client,
+        chunks=resume_chunks,
+        profile=profile,
+    )
 
-    await _import_worked_on(client, org_id, item.target_knowledge_item_id, resume_chunks, profile)
+
+async def _link_imported_projects(
+    imported: _ImportedResume, event_id: uuid.UUID | None, filename: str
+) -> None:
+    await _link_projects(
+        imported.item_id,
+        event_id,
+        f"resume import for {filename}",
+        lambda: _import_worked_on(
+            imported.client,
+            imported.org_id,
+            imported.employee_id,
+            imported.chunks,
+            imported.profile,
+        ),
+    )
     logger.info("resume import complete for %s", filename)
 
 
-async def process_resume_merge_approved(import_item_id: str) -> None:
+async def _link_projects(
+    item_id: uuid.UUID,
+    event_id: uuid.UUID | None,
+    what: str,
+    call: Callable[[], Awaitable[None]],
+) -> None:
+    """Plan item 128: the WORKED_ON call (`call`), and the links state it
+    ends, under this job's event: linked, or failed with its code. The rule
+    item 122 set for the import: a model failure is recorded and the job
+    returns normally (the links state, the trace row and this WARNING hold
+    it); anything else is JOB_ERROR, recorded and raised again, so RQ files
+    its traceback. The WARNING names the code and the exception's class,
+    never its text. The item's own status is never touched."""
+    try:
+        await call()
+    except Exception as exc:
+        code = import_failures.model_failure_code(exc)
+        ended = await end_project_links(item_id, event_id, "failed", code)
+        logger.warning(
+            "%s: project links failed: %s (%s); item %s%s",
+            what,
+            code,
+            type(exc).__name__,
+            item_id,
+            "" if ended else " (links no longer pending under this job's event; left as they were)",
+        )
+        if not import_failures.is_model_failure(exc):
+            raise
+        return
+    await end_project_links(item_id, event_id, "linked")
+
+
+async def process_resume_merge_approved(import_item_id: str, event_id: str | None = None) -> None:
     """Enqueued on ResumeMergeApproved (outbox_dispatcher.py, plan item 80):
     the WORKED_ON extraction for a resume a reviewer approved into an
     employee, from the item's resume document and its extracted project
@@ -542,9 +651,21 @@ async def process_resume_merge_approved(import_item_id: str) -> None:
     relationship is keyed on its fingerprint (import_worked_on_relationship).
 
     Plan item 123a: its WORKED_ON call is retried like the import's
-    (_import_worked_on), within this job's own deadline."""
+    (_import_worked_on), within this job's own deadline.
+
+    Plan item 128: `event_id` is the outbox event this job was enqueued for
+    (a merge approval's, an import as a new person's, or a person's "Retry
+    linking projects"), passed by the dispatcher. The guard, before any
+    model call: the item's project links must be pending under this event.
+    Links already linked (a redelivery), pending under a newer event (an old
+    job after a retry), or failed are left alone, and no call is made. The
+    call then ends them linked, or failed with its code (_link_projects).
+    A job with no event id (enqueued before migration 051), or an item with
+    no links state (approved before it), runs as before and writes no
+    state."""
     _job_started.set(_clock())
     item_uuid = uuid.UUID(import_item_id)
+    event_uuid = uuid.UUID(event_id) if event_id is not None else None
     async with UnitOfWork() as uow:
         item = await uow.knowledge.get_import_item(item_uuid)
         if (
@@ -555,20 +676,43 @@ async def process_resume_merge_approved(import_item_id: str) -> None:
         ):
             logger.info("resume merge %s has nothing to extract", import_item_id)
             return
+        tracked = event_uuid is not None and item.project_links_status is not None
+        if tracked and (
+            item.project_links_status != "pending" or item.project_links_event_id != event_uuid
+        ):
+            logger.info(
+                "resume merge %s: project links are %s under event %s, not pending under this "
+                "job's event %s; nothing to do",
+                import_item_id,
+                item.project_links_status,
+                item.project_links_event_id,
+                event_uuid,
+            )
+            return
         batch = await uow.knowledge.get_import_batch(item.batch_id)
         if batch is None:
             logger.info("resume merge %s has no batch", import_item_id)
             return
         resume_chunks = await uow.documents.list_chunks_for_document(item.source_document_id)
-    profile = ExtractedEmployeeProfile.model_validate(item.extracted_payload)
-    await _import_worked_on(
-        _build_llm_client(batch.organization_id),
-        batch.organization_id,
-        item.target_knowledge_item_id,
-        resume_chunks,
-        profile,
-    )
-    logger.info("resume merge %s: WORKED_ON extraction complete", import_item_id)
+    organization_id = batch.organization_id
+    employee_id = item.target_knowledge_item_id
+    payload = item.extracted_payload
+
+    async def link() -> None:
+        profile = ExtractedEmployeeProfile.model_validate(payload)
+        await _import_worked_on(
+            _build_llm_client(organization_id),
+            organization_id,
+            employee_id,
+            resume_chunks,
+            profile,
+        )
+        logger.info("resume merge %s: WORKED_ON extraction complete", import_item_id)
+
+    if tracked:
+        await _link_projects(item_uuid, event_uuid, f"resume merge {import_item_id}", link)
+    else:
+        await link()
 
 
 async def _import_worked_on(
@@ -600,7 +744,8 @@ async def _import_worked_on(
 
     # Plan item 123a (Q6 a): this call alone is retried; the profile is not
     # asked again and the import is not repeated. Once its retries are spent
-    # the failure still leaves no sign (plan item 128).
+    # the failure is raised to _link_projects, which records it on the
+    # item's links state (plan item 128).
     worked_on = await _with_provider_retries(
         lambda: extract_worked_on(
             client, settings.extractor_model, resume_chunks, candidate_projects, org_id

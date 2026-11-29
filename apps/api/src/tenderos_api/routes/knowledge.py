@@ -2,7 +2,7 @@ import uuid
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from tenderos_backend.db.models.knowledge import KnowledgeImportItem
+from tenderos_backend.db.models.knowledge import Employee, KnowledgeImportItem
 from tenderos_backend.db.models.user import User
 from tenderos_backend.domain.services import document_service, knowledge_service, tender_service
 
@@ -26,6 +26,7 @@ from tenderos_api.schemas.knowledge import (
     MasterTargetResponse,
     PatchEmployeeProfileRequest,
     PatchKnowledgeItemRequest,
+    ProjectLinkFailureResponse,
     RejectImportItemRequest,
     SetKnowledgeSelectionRequest,
     VerifyEmployeeRequest,
@@ -400,6 +401,39 @@ async def retry_import_item(
     return ImportItemResponse.model_validate(updated, from_attributes=True)
 
 
+@router.post(
+    "/knowledge/import-items/{item_id}/project-links/retry", response_model=ImportItemResponse
+)
+async def retry_project_links(
+    item_id: UUID,
+    current_user: User = Depends(require_permission(_MANAGE)),
+) -> ImportItemResponse:
+    """Plan item 128 (Q3 a): link an imported resume's employee to the
+    organization's past projects again, after the WORKED_ON call failed. The
+    links go back to pending under a new ResumeMergeApproved event
+    (knowledge_service.retry_project_links), whose job makes that call alone;
+    the profile call and the import are not repeated. The same permission as
+    the item's Retry. The refusals are coded, and none writes anything: only
+    failed links are accepted, so a second click never queues a second paid
+    call."""
+    _item, org_id = await _import_item_organization_id(item_id)
+    try:
+        updated = await knowledge_service.retry_project_links(item_id, org_id, current_user.id)
+    except knowledge_service.ImportItemTypeUnsupportedError as exc:
+        raise ImportItemDecisionError.retry_unsupported() from exc
+    except knowledge_service.ProjectLinksNotFailedError as exc:
+        raise ImportItemDecisionError.project_links_not_failed(exc.status) from exc
+    except knowledge_service.ImportItemNoTargetError as exc:
+        raise ImportItemDecisionError.no_target() from exc
+    except knowledge_service.EmployeeArchivedError as exc:
+        raise ImportItemDecisionError.target_archived() from exc
+    except knowledge_service.ImportItemSourceMissingError as exc:
+        raise ImportItemDecisionError.source_missing() from exc
+    except knowledge_service.ImportItemPayloadInvalidError as exc:
+        raise ImportItemDecisionError.payload_invalid() from exc
+    return ImportItemResponse.model_validate(updated, from_attributes=True)
+
+
 @router.post("/knowledge/import-items/{item_id}/reject", response_model=ImportItemResponse)
 async def reject_import_item(
     item_id: UUID,
@@ -499,7 +533,20 @@ async def get_employee(
     employee = await knowledge_service.get_employee(knowledge_item_id)
     if employee is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
-    return EmployeeResponse.model_validate(employee, from_attributes=True)
+    return await _employee_response(employee)
+
+
+async def _employee_response(employee: Employee) -> EmployeeResponse:
+    """One employee, with plan item 128's project link failures (the
+    resumes whose projects were not linked), for every route that answers
+    with one employee: the page replaces what it shows with the answer, so a
+    route leaving them out would hide the notice after an edit."""
+    response = EmployeeResponse.model_validate(employee, from_attributes=True)
+    failures = await knowledge_service.list_project_link_failures(employee.knowledge_item_id)
+    response.project_link_failures = [
+        ProjectLinkFailureResponse.model_validate(f, from_attributes=True) for f in failures
+    ]
+    return response
 
 
 @router.patch("/employees/{knowledge_item_id}/profile", response_model=EmployeeResponse)
@@ -523,7 +570,7 @@ async def patch_employee_profile(
         availability_status=body.availability_status,
         availability_as_of=body.availability_as_of,
     )
-    return EmployeeResponse.model_validate(updated, from_attributes=True)
+    return await _employee_response(updated)
 
 
 @router.post("/employees/{knowledge_item_id}/verify", response_model=EmployeeResponse)
@@ -547,7 +594,7 @@ async def verify_employee(
             status_code=status.HTTP_409_CONFLICT,
             detail="Employee is archived (removed from the roster); restore it before verifying",
         ) from exc
-    return EmployeeResponse.model_validate(updated, from_attributes=True)
+    return await _employee_response(updated)
 
 
 @router.post(
@@ -575,7 +622,7 @@ async def replace_employee_resume(
         content,
         file.content_type,
     )
-    return EmployeeResponse.model_validate(updated, from_attributes=True)
+    return await _employee_response(updated)
 
 
 @router.get(

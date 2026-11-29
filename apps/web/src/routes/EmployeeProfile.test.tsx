@@ -20,10 +20,12 @@ vi.mock("../api/client", async (importOriginal) => {
     patchEmployeeProfile: vi.fn(),
     verifyEmployee: vi.fn(),
     replaceEmployeeResume: vi.fn(),
+    retryProjectLinks: vi.fn(),
   };
 });
 
 const getEmployee = vi.mocked(apiClient.getEmployee);
+const retryProjectLinks = vi.mocked(apiClient.retryProjectLinks);
 const verifyEmployee = vi.mocked(apiClient.verifyEmployee);
 const patchEmployeeProfile = vi.mocked(apiClient.patchEmployeeProfile);
 
@@ -204,5 +206,107 @@ describe("EmployeeProfile (restyle batch 6)", () => {
     );
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Employee profile");
     expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+});
+
+// Plan item 128 (Q6 a): one notice per resume whose projects were not linked
+// to this employee, with Retry linking projects, which is not offered for an
+// archived employee. full-flow.spec.ts's two reads stay as they were: no new
+// <dl>, and no new button whose name contains "verify".
+describe("plan item 128: project links that failed", () => {
+  const REASON = "The model did not answer in time.";
+  const FAILURE = {
+    import_item_id: "i5",
+    source_ref: "00000000-0000-4000-8000-000000000005/resume_avery_quill.docx",
+    error_code: "PROVIDER_TIMEOUT",
+    reason: REASON,
+    retryable: true,
+  };
+
+  it("shows a notice per failed resume, and its retry re-reads the employee", async () => {
+    const user = userEvent.setup();
+    getEmployee
+      .mockResolvedValueOnce(
+        employee({
+          project_link_failures: [
+            FAILURE,
+            { ...FAILURE, import_item_id: "i6", source_ref: "cv_second.docx" },
+          ],
+        }),
+      )
+      .mockResolvedValue(
+        employee({
+          project_link_failures: [
+            { ...FAILURE, import_item_id: "i6", source_ref: "cv_second.docx" },
+          ],
+        }),
+      );
+    retryProjectLinks.mockResolvedValue(
+      {} as Awaited<ReturnType<typeof apiClient.retryProjectLinks>>,
+    );
+    const { container } = renderScreen();
+
+    expect(
+      await screen.findByText(
+        `Projects from the resume resume_avery_quill.docx were not linked: ${REASON}`,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(`Projects from the resume cv_second.docx were not linked: ${REASON}`),
+    ).toBeInTheDocument();
+    const buttons = screen.getAllByRole("button", { name: "Retry linking projects" });
+    expect(buttons).toHaveLength(2);
+
+    await user.click(buttons[0]);
+
+    expect(retryProjectLinks).toHaveBeenCalledWith("i5");
+    await waitFor(() =>
+      expect(screen.queryByText(/resume_avery_quill\.docx were not linked/)).toBeNull(),
+    );
+    expect(getEmployee).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/cv_second\.docx were not linked/)).toBeInTheDocument();
+    expect(container.querySelectorAll("dl")).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /verify/i })).toHaveLength(1);
+  });
+
+  it("offers no retry for an archived employee", async () => {
+    getEmployee.mockResolvedValue(
+      employee({ project_link_failures: [{ ...FAILURE, retryable: false }] }),
+    );
+    renderScreen();
+    expect(await screen.findByText(/resume_avery_quill\.docx were not linked/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry linking projects" })).toBeNull();
+  });
+
+  it("shows nothing for an employee with none, or a response without the field", async () => {
+    getEmployee.mockResolvedValue(employee({ project_link_failures: [] }));
+    renderScreen();
+    await screen.findByRole("heading", { name: "Avery Quill" });
+    expect(screen.queryByText(/were not linked/)).toBeNull();
+    cleanup();
+    getEmployee.mockResolvedValue(employee());
+    renderScreen();
+    await screen.findByRole("heading", { name: "Avery Quill" });
+    expect(screen.queryByText(/were not linked/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry linking projects" })).toBeNull();
+  });
+
+  it("shows a refused retry's message", async () => {
+    const user = userEvent.setup();
+    getEmployee.mockResolvedValue(employee({ project_link_failures: [FAILURE] }));
+    retryProjectLinks.mockRejectedValue(
+      new apiClient.ApiError(409, {
+        error: {
+          code: "PROJECT_LINKS_NOT_FAILED",
+          message:
+            "This resume's projects are being linked now; only links that failed can be retried.",
+        },
+      }),
+    );
+    renderScreen();
+    await user.click(await screen.findByRole("button", { name: "Retry linking projects" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Retry linking projects failed: This resume's projects are being linked now",
+    );
   });
 });

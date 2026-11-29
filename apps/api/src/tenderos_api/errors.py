@@ -287,6 +287,19 @@ class ImportItemDecisionError(APIError):
             "again to import it again.",
         )
 
+    @classmethod
+    def project_links_not_failed(cls, links_status: str | None) -> "ImportItemDecisionError":
+        # Plan item 128: Retry linking projects, on links that did not fail.
+        state = {
+            "pending": "are being linked now",
+            "linked": "are already linked",
+        }.get(links_status or "", "were never linked by this item")
+        return cls(
+            409,
+            "PROJECT_LINKS_NOT_FAILED",
+            f"This resume's projects {state}; only links that failed can be retried.",
+        )
+
 
 class UserNotFoundError(APIError):
     def __init__(self) -> None:

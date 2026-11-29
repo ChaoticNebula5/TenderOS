@@ -33,6 +33,16 @@ Every fail is one conditional UPDATE naming the event it checked
 between the read and the write wins, and a person's retry (a new event) is
 never failed for its predecessor's loss. Nothing is re-run: the person
 retries the item, and decides whether to spend the call.
+
+Plan item 128 (Q4 a): the same three rules for an imported resume's project
+links (knowledge_import_items.project_links_*), whose WORKED_ON job ends
+them linked or failed: reap_lost_project_links, reap_project_links_past_cap
+and fail_dead_lettered_project_links, each ending the links failed
+(WORKER_LOST, or DISPATCH_FAILED) under the event it checked
+(KnowledgeRepository.end_project_links). The job is the event's: a new
+import's links wait on its import job, a merge's or a retry's on the
+ResumeMergeApproved job. A finished job counts as lost here too: the job
+writes the links state before it returns.
 """
 
 import logging
@@ -45,9 +55,14 @@ from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain import import_failures
 from tenderos_backend.domain.events.outbox_events import (
     AGGREGATE_DOCUMENT,
+    AGGREGATE_KNOWLEDGE_IMPORT_ITEM,
     EVENT_KNOWLEDGE_DOCUMENT_UPLOADED,
+    EVENT_RESUME_MERGE_APPROVED,
 )
-from tenderos_backend.domain.services.knowledge_service import knowledge_import_job_id
+from tenderos_backend.domain.services.knowledge_service import (
+    knowledge_import_job_id,
+    resume_merge_job_id,
+)
 from tenderos_backend.domain.services.run_reaper import MAX_RUN_JOB_AGE
 
 logger = logging.getLogger(__name__)
@@ -171,6 +186,108 @@ async def fail_dead_lettered_import_items(uow: UnitOfWork, event: OutboxEvent) -
     if failed:
         logger.warning(
             "outbox event %s dead-lettered: failed %d pending import item(s) as %s: %s",
+            event.id,
+            len(failed),
+            import_failures.DISPATCH_FAILED,
+            ", ".join(str(item_id) for item_id in failed),
+        )
+    return failed
+
+
+# --- plan item 128: an imported resume's project links ------------------------
+
+
+def _links_job_id(event_id: uuid.UUID, event_type: str | None, payload: dict | None) -> str | None:
+    """The RQ job the links' event enqueued, built as the dispatcher built
+    it, or None when it cannot be (an event type that links nothing, or a
+    payload without the id its route reads)."""
+    if not isinstance(payload, dict):
+        return None
+    if event_type == EVENT_KNOWLEDGE_DOCUMENT_UPLOADED:
+        document_id = payload.get("document_id")
+        return knowledge_import_job_id(document_id, event_id) if document_id else None
+    if event_type == EVENT_RESUME_MERGE_APPROVED:
+        import_item_id = payload.get("import_item_id")
+        return resume_merge_job_id(import_item_id, event_id) if import_item_id else None
+    return None
+
+
+async def _fail_links(item_id: uuid.UUID, event_id: uuid.UUID | None, code: str) -> bool:
+    async with UnitOfWork() as uow:
+        failed = await uow.knowledge.end_project_links(item_id, event_id, "failed", code)
+        await uow.commit()
+        return failed
+
+
+async def reap_lost_project_links(
+    batch_size: int, job_verdict: JobVerdict
+) -> list[ReapedImportItem]:
+    """End pending links failed (WORKER_LOST) when their dispatched job is
+    one RQ says will never end them, at most batch_size, oldest first, each
+    in its own transaction. reap_lost_import_items' rule and errors."""
+    async with UnitOfWork() as uow:
+        rows = await uow.knowledge.list_pending_project_links_to_check(batch_size)
+    reaped: list[ReapedImportItem] = []
+    for item_id, event_id, event_type, payload in rows:
+        job_id = _links_job_id(event_id, event_type, payload)
+        if job_id is None:
+            continue
+        rule = await job_verdict(job_id)
+        if rule is None:
+            continue
+        if await _fail_links(item_id, event_id, import_failures.WORKER_LOST):
+            reaped.append(ReapedImportItem(item_id, import_failures.WORKER_LOST, rule, job_id))
+    return reaped
+
+
+async def reap_project_links_past_cap(
+    batch_size: int, job_verdict: JobVerdict
+) -> list[ReapedImportItem]:
+    """End links pending for longer than MAX_PENDING_AGE failed
+    (WORKER_LOST, rule "cap"), unless RQ says their job may still run:
+    reap_import_items_past_cap's rule, with its one-timeout-per-pass ask."""
+    async with UnitOfWork() as uow:
+        rows = await uow.knowledge.list_pending_project_links_older_than(
+            MAX_PENDING_AGE, batch_size
+        )
+    ask: JobVerdict | None = job_verdict
+    reaped: list[ReapedImportItem] = []
+    for item_id, event_id, event_type, payload in rows:
+        job_id = _links_job_id(event_id, event_type, payload) if event_id is not None else None
+        if job_id is not None and ask is not None:
+            try:
+                if await ask(job_id) is None:
+                    continue
+            except Exception:
+                logger.warning(
+                    "project links cap: RQ could not be asked about job %s; the cap applies "
+                    "without asking for the rest of this pass",
+                    job_id,
+                    exc_info=True,
+                )
+                ask = None
+        if await _fail_links(item_id, event_id, import_failures.WORKER_LOST):
+            reaped.append(ReapedImportItem(item_id, import_failures.WORKER_LOST, RULE_CAP, job_id))
+    return reaped
+
+
+async def fail_dead_lettered_project_links(uow: UnitOfWork, event: OutboxEvent) -> list[uuid.UUID]:
+    """A dead-lettered ResumeMergeApproved (a merge approval's or a retry's)
+    never reaches the worker: the links waiting on it are failed as
+    DISPATCH_FAILED in the dispatcher's own transaction. A new import's
+    links wait on an event already dispatched, so no other event is ours."""
+    if (event.aggregate_type, event.event_type) != (
+        AGGREGATE_KNOWLEDGE_IMPORT_ITEM,
+        EVENT_RESUME_MERGE_APPROVED,
+    ):
+        return []
+    failed = await uow.knowledge.fail_pending_project_links_for_event(
+        event.id, import_failures.DISPATCH_FAILED
+    )
+    if failed:
+        logger.warning(
+            "outbox event %s dead-lettered: failed the project links of %d import item(s) as "
+            "%s: %s",
             event.id,
             len(failed),
             import_failures.DISPATCH_FAILED,

@@ -1,5 +1,7 @@
 """Why a resume's import item failed: a closed set of codes, each with the
-fixed sentence the review screen shows (plan item 122).
+fixed sentence the review screen shows (plan item 122). Plan item 128: the
+same codes say why its projects were not linked, with their own sentences
+(PROJECT_LINK_REASONS).
 
 The message is never the exception's own text: a provider's error can quote
 the request (TransientProviderError carries the SDK's message). The class
@@ -66,6 +68,41 @@ MESSAGES: dict[str, str] = {
 
 # Item 123a's seam: a cause that can clear on its own.
 TRANSIENT_CODES = frozenset({PROVIDER_UNAVAILABLE, PROVIDER_TIMEOUT, RATE_LIMITED})
+
+# Plan item 128: why an imported resume's projects were not linked to its
+# employee (the WORKED_ON call, knowledge_import_items.project_links_*). A
+# reason only, with no advice: MESSAGES above end "Retry this resume", which
+# means importing it again, while the screens offer "Retry linking projects"
+# beside these, which makes the WORKED_ON call alone. The codes are the ones
+# that call can end on: the six model codes, and the job's and the reaper's
+# own. Only the code is stored; the API looks the sentence up.
+PROJECT_LINK_REASONS: dict[str, str] = {
+    PROVIDER_UNAVAILABLE: "The model provider was unavailable on every attempt.",
+    PROVIDER_TIMEOUT: "The model did not answer in time.",
+    RATE_LIMITED: "The model provider's rate limit was reached.",
+    DAILY_QUOTA: "The model provider's daily quota is used up.",
+    UNREADABLE_ANSWER: "The model's answer could not be read as project links.",
+    PROVIDER_REJECTED: (
+        "The model provider refused the request; retrying will not help until an "
+        "administrator fixes the configuration."
+    ),
+    WORKER_LOST: "The linking stopped without finishing.",
+    DISPATCH_FAILED: "The linking could not be started.",
+    JOB_ERROR: (
+        "The linking failed with an internal error; an administrator can find the cause in "
+        "the worker's log."
+    ),
+}
+
+
+def project_link_reason(code: str | None) -> str | None:
+    """The sentence for a stored links code, None for none. A code this
+    map does not know (none is written today) gets the internal-error
+    sentence rather than nothing, so a failure never shows without a
+    reason."""
+    if code is None:
+        return None
+    return PROJECT_LINK_REASONS.get(code, PROJECT_LINK_REASONS[JOB_ERROR])
 
 
 def model_failure_code(exc: BaseException) -> str:
