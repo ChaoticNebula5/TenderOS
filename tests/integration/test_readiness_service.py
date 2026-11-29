@@ -276,6 +276,8 @@ _EXPECTED_COUNTS_KEYS = {
     "compliance_decisions_reopened",
     # Plan item 127: decisions made before their requirement's words changed.
     "compliance_decisions_predating_edit",
+    # Plan item 131: mandatory requirements decided non_compliant.
+    "mandatory_requirements_not_met",
 }
 
 

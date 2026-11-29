@@ -4,14 +4,15 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
-# The 14 blocker categories readiness_service.py actually produces
+# The 15 blocker categories readiness_service.py actually produces
 # (the constants atop readiness_service.py - the Build Guide's 7 required
 # categories plus this project's own red_team_review_incomplete, since plan
 # item 86 selected_employee_removed, since plan item 99
 # document_not_parsed, since plan item 104 document_not_extracted, since
 # plan item 121 reopened_compliance_decision, since plan item 124
-# reanalysis_not_applied, and since plan item 127
-# compliance_decision_predates_edit). Restated
+# reanalysis_not_applied, since plan item 127
+# compliance_decision_predates_edit, and since plan item 131
+# mandatory_requirement_not_met). Restated
 # here as literal strings rather than imported, matching this schema
 # module's existing convention (schemas/gates.py's GateDecisionRequest.
 # decision does the same for its three values) - a new category added to that file without
@@ -37,6 +38,8 @@ _BlockerCategory = Literal[
     # Plan item 127: a compliance decision made before its requirement's
     # words changed.
     "compliance_decision_predates_edit",
+    # Plan item 131: a mandatory requirement decided non_compliant.
+    "mandatory_requirement_not_met",
 ]
 
 
@@ -79,6 +82,9 @@ class ReadinessCounts(BaseModel):
     # Plan item 127: compliance decisions made before their requirement's
     # words changed. None on a report stored before this count existed.
     compliance_decisions_predating_edit: int | None = None
+    # Plan item 131: mandatory requirements decided non_compliant. None on a
+    # report stored before this count existed.
+    mandatory_requirements_not_met: int | None = None
 
 
 class ReadinessReportResponse(BaseModel):

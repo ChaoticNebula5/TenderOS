@@ -21,9 +21,11 @@ old words.
   existing, when they differ (an edit that committed while it ran).
 
 Real Postgres. Decisions are written with persist_compliance_decision, as
-the compliance tests do; non_compliant is used so no other readiness
-blocker depends on the entry. Readiness is evaluated on an unprojected
-graph and only this item's two categories are read.
+the compliance tests do; non_compliant is used so blocker 2 does not read
+the entry. On these mandatory requirements it also adds plan item 131's
+mandatory_requirement_not_met, which no test here reads. Readiness is
+evaluated on an unprojected graph and only this item's two categories are
+read.
 """
 
 import asyncio

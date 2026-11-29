@@ -1630,6 +1630,8 @@ export interface ReadinessCounts {
   compliance_decisions_reopened?: number | null;
   // Plan item 127: null on a report stored before this count existed.
   compliance_decisions_predating_edit?: number | null;
+  // Plan item 131: null on a report stored before this count existed.
+  mandatory_requirements_not_met?: number | null;
 }
 
 export interface ReadinessReportResponse {

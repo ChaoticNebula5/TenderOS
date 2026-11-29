@@ -65,6 +65,10 @@ REANALYSIS_NOT_APPLIED = "reanalysis_not_applied"
 # Plan item 127: a compliance decision made before an edit, merge or split
 # changed its requirement's words, not yet approved or overridden since.
 COMPLIANCE_DECISION_PREDATES_EDIT = "compliance_decision_predates_edit"
+# Plan item 131: a mandatory requirement decided non_compliant, approved or
+# not. Only a change of the decision or of the mandatory flag clears it;
+# otherwise the final gate's waiver is the recorded choice to go ahead.
+MANDATORY_REQUIREMENT_NOT_MET = "mandatory_requirement_not_met"
 
 # Every blocker-10 message ends on how to get a new run. A run still open
 # (one waiting at the final gate, say) refuses a new one (WORKFLOW_RUN_ACTIVE)
@@ -339,6 +343,7 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
             mandatory_requirement_ids
         )
         mandatory_unresolved = 0
+        mandatory_not_met = 0
         requirements_completed = 0
         for requirement in requirements:
             if requirement.human_reviewed:
@@ -357,9 +362,31 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
                         "resolved compliance decision.",
                     )
                 )
+            # Blocker 14 (plan item 131, Q1 a): a decision was made, and it
+            # says the bid does not meet the requirement. Approved or not
+            # (Q3 a): an approval says the decision is right, and going ahead
+            # without the requirement is the final gate's choice, recorded by
+            # its waiver. partially_compliant is not one (Q2 a): it is an
+            # affirmative answer everywhere else, and blocker 2 asks it for
+            # valid evidence. A marked or reopened entry keeps its blocker 13
+            # or 11 beside this one (Q4 a): they clear differently.
+            elif entry.status == "non_compliant":
+                mandatory_not_met += 1
+                blockers.append(
+                    _blocker(
+                        MANDATORY_REQUIREMENT_NOT_MET,
+                        "requirement",
+                        requirement.id,
+                        f"Mandatory requirement {requirement.display_code} is decided "
+                        "non_compliant: the bid does not meet it. If the decision is wrong, "
+                        "change it on the Compliance page; to submit without meeting it, "
+                        "approve the final gate with Waive outstanding blockers ticked.",
+                    )
+                )
         counts["requirements_total"] = len(requirements)
         counts["requirements_completed"] = requirements_completed
         counts["mandatory_requirements_unresolved"] = mandatory_unresolved
+        counts["mandatory_requirements_not_met"] = mandatory_not_met
 
         # ------------------------------------------------------------
         # 2. Compliant decision without valid evidence
