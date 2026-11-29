@@ -9,6 +9,7 @@ import {
   listImportItems,
   rejectImportItem,
   retryImportItem,
+  retryProjectLinks,
   uploadCertifications,
   uploadEmployeeMaster,
   uploadResumes,
@@ -74,7 +75,8 @@ import "./TalentImportReview.css";
 //   locator also matches ANY ancestor section of the heading, so the Items
 //   <section> is a direct child of <main>, never nested. That "Approve" is a
 //   substring match, so plan item 111's buttons ("Merge into NAME", "Import
-//   as a new person") never contain the word.
+//   as a new person") never contain the word, nor plan item 128's "Retry
+//   linking projects".
 // - A batch's status is computed from its items on every read
 //   (knowledge_service._compute_batch_progress), so after an Approve or
 //   Reject the batch list is read again too (item 66 walk: the batch row
@@ -106,7 +108,7 @@ export function TalentImportReview() {
   // button carries aria-busy, and both of that row's buttons are disabled.
   const [acting, setActing] = useState<{
     itemId: string;
-    action: "approve" | "reject" | "pick" | "new" | "apply" | "record" | "retry";
+    action: "approve" | "reject" | "pick" | "new" | "apply" | "record" | "retry" | "links";
     employeeId?: string;
   } | null>(null);
   // Plan item 112: a certification batch's holder choice (the organization's
@@ -413,6 +415,22 @@ export function TalentImportReview() {
     }
   }
 
+  // Plan item 128: an imported resume whose projects failed to link has
+  // them linked again (the WORKED_ON call alone). The items are read again:
+  // the row now reads "Linking", and the poll follows it until it ends.
+  async function handleRetryLinks(itemId: string) {
+    setError(null);
+    setActing({ itemId, action: "links" });
+    try {
+      await retryProjectLinks(itemId);
+      await refreshSelectedItems();
+    } catch (err) {
+      await handleDecisionError(err, "Retry linking projects");
+    } finally {
+      setActing(null);
+    }
+  }
+
   const selectedBatch = batches?.find((b) => b.id === selectedBatchId) ?? null;
   // Plan item 80: a resume item in review merges into the employee it
   // names, so one naming none can only be rejected (Approve hidden), as
@@ -436,18 +454,23 @@ export function TalentImportReview() {
   // finished, so its last items show.
   const openBatchUnfinished =
     selectedBatch !== null && UNFINISHED_BATCH_STATUSES.has(selectedBatch.status);
+  // Plan item 128 (Q2 a): an imported resume's projects are linked after
+  // its import, so a finished batch can still have rows reading "Linking";
+  // its items are read again until each has ended.
+  const openItemsLinking = (items ?? []).some((i) => i.project_links_status === "pending");
   const batchPoll = useBoundedPoll(
     async () => {
       await refreshBatches(true);
-      if (selectedBatchId !== null && openBatchUnfinished) {
+      if (selectedBatchId !== null && (openBatchUnfinished || openItemsLinking)) {
         await readOpenBatchItems(selectedBatchId).catch(() => {
           // As the batch read: quiet, the next read tries again.
         });
       }
     },
-    (batches ?? []).some((b) => UNFINISHED_BATCH_STATUSES.has(b.status)),
+    (batches ?? []).some((b) => UNFINISHED_BATCH_STATUSES.has(b.status)) || openItemsLinking,
     (batches ?? [])
       .map((b) => `${b.id}:${b.status}:${b.total_items}:${b.completed_items}:${b.failed_items}`)
+      .concat((items ?? []).map((i) => `${i.id}:${i.project_links_status ?? ""}`))
       .join(","),
   );
 
@@ -645,6 +668,18 @@ export function TalentImportReview() {
                             Retry
                           </Button>
                         )}
+                        {item.status === "approved" &&
+                          resumeBatch &&
+                          item.project_links_status === "failed" && (
+                            <Button
+                              variant="quiet"
+                              onClick={() => handleRetryLinks(item.id)}
+                              disabled={busy}
+                              busy={busy && acting?.action === "links"}
+                            >
+                              Retry linking projects
+                            </Button>
+                          )}
                       </td>
                     </tr>
                   );
@@ -696,6 +731,18 @@ function ItemDetail({
   return (
     <>
       {item.error_message && <p className="talent-import__reason">{item.error_message}</p>}
+      {/* Plan item 128: the import succeeded (the status badge says so);
+          this line is about the second call, which links the employee to
+          the organization's past projects. */}
+      {item.status === "approved" && item.project_links_status === "failed" && (
+        <p className="talent-import__reason">
+          This employee&apos;s projects from this resume were not linked:{" "}
+          {item.project_links_message ?? "the reason was not recorded."}
+        </p>
+      )}
+      {item.status === "approved" && item.project_links_status === "pending" && (
+        <p className="talent-import__match">Linking this employee&apos;s projects.</p>
+      )}
       {item.target_employee !== null && <ResumeMatch item={item} target={item.target_employee} />}
       {item.master_target !== null && <MasterMatch item={item} target={item.master_target} />}
       {resumeBatch &&

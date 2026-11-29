@@ -907,6 +907,21 @@ export interface EmployeeResponse {
   profile_last_verified_at: string | null;
   profile_verified_by: string | null;
   resume_document_id: string | null;
+  // Plan item 128: the resumes whose projects were not linked to this
+  // employee. Sent by the routes that answer with one employee; null on the
+  // bid-eligible list.
+  project_link_failures?: ProjectLinkFailure[] | null;
+}
+
+// Plan item 128: one resume whose projects were not linked. `source_ref` is
+// the import item's (sourceRefLabel shows its file name); `retryable` is
+// false for an archived employee, whom the retry refuses.
+export interface ProjectLinkFailure {
+  import_item_id: string;
+  source_ref: string;
+  error_code: string | null;
+  reason: string | null;
+  retryable: boolean;
 }
 
 export interface ImportBatchResponse {
@@ -931,6 +946,12 @@ export interface ImportItemResponse {
   error_message: string | null;
   created_at: string;
   updated_at: string;
+  // Plan item 128: whether this resume's projects were linked to its
+  // employee (null for an item that never settled into one), and, once
+  // failed, the code and its fixed sentence.
+  project_links_status?: "pending" | "linked" | "failed" | null;
+  project_links_error_code?: string | null;
+  project_links_message?: string | null;
 }
 
 // Plan item 80: the employee a resume item names, as the review panel
@@ -1172,6 +1193,14 @@ export function rejectImportItem(
 // it is no longer failed, so a second click queues nothing).
 export function retryImportItem(itemId: string): Promise<ImportItemResponse> {
   return apiFetch<ImportItemResponse>(`/knowledge/import-items/${itemId}/retry`, {
+    method: "POST",
+  });
+}
+
+// Plan item 128: the WORKED_ON call again, for an imported resume whose
+// projects failed to link. 409 PROJECT_LINKS_NOT_FAILED when they did not.
+export function retryProjectLinks(itemId: string): Promise<ImportItemResponse> {
+  return apiFetch<ImportItemResponse>(`/knowledge/import-items/${itemId}/project-links/retry`, {
     method: "POST",
   });
 }

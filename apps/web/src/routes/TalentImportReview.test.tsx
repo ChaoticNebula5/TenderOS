@@ -24,6 +24,7 @@ vi.mock("../api/client", async (importOriginal) => {
     listCertificateHolders: vi.fn(),
     rejectImportItem: vi.fn(),
     retryImportItem: vi.fn(),
+    retryProjectLinks: vi.fn(),
     uploadResumes: vi.fn(),
     uploadEmployeeMaster: vi.fn(),
     uploadCertifications: vi.fn(),
@@ -42,6 +43,7 @@ const listCertificateHolders = vi.mocked(apiClient.listCertificateHolders);
 const uploadResumes = vi.mocked(apiClient.uploadResumes);
 const rejectImportItem = vi.mocked(apiClient.rejectImportItem);
 const retryImportItem = vi.mocked(apiClient.retryImportItem);
+const retryProjectLinks = vi.mocked(apiClient.retryProjectLinks);
 
 function batch(overrides: Partial<ImportBatchResponse> = {}): ImportBatchResponse {
   return {
@@ -1355,6 +1357,160 @@ describe("plan item 112: employee-master and certification approval", () => {
       expect(row).toHaveTextContent(
         "A certificate held by the company rather than a person cannot be recorded yet",
       );
+    });
+  });
+});
+
+// Plan item 128: an imported resume whose projects were not linked to its
+// employee says so on its row, with Retry linking projects; one still being
+// linked says that, and the page keeps reading the items until it ends. The
+// import's own status badge stays Approved.
+describe("plan item 128: a resume's project links", () => {
+  const REASON = "The model provider was unavailable on every attempt.";
+  const LINKS_FAILED = item({
+    id: "i5",
+    source_ref: "00000000-0000-4000-8000-000000000005/resume_tamsin_quill.docx",
+    status: "approved",
+    project_links_status: "failed",
+    project_links_error_code: "PROVIDER_UNAVAILABLE",
+    project_links_message: REASON,
+  });
+  const LINKING = item({
+    id: "i6",
+    source_ref: "00000000-0000-4000-8000-000000000006/resume_ida_quill.docx",
+    project_links_status: "pending",
+  });
+  const LINKED = item({ id: "i7", project_links_status: "linked" });
+
+  function rowFor(sourceLabel: string): HTMLElement {
+    return within(itemsSection())
+      .getAllByRole("row")
+      .find((r) => r.querySelector("td")?.textContent === sourceLabel)!;
+  }
+
+  async function open(user: ReturnType<typeof userEvent.setup>) {
+    listImportBatches.mockResolvedValue([
+      batch({ status: "completed", total_items: 3, completed_items: 3, failed_items: 0 }),
+    ]);
+    await user.click(await screen.findByRole("button", { name: "Review items" }));
+    await screen.findByText("resume_tamsin_quill.docx");
+  }
+
+  it("shows a failed row's reason and Retry linking projects, which calls the route", async () => {
+    listImportItems.mockResolvedValue([LINKS_FAILED, LINKED]);
+    retryProjectLinks.mockResolvedValue({ ...LINKS_FAILED, project_links_status: "pending" });
+    const user = userEvent.setup();
+    renderScreen();
+    await open(user);
+    const row = rowFor("resume_tamsin_quill.docx");
+    expect(row).toHaveTextContent(
+      `This employee's projects from this resume were not linked: ${REASON}`,
+    );
+    expect(within(row).getByText("Approved")).toBeTruthy();
+
+    const itemReads = listImportItems.mock.calls.length;
+    listImportItems.mockResolvedValue([{ ...LINKS_FAILED, project_links_status: "pending" }]);
+    await user.click(within(row).getByRole("button", { name: "Retry linking projects" }));
+
+    expect(retryProjectLinks).toHaveBeenCalledWith("i5");
+    expect(retryImportItem).not.toHaveBeenCalled();
+    await waitFor(() => expect(listImportItems.mock.calls.length).toBeGreaterThan(itemReads));
+    await waitFor(() =>
+      expect(within(itemsSection()).queryByRole("button", { name: /linking/i })).toBeNull(),
+    );
+    expect(within(itemsSection()).getByText("Linking this employee's projects.")).toBeTruthy();
+  });
+
+  it("shows nothing new on a linked row or a row with no links state", async () => {
+    listImportItems.mockResolvedValue([LINKS_FAILED, LINKED, item({ id: "i8" })]);
+    const user = userEvent.setup();
+    renderScreen();
+    await open(user);
+    const rows = within(itemsSection()).getAllByRole("row").slice(1);
+    const quiet = rows.filter((r) => !r.textContent?.includes("resume_tamsin_quill.docx"));
+    expect(quiet).toHaveLength(2);
+    for (const row of quiet) {
+      expect(within(row).queryAllByRole("button")).toHaveLength(0);
+      expect(row).not.toHaveTextContent(/linked|Linking/);
+    }
+  });
+
+  it("names no new button with the word Approve (full-flow.spec.ts's per-row Approve)", async () => {
+    listImportItems.mockResolvedValue([LINKS_FAILED, LINKING]);
+    const user = userEvent.setup();
+    renderScreen();
+    await open(user);
+    expect(within(itemsSection()).queryAllByRole("button", { name: /approve/i })).toHaveLength(0);
+  });
+
+  it("shows a refused retry's message", async () => {
+    listImportItems.mockResolvedValue([LINKS_FAILED]);
+    retryProjectLinks.mockRejectedValue(
+      new apiClient.ApiError(409, {
+        error: {
+          code: "PROJECT_LINKS_NOT_FAILED",
+          message:
+            "This resume's projects are being linked now; only links that failed can be retried.",
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    renderScreen();
+    await open(user);
+    await user.click(
+      within(rowFor("resume_tamsin_quill.docx")).getByRole("button", {
+        name: "Retry linking projects",
+      }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Retry linking projects failed: This resume's projects are being linked now",
+    );
+  });
+
+  describe("with fake timers", () => {
+    async function advance(ms: number) {
+      if (ms === 0) {
+        await act(async () => {});
+        return;
+      }
+      for (let left = ms; left > 0; left -= 1_000) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(Math.min(left, 1_000));
+        });
+      }
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("keeps reading a finished batch's items while a row is linking, then stops", async () => {
+      listImportBatches.mockResolvedValue([
+        batch({ status: "completed", total_items: 1, completed_items: 1, failed_items: 0 }),
+      ]);
+      listImportItems
+        .mockResolvedValueOnce([LINKING])
+        .mockResolvedValueOnce([LINKING])
+        .mockResolvedValue([{ ...LINKING, project_links_status: "linked" }]);
+
+      renderScreen();
+      await advance(0);
+      fireEvent.click(screen.getByRole("button", { name: "Review items" }));
+      await advance(0);
+      expect(screen.getByText("Linking this employee's projects.")).toBeTruthy();
+
+      await advance(2_000);
+      await advance(4_000);
+      expect(screen.queryByText("Linking this employee's projects.")).toBeNull();
+
+      const itemReads = listImportItems.mock.calls.length;
+      expect(itemReads).toBeGreaterThanOrEqual(3);
+      await advance(10 * 60_000);
+      expect(listImportItems).toHaveBeenCalledTimes(itemReads);
     });
   });
 });

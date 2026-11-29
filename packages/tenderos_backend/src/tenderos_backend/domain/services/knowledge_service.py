@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime
 from typing import TypedDict
 
 from pydantic import ValidationError
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 from tenderos_backend.agents.knowledge.certifications_xlsx import CertificationRow
@@ -249,6 +250,19 @@ class ImportItemNotFailedError(Exception):
         self.status = status
 
 
+class ProjectLinksNotFailedError(Exception):
+    """Plan item 128: only an imported resume whose projects failed to link
+    is retried. Links pending (a retry already queued, so a second click
+    lands here), linked, or never started (an item not imported, or one from
+    before migration 051) are refused before any event is written, so a
+    retry never repeats a paid call that is running or has succeeded.
+    `status` is the links state, None for none."""
+
+    def __init__(self, status: str | None) -> None:
+        super().__init__(status)
+        self.status = status
+
+
 class TenderNotFoundError(Exception):
     pass
 
@@ -299,6 +313,28 @@ def knowledge_import_job_id(document_id: uuid.UUID | str, event_id: uuid.UUID | 
     hash existed. Plan item 122: built here so the dispatcher and the import
     item reaper ask RQ about the same job."""
     return f"knowledge_import_{document_id}_{event_id}"
+
+
+def resume_merge_job_id(import_item_id: uuid.UUID | str, event_id: uuid.UUID | str) -> str:
+    """The RQ job id of a ResumeMergeApproved event's WORKED_ON job (plan
+    item 80's id, moved here by plan item 128 so the dispatcher and the
+    reaper's links rule ask RQ about the same job, as
+    knowledge_import_job_id). The event id keeps a retry's job apart from
+    the approval's."""
+    return f"resume_merge_{import_item_id}_{event_id}"
+
+
+def _pending_project_links(event_id: uuid.UUID | None) -> dict[str, object]:
+    """Plan item 128: the links state an approving write sets, waiting on
+    the job of `event_id` (None only for an import job enqueued before
+    migration 048, or a test calling import_resume directly; the job then
+    ends it under None too). The database's clock, as the item's own."""
+    return {
+        "project_links_status": "pending",
+        "project_links_error_code": None,
+        "project_links_event_id": event_id,
+        "project_links_updated_at": func.now(),
+    }
 
 
 async def _queue_resume_import_in_uow(
@@ -395,8 +431,9 @@ async def fail_import_item(
     """Ends a pending item failed with its code's fixed message, only while
     it still names `import_event_id` (plan item 122). False when it does not:
     a retry superseded this job, the reaper already ended it, or the job's
-    own resolution did (a failure after the item imported, in WORKED_ON,
-    leaves the imported item alone)."""
+    own resolution did. Plan item 128: a WORKED_ON failure after the item
+    imported no longer comes here; it is recorded on the links state
+    (end_project_links) and the imported item is left alone."""
     async with UnitOfWork() as uow:
         failed = await uow.knowledge.finish_import_item(
             item_id,
@@ -1225,6 +1262,12 @@ async def import_resume(
     payload = profile.model_dump()
 
     async def finish(uow: UnitOfWork, **fields: object) -> KnowledgeImportItem:
+        if fields.get("status") == "approved":
+            # Plan item 128: an item that settles into an employee is to have
+            # its projects linked by this same job, next (WORKED_ON); pending
+            # under the job's event, in the transaction that approves it, so
+            # a job lost before the call leaves a state the reaper can end.
+            fields.update(_pending_project_links(import_event_id))
         finished = await uow.knowledge.finish_import_item(
             import_item.id, import_event_id, extracted_payload=payload, **fields
         )
@@ -2296,6 +2339,18 @@ async def approve_import_item(
         fields: dict[str, object] = {"status": "approved"}
         if new_target is not None:
             fields["target_knowledge_item_id"] = new_target
+        if merge_changes is not None:
+            # A resume merged: its WORKED_ON extraction is queued (Q6), and
+            # plan item 128's links state waits on that event's job, written
+            # with the approval.
+            merge_event = await uow.outbox.create(
+                aggregate_type=AGGREGATE_KNOWLEDGE_IMPORT_ITEM,
+                aggregate_id=item_id,
+                event_type=EVENT_RESUME_MERGE_APPROVED,
+                payload=resume_merge_approved_payload(item_id),
+                idempotency_key=resume_merge_approved_idempotency_key(item_id),
+            )
+            fields.update(_pending_project_links(merge_event.id))
         updated = await uow.knowledge.update_import_item(item_id, **fields)
         metadata: dict[str, object] | None = None
         changes = merge_changes if merge_changes is not None else master_changes
@@ -2320,14 +2375,6 @@ async def approve_import_item(
             after={"status": updated.status},
             metadata=metadata,
         )
-        if merge_changes is not None:
-            await uow.outbox.create(
-                aggregate_type=AGGREGATE_KNOWLEDGE_IMPORT_ITEM,
-                aggregate_id=item_id,
-                event_type=EVENT_RESUME_MERGE_APPROVED,
-                payload=resume_merge_approved_payload(item_id),
-                idempotency_key=resume_merge_approved_idempotency_key(item_id),
-            )
         await uow.commit()
         return updated
 
@@ -2688,8 +2735,20 @@ async def import_item_as_new_employee(
         await uow.knowledge.associate_knowledge_item_chunks(
             knowledge_item.id, [chunk.id for chunk in chunks]
         )
+        # The WORKED_ON extraction's event first, so the approving write
+        # names it (plan item 128's links state).
+        event = await uow.outbox.create(
+            aggregate_type=AGGREGATE_KNOWLEDGE_IMPORT_ITEM,
+            aggregate_id=item_id,
+            event_type=EVENT_RESUME_MERGE_APPROVED,
+            payload=resume_merge_approved_payload(item_id),
+            idempotency_key=resume_merge_approved_idempotency_key(item_id),
+        )
         updated = await uow.knowledge.update_import_item(
-            item_id, status="approved", target_knowledge_item_id=knowledge_item.id
+            item_id,
+            status="approved",
+            target_knowledge_item_id=knowledge_item.id,
+            **_pending_project_links(event.id),
         )
         await uow.audit.create(
             organization_id=organization_id,
@@ -2705,13 +2764,6 @@ async def import_item_as_new_employee(
                 "employee": str(knowledge_item.id),
                 "candidates": sorted(str(e.knowledge_item_id) for e, _ in matches),
             },
-        )
-        await uow.outbox.create(
-            aggregate_type=AGGREGATE_KNOWLEDGE_IMPORT_ITEM,
-            aggregate_id=item_id,
-            event_type=EVENT_RESUME_MERGE_APPROVED,
-            payload=resume_merge_approved_payload(item_id),
-            idempotency_key=resume_merge_approved_idempotency_key(item_id),
         )
         await uow.commit()
         return updated
@@ -2888,6 +2940,139 @@ async def retry_import_item(
         retried = await uow.knowledge.get_import_item(item_id)
     assert retried is not None
     return retried
+
+
+async def retry_project_links(
+    item_id: uuid.UUID, organization_id: uuid.UUID, actor_user_id: uuid.UUID
+) -> KnowledgeImportItem:
+    """Plan item 128 (Q3 a): a person retries linking an imported resume's
+    employee to the organization's past projects, after the WORKED_ON call
+    failed. In one transaction, under the item's row lock: a new
+    ResumeMergeApproved event with a fresh idempotency key, the links back to
+    pending under it (the code cleared, the cap's clock reset), and an audit
+    row. The event's job (process_resume_merge_approved) makes the WORKED_ON
+    call alone, from the stored profile and the resume's chunks; the profile
+    call and the import are never repeated.
+
+    Refused, before anything is written (each the same refusal the item's
+    other decisions use, except the first):
+    - an item outside a resume batch (ImportItemTypeUnsupportedError);
+    - an item not approved, or whose links are not failed
+      (ProjectLinksNotFailedError): pending (a second click lands here),
+      linked, or none;
+    - an item naming no employee, or one that no longer exists
+      (ImportItemNoTargetError), or an archived one (EmployeeArchivedError);
+    - a resume whose document is gone (ImportItemSourceMissingError);
+    - a stored profile that cannot be read (ImportItemPayloadInvalidError):
+      the job would only fail on it."""
+    async with UnitOfWork() as uow:
+        item = await uow.knowledge.get_import_item_for_update(item_id)
+        if item is None:
+            raise ImportItemNotFoundError()
+        batch = await uow.knowledge.get_import_batch(item.batch_id)
+        if batch is None or batch.import_type != "bulk_resumes":
+            raise ImportItemTypeUnsupportedError()
+        if item.status != "approved" or item.project_links_status != "failed":
+            raise ProjectLinksNotFailedError(item.project_links_status)
+        if item.target_knowledge_item_id is None:
+            raise ImportItemNoTargetError()
+        knowledge_item = await uow.knowledge.get_knowledge_item(item.target_knowledge_item_id)
+        if knowledge_item is None:
+            raise ImportItemNoTargetError()
+        if knowledge_item.status == KNOWLEDGE_ITEM_ARCHIVED:
+            raise EmployeeArchivedError()
+        document = (
+            await uow.documents.get(item.source_document_id)
+            if item.source_document_id is not None
+            else None
+        )
+        if document is None:
+            raise ImportItemSourceMissingError()
+        if _item_profile(item) is None:
+            raise ImportItemPayloadInvalidError()
+        before = {
+            "project_links_status": item.project_links_status,
+            "project_links_error_code": item.project_links_error_code,
+        }
+        event = await uow.outbox.create(
+            aggregate_type=AGGREGATE_KNOWLEDGE_IMPORT_ITEM,
+            aggregate_id=item_id,
+            event_type=EVENT_RESUME_MERGE_APPROVED,
+            payload=resume_merge_approved_payload(item_id),
+            idempotency_key=resume_merge_approved_idempotency_key(item_id, uuid.uuid4()),
+        )
+        if not await uow.knowledge.requeue_failed_project_links(item_id, event.id):
+            # Unreachable under the row lock; kept so a change to the lock
+            # cannot quietly write an event for links that stayed failed.
+            raise ProjectLinksNotFailedError(item.project_links_status)
+        await uow.audit.create(
+            organization_id=organization_id,
+            actor_type="user",
+            actor_id=str(actor_user_id),
+            action="knowledge_import_item_project_links_retry",
+            target_type="knowledge_import_item",
+            target_id=item_id,
+            before=before,
+            after={"project_links_status": "pending", "project_links_event_id": str(event.id)},
+        )
+        await uow.commit()
+    async with UnitOfWork() as uow:
+        retried = await uow.knowledge.get_import_item(item_id)
+    assert retried is not None
+    return retried
+
+
+async def end_project_links(
+    item_id: uuid.UUID, event_id: uuid.UUID | None, status: str, error_code: str | None = None
+) -> bool:
+    """The WORKED_ON job's end write (plan item 128): `linked`, or `failed`
+    with its code, only while the links are pending under the job's own
+    event. False when they are not (a retry superseded the job, or the
+    reaper already ended them), and then nothing is written."""
+    async with UnitOfWork() as uow:
+        ended = await uow.knowledge.end_project_links(item_id, event_id, status, error_code)
+        await uow.commit()
+        return ended
+
+
+@dataclass(frozen=True)
+class ProjectLinkFailure:
+    """Plan item 128 (Q6 a): one resume whose projects were not linked to
+    the employee, as the employee page shows it: the import item (the retry's
+    target), its source_ref (the screen shows the file name), the code and
+    its sentence, and whether Retry linking projects is offered (not for an
+    archived employee, whom the retry refuses)."""
+
+    import_item_id: uuid.UUID
+    source_ref: str
+    error_code: str | None
+    reason: str | None
+    retryable: bool
+
+
+async def list_project_link_failures(
+    employee_knowledge_item_id: uuid.UUID,
+) -> list[ProjectLinkFailure]:
+    """This employee's resume items whose projects failed to link, oldest
+    first; [] for an employee with none, or none at all."""
+    async with UnitOfWork() as uow:
+        items = await uow.knowledge.list_failed_project_links_for_employee(
+            employee_knowledge_item_id
+        )
+        if not items:
+            return []
+        knowledge_item = await uow.knowledge.get_knowledge_item(employee_knowledge_item_id)
+    retryable = knowledge_item is not None and knowledge_item.status != KNOWLEDGE_ITEM_ARCHIVED
+    return [
+        ProjectLinkFailure(
+            import_item_id=item.id,
+            source_ref=item.source_ref,
+            error_code=item.project_links_error_code,
+            reason=import_failures.project_link_reason(item.project_links_error_code),
+            retryable=retryable,
+        )
+        for item in items
+    ]
 
 
 @dataclass(frozen=True)

@@ -1,7 +1,9 @@
 from datetime import date, datetime
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
+from tenderos_backend.domain import import_failures
 
 
 class KnowledgeItemResponse(BaseModel):
@@ -16,6 +18,21 @@ class KnowledgeItemResponse(BaseModel):
     source_chunk_id: UUID | None
     created_at: datetime
     updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ProjectLinkFailureResponse(BaseModel):
+    """Plan item 128: one resume whose projects were not linked
+    (knowledge_service.ProjectLinkFailure). `source_ref` is the item's (the
+    screen shows its file name); `retryable` is false for an archived
+    employee, whom the retry refuses."""
+
+    import_item_id: UUID
+    source_ref: str
+    error_code: str | None
+    reason: str | None
+    retryable: bool
 
     model_config = {"from_attributes": True}
 
@@ -36,6 +53,11 @@ class EmployeeResponse(BaseModel):
     profile_last_verified_at: datetime | None
     profile_verified_by: UUID | None
     resume_document_id: UUID | None
+    # Plan item 128 (Q6 a): the resumes whose projects were not linked to
+    # this employee, for the employee page's notice. Set by the routes that
+    # answer with one employee (read, edit, verify, replace resume); null on
+    # the bid-eligible list, which does not read them.
+    project_link_failures: list[ProjectLinkFailureResponse] | None = None
 
     # parsed_profile is deliberately absent: it carries the raw LLM
     # extraction (certification_mentions/project_mentions and everything
@@ -68,6 +90,20 @@ class ImportItemResponse(BaseModel):
     error_message: str | None
     created_at: datetime
     updated_at: datetime
+    # Plan item 128: whether this resume's projects were linked to its
+    # employee (null for an item that never settled into one, and for items
+    # from before migration 051), and the code when they were not.
+    project_links_status: Literal["pending", "linked", "failed"] | None = None
+    project_links_error_code: str | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def project_links_message(self) -> str | None:
+        """The fixed sentence for the stored code, never the exception's
+        text (import_failures.PROJECT_LINK_REASONS); null unless failed."""
+        if self.project_links_status != "failed":
+            return None
+        return import_failures.project_link_reason(self.project_links_error_code)
 
     # extracted_payload is deliberately absent from the list/summary shape
     # used elsewhere - it is exposed only where a reviewer actually needs

@@ -302,8 +302,12 @@ def _resume_merge_approved_dispatch(
     return (
         "workflow",
         process_resume_merge_approved,
-        (import_item_id,),
-        f"resume_merge_{import_item_id}_{event.id}",
+        # Plan item 128: the event id too, the token the item's project
+        # links are ended under (a person's retry writes a new event).
+        (import_item_id, str(event.id)),
+        # Built by knowledge_service.resume_merge_job_id, which the import
+        # item reaper's links rule uses to ask RQ about the same job.
+        knowledge_service.resume_merge_job_id(import_item_id, event.id),
     )
 
 
@@ -669,6 +673,7 @@ async def _dispatch_claimed_event(queues: dict[str, Queue], event_id: uuid.UUID)
                 await _fail_dead_lettered_operation(uow, event)
                 await _fail_dead_lettered_run(uow, event)
                 await import_item_reaper.fail_dead_lettered_import_items(uow, event)
+                await import_item_reaper.fail_dead_lettered_project_links(uow, event)
                 logger.error(
                     "outbox event %s (%s/%s) failed %d attempts; marked failed "
                     "(dead letter, needs a manual re-drive)",
@@ -936,7 +941,8 @@ async def _reap_lost_import_items(inspector: RunJobInspector) -> None:
     in either is logged and swallowed and does not skip the other: a Redis
     outage stops only the RQ rule, never the cap. The cap asks the same
     inspector first and leaves an item whose job may still run (PR 41's
-    review); with Redis unreachable it applies without asking."""
+    review); with Redis unreachable it applies without asking. Plan item
+    128: then the same two passes over imported resumes' project links."""
     try:
         lost = await import_item_reaper.reap_lost_import_items(REAPER_BATCH_SIZE, inspector.verdict)
         if lost:
@@ -960,6 +966,36 @@ async def _reap_lost_import_items(inspector: RunJobInspector) -> None:
             )
     except Exception:
         logger.exception("import item cap reaper failed; will retry on a later tick")
+    # Plan item 128: the same two passes for imported resumes' project
+    # links, each logged and swallowed on its own as the two above.
+    try:
+        lost_links = await import_item_reaper.reap_lost_project_links(
+            REAPER_BATCH_SIZE, inspector.verdict
+        )
+        if lost_links:
+            logger.warning(
+                "failed the project links of %d import item(s) whose RQ job will never end "
+                "them: %s",
+                len(lost_links),
+                ", ".join(
+                    f"{r.item_id} ({r.error_code}, {r.rule}, job {r.job_id})" for r in lost_links
+                ),
+            )
+    except Exception:
+        logger.exception("project links reaper failed; will retry on a later tick")
+    try:
+        capped_links = await import_item_reaper.reap_project_links_past_cap(
+            REAPER_BATCH_SIZE, inspector.verdict
+        )
+        if capped_links:
+            logger.warning(
+                "failed the project links of %d import item(s) pending longer than the %s cap: %s",
+                len(capped_links),
+                import_item_reaper.MAX_PENDING_AGE,
+                ", ".join(f"{r.item_id} ({r.error_code})" for r in capped_links),
+            )
+    except Exception:
+        logger.exception("project links cap reaper failed; will retry on a later tick")
 
 
 async def _reap_lost_reanalyses(inspector: RunJobInspector) -> None:

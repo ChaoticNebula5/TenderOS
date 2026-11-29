@@ -388,8 +388,9 @@ async def test_an_unexpected_error_ends_the_item_as_job_error_and_is_raised(mode
 
 
 async def test_a_failure_after_the_import_leaves_the_item_imported(model):
-    """WORKED_ON's call fails after the resume imported: the failure write
-    finds the item no longer pending, so the imported item stays approved."""
+    """WORKED_ON's call fails after the resume imported: the imported item
+    stays approved. Plan item 128: the failure is recorded on the item's
+    project links instead (test_project_link_failures.py has the rest)."""
     org_id, user_id = await _org()
     document = await _resume(org_id, user_id)
     batch_id = await _upload(org_id, user_id, [document])
@@ -400,6 +401,10 @@ async def test_a_failure_after_the_import_leaves_the_item_imported(model):
 
     item = await _item(batch_id, document)
     assert (item.status, item.error_code, item.error_message) == ("approved", None, None)
+    assert (item.project_links_status, item.project_links_error_code) == (
+        "failed",
+        import_failures.PROVIDER_UNAVAILABLE,
+    )
 
 
 # --- the guard: no paid call for an item already ended or superseded ---------

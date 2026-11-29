@@ -5,16 +5,18 @@ import {
   getEmployee,
   patchEmployeeProfile,
   replaceEmployeeResume,
+  retryProjectLinks,
   verifyEmployee,
 } from "../api/client";
-import type { EmployeeResponse } from "../api/client";
+import type { EmployeeResponse, ProjectLinkFailure } from "../api/client";
+import { formatErrorDetail, readEnvelopeCode } from "../api/formatErrorDetail";
 import { Button } from "../components/ui/Button";
 import { Field } from "../components/ui/Field";
 import { Notice } from "../components/ui/Notice";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { formatDate, formatDay } from "../format/date";
 import { describeStatus } from "../status/statusMap";
-import { NOT_SET, formatYears } from "./talentImportValues";
+import { NOT_SET, formatYears, sourceRefLabel } from "./talentImportValues";
 import "./EmployeeProfile.css";
 
 // Screen 4 (Part J). GET /employees/{id} is the route added alongside
@@ -33,6 +35,10 @@ import "./EmployeeProfile.css";
 //   "yes". Bid eligible is a badge whose DOM text is the raw "yes"/"no",
 //   capitalised by CSS (.badge-raw-word, the batch 5 technique), and no
 //   other <dl> value is ever exactly "yes".
+// Plan item 128 (Q6 a): one notice per resume whose projects were not
+// linked to this employee, with Retry linking projects (not for an archived
+// employee). It adds no <dl>, and its button's name does not contain
+// "verify".
 export function EmployeeProfile() {
   const { knowledgeItemId } = useParams<{ knowledgeItemId: string }>();
   const [employee, setEmployee] = useState<EmployeeResponse | null>(null);
@@ -42,6 +48,8 @@ export function EmployeeProfile() {
   const [savingTitle, setSavingTitle] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [uploadingResume, setUploadingResume] = useState(false);
+  // The import item whose Retry linking projects is in flight.
+  const [retryingLinks, setRetryingLinks] = useState<string | null>(null);
 
   useEffect(() => {
     if (!knowledgeItemId) return;
@@ -102,6 +110,33 @@ export function EmployeeProfile() {
     }
   }
 
+  // Plan item 128: the links go back to pending (the WORKED_ON call alone),
+  // and the employee is read again, so the retried resume's notice goes; the
+  // import review row follows the linking. A refusal shows the server's
+  // sentence (409 PROJECT_LINKS_NOT_FAILED: another tab already retried).
+  async function handleRetryLinks(failure: ProjectLinkFailure) {
+    if (!knowledgeItemId) return;
+    setError(null);
+    setRetryingLinks(failure.import_item_id);
+    try {
+      await retryProjectLinks(failure.import_item_id);
+      setEmployee(await getEmployee(knowledgeItemId));
+    } catch (err) {
+      const code = err instanceof ApiError ? readEnvelopeCode(err.body) : null;
+      if (code !== null) {
+        setError(`Retry linking projects failed: ${formatErrorDetail(err)}`);
+      } else {
+        setError(
+          err instanceof ApiError
+            ? `Retry linking projects failed (${err.status})`
+            : "Retry linking projects failed",
+        );
+      }
+    } finally {
+      setRetryingLinks(null);
+    }
+  }
+
   if (error && !employee) {
     return (
       <main>
@@ -123,6 +158,7 @@ export function EmployeeProfile() {
   }
 
   const hasResume = employee.resume_document_id !== null;
+  const linkFailures = employee.project_link_failures ?? [];
 
   return (
     <main>
@@ -133,6 +169,25 @@ export function EmployeeProfile() {
           {error}
         </Notice>
       )}
+
+      {linkFailures.map((failure) => (
+        <div key={failure.import_item_id} className="employee__link-failure">
+          <Notice variant="warning">
+            Projects from the resume {sourceRefLabel(failure.source_ref)} were not linked:{" "}
+            {failure.reason ?? "the reason was not recorded."}
+          </Notice>
+          {failure.retryable && (
+            <Button
+              variant="quiet"
+              onClick={() => handleRetryLinks(failure)}
+              disabled={retryingLinks !== null}
+              busy={retryingLinks === failure.import_item_id}
+            >
+              Retry linking projects
+            </Button>
+          )}
+        </div>
+      ))}
 
       <section>
         <h2>Profile</h2>

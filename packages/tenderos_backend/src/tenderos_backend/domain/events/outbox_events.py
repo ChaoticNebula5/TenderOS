@@ -163,11 +163,17 @@ def resume_merge_approved_payload(import_item_id: uuid.UUID) -> dict:
     return {"import_item_id": str(import_item_id)}
 
 
-def resume_merge_approved_idempotency_key(import_item_id: uuid.UUID) -> str:
+def resume_merge_approved_idempotency_key(
+    import_item_id: uuid.UUID, request_id: uuid.UUID | None = None
+) -> str:
     # An item is approved once (approval refuses every status but
     # needs_review, and a replay writes nothing), so the item id alone is
-    # unique.
-    return f"resume_merge_approved:{import_item_id}"
+    # unique for the approval's event. Plan item 128: a person's "Retry
+    # linking projects" writes this event again for the same item, so it
+    # passes a fresh request id, as retry_import_item does for its import
+    # event (knowledge_document_uploaded_idempotency_key).
+    suffix = f":{request_id}" if request_id is not None else ""
+    return f"resume_merge_approved:{import_item_id}{suffix}"
 
 
 # B14. set_knowledge_selection's own docstring has named this flow

@@ -15,6 +15,7 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import select
 from tenderos_backend.agents.schemas.knowledge import ExtractedEmployeeProfile
 from tenderos_backend.db.models.outbox import OutboxEvent
 from tenderos_backend.db.unit_of_work import UnitOfWork
@@ -198,11 +199,23 @@ async def test_the_approval_job_does_nothing_for_an_item_no_longer_approved(monk
 
 
 async def test_the_redrive_check_allows_an_approved_item_only(monkeypatch):
+    """Plan item 128: the event is the approval's own, the one the item's
+    project links wait on (an event with any other id is refused below, as
+    the job's guard would skip it)."""
     org_id, user_id = await _org()
     model = _Model(monkeypatch)
     item_id, _employee_id, _ = await _approved_merge(org_id, user_id, model)
+    async with UnitOfWork() as uow:
+        approval_event_id = (
+            await uow.session.execute(
+                select(OutboxEvent.id).where(
+                    OutboxEvent.aggregate_id == item_id,
+                    OutboxEvent.event_type == EVENT_RESUME_MERGE_APPROVED,
+                )
+            )
+        ).scalar_one()
     event = OutboxEvent(
-        id=uuid.uuid4(),
+        id=approval_event_id,
         aggregate_type=AGGREGATE_KNOWLEDGE_IMPORT_ITEM,
         aggregate_id=item_id,
         event_type=EVENT_RESUME_MERGE_APPROVED,
@@ -218,3 +231,38 @@ async def test_the_redrive_check_allows_an_approved_item_only(monkeypatch):
     async with UnitOfWork() as uow:
         allowed, line = await outbox_redrive._check_resume_merge(uow, event, None)  # type: ignore[arg-type]
     assert not allowed and "rejected" in line
+
+
+async def test_the_redrive_check_refuses_an_event_the_links_no_longer_wait_on(monkeypatch):
+    """Plan item 128: the job's guard, reported before a reset. Links the
+    dead letter failed point to Retry linking projects; another event's
+    links, and linked ones, have nothing for this event to run."""
+    org_id, user_id = await _org()
+    model = _Model(monkeypatch)
+    item_id, _employee_id, _ = await _approved_merge(org_id, user_id, model)
+    async with UnitOfWork() as uow:
+        item = await uow.knowledge.get_import_item(item_id)
+    assert item is not None and item.project_links_event_id is not None
+    event_id = item.project_links_event_id
+
+    def event(with_id: uuid.UUID) -> OutboxEvent:
+        return OutboxEvent(
+            id=with_id,
+            aggregate_type=AGGREGATE_KNOWLEDGE_IMPORT_ITEM,
+            aggregate_id=item_id,
+            event_type=EVENT_RESUME_MERGE_APPROVED,
+            payload=resume_merge_approved_payload(item_id),
+            idempotency_key=uuid.uuid4().hex,
+        )
+
+    async def check(with_id: uuid.UUID) -> tuple[bool, str]:
+        async with UnitOfWork() as uow:
+            return await outbox_redrive._check_resume_merge(uow, event(with_id), None)  # type: ignore[arg-type]
+
+    allowed, line = await check(uuid.uuid4())
+    assert not allowed and "pending under a later event" in line
+    async with UnitOfWork() as uow:
+        await uow.knowledge.end_project_links(item_id, event_id, "failed", "DISPATCH_FAILED")
+        await uow.commit()
+    allowed, line = await check(event_id)
+    assert not allowed and "failed (DISPATCH_FAILED)" in line and "Retry linking" in line
