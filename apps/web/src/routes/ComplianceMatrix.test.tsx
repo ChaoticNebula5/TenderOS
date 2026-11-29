@@ -75,6 +75,7 @@ function entry(overrides: Partial<ComplianceResponse>): ComplianceResponse {
     decided_by: "analysis",
     confidence: 0.8999999761581421,
     human_approved: false,
+    requirement_changed_at: null,
     last_evaluated_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     ...overrides,
@@ -219,6 +220,60 @@ describe("ComplianceMatrix (restyle batch 4)", () => {
     await user.click(within(row).getByRole("button", { name: "Approve" }));
     expect(approveCompliance).toHaveBeenCalledWith("c1", "fully_compliant");
     await waitFor(() => expect(within(row).getByText("Approved")).toBeInTheDocument());
+  });
+
+  it("marks a decision made before its requirement's words changed Text changed, with its line and Approve, in place of Reopened (plan item 127)", async () => {
+    const user = userEvent.setup();
+    const changedAt = "2026-01-03T00:00:00Z";
+    const analysisMarked = entry({
+      id: "c1",
+      status: "fully_compliant",
+      requirement_changed_at: changedAt,
+    });
+    listCompliance.mockResolvedValue([
+      analysisMarked,
+      entry({
+        id: "c2",
+        status: "fully_compliant",
+        decided_by: "reviewer",
+        requirement_changed_at: changedAt,
+      }),
+      entry({ id: "c3", status: "fully_compliant", decided_by: "reviewer" }),
+      entry({ id: "c4", status: "non_compliant" }),
+    ]);
+    listWorkflowRuns.mockResolvedValue([]);
+    approveCompliance.mockResolvedValue({
+      ...analysisMarked,
+      human_approved: true,
+      requirement_changed_at: null,
+    });
+    const { container } = renderScreen();
+
+    await screen.findAllByText("Text changed");
+    const rows = Array.from(container.querySelector("table")!.querySelectorAll("tbody tr")).map(
+      (r) => r as HTMLElement,
+    );
+    const line = "The requirement's text changed after this decision was made";
+    // Both marked rows, whoever decided, read Text changed with the line.
+    for (const row of rows.slice(0, 2)) {
+      expect(within(row).getByText("Text changed")).toBeInTheDocument();
+      expect(within(row).getByText(line)).toBeInTheDocument();
+      expect(within(row).queryByText("Reopened")).toBeNull();
+      expect(row.querySelectorAll("select")).toHaveLength(1);
+      expect(within(row).getAllByRole("button", { name: /Approve/ })).toHaveLength(1);
+    }
+    // An unmarked reviewer's unapproved decision still reads Reopened, and
+    // an unmarked analysis decision Not approved, neither with the line.
+    expect(within(rows[2]).getByText("Reopened")).toBeInTheDocument();
+    expect(within(rows[3]).getByText("Not approved")).toBeInTheDocument();
+    for (const row of rows.slice(2)) {
+      expect(within(row).queryByText(line)).toBeNull();
+    }
+
+    await user.click(within(rows[0]).getByRole("button", { name: "Approve" }));
+    expect(approveCompliance).toHaveBeenCalledWith("c1", "fully_compliant");
+    await waitFor(() => expect(within(rows[0]).getByText("Approved")).toBeInTheDocument());
+    expect(within(rows[0]).queryByText(line)).toBeNull();
   });
 
   it("reads the entry again and says why when it changed after the page loaded (409 COMPLIANCE_ENTRY_CHANGED)", async () => {

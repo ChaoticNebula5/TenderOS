@@ -47,7 +47,9 @@ class RequirementRepository:
     async def get_for_update(self, requirement_id: uuid.UUID) -> Requirement | None:
         """The requirement, its row locked until this transaction ends, for an
         edit that takes its "before" from it (plan item 59, D4): a second
-        edit waits here and reads the first one's committed values.
+        edit waits here and reads the first one's committed values. A
+        compliance decision's write reads the words it is compared with the
+        same way (plan item 127), after its entry, as the edit does.
 
         FOR NO KEY UPDATE, the lock the edit's own UPDATE takes, so the write
         that follows upgrades nothing, and an insert of a row that references

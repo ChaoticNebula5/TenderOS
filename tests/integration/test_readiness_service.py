@@ -274,6 +274,8 @@ _EXPECTED_COUNTS_KEYS = {
     "documents_not_extracted",
     # Plan item 121: reviewers' decisions a changed analysis answer reopened.
     "compliance_decisions_reopened",
+    # Plan item 127: decisions made before their requirement's words changed.
+    "compliance_decisions_predating_edit",
 }
 
 

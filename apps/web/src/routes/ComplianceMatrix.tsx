@@ -19,7 +19,12 @@ import { TableScroll } from "../components/ui/TableScroll";
 import { formatPercent } from "../format/percent";
 import { useLatestRunGate } from "../hooks/useLatestRunGate";
 import { useReportRunStatus } from "../shell/runStatus";
-import { describeApproved, describeReopened, describeStatus } from "../status/statusMap";
+import {
+  describeApproved,
+  describeReopened,
+  describeStatus,
+  describeTextChanged,
+} from "../status/statusMap";
 import "./ComplianceMatrix.css";
 
 // Plan item 121: an override always approves, so a reviewer's decision is
@@ -27,6 +32,14 @@ import "./ComplianceMatrix.css";
 // test as readiness's reopened_compliance_decision blocker).
 function isReopened(entry: ComplianceResponse): boolean {
   return entry.decided_by === "reviewer" && !entry.human_approved;
+}
+
+// Plan item 127: the Approved column's badge. A decision made before the
+// requirement's words changed reads Text changed, whoever made it, in
+// place of Reopened (readiness gives it one blocker, this reason's).
+function approvalBadge(entry: ComplianceResponse) {
+  if (entry.requirement_changed_at !== null) return describeTextChanged();
+  return isReopened(entry) ? describeReopened() : describeApproved(entry.human_approved);
 }
 
 // The override select's choices, in the order the screen has always listed
@@ -232,14 +245,15 @@ export function ComplianceMatrix() {
                         `. The analysis says: ${describeStatus("compliance", entry.automated_status).label}`}
                     </p>
                   )}
+                  {entry.requirement_changed_at !== null && (
+                    <p className="compliance__note">
+                      The requirement&apos;s text changed after this decision was made
+                    </p>
+                  )}
                 </td>
                 <td className="cell-num">{formatPercent(entry.confidence) ?? "Not scored"}</td>
                 <td>
-                  <StatusBadge
-                    {...(isReopened(entry)
-                      ? describeReopened()
-                      : describeApproved(entry.human_approved))}
-                  />
+                  <StatusBadge {...approvalBadge(entry)} />
                 </td>
                 <td>
                   {!entry.human_approved && (

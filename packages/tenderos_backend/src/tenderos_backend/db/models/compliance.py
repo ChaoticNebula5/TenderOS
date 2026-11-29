@@ -109,6 +109,13 @@ class ComplianceEntry(UUIDPrimaryKeyMixin, Base):
     human_approved: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )
+    # Plan item 127 (migration 050): when the requirement's words changed
+    # after this decision was made (an edit, a merge or a split). Set with the
+    # approval cleared; readiness blocks on it until a person approves or
+    # overrides the entry, which clears it. A re-evaluation leaves it.
+    requirement_changed_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
     last_evaluated_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), nullable=False, server_default=func.now()
     )

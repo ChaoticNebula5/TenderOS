@@ -1255,6 +1255,9 @@ export interface ComplianceResponse {
   decided_by: "analysis" | "reviewer";
   confidence: number | null;
   human_approved: boolean;
+  // Plan item 127: when the requirement's words changed after this decision
+  // was made; null otherwise. Cleared by an approve or an override.
+  requirement_changed_at: string | null;
   last_evaluated_at: string;
   updated_at: string;
 }
@@ -1625,6 +1628,8 @@ export interface ReadinessCounts {
   documents_not_extracted?: number | null;
   // Plan item 121: null on a report stored before this count existed.
   compliance_decisions_reopened?: number | null;
+  // Plan item 127: null on a report stored before this count existed.
+  compliance_decisions_predating_edit?: number | null;
 }
 
 export interface ReadinessReportResponse {

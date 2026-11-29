@@ -2,6 +2,7 @@ import re
 import unicodedata
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from sqlalchemy import exists, select
 
@@ -156,6 +157,43 @@ def _words(text: str) -> set[str]:
     to full-width letters. pdfplumber expands the Latin ligatures itself, and
     casefold expands them too, so a ligature already matched."""
     return set(_WORD.findall(unicodedata.normalize("NFKC", text).casefold()))
+
+
+# Plan item 127 (user decision 2026-11-29, Q3 as changed): the sentence
+# punctuation and the quote marks, a fixed set. Every other character counts,
+# so a change between "≥" and "≤" or "<" and ">", or a removed "%" or
+# currency sign, is a change of the text; _WORD above would drop them all.
+_SENTENCE_MARKS = ".,;:!?\"'‘’“”"
+# A mark with a digit on each side is part of a number and counts (user
+# review 2026-11-29): 2,500 and 2.500 can be different amounts, and so can
+# 1,00,000 and 10,00,000. Only a mark with a non-digit (or the text's start
+# or end) on at least one side is sentence punctuation: "Clause 4." is
+# "Clause 4", and "A, B" is "A B".
+_SENTENCE_MARK_OUTSIDE_A_NUMBER = re.compile(
+    rf"(?<!\d)[{re.escape(_SENTENCE_MARKS)}]|[{re.escape(_SENTENCE_MARKS)}](?!\d)"
+)
+
+
+def _comparable(text: str) -> str:
+    """A requirement's text as the "did it change" rule compares it: NFKC,
+    casefolded, each mark of _SENTENCE_MARKS outside a number a space,
+    whitespace collapsed. NFKC first, so a full-width comma, semicolon or
+    digit is the plain one, and a decomposed accent is one character, as in
+    _words."""
+    folded = unicodedata.normalize("NFKC", text).casefold()
+    return " ".join(_SENTENCE_MARK_OUTSIDE_A_NUMBER.sub(" ", folded).split())
+
+
+def _text_changed(before: str, after: str) -> bool:
+    """Whether an edit changed what a requirement says (plan item 127): its
+    compliance decision is then reopened and its verdict reset (Q4 a: one
+    rule for both). A change of spacing, capitals, sentence punctuation or
+    quote marks alone is not; any other character is, a corrected typo
+    included, since no rule can tell one from "shall" becoming "may", and so
+    is a mark inside a number (2,500 to 2.500). Also judges a compliance
+    decision against the words it was made for
+    (compliance_service.persist_compliance_decision)."""
+    return _comparable(before) != _comparable(after)
 
 
 def _overlapping_neighbours(a: DocumentChunk, b: DocumentChunk) -> bool:
@@ -490,11 +528,24 @@ async def patch_requirement(
     action='reject' soft-deletes per the plan's reject-semantics decision.
     Every call writes one audit_events row with a before/after snapshot -
     G5's 'all human edits write audit events' rule.
+
+    Plan item 127: an edit that changes what the requirement says
+    (_text_changed) reopens its compliance decision, which was made for the
+    old text (_mark_decision_predates_edit).
     """
     async with UnitOfWork() as uow:
+        # Plan item 127: a text edit locks the requirement's compliance entry
+        # first, the order approve, override, a re-evaluation and a merge keep
+        # (the entry, then the requirement), so an approval or a re-evaluation
+        # committing meanwhile is waited for and judged as it is now.
+        entries = (
+            await uow.compliance.lock_compliance_entries_by_requirements([requirement_id])
+            if requirement_text is not None and action != "reject"
+            else {}
+        )
         # Plan item 59, D4: locked before "before" is taken, so an edit
         # committing meanwhile is waited for and read, not lost. Lock order:
-        # the requirement, then its bid's tender (the bump).
+        # the entry (above), the requirement, then its bid's tender (the bump).
         requirement = await uow.requirements.get_for_update(requirement_id)
         if requirement is None:
             raise RequirementNotFoundError()
@@ -508,6 +559,7 @@ async def patch_requirement(
             "verified": requirement.verified,
         }
 
+        text_changed = False
         if action == "reject":
             updated = await uow.requirements.reject(requirement_id)
         else:
@@ -515,11 +567,14 @@ async def patch_requirement(
             if requirement_text is not None:
                 fields["requirement_text"] = requirement_text
                 fields["normalized_text"] = normalize_text(requirement_text)
-                if requirement_text != requirement.requirement_text:
+                text_changed = _text_changed(requirement.requirement_text, requirement_text)
+                if text_changed:
                     # Plan item 59, Q5 (PR 21): the verdict was on the old
                     # text, so it goes back to not checked yet (false, no
                     # time), under the lock above. The person can press
-                    # Verify again. The same text sent again keeps it.
+                    # Verify again. The same text sent again keeps it, and
+                    # since plan item 127 (Q4 a) so does a change of spacing,
+                    # capitals or sentence punctuation only.
                     fields["verified"] = False
                     fields["verification_checked_at"] = None
             if category is not None:
@@ -527,6 +582,17 @@ async def patch_requirement(
             if mandatory is not None:
                 fields["mandatory"] = mandatory
             updated = await uow.requirements.update_fields(requirement_id, **fields)
+
+        approval_cleared = False
+        entry = entries.get(requirement_id)
+        if text_changed and entry is not None:
+            approval_cleared = await _mark_decision_predates_edit(
+                uow,
+                entry,
+                tender_id=updated.tender_id,
+                organization_id=organization_id,
+                cause="requirement_edit",
+            )
 
         after = {
             "requirement_text": updated.requirement_text,
@@ -539,13 +605,16 @@ async def patch_requirement(
         # The graph's Requirement node carries the category, the mandatory
         # flag and verified; the text, the reviewed flag and the check time are
         # not projected, so a confirm changes no graph (plan item 95), and a
-        # text edit only when it resets a verdict. Whether it is rejected
+        # text edit only when it resets a verdict or clears an approval (the
+        # Compliance node carries it, plan item 127). Whether it is rejected
         # decides whether the requirement, its compliance entry and a role
         # whose every source is rejected are in the graph at all (plan item
         # 97), so a reject bumps; a second reject of a rejected one does not.
         rejected_changed = (before["rejected_at"] is None) != (after["rejected_at"] is None)
-        if rejected_changed or any(
-            before[key] != after[key] for key in ("category", "mandatory", "verified")
+        if (
+            rejected_changed
+            or approval_cleared
+            or any(before[key] != after[key] for key in ("category", "mandatory", "verified"))
         ):
             await uow.tenders.bump_state_version(updated.tender_id)
         await uow.audit.create(
@@ -562,6 +631,52 @@ async def patch_requirement(
         )
         await uow.commit()
         return updated
+
+
+COMPLIANCE_APPROVAL_CLEARED_ON_REQUIREMENT_EDIT = "compliance_approval_cleared_on_requirement_edit"
+
+
+async def _mark_decision_predates_edit(
+    uow: UnitOfWork,
+    entry: ComplianceEntry,
+    *,
+    tender_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    cause: str,
+) -> bool:
+    """Plan item 127 (user decisions 2026-11-29, Q1 a, Q2 a): the entry's
+    decision was made for words the requirement no longer has. Its approval
+    is cleared, so drafting no longer offers it as an approved fact
+    (proposal_service._facts_from_compliance), and requirement_changed_at is
+    set, which readiness blocks on (compliance_decision_predates_edit) until
+    a person approves or overrides the entry (both clear it; Q7 a: a
+    re-evaluation does not). Every entry of a changed requirement, approved
+    or not: an unapproved analysis answer for the old words would otherwise
+    block nothing. Its status, reasoning and evidence stay for the person to
+    judge against the new words.
+
+    The caller holds the entry's row lock and writes in its own transaction.
+    One audit row per entry, as a re-evaluation's clear writes (plan item
+    121); `cause` names the edit, merge or split. Returns whether the
+    approval was cleared: the graph's Compliance node carries it, so the
+    caller bumps."""
+    was_approved = entry.human_approved
+    snapshot = {"status": entry.status, "decided_by": entry.decided_by}
+    await uow.compliance.update_compliance_entry(
+        entry.id, human_approved=False, requirement_changed_at=datetime.now(UTC)
+    )
+    await uow.audit.create(
+        organization_id=organization_id,
+        actor_type="system",
+        actor_id=cause,
+        action=COMPLIANCE_APPROVAL_CLEARED_ON_REQUIREMENT_EDIT,
+        tender_id=tender_id,
+        target_type="compliance_entry",
+        target_id=entry.id,
+        before={**snapshot, "human_approved": was_approved},
+        after={**snapshot, "human_approved": False},
+    )
+    return was_approved
 
 
 def _entry_snapshot(entry: ComplianceEntry | None) -> dict[str, object] | None:
@@ -632,9 +747,15 @@ async def merge_requirements(
 
     The survivor is human_reviewed (a merge is a reviewer's act). As an edit
     (patch_requirement): a changed text resets its verdict to not checked
-    yet; its content_fingerprint, display code and compliance approval stay;
-    nothing is queued (no verification, no compliance re-evaluation). A
-    rejected original refuses the merge.
+    yet; its content_fingerprint and display code stay; nothing is queued
+    (no verification, no compliance re-evaluation). A rejected original
+    refuses the merge.
+
+    Plan item 127 (Q9 a): the kept entry's decision was made for the words
+    of the original it came from, which need not be the survivor. When the
+    merged text's words differ from that original's, it is reopened as an
+    edit's is (_mark_decision_predates_edit); the survivor's own entry, kept
+    with its text unchanged, stays as it is.
 
     One transaction. Lock order: the tender's requirement-set lock (so an
     extraction or split of the bid runs before or after, never between),
@@ -659,6 +780,11 @@ async def merge_requirements(
         if rejected:
             raise RequirementRejectedError(rejected)
         kept = _entry_to_keep(originals, entries)
+        # Read before anything is written: the original the kept entry was
+        # decided for, as it was.
+        kept_text_changed = kept is not None and _text_changed(
+            locked[kept.requirement_id].requirement_text, merged_text
+        )
 
         survivor, others = originals[0], originals[1:]
         other_ids = [o.id for o in others]
@@ -687,6 +813,16 @@ async def merge_requirements(
                 await uow.compliance.delete_compliance_entry(entry.id)
             if kept.requirement_id != survivor.id:
                 await uow.compliance.update_compliance_entry(kept.id, requirement_id=survivor.id)
+            if kept_text_changed:
+                # Always bumped below, so the approval's change needs no bump
+                # of its own.
+                await _mark_decision_predates_edit(
+                    uow,
+                    kept,
+                    tender_id=tender_id,
+                    organization_id=organization_id,
+                    cause="requirement_merge",
+                )
         claims = await uow.proposal.copy_claim_links(other_ids, survivor.id)
         roles = await uow.talent.copy_role_sources(other_ids, survivor.id)
         citations = await uow.requirements.copy_citations(other_ids, survivor.id)
@@ -702,9 +838,10 @@ async def merge_requirements(
             "mandatory": mandatory,
             "human_reviewed": True,
         }
-        if merged_text != survivor.requirement_text:
-            # As patch_requirement (plan item 59, Q5): the verdict was on the
-            # old text, so it goes back to not checked yet.
+        if _text_changed(survivor.requirement_text, merged_text):
+            # As patch_requirement (plan item 59, Q5; plan item 127's rule):
+            # the verdict was on the old text, so it goes back to not checked
+            # yet.
             fields["verified"] = False
             fields["verification_checked_at"] = None
         merged = await uow.requirements.update_fields(survivor.id, **fields)
@@ -755,7 +892,9 @@ async def split_requirement(
     compliance entry and decision (Q4 a), clarifications, citations and
     extraction keys, so the next extraction finds the first part for the
     original's text and never brings the original back. A changed text
-    resets its verdict, as an edit's; nothing is queued.
+    resets its verdict, as an edit's; nothing is queued. Plan item 127: a
+    change of its words reopens that entry's decision, as an edit's does
+    (_mark_decision_predates_edit).
 
     Every later part is a new row, human_reviewed and unverified, with no
     compliance entry (a mandatory part shows as unresolved until analysed or
@@ -769,13 +908,15 @@ async def split_requirement(
 
     A rejected requirement is refused: split in place, its first part would
     stay rejected and the others live. Lock order: the tender's
-    requirement-set lock, then the original, then the tender (the bump)."""
+    requirement-set lock, then the original's compliance entry (plan item
+    127), then the original, then the tender (the bump), as merge's."""
     async with UnitOfWork() as uow:
         found = await uow.requirements.get(requirement_id)
         if found is None:
             raise RequirementNotFoundError()
         tender_id = found.tender_id
         await uow.requirements.lock_tender_requirements(tender_id)
+        entries = await uow.compliance.lock_compliance_entries_by_requirements([requirement_id])
         original = await uow.requirements.get_for_update(requirement_id)
         if original is None:
             raise RequirementNotFoundError()
@@ -801,10 +942,21 @@ async def split_requirement(
             "mandatory": first_item.get("mandatory", original.mandatory),
             "human_reviewed": True,
         }
-        if first_text != original.requirement_text:
+        first_text_changed = _text_changed(original.requirement_text, first_text)
+        if first_text_changed:
             fields["verified"] = False
             fields["verification_checked_at"] = None
         first_part = await uow.requirements.update_fields(original.id, **fields)
+        entry = entries.get(original.id)
+        if first_text_changed and entry is not None:
+            # Always bumped below.
+            await _mark_decision_predates_edit(
+                uow,
+                entry,
+                tender_id=tender_id,
+                organization_id=organization_id,
+                cause="requirement_split",
+            )
 
         created: list[Requirement] = [first_part]
         copied: dict[str, dict[str, list[str]]] = {}
