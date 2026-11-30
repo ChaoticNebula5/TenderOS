@@ -21,6 +21,9 @@ import { defineConfig } from "@playwright/test";
 // rate limiter - confirmed live, more than once.
 export default defineConfig({
   testDir: "./e2e",
+  // Plan item 66, PR 46: e2e/support/ holds the specs' pure helpers and
+  // their vitest unit tests (npm test), never Playwright tests.
+  testIgnore: "support/**",
   timeout: 120_000,
   expect: {
     timeout: 15_000,
