@@ -47,6 +47,9 @@ export default defineConfig({
     // requires its own test runner, not Vitest's. Spreading
     // configDefaults.exclude rather than replacing it keeps Vitest's
     // own node_modules/dist/etc. exclusions intact.
-    exclude: [...configDefaults.exclude, "e2e/**"],
+    // Plan item 66, PR 46: only the Playwright specs are left out, so the
+    // golden-path spec's pure helpers in e2e/support/ keep unit tests that
+    // run here (playwright.config.ts ignores that folder in turn).
+    exclude: [...configDefaults.exclude, "e2e/**/*.spec.ts"],
   },
 });
