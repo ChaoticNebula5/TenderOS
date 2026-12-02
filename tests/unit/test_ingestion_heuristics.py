@@ -1,6 +1,7 @@
 """OCR-trigger and document-classification heuristics - pure functions, no
 DB, no model load."""
 
+from tenderos_backend.core.document_kinds import NOT_REQUIREMENT_SOURCES
 from tenderos_backend.ingestion.classify import classify_document
 from tenderos_backend.ingestion.ocr import LOW_TEXT_CHAR_THRESHOLD, page_needs_ocr
 
@@ -65,3 +66,15 @@ def test_classify_unknown_extension():
 def test_classify_is_case_insensitive():
     assert classify_document("AMENDMENT-1.PDF", "application/pdf") == "amendment"
     assert classify_document("pricing.XLSX", None) == "pricing_workbook"
+
+
+def test_the_classifiers_workbook_kinds_are_the_ones_extraction_skips():
+    # PR 47b: extraction's query filters on NOT_REQUIREMENT_SOURCES, and the
+    # classifier is what gives a bid document its kind. Pinned together, so a
+    # renamed kind on either side cannot let a price sheet back into
+    # extraction, or drop a tender document out of it.
+    assert classify_document("pricing_schedule_1.xlsx", None) in NOT_REQUIREMENT_SOURCES
+    assert classify_document("BOQ-final.pdf", "application/pdf") in NOT_REQUIREMENT_SOURCES
+    assert classify_document("untitled.xlsx", None) in NOT_REQUIREMENT_SOURCES
+    for tender_document in ("rfp.pdf", "Addendum-3.pdf", "Annexure-C.docx", "Q&A.pdf", "notes.txt"):
+        assert classify_document(tender_document, None) not in NOT_REQUIREMENT_SOURCES

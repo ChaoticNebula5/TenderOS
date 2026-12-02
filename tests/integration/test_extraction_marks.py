@@ -21,7 +21,12 @@ and real Postgres:
   some read, an amendment, no readable text), doc_type choosing the wording
   only, an unparsed document left to blocker 9, synthetic chunks and
   organization documents never blocking, a new run clearing it, and one
-  stored report for two generates with nothing changed.
+  stored report for two generates with nothing changed;
+- extraction's scope (PR 47b): a bid with an RFP and a pricing workbook
+  gives the extractor the RFP's chunks and none of the workbook's, marks
+  only the RFP's, leaves the workbook out of the coverage counts, and
+  readiness counts the workbook in documents_skipped_by_kind rather than
+  blocking on it; a bid without a workbook counts none.
 """
 
 import io
@@ -30,6 +35,7 @@ from dataclasses import replace
 
 import docx
 import pytest
+from openpyxl import Workbook
 from sqlalchemy import select
 from tenderos_backend.agents.llm.client import LLMError
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
@@ -53,6 +59,7 @@ from tenderos_worker.jobs.ingestion import parse_and_embed_document
 pytestmark = pytest.mark.asyncio
 
 _DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _NEW_RUN = (
     "Start a new run on the Upload page to extract its requirements. If a run is still open, "
     "first cancel it there or request changes at its gate."
@@ -482,3 +489,89 @@ async def test_two_generates_with_nothing_changed_store_one_report(monkeypatch):
 
     assert first.counts["documents_not_extracted"] == 1, "precondition: the blocker is there"
     assert second.report_id == first.report_id
+
+
+# ------------------------------------------------------- extraction's scope
+
+
+async def _upload_workbook(org_id: uuid.UUID, tender_id: uuid.UUID) -> uuid.UUID:
+    """Uploads a price sheet through the service and runs the ingestion job.
+    No doc_type passed: the classifier names it from the file name, as the
+    upload route does."""
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Pricing"
+    sheet["A1"], sheet["B1"] = "Senior Engineer day rate", 1200
+    sheet["A2"], sheet["B2"] = "Grand Total", 30100
+    buf = io.BytesIO()
+    workbook.save(buf)
+    document, _ = await document_service.create_document(
+        tender_id=tender_id,
+        organization_id=org_id,
+        actor_user_id=uuid.uuid4(),
+        filename="pricing_schedule.xlsx",
+        content=buf.getvalue(),
+        mime_type=_XLSX,
+    )
+    await parse_and_embed_document(str(document.id))
+    return document.id
+
+
+async def _parsed_chunk_ids(document_id: uuid.UUID) -> set[uuid.UUID]:
+    async with UnitOfWork() as uow:
+        return {c.id for c in await uow.documents.list_chunks_for_document(document_id)}
+
+
+async def test_extraction_reads_the_rfp_and_never_the_workbook(monkeypatch):
+    org_id, tender_id = await _bid()
+    rfp = await _upload(org_id, tender_id, "rfp.docx", "The bidder must be registered.")
+    workbook = await _upload_workbook(org_id, tender_id)
+    workbook_chunks = await _parsed_chunk_ids(workbook)
+    assert workbook_chunks, "precondition: the workbook was parsed into chunks"
+
+    seen: list[uuid.UUID] = []
+    real_extract = requirement_extraction.extract_requirements
+
+    async def recording_extract(client, model, chunks, *args, **kwargs):
+        seen.extend(chunk.id for chunk in chunks)
+        return await real_extract(client, model, chunks, *args, **kwargs)
+
+    monkeypatch.setattr(requirement_extraction, "extract_requirements", recording_extract)
+    task_id = await _extract(monkeypatch, tender_id, _client())
+
+    assert set(seen) == await _parsed_chunk_ids(rfp)
+    assert not set(seen) & workbook_chunks
+    assert await _marks(rfp) == [task_id]
+    assert set(await _marks(workbook)) == {None}, "the workbook's chunks stay, never read"
+
+
+async def test_readiness_counts_the_skipped_workbook_and_is_not_blocked_by_it(monkeypatch):
+    org_id, tender_id = await _bid()
+    rfp = await _upload(org_id, tender_id, "rfp.docx", "The bidder must be registered.")
+    workbook = await _upload_workbook(org_id, tender_id)
+    await _extract(monkeypatch, tender_id, _client())
+
+    # The coverage query applies extraction's filter: the RFP read in full,
+    # and no entry at all for the workbook.
+    async with UnitOfWork() as uow:
+        coverage = await uow.documents.extraction_coverage_for_tender(tender_id)
+    assert coverage == {rfp: (len(await _parsed_chunk_ids(rfp)), 0)}
+
+    result = await readiness_service.evaluate_readiness(tender_id)
+    assert result.counts["documents_skipped_by_kind"] == 1
+    assert result.counts["documents_not_extracted"] == 0
+    assert result.counts["documents_not_parsed"] == 0
+    assert str(workbook) not in {b["target_id"] for b in result.blockers}
+    assert await _not_extracted(tender_id) == []
+
+
+async def test_a_bid_without_a_workbook_skips_nothing(monkeypatch):
+    org_id, tender_id = await _bid()
+    await _upload(org_id, tender_id, "rfp.docx", "The bidder must be registered.")
+    await _upload(org_id, tender_id, "annex_a.docx", "Annex A lists the sites.")
+    await _extract(monkeypatch, tender_id, _client())
+
+    result = await readiness_service.evaluate_readiness(tender_id)
+
+    assert result.counts["documents_skipped_by_kind"] == 0
+    assert result.counts["documents_not_extracted"] == 0

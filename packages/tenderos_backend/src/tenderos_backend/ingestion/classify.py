@@ -1,5 +1,7 @@
 import re
 
+from tenderos_backend.core.document_kinds import DOC_TYPE_PRICING_WORKBOOK
+
 # Filename-keyword heuristic, checked before the extension default - a
 # ".pdf" named "Addendum-3.pdf" should classify as an amendment, not fall
 # through to the generic PDF default. No locked doc_type enum exists (Part C
@@ -9,7 +11,7 @@ _KEYWORD_TYPES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"addendum|amendment", re.IGNORECASE), "amendment"),
     (
         re.compile(r"boq|bill.?of.?quantities|pricing|rate.?schedule", re.IGNORECASE),
-        "pricing_workbook",
+        DOC_TYPE_PRICING_WORKBOOK,
     ),
     (re.compile(r"clarification|q.?&.?a", re.IGNORECASE), "clarification"),
     (re.compile(r"annex|appendix", re.IGNORECASE), "annexure"),
@@ -19,7 +21,7 @@ _KEYWORD_TYPES: list[tuple[re.Pattern[str], str]] = [
 _EXTENSION_DEFAULTS = {
     ".pdf": "rfp",
     ".docx": "annexure",
-    ".xlsx": "pricing_workbook",
+    ".xlsx": DOC_TYPE_PRICING_WORKBOOK,
 }
 
 

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from tenderos_backend.core.document_kinds import NOT_REQUIREMENT_SOURCES
 from tenderos_backend.core.evidence_validity import (
     REASON_EXPIRED,
     REASON_UNVERIFIED,
@@ -681,11 +682,26 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         # (user decision, Q6): a scan whose OCR found nothing looks exactly
         # like an empty file. doc_type picks the wording only, never whether
         # a document blocks (Q4): a renamed amendment must not slip through.
+        #
+        # One named exception to Q4 (PR 47b, decision 0143): a kind
+        # extraction never reads (NOT_REQUIREMENT_SOURCES, the pricing
+        # workbook) cannot block here, since nothing will ever read it. The
+        # skip is never silent: each parsed document skipped by kind is
+        # counted in documents_skipped_by_kind, which the final gate copies
+        # with the other counts. The classifier calls any unrecognised .xlsx
+        # a pricing workbook, so a client's spreadsheet of requirements
+        # would be skipped too; the count is what shows it, and the bid's
+        # document list names each document's kind. Blocker 9 (not parsed)
+        # still applies to these kinds.
         # ------------------------------------------------------------
         coverage = await uow.documents.extraction_coverage_for_tender(tender_id)
         not_extracted = 0
+        skipped_by_kind = 0
         for doc in documents:
             if doc.parse_status != "parsed":
+                continue
+            if doc.doc_type in NOT_REQUIREMENT_SOURCES:
+                skipped_by_kind += 1
                 continue
             total, unread = coverage.get(doc.id, (0, 0))
             if total == 0:
@@ -710,6 +726,7 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
             not_extracted += 1
             blockers.append(_blocker(DOCUMENT_NOT_EXTRACTED, "document", doc.id, message))
         counts["documents_not_extracted"] = not_extracted
+        counts["documents_skipped_by_kind"] = skipped_by_kind
 
         # ------------------------------------------------------------
         # 12. A knowledge change not applied (plan item 124, the user's

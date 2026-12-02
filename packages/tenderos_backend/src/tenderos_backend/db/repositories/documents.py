@@ -7,6 +7,7 @@ from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import TSQUERY
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tenderos_backend.core.document_kinds import NOT_REQUIREMENT_SOURCES
 from tenderos_backend.db.models.document import (
     CHUNK_ORIGIN_PARSED,
     CHUNK_ORIGIN_SYNTHETIC,
@@ -256,10 +257,19 @@ class DocumentRepository:
         # Parsed chunks only: its readers (requirement extraction, the eval
         # runners in scripts/) read the bid's documents, and a pricing finding's note
         # is not tender text (plan item 83).
+        # Only documents that can hold the tender's requirements (PR 47b,
+        # decision 0143): a pricing workbook is the bidder's own price sheet,
+        # so its cells never reach the extractor. Filtered here, in the one
+        # query extraction reads, so a retry, a resume or a later re-run
+        # cannot forget it. The workbook keeps its chunks.
         result = await self._session.execute(
             select(DocumentChunk)
             .join(Document, DocumentChunk.document_id == Document.id)
-            .where(Document.tender_id == tender_id, DocumentChunk.origin == CHUNK_ORIGIN_PARSED)
+            .where(
+                Document.tender_id == tender_id,
+                Document.doc_type.not_in(NOT_REQUIREMENT_SOURCES),
+                DocumentChunk.origin == CHUNK_ORIGIN_PARSED,
+            )
             .order_by(DocumentChunk.document_id, DocumentChunk.chunk_index)
         )
         return list(result.scalars().all())
@@ -284,9 +294,12 @@ class DocumentRepository:
     ) -> dict[uuid.UUID, tuple[int, int]]:
         """Plan item 104: for each of the tender's documents, (parsed chunks,
         parsed chunks no completed extraction has read). Every tender
-        document has an entry, (0, 0) when it has no parsed chunks. Synthetic
-        chunks are not counted: they are not the file's text, and extraction
-        never reads them. One query for the whole bid."""
+        document extraction reads has an entry, (0, 0) when it has no parsed
+        chunks; a document of a kind extraction never reads
+        (NOT_REQUIREMENT_SOURCES, PR 47b) has none, the same filter as
+        list_chunks_for_tender. Synthetic chunks are not counted: they are
+        not the file's text, and extraction never reads them. One query for
+        the whole bid."""
         unread = sa.func.count(DocumentChunk.id).filter(
             DocumentChunk.extracted_by_task_id.is_(None)
         )
@@ -299,7 +312,10 @@ class DocumentRepository:
                     DocumentChunk.origin == CHUNK_ORIGIN_PARSED,
                 ),
             )
-            .where(Document.tender_id == tender_id)
+            .where(
+                Document.tender_id == tender_id,
+                Document.doc_type.not_in(NOT_REQUIREMENT_SOURCES),
+            )
             .group_by(Document.id)
         )
         return {row[0]: (int(row[1]), int(row[2])) for row in result.all()}
