@@ -40,9 +40,9 @@ export default defineConfig({
     // off in the test workers leaves jsdom's, as under Node 22. The app
     // itself runs in a browser and is unaffected.
     execArgv: ["--no-experimental-webstorage"],
-    // e2e/full-flow.spec.ts (B13 §7 step 11a) matches Vitest's own
-    // default *.spec.ts include glob, but it's a Playwright test -
-    // test() there throws "did not expect test() to be called here"
+    // The Playwright specs in e2e/ (the first was full-flow.spec.ts, B13
+    // §7 step 11a, deleted in PR 48) match Vitest's own default *.spec.ts
+    // include glob, but they are Playwright tests - test() there throws "did not expect test() to be called here"
     // under Vitest's runner, since @playwright/test's own test object
     // requires its own test runner, not Vitest's. Spreading
     // configDefaults.exclude rather than replacing it keeps Vitest's

@@ -274,9 +274,10 @@ jobs:
       - run: npm run lint
       - run: npm run build
 
-  # Phase 4 plan item 30: the golden-path E2E (apps/web/e2e/full-flow.spec.ts,
-  # unchanged) on the fake-provider stack, so a PR meets the E2E stop-gate
-  # here and not only on a laptop. The same stack scripts/fake-stack.ps1
+  # Phase 4 plan item 30: the golden-path E2E (apps/web/e2e/golden-path.spec.ts;
+  # the frozen full-flow.spec.ts it was copied from was deleted in PR 48) on
+  # the fake-provider stack, so a PR meets the E2E stop-gate here and not only
+  # on a laptop. The same stack scripts/fake-stack.ps1
   # starts locally: the three compose files, plus docker-compose.ci-e2e.yml
   # pointing the services at the images built once below. No secrets: the
   # .env is built from .env.example with values generated for this run
