@@ -40,8 +40,11 @@ async def _response(requirement: Requirement) -> RequirementResponse:
 @router.get("/tenders/{tender_id}/requirements", response_model=list[RequirementResponse])
 async def list_requirements(
     tender_id: UUID,
-    current_user: User = Depends(require_permission("review_requirements")),
+    current_user: User = Depends(require_permission("view_bid")),
 ) -> list[RequirementResponse]:
+    # PR 47: every member reads the requirements (talent reviewer,
+    # commercial reviewer and approver could not); every write here stays
+    # review_requirements.
     requirements = await requirement_service.list_requirements_for_tender(tender_id)
     return await _responses(requirements)
 
@@ -49,7 +52,7 @@ async def list_requirements(
 @router.get("/requirements/{requirement_id}", response_model=RequirementResponse)
 async def get_requirement(
     requirement_id: UUID,
-    current_user: User = Depends(require_permission("review_requirements")),
+    current_user: User = Depends(require_permission("view_bid")),
 ) -> RequirementResponse:
     requirement = await requirement_service.get_requirement(requirement_id)
     if requirement is None:
@@ -192,10 +195,12 @@ async def split_requirement(
 # item handling ever needs its own escalation path (e.g. an approver-only
 # override once items feed into a formal sign-off), that's the point to
 # split this into a dedicated RBAC row - not assumed necessary now.
+# PR 47: that reasoning covers the PATCH below; reading the list is view_bid,
+# every member's, like the requirements themselves.
 @router.get("/tenders/{tender_id}/submission-items", response_model=list[SubmissionItemResponse])
 async def list_submission_items(
     tender_id: UUID,
-    current_user: User = Depends(require_permission("review_requirements")),
+    current_user: User = Depends(require_permission("view_bid")),
 ) -> list[SubmissionItemResponse]:
     items = await requirement_service.list_submission_items_for_tender(tender_id)
     return [SubmissionItemResponse.model_validate(i, from_attributes=True) for i in items]

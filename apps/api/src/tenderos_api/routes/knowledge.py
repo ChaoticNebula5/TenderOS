@@ -6,9 +6,14 @@ from tenderos_backend.db.models.knowledge import Employee, KnowledgeImportItem
 from tenderos_backend.db.models.user import User
 from tenderos_backend.domain.services import document_service, knowledge_service, tender_service
 
-from tenderos_api.dependencies import require_permission
+from tenderos_api.dependencies import (
+    AuthorizedActor,
+    require_permission,
+    require_permission_with_org,
+)
 from tenderos_api.errors import ImportItemDecisionError
 from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
+from tenderos_api.redaction import hide_employee_personal_details, hide_resume_sources
 from tenderos_api.routes.documents import _read_and_validate_upload
 from tenderos_api.schemas.knowledge import (
     ApproveImportItemRequest,
@@ -38,6 +43,14 @@ router = APIRouter(tags=["knowledge"])
 # manage_organization_knowledge (BID_MANAGER/SOLUTION_ARCHITECT/
 # TALENT_REVIEWER/ADMIN) for exactly this surface; no new action key needed.
 _MANAGE = "manage_organization_knowledge"
+# PR 47 (item 66, decision 0142): the talent library and the bid's knowledge
+# selections are read by every member, with personal details hidden from the
+# roles that do not hold view_personal_details (tenderos_api.redaction). The
+# import queue's reads stay on _MANAGE (user, 2026-12-02: import review is
+# unchanged). The writes stay on _MANAGE and answer unredacted, which is safe
+# only while every _MANAGE role also reads personal details;
+# test_personal_details_routes.py fails the day that stops being true.
+_VIEW = "view_knowledge"
 
 
 @router.post(
@@ -454,15 +467,17 @@ async def reject_import_item(
 async def list_organization_knowledge(
     org_id: UUID,
     item_type: str | None = None,
-    current_user: User = Depends(require_permission(_MANAGE)),
+    actor: AuthorizedActor = Depends(require_permission_with_org(_VIEW)),
 ) -> list[KnowledgeItemResponse]:
     items = await knowledge_service.list_knowledge_for_org(org_id, item_type)
-    return [KnowledgeItemResponse.model_validate(i, from_attributes=True) for i in items]
+    return await hide_resume_sources(
+        [KnowledgeItemResponse.model_validate(i, from_attributes=True) for i in items], actor.role
+    )
 
 
 @router.get("/organizations/{org_id}/employees", response_model=list[EmployeeResponse])
 async def list_bid_eligible_employees(
-    org_id: UUID, current_user: User = Depends(require_permission(_MANAGE))
+    org_id: UUID, actor: AuthorizedActor = Depends(require_permission_with_org(_VIEW))
 ) -> list[EmployeeResponse]:
     """B6's smoke test: a candidate search for a new tender finds only profiles
     that are verified and bid-eligible - the ONLY employee-listing route, and it is
@@ -471,21 +486,31 @@ async def list_bid_eligible_employees(
     that lists every employee regardless of review state; a reviewer works
     the import-batch/item queue instead (GET .../import-batches/{id}/items),
     which is where unreviewed profiles are actually visible.
+
+    PR 47: every member reads it; personal details are hidden by role.
     """
     employees = await knowledge_service.list_bid_eligible_employees(org_id)
-    return [EmployeeResponse.model_validate(e, from_attributes=True) for e in employees]
+    return [
+        hide_employee_personal_details(
+            EmployeeResponse.model_validate(e, from_attributes=True), actor.role
+        )
+        for e in employees
+    ]
 
 
 @router.get("/knowledge/{knowledge_item_id}", response_model=KnowledgeItemResponse)
 async def get_knowledge_item(
-    knowledge_item_id: UUID, current_user: User = Depends(require_permission(_MANAGE))
+    knowledge_item_id: UUID, actor: AuthorizedActor = Depends(require_permission_with_org(_VIEW))
 ) -> KnowledgeItemResponse:
     item = await knowledge_service.get_knowledge_item(knowledge_item_id)
     if item is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Knowledge item not found"
         )
-    return KnowledgeItemResponse.model_validate(item, from_attributes=True)
+    [response] = await hide_resume_sources(
+        [KnowledgeItemResponse.model_validate(item, from_attributes=True)], actor.role
+    )
+    return response
 
 
 @router.patch("/knowledge/{knowledge_item_id}", response_model=KnowledgeItemResponse)
@@ -511,7 +536,7 @@ async def patch_knowledge_item(
 
 @router.get("/employees/{knowledge_item_id}", response_model=EmployeeResponse)
 async def get_employee(
-    knowledge_item_id: UUID, current_user: User = Depends(require_permission(_MANAGE))
+    knowledge_item_id: UUID, actor: AuthorizedActor = Depends(require_permission_with_org(_VIEW))
 ) -> EmployeeResponse:
     """B13 (screen 4, profile detail/verification): Part G's own G6 list
     never named this route - GET /knowledge/{id} (generic, title/status
@@ -521,19 +546,18 @@ async def get_employee(
     EmployeeResponse both already existed (patch_employee_profile/
     verify_employee/replace_employee_resume below all fetch through the
     same function before mutating) - this exposes them as their own read,
-    it does not add a capability. Same `_MANAGE` action as every other
-    route in this module, not a new view_* action: unlike view_workflow/
-    view_graph/view_readiness/view_gates (all cases of a workflow-
-    transparency read wrongly gated behind a narrow AUTHORING action),
-    this is personnel data - list_bid_eligible_employees already returns
-    the same full EmployeeResponse shape under this same 4-role action,
-    with no prior finding that scope is wrong. Reusing it is consistency
-    with this module's own existing design, not an oversight.
+    it does not add a capability.
+
+    B13 kept it on _MANAGE because the response is personnel data. PR 47
+    (user, 2026-12-02) splits that: the profile (name, title, experience,
+    availability) is every member's, and only the personal details in it
+    (email, professional location, resume file) stay need-to-know, hidden
+    by role in tenderos_api.redaction.
     """
     employee = await knowledge_service.get_employee(knowledge_item_id)
     if employee is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
-    return await _employee_response(employee)
+    return hide_employee_personal_details(await _employee_response(employee), actor.role)
 
 
 async def _employee_response(employee: Employee) -> EmployeeResponse:
@@ -631,7 +655,7 @@ async def replace_employee_resume(
 async def list_knowledge_selections(
     tender_id: UUID,
     selected_only: bool = False,
-    current_user: User = Depends(require_permission(_MANAGE)),
+    current_user: User = Depends(require_permission(_VIEW)),
 ) -> list[KnowledgeSelectionResponse]:
     selections = await knowledge_service.list_knowledge_selections(tender_id, selected_only)
     return [KnowledgeSelectionResponse.model_validate(s, from_attributes=True) for s in selections]

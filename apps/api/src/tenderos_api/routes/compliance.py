@@ -19,8 +19,11 @@ router = APIRouter(tags=["compliance"])
 @router.get("/tenders/{tender_id}/compliance", response_model=list[ComplianceResponse])
 async def list_compliance(
     tender_id: UUID,
-    current_user: User = Depends(require_permission("approve_compliance")),
+    current_user: User = Depends(require_permission("view_bid")),
 ) -> list[ComplianceResponse]:
+    # PR 47: every member reads compliance (talent reviewer, commercial
+    # reviewer and proposal writer could not); PATCH and approve stay
+    # approve_compliance.
     entries = await compliance_service.list_compliance_entries_for_tender(tender_id)
     return [ComplianceResponse.model_validate(e, from_attributes=True) for e in entries]
 
@@ -28,7 +31,7 @@ async def list_compliance(
 @router.get("/compliance/{compliance_id}", response_model=ComplianceResponse)
 async def get_compliance(
     compliance_id: UUID,
-    current_user: User = Depends(require_permission("approve_compliance")),
+    current_user: User = Depends(require_permission("view_bid")),
 ) -> ComplianceResponse:
     entry = await compliance_service.get_compliance_entry(compliance_id)
     if entry is None:

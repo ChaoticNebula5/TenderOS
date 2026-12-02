@@ -12,8 +12,9 @@ router = APIRouter(prefix="/tenders", tags=["tenders"])
 
 @router.get("/{tender_id}", response_model=TenderResponse)
 async def get_tender(
-    tender_id: UUID, current_user: User = Depends(require_permission("create_bid"))
+    tender_id: UUID, current_user: User = Depends(require_permission("view_bid"))
 ) -> TenderResponse:
+    # PR 47: every member reads the bid; editing it stays create_bid.
     tender = await tender_service.get_tender(tender_id)
     if tender is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found")

@@ -38,6 +38,7 @@ extend-immutable-calls = [
     "fastapi.Form",
     "tenderos_api.dependencies.require_permission",
     "tenderos_api.dependencies.require_permission_for_sse",
+    "tenderos_api.dependencies.require_permission_with_org",
     "tenderos_api.idempotency.get_idempotency_context",
 ]
 

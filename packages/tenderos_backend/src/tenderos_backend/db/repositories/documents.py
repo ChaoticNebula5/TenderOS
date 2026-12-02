@@ -79,6 +79,16 @@ class DocumentRepository:
     async def get(self, document_id: uuid.UUID) -> Document | None:
         return await self._session.get(Document, document_id)
 
+    async def doc_types_for(self, document_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+        """Each listed document's doc_type, in one query (PR 47: which
+        knowledge items' sources are resumes). An id with no row is absent."""
+        if not document_ids:
+            return {}
+        result = await self._session.execute(
+            select(Document.id, Document.doc_type).where(Document.id.in_(document_ids))
+        )
+        return {row.id: row.doc_type for row in result}
+
     async def list_for_tender(self, tender_id: uuid.UUID) -> list[Document]:
         result = await self._session.execute(
             select(Document).where(Document.tender_id == tender_id).order_by(Document.created_at)

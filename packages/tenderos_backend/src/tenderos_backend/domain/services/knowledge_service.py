@@ -1863,6 +1863,17 @@ async def get_knowledge_item(knowledge_item_id: uuid.UUID) -> KnowledgeItem | No
         return await uow.knowledge.get_knowledge_item(knowledge_item_id)
 
 
+async def resume_document_ids(document_ids: set[uuid.UUID]) -> set[uuid.UUID]:
+    """PR 47: which of these documents are resumes. A resume is stored with
+    doc_type "resume" by both the resume import and a resume replacement.
+    The redaction of personal details asks this for the source documents of
+    the knowledge items it answers with: an employee's own item and the past
+    projects read from that resume both point at the resume file."""
+    async with UnitOfWork() as uow:
+        doc_types = await uow.documents.doc_types_for(document_ids)
+    return {document_id for document_id, doc_type in doc_types.items() if doc_type == "resume"}
+
+
 async def list_knowledge_for_org(
     organization_id: uuid.UUID, item_type: str | None = None
 ) -> list[KnowledgeItem]:

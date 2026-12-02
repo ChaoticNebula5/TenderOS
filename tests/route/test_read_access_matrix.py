@@ -1,0 +1,474 @@
+"""PR 47 (item 66, decision 0142): who reads what, in one place.
+
+READ_MATRIX is the single list of every read route and the roles that may
+call it, written out by hand. It is never derived from rbac.ACTION_ROLES: a
+wrong change to rbac.py must fail this test, not move it along. Item 67
+audits this file.
+
+Three tests:
+
+- test_every_read_answers_each_role_as_the_matrix_says: one bid with a row
+  behind every route (read_world.py), a member of each role, and every row
+  of the matrix called as each of them. A permitted role gets the route's
+  success status; any other gets 403 ORG_ACCESS_DENIED. One failure lists
+  every route and role that differ.
+- test_every_read_route_is_in_the_matrix: a new GET route (or a read sent by
+  POST) fails until it is added here or to EXEMPT with a reason.
+- test_no_read_route_depends_on_an_authoring_action: each read's permission
+  must be a read action (rbac.READ_ACTIONS), unless it is a deliberate
+  exception listed below with its reason. This is what keeps a read from
+  quietly sitting behind an authoring action again - the shape rbac.py
+  records six times - even when that action happens to hold the right
+  roles today.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+import pytest
+from fastapi.routing import APIRoute, RouteContext, iter_route_contexts
+from fastapi.testclient import TestClient
+from read_world import ROLES, ReadWorld, build_read_world
+from tenderos_api.main import app
+from tenderos_api.routes.operations import _KIND_ACTIONS
+from tenderos_backend.domain.policies.rbac import READ_ACTIONS
+
+# ALL_ROLES is every role in the enum (read_world.ROLES), so a new role is
+# expected to read the bid and nothing need-to-know, and the matrix fails
+# until rbac.py says so too. The need-to-know sets stay literal.
+ALL_ROLES = frozenset(ROLES)
+PRICING = frozenset({"bid_manager", "commercial_reviewer", "approver", "admin"})
+TALENT_LIBRARY = frozenset({"bid_manager", "solution_architect", "talent_reviewer", "admin"})
+
+
+@dataclass(frozen=True)
+class Read:
+    method: str
+    template: str
+    path: Callable[[ReadWorld], str]
+    allowed: frozenset[str]
+    params: Callable[[ReadWorld], dict] | None = None
+    body: Callable[[ReadWorld], dict] | None = None
+    note: str = field(default="")
+
+
+READ_MATRIX: tuple[Read, ...] = (
+    # The bid and its documents
+    Read(
+        "GET",
+        "/organizations/{org_id}/tenders",
+        lambda w: f"/organizations/{w.org_id}/tenders",
+        ALL_ROLES,
+    ),
+    Read("GET", "/tenders/{tender_id}", lambda w: f"/tenders/{w.tender_id}", ALL_ROLES),
+    Read(
+        "GET",
+        "/tenders/{tender_id}/documents",
+        lambda w: f"/tenders/{w.tender_id}/documents",
+        ALL_ROLES,
+    ),
+    Read("GET", "/documents/{document_id}", lambda w: f"/documents/{w.document_id}", ALL_ROLES),
+    # Requirements
+    Read(
+        "GET",
+        "/tenders/{tender_id}/requirements",
+        lambda w: f"/tenders/{w.tender_id}/requirements",
+        ALL_ROLES,
+    ),
+    Read(
+        "GET",
+        "/requirements/{requirement_id}",
+        lambda w: f"/requirements/{w.requirement_id}",
+        ALL_ROLES,
+    ),
+    Read(
+        "GET",
+        "/tenders/{tender_id}/submission-items",
+        lambda w: f"/tenders/{w.tender_id}/submission-items",
+        ALL_ROLES,
+    ),
+    # Compliance
+    Read(
+        "GET",
+        "/tenders/{tender_id}/compliance",
+        lambda w: f"/tenders/{w.tender_id}/compliance",
+        ALL_ROLES,
+    ),
+    Read(
+        "GET", "/compliance/{compliance_id}", lambda w: f"/compliance/{w.compliance_id}", ALL_ROLES
+    ),
+    Read(
+        "GET",
+        "/compliance/{compliance_id}/trace",
+        lambda w: f"/compliance/{w.compliance_id}/trace",
+        ALL_ROLES,
+    ),
+    # Team
+    Read("GET", "/tenders/{tender_id}/roles", lambda w: f"/tenders/{w.tender_id}/roles", ALL_ROLES),
+    Read("GET", "/roles/{role_id}/matches", lambda w: f"/roles/{w.role_id}/matches", ALL_ROLES),
+    # Proposal and red team
+    Read(
+        "GET",
+        "/tenders/{tender_id}/proposal/sections",
+        lambda w: f"/tenders/{w.tender_id}/proposal/sections",
+        ALL_ROLES,
+    ),
+    Read(
+        "GET",
+        "/proposal/sections/{section_id}/claims",
+        lambda w: f"/proposal/sections/{w.section_id}/claims",
+        ALL_ROLES,
+    ),
+    Read(
+        "GET",
+        "/proposal/claims/{claim_id}/trace",
+        lambda w: f"/proposal/claims/{w.claim_id}/trace",
+        ALL_ROLES,
+    ),
+    Read(
+        "GET",
+        "/tenders/{tender_id}/redteam-findings",
+        lambda w: f"/tenders/{w.tender_id}/redteam-findings",
+        ALL_ROLES,
+    ),
+    # Pricing: need-to-know
+    Read(
+        "GET",
+        "/tenders/{tender_id}/pricing-documents",
+        lambda w: f"/tenders/{w.tender_id}/pricing-documents",
+        PRICING,
+    ),
+    Read(
+        "GET",
+        "/tenders/{tender_id}/pricing-findings",
+        lambda w: f"/tenders/{w.tender_id}/pricing-findings",
+        PRICING,
+    ),
+    # Readiness and the graph
+    Read(
+        "GET",
+        "/tenders/{tender_id}/readiness",
+        lambda w: f"/tenders/{w.tender_id}/readiness",
+        ALL_ROLES,
+    ),
+    Read(
+        "GET",
+        "/tenders/{tender_id}/graph/status",
+        lambda w: f"/tenders/{w.tender_id}/graph/status",
+        ALL_ROLES,
+    ),
+    Read(
+        "GET",
+        "/tenders/{tender_id}/graph/contradictions",
+        lambda w: f"/tenders/{w.tender_id}/graph/contradictions",
+        ALL_ROLES,
+    ),
+    Read(
+        "GET",
+        "/tenders/{tender_id}/graph/trace",
+        lambda w: f"/tenders/{w.tender_id}/graph/trace",
+        ALL_ROLES,
+        params=lambda w: {"node_label": "Requirement", "node_id": w.requirement_id},
+    ),
+    Read(
+        "POST",
+        "/tenders/{tender_id}/graph/impact",
+        lambda w: f"/tenders/{w.tender_id}/graph/impact",
+        ALL_ROLES,
+        body=lambda w: {"knowledge_item_id": w.capability_id},
+        note="a read sent by POST",
+    ),
+    # Runs and gates
+    Read(
+        "GET",
+        "/tenders/{tender_id}/workflow-runs",
+        lambda w: f"/tenders/{w.tender_id}/workflow-runs",
+        ALL_ROLES,
+    ),
+    Read("GET", "/workflow-runs/{run_id}", lambda w: f"/workflow-runs/{w.run_id}", ALL_ROLES),
+    Read(
+        "GET",
+        "/workflow-runs/{run_id}/tasks",
+        lambda w: f"/workflow-runs/{w.run_id}/tasks",
+        ALL_ROLES,
+    ),
+    Read(
+        "GET",
+        "/workflow-runs/{run_id}/events",
+        lambda w: f"/workflow-runs/{w.run_id}/events",
+        ALL_ROLES,
+    ),
+    Read(
+        "POST",
+        "/workflow-runs/{run_id}/events/ticket",
+        lambda w: f"/workflow-runs/{w.run_id}/events/ticket",
+        ALL_ROLES,
+        note="a read sent by POST: the ticket opens the run's event stream",
+    ),
+    Read(
+        "GET",
+        "/workflow-runs/{run_id}/gates",
+        lambda w: f"/workflow-runs/{w.run_id}/gates",
+        ALL_ROLES,
+    ),
+    Read("GET", "/gates/{gate_id}", lambda w: f"/gates/{w.gate_id}", ALL_ROLES),
+    # Operations: the read action of what each kind produces
+    Read(
+        "GET",
+        "/tenders/{tender_id}/operations/active",
+        lambda w: f"/tenders/{w.tender_id}/operations/active",
+        ALL_ROLES,
+        params=lambda w: {"kind": "redteam_run"},
+    ),
+    Read(
+        "GET",
+        "/tenders/{tender_id}/operations/active",
+        lambda w: f"/tenders/{w.tender_id}/operations/active",
+        ALL_ROLES,
+        params=lambda w: {"kind": "proposal_generation"},
+    ),
+    Read(
+        "GET",
+        "/tenders/{tender_id}/operations/active",
+        lambda w: f"/tenders/{w.tender_id}/operations/active",
+        PRICING,
+        params=lambda w: {"kind": "commercial_validation"},
+    ),
+    Read(
+        "GET",
+        "/operations/{operation_id}",
+        lambda w: f"/operations/{w.redteam_operation_id}",
+        ALL_ROLES,
+    ),
+    Read(
+        "GET",
+        "/operations/{operation_id}",
+        lambda w: f"/operations/{w.proposal_operation_id}",
+        ALL_ROLES,
+    ),
+    Read(
+        "GET",
+        "/operations/{operation_id}",
+        lambda w: f"/operations/{w.commercial_operation_id}",
+        PRICING,
+    ),
+    Read(
+        "POST",
+        "/operations/{operation_id}/events/ticket",
+        lambda w: f"/operations/{w.proposal_operation_id}/events/ticket",
+        ALL_ROLES,
+        note="a read sent by POST: the ticket opens the operation's event stream",
+    ),
+    Read(
+        "POST",
+        "/operations/{operation_id}/events/ticket",
+        lambda w: f"/operations/{w.commercial_operation_id}/events/ticket",
+        PRICING,
+        note="a read sent by POST: the ticket opens the operation's event stream",
+    ),
+    # The talent library and the bid's knowledge (personal details hidden
+    # by role inside the responses: test_personal_details_routes.py)
+    Read(
+        "GET",
+        "/organizations/{org_id}/knowledge",
+        lambda w: f"/organizations/{w.org_id}/knowledge",
+        ALL_ROLES,
+    ),
+    Read(
+        "GET",
+        "/organizations/{org_id}/employees",
+        lambda w: f"/organizations/{w.org_id}/employees",
+        ALL_ROLES,
+    ),
+    Read(
+        "GET",
+        "/knowledge/{knowledge_item_id}",
+        lambda w: f"/knowledge/{w.capability_id}",
+        ALL_ROLES,
+    ),
+    Read(
+        "GET", "/employees/{knowledge_item_id}", lambda w: f"/employees/{w.employee_id}", ALL_ROLES
+    ),
+    Read(
+        "GET",
+        "/tenders/{tender_id}/knowledge-selections",
+        lambda w: f"/tenders/{w.tender_id}/knowledge-selections",
+        ALL_ROLES,
+    ),
+    # The import queue: unchanged (user, 2026-12-02), the talent library's
+    # managers only
+    Read(
+        "GET",
+        "/organizations/{org_id}/knowledge/import-batches",
+        lambda w: f"/organizations/{w.org_id}/knowledge/import-batches",
+        TALENT_LIBRARY,
+    ),
+    Read(
+        "GET",
+        "/knowledge/import-batches/{batch_id}",
+        lambda w: f"/knowledge/import-batches/{w.batch_id}",
+        TALENT_LIBRARY,
+    ),
+    Read(
+        "GET",
+        "/knowledge/import-batches/{batch_id}/items",
+        lambda w: f"/knowledge/import-batches/{w.batch_id}/items",
+        TALENT_LIBRARY,
+    ),
+    Read(
+        "GET",
+        "/knowledge/import-batches/{batch_id}/holders",
+        lambda w: f"/knowledge/import-batches/{w.batch_id}/holders",
+        TALENT_LIBRARY,
+    ),
+)
+
+# Reads with no row above, each with its reason.
+EXEMPT: dict[tuple[str, str], str] = {
+    ("GET", "/auth/me"): "the caller's own account; no organization",
+    ("GET", "/health/live"): "liveness; no organization data",
+    ("GET", "/health/ready"): "readiness of the process; no organization data",
+    ("GET", "/metrics"): "process metrics; no organization data",
+    ("GET", "/workflow-runs/{run_id}/events/stream"): (
+        "a long-lived stream; its ticket route is in the matrix and the stream checks the same action"
+    ),
+    ("GET", "/operations/{operation_id}/events/stream"): (
+        "a long-lived stream; its ticket route is in the matrix and the stream checks the same action"
+    ),
+}
+
+# Reads sent by POST: the completeness test looks for these as well as every GET.
+READ_POSTS = frozenset(
+    {
+        ("POST", "/tenders/{tender_id}/graph/impact"),
+        ("POST", "/workflow-runs/{run_id}/events/ticket"),
+        ("POST", "/operations/{operation_id}/events/ticket"),
+    }
+)
+
+# Reads whose permission is deliberately not a read action, each with its reason.
+AUTHORING_ACTION_EXCEPTIONS: dict[tuple[str, str], str] = {
+    ("GET", "/organizations/{org_id}/knowledge/import-batches"): (
+        "the import queue stays with the talent library's managers (user, 2026-12-02)"
+    ),
+    ("GET", "/knowledge/import-batches/{batch_id}"): (
+        "the import queue stays with the talent library's managers (user, 2026-12-02)"
+    ),
+    ("GET", "/knowledge/import-batches/{batch_id}/items"): (
+        "the import queue stays with the talent library's managers (user, 2026-12-02)"
+    ),
+    ("GET", "/knowledge/import-batches/{batch_id}/holders"): (
+        "the import queue stays with the talent library's managers (user, 2026-12-02)"
+    ),
+}
+
+# Reads checked inside the route rather than by a permission dependency.
+CHECKED_IN_ROUTE: dict[tuple[str, str], str] = {
+    ("GET", "/auth/me"): "no organization to check",
+    ("GET", "/health/live"): "no organization to check",
+    ("GET", "/health/ready"): "no organization to check",
+    ("GET", "/metrics"): "no organization to check",
+    ("GET", "/tenders/{tender_id}/operations/active"): "operations._KIND_ACTIONS, checked below",
+    ("GET", "/operations/{operation_id}"): "operations._KIND_ACTIONS, checked below",
+    ("POST", "/operations/{operation_id}/events/ticket"): "operations._KIND_ACTIONS, checked below",
+    ("GET", "/operations/{operation_id}/events/stream"): "operations._KIND_ACTIONS, checked below",
+}
+
+
+def _read_routes() -> dict[tuple[str, str], RouteContext]:
+    """Every API route's effective method and path, routers' prefixes
+    included. FastAPI keeps an included router as one entry in app.routes,
+    so the routes are walked with routing.iter_route_contexts, the same
+    public walk FastAPI's own OpenAPI generation uses."""
+    routes: dict[tuple[str, str], RouteContext] = {}
+    for route in iter_route_contexts(app.routes):
+        if not isinstance(route.original_route, APIRoute):
+            continue
+        for method in route.methods or ():
+            key = (method, route.path)
+            if method == "GET" or key in READ_POSTS:
+                routes[key] = route
+    return routes
+
+
+def _rbac_actions(route: RouteContext) -> set[str]:
+    """Every permission action the route's dependencies name
+    (dependencies.require_permission and its variants record theirs)."""
+    actions: set[str] = set()
+    pending = list(route.dependant.dependencies)
+    while pending:
+        dependant = pending.pop()
+        action = getattr(dependant.call, "rbac_action", None)
+        if action is not None:
+            actions.add(action)
+        pending.extend(dependant.dependencies)
+    return actions
+
+
+def test_every_read_route_is_in_the_matrix():
+    in_matrix = {(read.method, read.template) for read in READ_MATRIX}
+    listed = in_matrix | set(EXEMPT)
+    routes = set(_read_routes())
+
+    assert routes - listed == set(), "read routes missing from READ_MATRIX or EXEMPT"
+    assert listed - routes == set(), "READ_MATRIX or EXEMPT names a route that does not exist"
+    assert in_matrix & set(EXEMPT) == set(), "a route is both in the matrix and exempt"
+
+
+def test_no_read_route_depends_on_an_authoring_action():
+    offenders: list[str] = []
+    for key, route in sorted(_read_routes().items()):
+        actions = _rbac_actions(route)
+        if key in CHECKED_IN_ROUTE:
+            assert actions == set(), f"{key} is listed as checked in the route but has {actions}"
+            continue
+        if not actions:
+            offenders.append(f"{key}: no permission dependency")
+            continue
+        not_reads = actions - READ_ACTIONS
+        if not_reads and key not in AUTHORING_ACTION_EXCEPTIONS:
+            offenders.append(f"{key}: {sorted(not_reads)}")
+    assert offenders == [], "reads behind an action that is not a read action:\n" + "\n".join(
+        offenders
+    )
+
+    # The operation routes check inside the route, by kind: each kind's
+    # action must be a read action too.
+    assert set(_KIND_ACTIONS.values()) <= READ_ACTIONS, _KIND_ACTIONS
+
+
+@pytest.mark.asyncio
+async def test_every_read_answers_each_role_as_the_matrix_says(
+    client: TestClient, register_actor, add_member_with_role
+):
+    world = await build_read_world(client, register_actor, add_member_with_role)
+
+    mismatches: list[str] = []
+    for read in READ_MATRIX:
+        path = read.path(world)
+        params = read.params(world) if read.params else None
+        body = read.body(world) if read.body else None
+        for role in ROLES:
+            response = client.request(
+                read.method, path, params=params, json=body, headers=world.headers[role]
+            )
+            label = f"{read.method} {read.template} {params or ''} as {role}"
+            if role in read.allowed:
+                if response.status_code != 200:
+                    mismatches.append(
+                        f"{label}: expected 200, got {response.status_code} {response.text[:200]}"
+                    )
+            else:
+                code = (
+                    (response.json().get("error") or {}).get("code")
+                    if response.status_code == 403
+                    else None
+                )
+                if response.status_code != 403 or code != "ORG_ACCESS_DENIED":
+                    mismatches.append(
+                        f"{label}: expected 403 ORG_ACCESS_DENIED, got {response.status_code} {response.text[:200]}"
+                    )
+
+    assert mismatches == [], f"{len(mismatches)} route and role pairs differ:\n" + "\n".join(
+        mismatches
+    )

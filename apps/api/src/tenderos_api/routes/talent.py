@@ -20,8 +20,12 @@ router = APIRouter(tags=["talent"])
 @router.get("/tenders/{tender_id}/roles", response_model=list[RoleRequirementResponse])
 async def list_roles(
     tender_id: UUID,
-    current_user: User = Depends(require_permission("select_resource")),
+    current_user: User = Depends(require_permission("view_bid")),
 ) -> list[RoleRequirementResponse]:
+    # PR 47: every member reads the team (roles, candidates and their fit);
+    # selecting a candidate stays select_resource. RoleMatchResponse has no
+    # personal-detail field, but its model-written strengths and gaps can
+    # mention one (the scorer is given the location): KNOWN_LIMITATIONS.
     roles = await talent_service.list_role_requirements_for_tender(tender_id)
     return [RoleRequirementResponse.model_validate(r, from_attributes=True) for r in roles]
 
@@ -29,7 +33,7 @@ async def list_roles(
 @router.get("/roles/{role_id}/matches", response_model=list[RoleMatchResponse])
 async def list_matches(
     role_id: UUID,
-    current_user: User = Depends(require_permission("select_resource")),
+    current_user: User = Depends(require_permission("view_bid")),
 ) -> list[RoleMatchResponse]:
     matches = await talent_service.list_role_matches_for_role(role_id)
     archived = await talent_service.archived_employee_ids(

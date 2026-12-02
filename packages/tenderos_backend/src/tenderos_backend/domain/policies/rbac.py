@@ -231,4 +231,73 @@ ACTION_ROLES: dict[str, frozenset[Role]] = {
     # (all seven roles), which still governs resolving one finding at a
     # time (routes/redteam.py), unchanged.
     "decide_finding_resolution_gate": frozenset({Role.BID_MANAGER, Role.APPROVER, Role.ADMIN}),
+    # PR 47 (item 66, decision 0142): reads of a bid's technical work - the
+    # bid itself, its documents, requirements, submission items, compliance,
+    # roles and matches, the proposal and red-team findings - for every
+    # member. These reads sat behind the authoring action of whoever writes
+    # the rows (create_bid, review_requirements, edit_proposal and so on),
+    # the same shape view_gates/view_workflow fixed, so a role that could
+    # open a review could not read what the review was about. One action
+    # for all of them because no area of the bid is need-to-know except
+    # pricing and personal details, which have their own two actions below.
+    "view_bid": frozenset(
+        {
+            Role.BID_MANAGER,
+            Role.SOLUTION_ARCHITECT,
+            Role.TALENT_REVIEWER,
+            Role.COMMERCIAL_REVIEWER,
+            Role.PROPOSAL_WRITER,
+            Role.APPROVER,
+            Role.ADMIN,
+        }
+    ),
+    # PR 47: pricing is need-to-know. The same four roles that already read
+    # it through resolve_commercial_finding; its own read action so new
+    # pricing reads (B4's total, B5's line items, the file route) name a
+    # read, not the authoring action they happen to share roles with.
+    "view_pricing": frozenset(
+        {Role.BID_MANAGER, Role.COMMERCIAL_REVIEWER, Role.APPROVER, Role.ADMIN}
+    ),
+    # PR 47: the talent library and the bid's knowledge selections, for every
+    # member (names, titles, experience, fit). Personal details inside these
+    # responses are hidden unless the caller also holds view_personal_details.
+    "view_knowledge": frozenset(
+        {
+            Role.BID_MANAGER,
+            Role.SOLUTION_ARCHITECT,
+            Role.TALENT_REVIEWER,
+            Role.COMMERCIAL_REVIEWER,
+            Role.PROPOSAL_WRITER,
+            Role.APPROVER,
+            Role.ADMIN,
+        }
+    ),
+    # PR 47 (user, 2026-12-02): an employee's email, professional location
+    # and resume file are need-to-know, readable by the roles that manage the
+    # talent library. The same set as manage_organization_knowledge today,
+    # kept as its own read action so the two can change apart without one
+    # silently moving the other. Not a route guard: tenderos_api.redaction
+    # reads it to decide which fields a response hides.
+    "view_personal_details": frozenset(
+        {Role.BID_MANAGER, Role.SOLUTION_ARCHITECT, Role.TALENT_REVIEWER, Role.ADMIN}
+    ),
 }
+
+# PR 47: the actions that only read. The read-access matrix test
+# (tests/route/test_read_access_matrix.py) fails any GET route that depends
+# on an action outside this set and is not on its own short list of
+# deliberate exceptions, so a new read cannot quietly sit behind an
+# authoring action again (the six earlier instances are recorded above).
+READ_ACTIONS: frozenset[str] = frozenset(
+    {
+        "view_bid",
+        "view_pricing",
+        "view_knowledge",
+        "view_graph",
+        "view_readiness",
+        "view_workflow",
+        "view_gates",
+        "view_proposal_trace",
+        "view_compliance_trace",
+    }
+)
