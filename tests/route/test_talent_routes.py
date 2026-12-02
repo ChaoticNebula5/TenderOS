@@ -1,9 +1,9 @@
 """Route-level coverage for talent.py (G8) - 3 routes, zero HTTP-level
-coverage anywhere before this file. All three share one action
-(select_resource) - checked against rbac.py, not assumed: a 4-role
-domain-reviewer set (bid_manager/talent_reviewer/approver/admin), the
-same shape as approve_compliance/resolve_commercial_finding, not the
-workflow-transparency shape the four view_* fixes addressed.
+coverage anywhere before this file. Selecting a candidate is select_resource,
+a 4-role domain-reviewer set (bid_manager/talent_reviewer/approver/admin).
+The two reads (roles, matches) are every member's on view_bid since PR 47
+(item 66, decision 0142; they were on select_resource until then). Who
+reads every route is pinned in test_read_access_matrix.py.
 
 Also where §5's resource_selection targets-mismatch finding (KNOWN_
 LIMITATIONS.md) becomes concrete: select-candidate is exercised here
@@ -205,20 +205,30 @@ async def test_talent_routes_reject_a_role_outside_select_resource(
 ):
     # select_resource's own ACTION_ROLES row is {bid_manager,
     # talent_reviewer, approver, admin} - proposal_writer is a real
-    # member but not in that set.
+    # member but not in that set. PR 47: the proposal writer now reads the
+    # matches (view_bid), so the refusal is asserted on selecting a
+    # candidate, the write that stays on select_resource; the read is
+    # asserted to succeed.
     admin_headers, _, org_id = register_actor()
     tender = client.post(
         f"/organizations/{org_id}/tenders",
         json={"name": "Talent Route Test Bid 7"},
         headers=admin_headers,
     ).json()
-    role_id, _employee_id = await _role_with_candidate(tender["id"], org_id)
+    role_id, employee_id = await _role_with_candidate(tender["id"], org_id)
 
     member_email = f"{uuid.uuid4()}@example.com"
     member_headers, _, _ = register_actor(email=member_email)
     add_member_with_role(admin_headers, org_id, member_email, "proposal_writer")
 
-    response = client.get(f"/roles/{role_id}/matches", headers=member_headers)
+    read = client.get(f"/roles/{role_id}/matches", headers=member_headers)
+    assert read.status_code == 200, read.text
+
+    response = client.post(
+        f"/roles/{role_id}/select-candidate",
+        json={"employee_knowledge_item_id": employee_id, "selected": True},
+        headers={**member_headers, "Idempotency-Key": "select-refused"},
+    )
 
     assert response.status_code == 403, response.text
 

@@ -11,9 +11,11 @@ load, so after a reload it can show its button busy and follow the
 operation it started before (Phase 4 Stage 2).
 
 Access follows the operation's (or tender's) own organization, with the
-same RBAC action as the route that creates that kind of operation; a member
-whose role may not create that kind gets 403 ORG_ACCESS_DENIED. A
-non-member is answered differently on the two kinds of path:
+read action for what that kind of operation produces (PR 47, decision 0142:
+it was the action of the route that creates the kind, so a role that could
+read the proposal could not follow it being drafted); a member whose role
+may not read it gets 403 ORG_ACCESS_DENIED. A non-member is answered
+differently on the two kinds of path:
 - /operations/{operation_id}: 404, exactly like a missing operation, so an
   operation id alone does not reveal that another organization's operation
   exists;
@@ -45,12 +47,15 @@ from tenderos_api.sse_tickets import SCOPE_OPERATION, TICKET_TTL_SECONDS, mint_s
 
 router = APIRouter(tags=["operations"])
 
-# kind -> the RBAC action of the route that creates it (routes/redteam.py's
-# _RESOLVE, routes/proposal.py's _EDIT, routes/commercial.py's _RESOLVE).
+# kind -> the read action of what it produces, the same action the route
+# that lists the result uses (PR 47): red-team findings and the proposal are
+# view_bid, pricing findings view_pricing. Starting an operation still needs
+# the creating route's own authoring action (routes/redteam.py, proposal.py,
+# commercial.py); only following one is a read.
 _KIND_ACTIONS = {
-    "redteam_run": "resolve_redteam_finding",
-    "proposal_generation": "edit_proposal",
-    "commercial_validation": "resolve_commercial_finding",
+    "redteam_run": "view_bid",
+    "proposal_generation": "view_bid",
+    "commercial_validation": "view_pricing",
 }
 
 
@@ -62,7 +67,7 @@ OperationKind = Literal["redteam_run", "proposal_generation", "commercial_valida
 
 async def _authorize(organization_id: UUID, kind: str, user: User, not_found: str | None) -> None:
     """The one organization check for every route here. A member whose role
-    may not create this kind of operation gets 403. A non-member gets 404
+    may not read what this kind of operation produces gets 403. A non-member gets 404
     with `not_found` (the same answer as a missing resource), or, when
     `not_found` is None, 403 ORG_ACCESS_DENIED as tender-scoped routes do."""
     async with UnitOfWork() as uow:

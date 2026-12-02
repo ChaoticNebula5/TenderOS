@@ -20,11 +20,14 @@ router = APIRouter(tags=["proposal"])
 # (BID_MANAGER/SOLUTION_ARCHITECT/PROPOSAL_WRITER/ADMIN) for exactly this,
 # same "one action per G-part" shape G9's _RESOLVE constant uses.
 _EDIT = "edit_proposal"
+# PR 47: reading the proposal (sections and their claims) is every member's;
+# only the writes below stay on _EDIT.
+_VIEW = "view_bid"
 
 
 @router.get("/tenders/{tender_id}/proposal/sections", response_model=list[ProposalSectionResponse])
 async def list_proposal_sections(
-    tender_id: UUID, current_user: User = Depends(require_permission(_EDIT))
+    tender_id: UUID, current_user: User = Depends(require_permission(_VIEW))
 ) -> list[ProposalSectionResponse]:
     sections = await proposal_service.list_proposal_sections_for_tender(tender_id)
     return [ProposalSectionResponse.model_validate(s, from_attributes=True) for s in sections]
@@ -75,18 +78,14 @@ async def generate_proposal(
 
 @router.get("/proposal/sections/{section_id}/claims", response_model=list[ProposalClaimResponse])
 async def list_proposal_claims(
-    section_id: UUID, current_user: User = Depends(require_permission(_EDIT))
+    section_id: UUID, current_user: User = Depends(require_permission(_VIEW))
 ) -> list[ProposalClaimResponse]:
     """B13 addition - see proposal_service.list_claims_for_section's own
-    docstring. Decided, not left open: stays on _EDIT even now that
-    view_proposal_trace (§7 step 10) exists. Screen 13 (Proposal
-    workspace), this route's only caller, is itself gated to edit_proposal
-    end to end - a Talent/Commercial reviewer can't reach it to call this
-    route regardless of this route's own RBAC. The trace route needed
-    widening because it's reachable independently of that screen (a
-    claim_id can be opened directly from a red-team finding or the
-    readiness gate); this one has no equivalent standalone entry point, so
-    there's no real gap to close by widening it too.
+    docstring. B13 kept this on _EDIT because the proposal screen, its only
+    caller, was itself an editor's screen. PR 47 (item 66, user 2026-12-02)
+    reverses that premise: every member reads the proposal, claims
+    included, and the redesign shows each claim in place to reviewers and
+    the approver. So it is _VIEW, like the sections and the claim trace.
     """
     claims = await proposal_service.list_claims_for_section(section_id)
     return [ProposalClaimResponse.model_validate(c, from_attributes=True) for c in claims]

@@ -1,10 +1,10 @@
 """Route-level coverage for redteam.py (G11's 2 documented findings routes,
 plus the undocumented-in-Part-G but real POST .../redteam/run - see
 KNOWN_LIMITATIONS.md's own entry on that doc gap) - 3 routes, zero
-HTTP-level coverage anywhere before this file. All three share one action
-(resolve_redteam_finding, all 7 roles - the widest action in the whole
-matrix per rbac.py's own comment) - checked against rbac.py, not assumed.
-Since every organization member role has access, there's no narrower-role
+HTTP-level coverage anywhere before this file. All three are open to all
+7 roles: the two writes on resolve_redteam_finding, and the findings list
+on view_bid since PR 47 (item 66, decision 0142), a read action with the
+same 7 roles. Since every organization member role has access, there's no narrower-role
 rejection test to write here (unlike compliance.py/talent.py/commercial.py);
 the real-member-vs-non-member distinction is tested instead, matching
 test_graph_routes.py's own pattern for the other all-7-role actions.
@@ -103,9 +103,9 @@ async def test_resolve_redteam_finding_404s_for_an_unknown_id(client: TestClient
 
 
 async def test_redteam_routes_reject_a_non_member(client: TestClient, register_actor):
-    # resolve_redteam_finding is granted to all 7 organizational roles -
-    # every real member has access, so the real distinction to test is
-    # member vs. non-member, not a narrower role.
+    # resolve_redteam_finding and view_bid are granted to all 7
+    # organizational roles - every real member has access, so the real
+    # distinction to test is member vs. non-member, not a narrower role.
     headers, _, org_id = register_actor()
     tender = client.post(
         f"/organizations/{org_id}/tenders",

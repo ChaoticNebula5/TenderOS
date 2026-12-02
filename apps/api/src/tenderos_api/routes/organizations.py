@@ -46,8 +46,10 @@ async def create_tender(
 
 @router.get("/{org_id}/tenders", response_model=list[TenderResponse])
 async def list_tenders(
-    org_id: UUID, current_user: User = Depends(require_permission("create_bid"))
+    org_id: UUID, current_user: User = Depends(require_permission("view_bid"))
 ) -> list[TenderResponse]:
+    # PR 47: every member reads the bid list (it was create_bid, so only a
+    # bid manager or admin could load Home). Creating a bid is unchanged.
     tenders = await tender_service.list_tenders(org_id)
     return [TenderResponse.model_validate(t, from_attributes=True) for t in tenders]
 

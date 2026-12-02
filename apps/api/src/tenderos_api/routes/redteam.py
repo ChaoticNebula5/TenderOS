@@ -17,6 +17,10 @@ router = APIRouter(tags=["redteam"])
 # actions, which it doesn't: reading findings and resolving them are the
 # same reviewer activity Part H already named as one action.
 _RESOLVE = "resolve_redteam_finding"
+# PR 47: reading the findings is view_bid, a read action. Same seven roles as
+# _RESOLVE, so nobody gains or loses access; the read just no longer leans on
+# an authoring action that happens to hold every role.
+_VIEW = "view_bid"
 
 # G11 also lists two `readiness` routes (GET/POST .../readiness) - not
 # built here. Build Guide scopes real readiness generation ("readiness
@@ -60,7 +64,7 @@ async def trigger_red_team(
 
 @router.get("/tenders/{tender_id}/redteam-findings", response_model=list[RedteamFindingResponse])
 async def list_redteam_findings(
-    tender_id: UUID, current_user: User = Depends(require_permission(_RESOLVE))
+    tender_id: UUID, current_user: User = Depends(require_permission(_VIEW))
 ) -> list[RedteamFindingResponse]:
     findings = await redteam_service.list_findings_for_tender(tender_id)
     return [RedteamFindingResponse.model_validate(f, from_attributes=True) for f in findings]

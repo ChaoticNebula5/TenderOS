@@ -273,8 +273,10 @@ async def upload_document(
 @router.get("/tenders/{tender_id}/documents", response_model=list[DocumentResponse])
 async def list_documents(
     tender_id: UUID,
-    current_user: User = Depends(require_permission("upload_client_docs")),
+    current_user: User = Depends(require_permission("view_bid")),
 ) -> list[DocumentResponse]:
+    # PR 47: reading the bid's documents is view_bid (talent reviewer and
+    # approver could not); uploading and reprocessing stay upload_client_docs.
     documents = await document_service.list_documents_for_tender(tender_id)
     return [DocumentResponse.model_validate(d, from_attributes=True) for d in documents]
 
@@ -282,7 +284,7 @@ async def list_documents(
 @router.get("/documents/{document_id}", response_model=DocumentResponse)
 async def get_document(
     document_id: UUID,
-    current_user: User = Depends(require_permission("upload_client_docs")),
+    current_user: User = Depends(require_permission("view_bid")),
 ) -> DocumentResponse:
     document = await document_service.get_document(document_id)
     if document is None:

@@ -889,6 +889,10 @@ export interface KnowledgeItemResponse {
   source_chunk_id: string | null;
   created_at: string;
   updated_at: string;
+  // PR 47: true when the source is a resume the caller may not see; both
+  // source ids are then null. Always sent; optional only so existing test
+  // fixtures need no change.
+  personal_details_hidden?: boolean;
 }
 
 export interface EmployeeResponse {
@@ -911,6 +915,11 @@ export interface EmployeeResponse {
   // employee. Sent by the routes that answer with one employee; null on the
   // bid-eligible list.
   project_link_failures?: ProjectLinkFailure[] | null;
+  // PR 47: true when email, professional_location and resume_document_id
+  // were hidden from the caller's role (null here means hidden, not "not on
+  // file"). Always sent; optional only so existing test fixtures need no
+  // change.
+  personal_details_hidden?: boolean;
 }
 
 // Plan item 128: one resume whose projects were not linked. `source_ref` is

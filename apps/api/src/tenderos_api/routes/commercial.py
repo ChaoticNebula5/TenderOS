@@ -15,11 +15,14 @@ router = APIRouter(tags=["commercial"])
 # ADMIN) for this whole surface, same "one action per G-part" shape G7 uses
 # with approve_compliance.
 _RESOLVE = "resolve_commercial_finding"
+# PR 47: the pricing reads are view_pricing, a read action with the same four
+# roles, so nobody gains or loses access. Pricing stays need-to-know.
+_VIEW = "view_pricing"
 
 
 @router.get("/tenders/{tender_id}/pricing-documents", response_model=list[PricingDocumentResponse])
 async def list_pricing_documents(
-    tender_id: UUID, current_user: User = Depends(require_permission(_RESOLVE))
+    tender_id: UUID, current_user: User = Depends(require_permission(_VIEW))
 ) -> list[PricingDocumentResponse]:
     documents = await commercial_service.list_pricing_documents_for_tender(tender_id)
     return [PricingDocumentResponse.model_validate(d, from_attributes=True) for d in documents]
@@ -66,7 +69,7 @@ async def validate_pricing_document(
 
 @router.get("/tenders/{tender_id}/pricing-findings", response_model=list[PricingFindingResponse])
 async def list_pricing_findings(
-    tender_id: UUID, current_user: User = Depends(require_permission(_RESOLVE))
+    tender_id: UUID, current_user: User = Depends(require_permission(_VIEW))
 ) -> list[PricingFindingResponse]:
     findings = await commercial_service.list_pricing_findings_for_tender(tender_id)
     return [PricingFindingResponse.model_validate(f, from_attributes=True) for f in findings]

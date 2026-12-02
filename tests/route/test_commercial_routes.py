@@ -1,9 +1,10 @@
 """Route-level coverage for commercial.py (G9) - 4 routes, zero HTTP-level
-coverage anywhere before this file. All four share one action
-(resolve_commercial_finding) - checked against rbac.py, not assumed: a
-4-role domain-reviewer set (bid_manager/commercial_reviewer/approver/
-admin), the same shape as approve_compliance/select_resource, not the
-workflow-transparency shape the four view_* fixes addressed.
+coverage anywhere before this file. All four are open to the same 4-role
+set (bid_manager/commercial_reviewer/approver/admin): pricing is
+need-to-know. The two writes are resolve_commercial_finding; the two reads
+are view_pricing since PR 47 (item 66, decision 0142), a read action with
+the same roles, so nobody gained or lost access. Who reads every route is
+pinned in test_read_access_matrix.py.
 
 Phase 4 Stage 2: validate_pricing_document no longer runs the checks or
 their explanation LLM calls inside the request. It records a

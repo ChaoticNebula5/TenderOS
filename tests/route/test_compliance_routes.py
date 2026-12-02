@@ -1,19 +1,13 @@
 """Route-level coverage for compliance.py (G7) - 5 routes, zero HTTP-level
-coverage anywhere before this file. All five share one action
-(approve_compliance) - checked against rbac.py directly, not assumed:
-that 4-role set (bid_manager/architect/approver/admin) is a domain-
-specific reviewer judgment, the same shape talent.py's select_resource
-and commercial.py's resolve_commercial_finding already use, not the
-pure-workflow-transparency shape that drove the four view_* fixes -
-left as-is here, checked rather than reflexively widened.
-`GET /compliance/{id}/trace` DOES use the wider view_compliance_trace
-action (7 roles) rather than approve_compliance's 4 - see
+coverage anywhere before this file. The two writes (PATCH and approve)
+share approve_compliance, a 4-role set (bid_manager/architect/approver/
+admin) that is a domain-specific reviewer judgment. The three reads are
+every member's: the list and the single entry on view_bid since PR 47
+(item 66, decision 0142; they were on approve_compliance until then), and
+`GET /compliance/{id}/trace` on view_compliance_trace - see
 test_trace_compliance_is_accessible_to_a_role_outside_approve_compliance
-below. (A prior version of this docstring called that widening a
-still-open TODO for a later step; it had already landed by the time this
-file was finished, and the sentence never got corrected - the exact
-"describes a not-yet-true future state that became true" bug CodeRabbit's
-review separately caught in test_proposal_routes.py's docstring.)
+below. Who reads every route is pinned in one place,
+test_read_access_matrix.py.
 
 Fixture setup goes through real service/repository calls, not a live
 extraction pipeline - a requirement needs a real document_chunk (a real
@@ -257,7 +251,10 @@ async def test_compliance_routes_reject_a_role_outside_approve_compliance(
 ):
     # approve_compliance's own ACTION_ROLES row is {bid_manager,
     # solution_architect, approver, admin} - commercial_reviewer is a
-    # real member but not in that set.
+    # real member but not in that set. PR 47: the commercial reviewer now
+    # reads the entry (view_bid), so the refusal is asserted on approving
+    # it, the write that stays on approve_compliance; the read is asserted
+    # to succeed, so the test still covers both sides of the line.
     admin_headers, _, org_id = register_actor()
     tender_id, document_id = await _make_tender_with_document(client, admin_headers, org_id)
     _req_id, entry_id = await _requirement_and_compliance_entry(tender_id, document_id)
@@ -266,7 +263,14 @@ async def test_compliance_routes_reject_a_role_outside_approve_compliance(
     member_headers, _, _ = register_actor(email=member_email)
     add_member_with_role(admin_headers, org_id, member_email, "commercial_reviewer")
 
-    response = client.get(f"/compliance/{entry_id}", headers=member_headers)
+    read = client.get(f"/compliance/{entry_id}", headers=member_headers)
+    assert read.status_code == 200, read.text
+
+    response = client.post(
+        f"/compliance/{entry_id}/approve",
+        json={"status": "not_reviewed"},
+        headers=member_headers,
+    )
 
     assert response.status_code == 403, response.text
 

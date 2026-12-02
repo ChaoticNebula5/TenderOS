@@ -17,11 +17,15 @@ knowledge_service/the repository layer, the same "call the real service
 function, not a live worker" convention test_workflow_routes.py and
 test_gates_routes.py already established for their own modules.
 
-Every route in this module is gated on the single `manage_organization_
-knowledge` action (routes/knowledge.py's own `_MANAGE` constant) - no
-RBAC-widening bug here the way workflow.py/gates.py had, so this file
-proves the boundary once (one route, narrower role rejected) rather than
-repeating it 19 times.
+Every write and the import queue's reads are gated on the single
+`manage_organization_knowledge` action (routes/knowledge.py's own
+`_MANAGE` constant); this file proves that boundary once (one write,
+narrower role rejected) rather than repeating it. Since PR 47 (item 66,
+decision 0142) the talent library's reads and the bid's knowledge
+selections are every member's (`_VIEW`, view_knowledge), with personal
+details hidden by role: who reads what is pinned in
+test_read_access_matrix.py, and what each role sees in
+test_personal_details_routes.py.
 """
 
 import io
@@ -849,12 +853,21 @@ async def test_knowledge_routes_reject_a_role_outside_manage_organization_knowle
 ):
     # manage_organization_knowledge's own ACTION_ROLES row (rbac.py) is
     # {bid_manager, solution_architect, talent_reviewer, admin} -
-    # commercial_reviewer is a real member but not in that set.
+    # commercial_reviewer is a real member but not in that set. PR 47: the
+    # commercial reviewer now reads the library (view_knowledge), so the
+    # refusal is asserted on editing an item, a write that stays on
+    # _MANAGE; the read is asserted to succeed.
     admin_headers, _, org_id = register_actor()
+    item_id = await _seed_employee(org_id)
     member_email = f"{uuid.uuid4()}@example.com"
     member_headers, _, _ = register_actor(email=member_email)
     add_member_with_role(admin_headers, org_id, member_email, "commercial_reviewer")
 
-    response = client.get(f"/organizations/{org_id}/knowledge", headers=member_headers)
+    read = client.get(f"/organizations/{org_id}/knowledge", headers=member_headers)
+    assert read.status_code == 200, read.text
+
+    response = client.patch(
+        f"/knowledge/{item_id}", json={"title": "Renamed"}, headers=member_headers
+    )
 
     assert response.status_code == 403, response.text

@@ -18,6 +18,11 @@ class KnowledgeItemResponse(BaseModel):
     source_chunk_id: UUID | None
     created_at: datetime
     updated_at: datetime
+    # PR 47: true when the item's source is a resume and the caller does not
+    # hold view_personal_details; both source fields above are then null
+    # (tenderos_api.redaction). False otherwise, including when the item has
+    # no source at all, so null alone never has to mean "hidden".
+    personal_details_hidden: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -58,6 +63,11 @@ class EmployeeResponse(BaseModel):
     # answer with one employee (read, edit, verify, replace resume); null on
     # the bid-eligible list, which does not read them.
     project_link_failures: list[ProjectLinkFailureResponse] | None = None
+    # PR 47 (user, 2026-12-02): email, professional_location and
+    # resume_document_id are personal details. For a caller without
+    # view_personal_details they are null and this is true, so the screen can
+    # tell "hidden" from "not on file" (tenderos_api.redaction).
+    personal_details_hidden: bool = False
 
     # parsed_profile is deliberately absent: it carries the raw LLM
     # extraction (certification_mentions/project_mentions and everything

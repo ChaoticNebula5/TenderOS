@@ -472,7 +472,10 @@ async def _organization_id_for_proposal_claim(claim_id: UUID) -> UUID:
     return tender.organization_id
 
 
-async def _check_permission(organization_id: UUID, current_user: User, action: str) -> None:
+async def _check_permission(organization_id: UUID, current_user: User, action: str) -> Role:
+    """Refuses a caller with no membership in the organization, or whose
+    role is not permitted for `action`; returns the permitted role (PR 47:
+    a route that hides fields by role reads it through AuthorizedActor)."""
     async with UnitOfWork() as uow:
         membership = await uow.memberships.get(organization_id, current_user.id)
 
@@ -482,6 +485,7 @@ async def _check_permission(organization_id: UUID, current_user: User, action: s
         member_role = Role(membership.role)
         if member_role not in ACTION_ROLES[action]:
             raise OrgAccessDeniedError()
+        return member_role
 
 
 # Path parameters that name a log context id (core/log_context.py), by the
@@ -515,6 +519,9 @@ def require_permission(action: str) -> Callable[..., Awaitable[User]]:
         _bind_request_log_context(request, organization_id)
         return current_user
 
+    # PR 47: the action, readable from the route table, so the read-access
+    # matrix test can check which action each GET route depends on.
+    _dependency.rbac_action = action  # type: ignore[attr-defined]
     return _dependency
 
 
@@ -532,6 +539,7 @@ def require_permission_for_sse(action: str) -> Callable[..., Awaitable[User]]:
         _bind_request_log_context(request, organization_id)
         return current_user
 
+    _dependency.rbac_action = action  # type: ignore[attr-defined]
     return _dependency
 
 
@@ -550,10 +558,15 @@ class AuthorizedActor(NamedTuple):
     of a value against itself proves nothing, which is the exact defect
     this was added to stop reproducing - see knowledge_service.
     set_knowledge_selection / talent_service.set_candidate_selection).
+
+    PR 47: `role` is the caller's role in that organization, the one the
+    check just permitted, for a route that hides fields by role (personal
+    details, tenderos_api.redaction) without a second membership read.
     """
 
     user: User
     organization_id: UUID
+    role: Role
 
 
 def require_permission_with_org(action: str) -> Callable[..., Awaitable[AuthorizedActor]]:
@@ -568,10 +581,11 @@ def require_permission_with_org(action: str) -> Callable[..., Awaitable[Authoriz
         request: Request, current_user: User = Depends(get_current_user)
     ) -> AuthorizedActor:
         organization_id = await _resolve_organization_id(request)
-        await _check_permission(organization_id, current_user, action)
+        role = await _check_permission(organization_id, current_user, action)
         _bind_request_log_context(request, organization_id)
-        return AuthorizedActor(user=current_user, organization_id=organization_id)
+        return AuthorizedActor(user=current_user, organization_id=organization_id, role=role)
 
+    _dependency.rbac_action = action  # type: ignore[attr-defined]
     return _dependency
 
 

@@ -1,11 +1,12 @@
 """Route-level coverage for proposal.py (G10, plus B13's own claims-list
 addition) - 5 routes now, zero HTTP-level coverage anywhere before this
-file. Four of the five share one action (edit_proposal, 4 roles:
-bid_manager/solution_architect/proposal_writer/admin) - checked against
-rbac.py, not assumed - except GET /proposal/claims/{id}/trace, which
-§7 step 10 moved onto the wider 7-role view_proposal_trace action (see
+file. The two writes (generate, PATCH a section) share edit_proposal (4
+roles: bid_manager/solution_architect/proposal_writer/admin). The three
+reads are every member's: the sections and the claims lists on view_bid
+since PR 47 (item 66, decision 0142; they were on edit_proposal until
+then), and GET /proposal/claims/{id}/trace on view_proposal_trace (see
 test_trace_proposal_claim_is_accessible_to_a_role_outside_edit_proposal
-below).
+below). Who reads every route is pinned in test_read_access_matrix.py.
 
 Phase 4 Stage 2: generate_proposal no longer drafts inside the request. It
 records a proposal_generation async operation and returns 202; the worker's
@@ -27,6 +28,7 @@ import pytest
 from fastapi.testclient import TestClient
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
 from tenderos_backend.agents.schemas.proposal import ProposalClaimDraft, ProposalSectionDraft
+from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_worker.jobs import operations as operation_jobs
 from tenderos_worker.jobs.operations import run_operation
 
@@ -246,19 +248,32 @@ async def test_proposal_routes_reject_a_role_outside_edit_proposal(
 ):
     # edit_proposal's own ACTION_ROLES row is {bid_manager,
     # solution_architect, proposal_writer, admin} - commercial_reviewer is a
-    # real member but not in that set.
+    # real member but not in that set. PR 47: the commercial reviewer now
+    # reads the proposal (view_bid), so the refusal is asserted on editing a
+    # section, a write that stays on edit_proposal; the read is asserted to
+    # succeed.
     admin_headers, _, org_id = register_actor()
     tender = client.post(
         f"/organizations/{org_id}/tenders",
         json={"name": "Proposal Route Test Bid 7"},
         headers=admin_headers,
     ).json()
+    async with UnitOfWork() as uow:
+        section = await uow.proposal.create_proposal_section(
+            tender_id=uuid.UUID(tender["id"]), section_name="Approach", content="Drafted."
+        )
+        await uow.commit()
 
     member_email = f"{uuid.uuid4()}@example.com"
     member_headers, _, _ = register_actor(email=member_email)
     add_member_with_role(admin_headers, org_id, member_email, "commercial_reviewer")
 
-    response = client.get(f"/tenders/{tender['id']}/proposal/sections", headers=member_headers)
+    read = client.get(f"/tenders/{tender['id']}/proposal/sections", headers=member_headers)
+    assert read.status_code == 200, read.text
+
+    response = client.patch(
+        f"/proposal/sections/{section.id}", json={"content": "Edited."}, headers=member_headers
+    )
 
     assert response.status_code == 403, response.text
 
