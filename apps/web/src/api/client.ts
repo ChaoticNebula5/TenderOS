@@ -1664,6 +1664,10 @@ export interface ReadinessCounts {
   documents_not_parsed?: number | null;
   // Plan item 104: null on a report stored before this count existed.
   documents_not_extracted?: number | null;
+  // PR 47b: parsed documents of a kind extraction never reads (the pricing
+  // workbook), skipped by the not-extracted blocker. Null on a report stored
+  // before this count existed.
+  documents_skipped_by_kind?: number | null;
   // Plan item 121: null on a report stored before this count existed.
   compliance_decisions_reopened?: number | null;
   // Plan item 127: null on a report stored before this count existed.

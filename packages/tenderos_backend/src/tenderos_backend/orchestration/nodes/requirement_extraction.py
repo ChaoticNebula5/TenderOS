@@ -36,7 +36,9 @@ async def requirement_extraction_node(state: TenderState) -> dict:
     LLM-backed work, between supervisor (which marks status
     "extracting_requirements") and requirement_gate (the human review pause).
 
-    Runs once per workflow run: load every chunk for the tender, extract,
+    Runs once per workflow run: load every parsed chunk of the tender's
+    documents that can hold its requirements (list_chunks_for_tender leaves
+    out a pricing workbook, PR 47b), extract,
     auto-verify every mandatory item, persist, mark the workflow_task
     completed. All of this happens inside the worker job that's already
     running this graph (jobs/workflow.py's run_workflow) - never inside a

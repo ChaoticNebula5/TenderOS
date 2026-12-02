@@ -272,6 +272,8 @@ _EXPECTED_COUNTS_KEYS = {
     "selected_employees_removed",
     "documents_not_parsed",
     "documents_not_extracted",
+    # PR 47b: parsed documents of a kind extraction never reads.
+    "documents_skipped_by_kind",
     # Plan item 121: reviewers' decisions a changed analysis answer reopened.
     "compliance_decisions_reopened",
     # Plan item 127: decisions made before their requirement's words changed.

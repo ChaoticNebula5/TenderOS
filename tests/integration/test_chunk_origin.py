@@ -16,7 +16,8 @@ Covered here, against real Postgres and S3, through the real ingestion job:
 - a certifications workbook's re-parse keeps the certification's chunk;
 - a re-parse that yields more chunks than before passes a synthetic index;
 - a new synthetic chunk takes a fresh index after the parsed chunks shrink;
-- requirement extraction's chunk list holds no synthetic chunk;
+- requirement extraction's chunk list holds the RFP's parsed chunks only: no
+  synthetic chunk, and nothing of the pricing workbook (PR 47b);
 - a workbook the bug left failed parses on Retry, and the bid can run.
 """
 
@@ -322,21 +323,52 @@ async def test_a_new_synthetic_chunk_takes_a_fresh_index_after_the_parsed_chunks
     assert indexes == [parsed_count, parsed_count + 1, parsed_count + 2]
 
 
-async def test_requirement_extractions_chunk_list_holds_no_synthetic_chunk():
+async def _parsed_rfp(tender_id: uuid.UUID) -> uuid.UUID:
+    """A parsed RFP with one parsed chunk; its id."""
+    async with UnitOfWork() as uow:
+        document = await uow.documents.create(
+            side="client",
+            doc_type="rfp",
+            filename="rfp.pdf",
+            storage_key=f"test/{uuid.uuid4()}",
+            sha256=uuid.uuid4().hex,
+            mime_type="application/pdf",
+            file_size_bytes=10,
+            tender_id=tender_id,
+        )
+        await uow.documents.update_parse_status(document.id, "parsed")
+        await uow.documents.create_chunk(
+            document_id=document.id,
+            chunk_index=0,
+            chunk_text="The bidder must hold ISO 9001.",
+            normalized_text="the bidder must hold iso 9001.",
+            content_hash=uuid.uuid4().hex,
+        )
+        await uow.commit()
+        return document.id
+
+
+async def test_requirement_extractions_chunk_list_holds_the_rfp_and_nothing_of_the_workbook():
     # requirement_extraction_node reads list_chunks_for_tender, its only
-    # source of tender text; a finding's note must not reach the extractor.
+    # source of tender text. A finding's note must not reach the extractor
+    # (plan item 83), and neither may the workbook's own cells: it is the
+    # bidder's price sheet, never the tender's requirements (PR 47b).
     org_id, user_id, tender_id = await _org_user_tender()
-    document_id, pricing_document_id = await _parsed_pricing_workbook(org_id, user_id, tender_id)
+    rfp_id = await _parsed_rfp(tender_id)
+    workbook_id, pricing_document_id = await _parsed_pricing_workbook(org_id, user_id, tender_id)
     _link_id, chunk_id = await _resolved_finding(
         tender_id, pricing_document_id, user_id, "Grand total is 30100, but the lines sum to 30200."
     )
 
     async with UnitOfWork() as uow:
         tender_chunks = await uow.documents.list_chunks_for_tender(tender_id)
-        parsed = await uow.documents.list_chunks_for_document(document_id)
+        rfp_chunks = await uow.documents.list_chunks_for_document(rfp_id)
+        workbook_chunks = await uow.documents.list_chunks_for_document(workbook_id)
 
+    assert workbook_chunks, "precondition: the workbook was parsed into chunks"
+    assert {c.id for c in tender_chunks} == {c.id for c in rfp_chunks}
+    assert not {c.id for c in tender_chunks} & {c.id for c in workbook_chunks}
     assert chunk_id not in {c.id for c in tender_chunks}
-    assert {c.id for c in tender_chunks} == {c.id for c in parsed}
     assert all(c.origin == CHUNK_ORIGIN_PARSED for c in tender_chunks)
 
 

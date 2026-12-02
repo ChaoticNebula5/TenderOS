@@ -76,6 +76,11 @@ class ReadinessCounts(BaseModel):
     # in full, or with no readable text. None on a report stored before this
     # count existed.
     documents_not_extracted: int | None = None
+    # PR 47b: parsed tender documents of a kind requirement extraction never
+    # reads (NOT_REQUIREMENT_SOURCES: the pricing workbook), so blocker 10
+    # skips them; counted so the skip is never silent. None on a report
+    # stored before this count existed.
+    documents_skipped_by_kind: int | None = None
     # Plan item 121: reviewers' compliance decisions a changed analysis
     # answer reopened. None on a report stored before this count existed.
     compliance_decisions_reopened: int | None = None
