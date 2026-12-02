@@ -76,7 +76,12 @@ jobs:
   # no secrets and makes no real-provider call.
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # 25 until 2026-12-02. The last 10 green runs of this job (2026-11-29 to
+    # 2026-12-02, measured from the Actions API) took 18.1 to 24.9 minutes,
+    # the tests step 16.9 to 23.6, and PR 47b's run was cancelled at the limit
+    # (25.3 minutes, 94% through). 40 leaves room while the job is not split;
+    # pytest has no per-test timeout, so a hung test runs until this limit.
+    timeout-minutes: 40
     env:
       JWT_SIGNING_KEY: ci-only-throwaway-jwt-signing-key-not-a-secret
       S3_ACCESS_KEY: changeme
