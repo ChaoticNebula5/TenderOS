@@ -72,8 +72,15 @@ beforeEach(() => {
           return json(401, { detail: "Not authenticated" });
         }
         return json(200, {
-          user: { id: "u1", email: "person@example.com", display_name: null, is_active: true },
-          memberships: [{ organization_id: "org-1", role: "member" }],
+          user: {
+            id: "u1",
+            email: "person@example.com",
+            display_name: "Pat Person",
+            is_active: true,
+          },
+          memberships: [
+            { organization_id: "org-1", organization_name: "Example Org", role: "member" },
+          ],
         });
       }
       throw new Error(`unexpected call to ${path}`);
@@ -144,7 +151,7 @@ async function expectOnLoginSignedOut() {
   expect(await screen.findByRole("heading", { name: "TenderOS" })).toBeInTheDocument();
   expect(screen.getByTestId("path")).toHaveTextContent("/login");
   expect(screen.queryByRole("button", { name: LOG_OUT })).toBeNull();
-  expect(screen.queryByText("person@example.com")).toBeNull();
+  expect(screen.queryByText("Pat Person")).toBeNull();
   expect(getAccessToken()).toBeNull();
 }
 
@@ -300,7 +307,7 @@ describe("the Log out button", () => {
     // Give the old logout() every chance to end the new session.
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(screen.getByText("dashboard screen")).toBeInTheDocument();
-    expect(screen.getByText("person@example.com")).toBeInTheDocument();
+    expect(screen.getByText("Pat Person")).toBeInTheDocument();
     expect(getAccessToken()).toBe("access-2");
   });
 

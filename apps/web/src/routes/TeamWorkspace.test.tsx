@@ -10,6 +10,7 @@ import type {
   RoleRequirementResponse,
   WorkflowRunResponse,
 } from "../api/client";
+import { StandInAuthProvider } from "../auth/StandInAuthProvider";
 import { TenderLayout } from "../shell/TenderLayout";
 import { TeamWorkspace } from "./TeamWorkspace";
 
@@ -134,11 +135,13 @@ function gate(): ResourceSelectionGateResponse {
 function renderScreen() {
   return render(
     <MemoryRouter initialEntries={["/tenders/t1/team"]}>
-      <Routes>
-        <Route path="/tenders/:tenderId" element={<TenderLayout />}>
-          <Route path="team" element={<TeamWorkspace />} />
-        </Route>
-      </Routes>
+      <StandInAuthProvider>
+        <Routes>
+          <Route path="/tenders/:tenderId" element={<TenderLayout />}>
+            <Route path="team" element={<TeamWorkspace />} />
+          </Route>
+        </Routes>
+      </StandInAuthProvider>
     </MemoryRouter>,
   );
 }

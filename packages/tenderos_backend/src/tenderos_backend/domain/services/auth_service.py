@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 
 import jwt
 
+from tenderos_backend.core.display_name import normalize_display_name
 from tenderos_backend.core.enums import Role
 from tenderos_backend.core.metrics import REFRESH_TOKEN_REUSE
 from tenderos_backend.core.security import (
@@ -60,6 +61,11 @@ class InvalidTokenError(Exception):
     pass
 
 
+class UserNotFoundError(Exception):
+    """No user with that id (PR 48, update_display_name). The route passes the
+    authenticated user's own id, so in practice it is not reached."""
+
+
 @dataclass
 class RegisterResult:
     user: User
@@ -82,8 +88,12 @@ class TokenPair:
 
 
 async def register(
-    email: str, password: str, organization_name: str, display_name: str | None = None
+    email: str, password: str, organization_name: str, display_name: str
 ) -> RegisterResult:
+    """PR 48: a display name is required (core/display_name.py's rule, also
+    applied here for callers that are not the API: scripts and tests).
+    InvalidDisplayNameError for a name that breaks it."""
+    display_name = normalize_display_name(display_name)
     async with UnitOfWork() as uow:
         existing = await uow.users.get_by_email(email)
         if existing is not None:
@@ -209,9 +219,40 @@ async def logout(refresh_token: str) -> None:
     )
 
 
-async def list_memberships(user_id: uuid.UUID) -> list[OrganizationMembership]:
+async def list_memberships(user_id: uuid.UUID) -> list[tuple[OrganizationMembership, str]]:
+    """Each membership with its organization's name, in the order the person
+    joined (PR 48: the web app's organization switcher)."""
     async with UnitOfWork() as uow:
-        return await uow.memberships.list_for_user(user_id)
+        return await uow.memberships.list_for_user_with_names(user_id)
+
+
+async def update_display_name(user_id: uuid.UUID, display_name: str) -> User:
+    """Sets the person's own display name (PR 48, PATCH /auth/me), under
+    core/display_name.py's rule. Audited once per organization they belong
+    to (user, Q4): an audit event belongs to one organization, and each
+    one's members see the name. The same name again writes nothing."""
+    display_name = normalize_display_name(display_name)
+    async with UnitOfWork() as uow:
+        user = await uow.users.get(user_id)
+        if user is None:
+            raise UserNotFoundError(user_id)
+        before = user.display_name
+        if before == display_name:
+            return user
+        await uow.users.set_display_name(user, display_name)
+        for membership in await uow.memberships.list_for_user(user_id):
+            await uow.audit.create(
+                organization_id=membership.organization_id,
+                actor_type="user",
+                actor_id=str(user_id),
+                action="update_display_name",
+                target_type="user",
+                target_id=user_id,
+                before={"display_name": before},
+                after={"display_name": display_name},
+            )
+        await uow.commit()
+        return user
 
 
 def _refresh_token_id(refresh_token: str) -> uuid.UUID:

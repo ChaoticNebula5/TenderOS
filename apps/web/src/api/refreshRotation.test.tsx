@@ -435,8 +435,15 @@ describe("the auth context's logout", () => {
     stubFetch((call) => {
       if (call.path === "/auth/me") {
         return json(200, {
-          user: { id: "u1", email: "person@example.com", display_name: null, is_active: true },
-          memberships: [{ organization_id: "org-1", role: "admin" }],
+          user: {
+            id: "u1",
+            email: "person@example.com",
+            display_name: "Pat Person",
+            is_active: true,
+          },
+          memberships: [
+            { organization_id: "org-1", organization_name: "Example Org", role: "admin" },
+          ],
         });
       }
       return new Response(null, { status: 204 });

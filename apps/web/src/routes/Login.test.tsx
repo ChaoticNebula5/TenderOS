@@ -37,6 +37,7 @@ function renderLogin() {
         value={{
           meResponse: null,
           organizationId: null,
+          selectOrganization: () => {},
           refresh: async () => {},
           logout: async () => {},
           loggedOut: false,

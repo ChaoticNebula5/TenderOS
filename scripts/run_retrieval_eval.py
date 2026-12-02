@@ -80,6 +80,7 @@ async def _setup_tender() -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
         email=f"retrieval-eval-{run_id}@tenderos.local",
         password="eval-run-not-a-real-account",
         organization_name=f"Retrieval Eval Org {run_id}",
+        display_name="Test User",
     )
     tender = await tender_service.create_tender(
         organization_id=register_result.organization.id,

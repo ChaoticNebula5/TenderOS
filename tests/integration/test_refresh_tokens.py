@@ -36,6 +36,7 @@ async def _register() -> auth_service.RegisterResult:
         email=f"{uuid.uuid4()}@example.com",
         password=_TEST_PASSWORD,
         organization_name="Refresh Rotation Org",
+        display_name="Test User",
     )
 
 

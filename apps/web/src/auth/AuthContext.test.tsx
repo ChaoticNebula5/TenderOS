@@ -27,8 +27,8 @@ vi.mock("../api/client", async (importOriginal) => {
 const me = vi.mocked(apiClient.me);
 
 const MEMBER: MeResponse = {
-  user: { id: "u1", email: "person@example.com", display_name: null, is_active: true },
-  memberships: [{ organization_id: "org-1", role: "member" }],
+  user: { id: "u1", email: "person@example.com", display_name: "Pat Person", is_active: true },
+  memberships: [{ organization_id: "org-1", organization_name: "Example Org", role: "member" }],
 };
 
 // Renders meResponse's own three states directly - refresh() is fired by

@@ -2,7 +2,8 @@ import { expect, test } from "@playwright/test";
 import type { BrowserContext, Page } from "@playwright/test";
 
 // Plan item 34, option 2: the refresh token in an HttpOnly cookie. A small
-// spec of its own, beside the frozen full-flow.spec.ts, against the same
+// spec of its own, beside the golden path (once the frozen full-flow.spec.ts,
+// deleted in PR 48 under decision 0141), against the same
 // stack (the production nginx build, the api behind /api). Four checks, each
 // on the real browser's cookie jar:
 //   1. still signed in after a reload;
@@ -25,6 +26,8 @@ async function registerThroughTheForm(page: Page) {
   await page.getByLabel("Email").fill(`cookie-${suffix}@example.com`);
   await page.getByLabel("Password").fill(`pw-${suffix}-${suffix}`);
   await page.getByLabel("Organization name").fill(`Cookie Org ${suffix}`);
+  // PR 48: a display name is required at sign-up.
+  await page.getByLabel("Your display name").fill("Cookie Person");
   await page.locator("form").getByRole("button", { name: "Create organization" }).click();
   await expect(page.getByRole("button", { name: LOG_OUT })).toBeVisible();
 }

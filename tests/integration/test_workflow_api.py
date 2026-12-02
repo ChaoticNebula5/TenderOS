@@ -43,7 +43,12 @@ async def _register_and_create_tender(client: AsyncClient, email: str, org_name:
     """
     register_resp = await client.post(
         "/auth/register",
-        json={"email": email, "password": "hunter2", "organization_name": org_name},
+        json={
+            "email": email,
+            "password": "hunter2",
+            "organization_name": org_name,
+            "display_name": "Test User",
+        },
     )
     data = register_resp.json()
     token = data["access_token"]
@@ -143,6 +148,7 @@ async def test_create_workflow_run_rejects_a_caller_outside_the_organization():
                 "email": "wf-api-create-403-outsider@example.com",
                 "password": "hunter2",
                 "organization_name": "WF API Create 403 Outsider Org",
+                "display_name": "Test User",
             },
         )
         outsider_token = outsider_resp.json()["access_token"]
@@ -178,6 +184,7 @@ async def test_cancel_workflow_run_requires_the_new_rbac_action():
                 "email": "wf-api-outsider@example.com",
                 "password": "hunter2",
                 "organization_name": "Outsider Org",
+                "display_name": "Test User",
             },
         )
         outsider_token = outsider_resp.json()["access_token"]
@@ -283,6 +290,7 @@ async def test_stream_workflow_events_rejects_a_caller_outside_the_organization(
                 "email": "wf-api-sse-403-outsider@example.com",
                 "password": "hunter2",
                 "organization_name": "WF API SSE 403 Outsider Org",
+                "display_name": "Test User",
             },
         )
         outsider_token = outsider.json()["access_token"]
@@ -316,6 +324,7 @@ async def test_mint_events_ticket_rejects_a_caller_outside_the_organization():
                 "email": "wf-api-ticket-403-outsider@example.com",
                 "password": "hunter2",
                 "organization_name": "WF API Ticket 403 Outsider Org",
+                "display_name": "Test User",
             },
         )
         outsider_token = outsider.json()["access_token"]

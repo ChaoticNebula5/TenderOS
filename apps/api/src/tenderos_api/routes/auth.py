@@ -17,6 +17,7 @@ from tenderos_api.schemas.auth import (
     RegisterRequest,
     RegisterResponse,
     TokenResponse,
+    UpdateMeRequest,
     UserResponse,
 )
 from tenderos_api.session_cookie import (
@@ -104,12 +105,30 @@ async def logout(request: Request) -> Response:
     return answer
 
 
-@router.get("/me", response_model=MeResponse)
-async def me(current_user: User = Depends(get_current_user)) -> MeResponse:
-    memberships = await auth_service.list_memberships(current_user.id)
+async def _me_response(user: User) -> MeResponse:
+    memberships = await auth_service.list_memberships(user.id)
     return MeResponse(
-        user=UserResponse.model_validate(current_user, from_attributes=True),
+        user=UserResponse.model_validate(user, from_attributes=True),
         memberships=[
-            MeMembership(organization_id=m.organization_id, role=m.role) for m in memberships
+            MeMembership(organization_id=m.organization_id, organization_name=name, role=m.role)
+            for m, name in memberships
         ],
     )
+
+
+@router.get("/me", response_model=MeResponse)
+async def me(current_user: User = Depends(get_current_user)) -> MeResponse:
+    """The signed-in user and their memberships, in the order they joined,
+    each with its organization's name (PR 48: the organization switcher)."""
+    return await _me_response(current_user)
+
+
+@router.patch("/me", response_model=MeResponse)
+async def update_me(
+    body: UpdateMeRequest, current_user: User = Depends(get_current_user)
+) -> MeResponse:
+    """PR 48: sets the caller's own display name (core/display_name.py's
+    rule; a name that breaks it is a 422 before this runs). Bearer token
+    only, like GET /auth/me. Audited once per organization they belong to."""
+    user = await auth_service.update_display_name(current_user.id, body.display_name)
+    return await _me_response(user)

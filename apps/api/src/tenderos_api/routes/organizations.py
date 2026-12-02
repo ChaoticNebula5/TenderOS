@@ -1,15 +1,30 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response, status
 from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.models.user import User
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import membership_service, tender_service
 
-from tenderos_api.dependencies import require_permission
-from tenderos_api.errors import AlreadyMemberError, UserNotFoundError
+from tenderos_api.dependencies import (
+    AuthorizedActor,
+    require_permission,
+    require_permission_with_org,
+)
+from tenderos_api.errors import (
+    AlreadyMemberError,
+    LastAdminError,
+    MemberNotFoundError,
+    UserNotFoundError,
+)
 from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
-from tenderos_api.schemas.memberships import AddMembershipRequest, MembershipResponse
+from tenderos_api.redaction import hide_member_email
+from tenderos_api.schemas.memberships import (
+    AddMembershipRequest,
+    ChangeMemberRoleRequest,
+    MemberResponse,
+    MembershipResponse,
+)
 from tenderos_api.schemas.tenders import TenderCreateRequest, TenderResponse
 
 router = APIRouter(prefix="/organizations", tags=["organizations"])
@@ -73,3 +88,77 @@ async def add_membership(
         raise AlreadyMemberError() from exc
 
     return MembershipResponse.model_validate(membership, from_attributes=True)
+
+
+# PR 48 (item 66's B2a, decision 0144): who is in the organization, and the
+# admin's two actions on a member. No invites: adding stays
+# POST .../memberships above.
+
+
+@router.get("/{org_id}/members", response_model=list[MemberResponse])
+async def list_members(
+    org_id: UUID,
+    actor: AuthorizedActor = Depends(require_permission_with_org("view_members")),
+) -> list[MemberResponse]:
+    """Every member's user id, display name and role, for every role; the
+    email only for an admin."""
+    members = await membership_service.list_members(org_id)
+    return [
+        hide_member_email(
+            MemberResponse(
+                user_id=user.id,
+                display_name=user.display_name,
+                role=membership.role,
+                email=user.email,
+            ),
+            actor.role,
+        )
+        for membership, user in members
+    ]
+
+
+@router.patch("/{org_id}/members/{user_id}", response_model=MemberResponse)
+async def change_member_role(
+    org_id: UUID,
+    user_id: UUID,
+    body: ChangeMemberRoleRequest,
+    current_user: User = Depends(require_permission("manage_users_roles")),
+) -> MemberResponse:
+    """Admin only, audited. 409 LAST_ADMIN when it would demote the only
+    admin, the caller themself included."""
+    try:
+        membership, user = await membership_service.change_role(
+            organization_id=org_id, user_id=user_id, role=body.role, actor_user_id=current_user.id
+        )
+    except membership_service.MemberNotFoundError as exc:
+        raise MemberNotFoundError() from exc
+    except membership_service.LastAdminError as exc:
+        raise LastAdminError() from exc
+    return MemberResponse(
+        user_id=user.id, display_name=user.display_name, role=membership.role, email=user.email
+    )
+
+
+@router.delete(
+    "/{org_id}/members/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+async def remove_member(
+    org_id: UUID,
+    user_id: UUID,
+    current_user: User = Depends(require_permission("manage_users_roles")),
+) -> Response:
+    """Admin only, audited. 409 LAST_ADMIN when it would remove the only
+    admin, the caller themself included. The member's next request is
+    refused by the per-request membership check; their past actions keep
+    their user id and name."""
+    try:
+        await membership_service.remove_member(
+            organization_id=org_id, user_id=user_id, actor_user_id=current_user.id
+        )
+    except membership_service.MemberNotFoundError as exc:
+        raise MemberNotFoundError() from exc
+    except membership_service.LastAdminError as exc:
+        raise LastAdminError() from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

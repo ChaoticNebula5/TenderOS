@@ -403,7 +403,9 @@ async def _make_user() -> uuid.UUID:
     # requirement_with_evidence's docstring above for the same rule stated
     # once already in this file).
     async with UnitOfWork() as uow:
-        user = await uow.users.create(email=f"{uuid.uuid4().hex}@example.test", password_hash="x")
+        user = await uow.users.create(
+            email=f"{uuid.uuid4().hex}@example.test", password_hash="x", display_name="Test User"
+        )
         await uow.commit()
         return user.id
 

@@ -56,7 +56,12 @@ async def test_login_has_its_own_tighter_limit(client: TestClient, monkeypatch, 
     email = f"{uuid.uuid4()}@example.com"
     client.post(
         "/auth/register",
-        json={"email": email, "password": "hunter2", "organization_name": "Rate Limit Org"},
+        json={
+            "email": email,
+            "password": "hunter2",
+            "organization_name": "Rate Limit Org",
+            "display_name": "Test User",
+        },
     )
 
     body = {"email": email, "password": "wrong-password"}
@@ -307,6 +312,7 @@ async def test_refresh_still_works_during_the_outage(client: TestClient, unreach
             "email": f"{uuid.uuid4()}@example.com",
             "password": str(uuid.uuid4()),
             "organization_name": "Refresh During Outage Org",
+            "display_name": "Test User",
         },
     )
     assert registered.status_code == 201, registered.text

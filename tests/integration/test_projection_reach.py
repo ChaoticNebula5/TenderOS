@@ -90,6 +90,7 @@ async def _populated_bid() -> dict[str, Any]:
         email=f"{uuid.uuid4().hex}@example.com",
         password=uuid.uuid4().hex,
         organization_name="Reach Org",
+        display_name="Test User",
     )
     org_id, actor_id = registered.organization.id, registered.user.id
     tender = await create_tender(organization_id=org_id, name="Reach Bid", created_by=actor_id)
@@ -413,6 +414,7 @@ async def test_a_knowledge_edit_bumps_its_bids_once_each_in_sorted_order(monkeyp
         email=f"{uuid.uuid4().hex}@example.com",
         password=uuid.uuid4().hex,
         organization_name="Order Org",
+        display_name="Test User",
     )
     org_id, actor_id = registered.organization.id, registered.user.id
     bids = [

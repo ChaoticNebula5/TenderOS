@@ -75,6 +75,7 @@ def _register(client: TestClient, org_name: str = "Session Route Test Org") -> R
             "email": f"{uuid.uuid4()}@example.com",
             "password": _PASSWORD,
             "organization_name": org_name,
+            "display_name": "Test User",
         },
     )
     assert response.status_code == 201, response.text
@@ -113,6 +114,7 @@ def test_register_rejects_duplicate_email(client: TestClient, register_actor):
             "email": "duplicate@example.com",
             "password": "another password entirely",
             "organization_name": "Second Org",
+            "display_name": "Test User",
         },
     )
     assert response.status_code != 201
@@ -123,7 +125,12 @@ def test_login_returns_an_access_token_and_sets_the_refresh_cookie(client: TestC
     email = f"{uuid.uuid4()}@example.com"
     client.post(
         "/auth/register",
-        json={"email": email, "password": _PASSWORD, "organization_name": "Login Test Org"},
+        json={
+            "email": email,
+            "password": _PASSWORD,
+            "organization_name": "Login Test Org",
+            "display_name": "Test User",
+        },
     )
 
     response = client.post("/auth/login", json={"email": email, "password": _PASSWORD})
@@ -144,6 +151,7 @@ def test_login_rejects_wrong_password(client: TestClient):
             "email": email,
             "password": "the real password",
             "organization_name": "Wrong Password Test Org",
+            "display_name": "Test User",
         },
     )
 
@@ -194,6 +202,7 @@ async def test_the_cookies_max_age_follows_the_familys_expiry_not_a_fresh_7_days
                 "email": f"{uuid.uuid4()}@example.com",
                 "password": _PASSWORD,
                 "organization_name": "Max-Age Org",
+                "display_name": "Test User",
             },
         )
         first = _refresh_cookie(registered).value
@@ -346,6 +355,7 @@ _REGISTER_BODY = {
     "email": "csrf-nobody@example.com",
     "password": "whatever",
     "organization_name": "CSRF Org",
+    "display_name": "Test User",
 }
 _COOKIE_ROUTES = [
     ("/auth/login", _LOGIN_BODY),
@@ -442,6 +452,7 @@ async def test_two_tabs_refreshing_at_once_both_get_the_same_live_cookie(monkeyp
                     "email": f"{uuid.uuid4()}@example.com",
                     "password": _PASSWORD,
                     "organization_name": "Two Tabs Org",
+                    "display_name": "Test User",
                 },
             )
             first = _refresh_cookie(registered).value

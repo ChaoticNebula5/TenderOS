@@ -62,7 +62,9 @@ async def _replay_or_conflict(
     if gate.decided_by is not None:
         user = await uow.users.get(gate.decided_by)
         if user is not None:
-            name = user.display_name or user.email
+            # PR 48: every user has a display name, and nothing falls back
+            # to an email (the 409 reaches every role that may decide).
+            name = user.display_name
     raise GateAlreadyDecidedError(
         decided_by=gate.decided_by,
         decided_by_name=name,

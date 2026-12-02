@@ -7,10 +7,16 @@ pytestmark = pytest.mark.asyncio
 
 async def test_add_membership_attaches_existing_user_to_another_org():
     admin = await auth_service.register(
-        email="admin2@example.com", password="hunter2", organization_name="Org A"
+        email="admin2@example.com",
+        password="hunter2",
+        organization_name="Org A",
+        display_name="Test User",
     )
     bid_manager = await auth_service.register(
-        email="bidmgr@example.com", password="hunter2", organization_name="Bid Manager's Own Org"
+        email="bidmgr@example.com",
+        password="hunter2",
+        organization_name="Bid Manager's Own Org",
+        display_name="Test User",
     )
 
     membership = await membership_service.add_membership(
@@ -27,7 +33,10 @@ async def test_add_membership_attaches_existing_user_to_another_org():
 
 async def test_add_membership_rejects_unregistered_email():
     admin = await auth_service.register(
-        email="admin3@example.com", password="hunter2", organization_name="Org C"
+        email="admin3@example.com",
+        password="hunter2",
+        organization_name="Org C",
+        display_name="Test User",
     )
     with pytest.raises(membership_service.UserNotFoundError):
         await membership_service.add_membership(
@@ -40,10 +49,16 @@ async def test_add_membership_rejects_unregistered_email():
 
 async def test_add_membership_rejects_duplicate():
     admin = await auth_service.register(
-        email="admin4@example.com", password="hunter2", organization_name="Org D"
+        email="admin4@example.com",
+        password="hunter2",
+        organization_name="Org D",
+        display_name="Test User",
     )
     other = await auth_service.register(
-        email="member@example.com", password="hunter2", organization_name="Member's Own Org"
+        email="member@example.com",
+        password="hunter2",
+        organization_name="Member's Own Org",
+        display_name="Test User",
     )
     await membership_service.add_membership(
         organization_id=admin.organization.id,

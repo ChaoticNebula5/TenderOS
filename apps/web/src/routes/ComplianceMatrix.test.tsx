@@ -9,6 +9,7 @@ import type {
   ComplianceReviewGateResponse,
   WorkflowRunResponse,
 } from "../api/client";
+import { StandInAuthProvider } from "../auth/StandInAuthProvider";
 import { TenderLayout } from "../shell/TenderLayout";
 import { describeStatus } from "../status/statusMap";
 import { ComplianceMatrix } from "./ComplianceMatrix";
@@ -101,11 +102,13 @@ function gate(status: "pending" | "approved"): ComplianceReviewGateResponse {
 function renderScreen() {
   return render(
     <MemoryRouter initialEntries={["/tenders/t1/compliance"]}>
-      <Routes>
-        <Route path="/tenders/:tenderId" element={<TenderLayout />}>
-          <Route path="compliance" element={<ComplianceMatrix />} />
-        </Route>
-      </Routes>
+      <StandInAuthProvider>
+        <Routes>
+          <Route path="/tenders/:tenderId" element={<TenderLayout />}>
+            <Route path="compliance" element={<ComplianceMatrix />} />
+          </Route>
+        </Routes>
+      </StandInAuthProvider>
     </MemoryRouter>,
   );
 }

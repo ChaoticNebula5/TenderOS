@@ -58,6 +58,7 @@ async def _org() -> tuple[uuid.UUID, uuid.UUID]:
         email=f"{uuid.uuid4()}@example.com",
         password=uuid.uuid4().hex,
         organization_name="Project Link Failures Org",
+        display_name="Test User",
     )
     return registered.organization.id, registered.user.id
 

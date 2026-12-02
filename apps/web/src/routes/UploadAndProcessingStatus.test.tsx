@@ -6,6 +6,7 @@ import * as apiClient from "../api/client";
 import { ApiError } from "../api/client";
 import type { DocumentResponse, WorkflowRunResponse, WorkflowTaskResponse } from "../api/client";
 import { formatDate } from "../format/date";
+import { StandInAuthProvider } from "../auth/StandInAuthProvider";
 import { TenderLayout } from "../shell/TenderLayout";
 import { UploadAndProcessingStatus } from "./UploadAndProcessingStatus";
 
@@ -96,9 +97,11 @@ function activeRun(): WorkflowRunResponse {
 function renderAt(tenderId: string) {
   render(
     <MemoryRouter initialEntries={[`/tenders/${tenderId}`]}>
-      <Routes>
-        <Route path="/tenders/:tenderId" element={<UploadAndProcessingStatus />} />
-      </Routes>
+      <StandInAuthProvider>
+        <Routes>
+          <Route path="/tenders/:tenderId" element={<UploadAndProcessingStatus />} />
+        </Routes>
+      </StandInAuthProvider>
     </MemoryRouter>,
   );
 }
@@ -175,11 +178,13 @@ function task(overrides: Partial<WorkflowTaskResponse>): WorkflowTaskResponse {
 function renderInTenderLayout(tenderId: string) {
   return render(
     <MemoryRouter initialEntries={[`/tenders/${tenderId}`]}>
-      <Routes>
-        <Route path="/tenders/:tenderId" element={<TenderLayout />}>
-          <Route index element={<UploadAndProcessingStatus />} />
-        </Route>
-      </Routes>
+      <StandInAuthProvider>
+        <Routes>
+          <Route path="/tenders/:tenderId" element={<TenderLayout />}>
+            <Route index element={<UploadAndProcessingStatus />} />
+          </Route>
+        </Routes>
+      </StandInAuthProvider>
     </MemoryRouter>,
   );
 }
@@ -190,9 +195,11 @@ describe("restyle batch 3: processing screen", () => {
     listDocuments.mockResolvedValue([parsedDocument()]);
     const { container } = render(
       <MemoryRouter initialEntries={["/tenders/tender-1"]}>
-        <Routes>
-          <Route path="/tenders/:tenderId" element={<UploadAndProcessingStatus />} />
-        </Routes>
+        <StandInAuthProvider>
+          <Routes>
+            <Route path="/tenders/:tenderId" element={<UploadAndProcessingStatus />} />
+          </Routes>
+        </StandInAuthProvider>
       </MemoryRouter>,
     );
 
@@ -332,9 +339,11 @@ describe("an upload that lands before the first documents read answers", () => {
     uploadDocument.mockResolvedValue(uploaded);
     const { container } = render(
       <MemoryRouter initialEntries={["/tenders/tender-1"]}>
-        <Routes>
-          <Route path="/tenders/:tenderId" element={<UploadAndProcessingStatus />} />
-        </Routes>
+        <StandInAuthProvider>
+          <Routes>
+            <Route path="/tenders/:tenderId" element={<UploadAndProcessingStatus />} />
+          </Routes>
+        </StandInAuthProvider>
       </MemoryRouter>,
     );
 
@@ -440,9 +449,11 @@ describe("why the last run failed", () => {
     listDocuments.mockResolvedValue([]);
     const { container } = render(
       <MemoryRouter initialEntries={["/tenders/tender-1"]}>
-        <Routes>
-          <Route path="/tenders/:tenderId" element={<UploadAndProcessingStatus />} />
-        </Routes>
+        <StandInAuthProvider>
+          <Routes>
+            <Route path="/tenders/:tenderId" element={<UploadAndProcessingStatus />} />
+          </Routes>
+        </StandInAuthProvider>
       </MemoryRouter>,
     );
 
@@ -688,10 +699,12 @@ describe("cancelling the active run", () => {
     }
     render(
       <MemoryRouter initialEntries={["/tenders/tender-1"]}>
-        <NavigateProbe />
-        <Routes>
-          <Route path="/tenders/:tenderId" element={<UploadAndProcessingStatus />} />
-        </Routes>
+        <StandInAuthProvider>
+          <NavigateProbe />
+          <Routes>
+            <Route path="/tenders/:tenderId" element={<UploadAndProcessingStatus />} />
+          </Routes>
+        </StandInAuthProvider>
       </MemoryRouter>,
     );
 

@@ -71,6 +71,7 @@ async def _pending_links(label: str, dispatched: bool = True):
         email=f"{label}-{uuid.uuid4().hex[:8]}@example.com",
         password=uuid.uuid4().hex,
         organization_name=f"{label} org",
+        display_name="Test User",
     )
     org_id, user_id = registered.organization.id, registered.user.id
     document, _ = await document_service.create_document(

@@ -46,7 +46,12 @@ async def _make_tender_with_requirements(
     not extraction itself."""
     register = await client.post(
         "/auth/register",
-        json={"email": email, "password": "hunter2", "organization_name": org_name},
+        json={
+            "email": email,
+            "password": "hunter2",
+            "organization_name": org_name,
+            "display_name": "Test User",
+        },
     )
     data = register.json()
     token = data["access_token"]
@@ -390,6 +395,7 @@ async def test_requirements_are_not_visible_across_organizations():
                 "email": "req-api-outsider@example.com",
                 "password": "hunter2",
                 "organization_name": "Req API Outsider Org",
+                "display_name": "Test User",
             },
         )
         outsider_token = outsider.json()["access_token"]
@@ -419,6 +425,7 @@ async def test_requirements_routes_reject_a_caller_outside_the_organization():
                 "email": "req-api-outsider2@example.com",
                 "password": "hunter2",
                 "organization_name": "Req API Outsider Org 2",
+                "display_name": "Test User",
             },
         )
         outsider_headers = {"Authorization": f"Bearer {outsider.json()['access_token']}"}
@@ -467,7 +474,12 @@ async def _make_tender_with_submission_item(
     through instead."""
     register = await client.post(
         "/auth/register",
-        json={"email": email, "password": "hunter2", "organization_name": org_name},
+        json={
+            "email": email,
+            "password": "hunter2",
+            "organization_name": org_name,
+            "display_name": "Test User",
+        },
     )
     data = register.json()
     token = data["access_token"]
@@ -548,6 +560,7 @@ async def test_submission_items_are_not_visible_across_organizations():
                 "email": "sub-api-outsider@example.com",
                 "password": "hunter2",
                 "organization_name": "Sub API Outsider Org",
+                "display_name": "Test User",
             },
         )
         outsider_headers = {"Authorization": f"Bearer {outsider.json()['access_token']}"}

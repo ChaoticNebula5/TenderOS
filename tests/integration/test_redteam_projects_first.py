@@ -36,6 +36,7 @@ async def _bid() -> uuid.UUID:
         email=f"{uuid.uuid4().hex}@example.com",
         password=uuid.uuid4().hex,
         organization_name="Red Team First Org",
+        display_name="Test User",
     )
     tender = await create_tender(
         organization_id=registered.organization.id, name="Bid", created_by=registered.user.id

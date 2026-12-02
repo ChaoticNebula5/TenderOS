@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import {
   ApiError,
@@ -17,10 +17,20 @@ import {
 import type { MeResponse } from "../api/client";
 import { retryTransient } from "../api/retryTransient";
 import { AuthContext } from "./authContextValue";
+import {
+  pickOrganization,
+  readRememberedOrganization,
+  rememberOrganization,
+} from "./organizationChoice";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [meResponse, setMeResponse] = useState<MeResponse | null | undefined>(undefined);
   const [loggedOut, setLoggedOut] = useState(false);
+  // PR 48: the organisation picked in this page load, with the user who
+  // picked it, or null to use the remembered one (organizationChoice.ts).
+  // AuthProvider stays mounted across a log out and the next sign-in in the
+  // same tab, so a pick counts only for the user who made it.
+  const [picked, setPicked] = useState<{ userId: string; organizationId: string } | null>(null);
 
   const refresh = useCallback(async () => {
     // Plan item 34, option 2: tokens from before the cookie are never read.
@@ -125,10 +135,44 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
-  const organizationId = meResponse?.memberships[0]?.organization_id ?? null;
+  // PR 48 (decision 0144): the organisation the app shows. What was picked in
+  // this page load, else what this browser remembers for this person, while
+  // they still belong to it; else their first membership. Before, always the
+  // first membership /auth/me listed.
+  const userId = meResponse?.user.id ?? null;
+  const memberships = useMemo(() => meResponse?.memberships ?? [], [meResponse]);
+  const organizationId = useMemo(() => {
+    if (userId === null) return null;
+    const pickedByThisUser = picked?.userId === userId ? picked.organizationId : null;
+    return pickOrganization(memberships, pickedByThisUser ?? readRememberedOrganization(userId));
+  }, [userId, memberships, picked]);
+
+  // A remembered organisation the person no longer belongs to (they were
+  // removed from it) is replaced by the one now shown, so the next load does
+  // not try it again.
+  useEffect(() => {
+    if (userId === null || organizationId === null) return;
+    if (readRememberedOrganization(userId) !== organizationId) {
+      rememberOrganization(userId, organizationId);
+    }
+  }, [userId, organizationId]);
+
+  // Picks one of the person's organisations and remembers it. Any other id is
+  // ignored, so a caller can pass a bid's organisation without checking first.
+  const selectOrganization = useCallback(
+    (organizationIdToShow: string) => {
+      if (userId === null) return;
+      if (!memberships.some((m) => m.organization_id === organizationIdToShow)) return;
+      rememberOrganization(userId, organizationIdToShow);
+      setPicked({ userId, organizationId: organizationIdToShow });
+    },
+    [userId, memberships],
+  );
 
   return (
-    <AuthContext.Provider value={{ meResponse, organizationId, refresh, logout, loggedOut }}>
+    <AuthContext.Provider
+      value={{ meResponse, organizationId, selectOrganization, refresh, logout, loggedOut }}
+    >
       {children}
     </AuthContext.Provider>
   );

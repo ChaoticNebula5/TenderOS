@@ -26,8 +26,9 @@ import type { LiveTabEntry, PushedRefetch } from "./support/pushProof.js";
 // - the import page's comment no longer calls it polling-free.
 // Every later change to this file is listed in its PR body with why, and no
 // assertion is removed without one that checks the same behaviour another
-// way (decision 0141). full-flow.spec.ts is deleted by the first PR that
-// breaks it.
+// way (decision 0141). PR 48, the first PR that broke full-flow.spec.ts (a
+// display name became required at sign-up), deleted it; this is now the one
+// golden path.
 //
 // §7 step 11a (B13 plan). The end-to-end scenario the build order uses to
 // show the product works through its own screens, with no hand edits to
@@ -338,6 +339,8 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(TEST_USER_PHRASE);
   await page.getByLabel("Organization name").fill(`E2E Org ${uniqueSuffix()}`);
+  // PR 48: a display name is required at sign-up (decision 3).
+  await page.getByLabel("Your display name").fill("E2E Person");
   // The mode-switch button and the form's own submit button carry
   // identical text ("Create organization") once in register mode - the
   // submit button is the one inside <form>.

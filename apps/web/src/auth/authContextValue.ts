@@ -9,6 +9,9 @@ export interface AuthState {
   // is out of scope for B13 (function before polish); revisit if that
   // ever becomes a real scenario.
   organizationId: string | null;
+  // PR 48: show one of the person's organisations and remember it; an id
+  // that is not one of theirs is ignored.
+  selectOrganization: (organizationId: string) => void;
   refresh: () => Promise<void>;
   logout: () => Promise<void>;
   // True when the session ended because the user chose to log out, until the

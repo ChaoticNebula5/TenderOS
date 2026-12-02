@@ -25,6 +25,7 @@ async def test_cross_organization_tender_access_is_rejected():
                 "email": "cross-admin@example.com",
                 "password": "hunter2",
                 "organization_name": "Cross Org A",
+                "display_name": "Test User",
             },
         )
         assert admin_resp.status_code == 201
@@ -46,6 +47,7 @@ async def test_cross_organization_tender_access_is_rejected():
                 "email": "outsider@example.com",
                 "password": "hunter2",
                 "organization_name": "Cross Org B",
+                "display_name": "Test User",
             },
         )
         outsider_token = outsider_resp.json()["access_token"]
@@ -66,6 +68,7 @@ async def test_member_of_the_organization_can_access_its_tender():
                 "email": "member-admin@example.com",
                 "password": "hunter2",
                 "organization_name": "Member Org",
+                "display_name": "Test User",
             },
         )
         admin_data = admin_resp.json()

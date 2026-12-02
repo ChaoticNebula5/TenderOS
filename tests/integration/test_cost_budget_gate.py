@@ -41,7 +41,9 @@ async def _make_run(tender_id: uuid.UUID) -> uuid.UUID:
 
 async def _make_user() -> uuid.UUID:
     async with UnitOfWork() as uow:
-        user = await uow.users.create(email=f"{uuid.uuid4().hex}@example.test", password_hash="x")
+        user = await uow.users.create(
+            email=f"{uuid.uuid4().hex}@example.test", password_hash="x", display_name="Test User"
+        )
         await uow.commit()
         return user.id
 

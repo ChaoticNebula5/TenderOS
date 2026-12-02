@@ -10,7 +10,10 @@ pytestmark = pytest.mark.asyncio
 
 async def _make_org():
     return await auth_service.register(
-        email="org-owner@example.com", password="hunter2", organization_name="Tender Test Org"
+        email="org-owner@example.com",
+        password="hunter2",
+        organization_name="Tender Test Org",
+        display_name="Test User",
     )
 
 
@@ -72,7 +75,10 @@ async def test_create_tender_persists_regardless_of_redis_reachability():
 async def test_list_tenders_returns_only_that_organizations_tenders():
     org_a = await _make_org()
     org_b = await auth_service.register(
-        email="other-org@example.com", password="hunter2", organization_name="Other Org"
+        email="other-org@example.com",
+        password="hunter2",
+        organization_name="Other Org",
+        display_name="Test User",
     )
 
     await tender_service.create_tender(

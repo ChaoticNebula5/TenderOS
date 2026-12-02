@@ -64,8 +64,8 @@ class QuietEventSource {
 }
 
 const MEMBER: MeResponse = {
-  user: { id: "u1", email: "person@example.com", display_name: null, is_active: true },
-  memberships: [{ organization_id: "org-1", role: "admin" }],
+  user: { id: "u1", email: "person@example.com", display_name: "Pat Person", is_active: true },
+  memberships: [{ organization_id: "org-1", organization_name: "Example Org", role: "admin" }],
 };
 
 const WAITING_RUN: WorkflowRunResponse = {
@@ -150,6 +150,7 @@ function renderAt(path: string) {
       value={{
         meResponse: MEMBER,
         organizationId: "org-1",
+        selectOrganization: () => {},
         refresh: async () => {},
         logout: async () => {},
         loggedOut: false,

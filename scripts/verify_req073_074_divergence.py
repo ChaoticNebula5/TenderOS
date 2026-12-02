@@ -81,6 +81,7 @@ async def _run_once(run_index: int) -> dict:
         email=f"req073-074-verify-{suffix}@tenderos.local",
         password="verification-run-not-a-real-account",
         organization_name=f"REQ-073-074 Verify Org {suffix}",
+        display_name="Test User",
     )
     tender = await tender_service.create_tender(
         organization_id=registered.organization.id,

@@ -67,7 +67,9 @@ async def _org_and_tenders(count: int) -> tuple[uuid.UUID, list[uuid.UUID]]:
 
 async def _select(tender_id: uuid.UUID, item_ids: list[uuid.UUID]) -> None:
     async with UnitOfWork() as uow:
-        user = await uow.users.create(email=f"{uuid.uuid4().hex}@example.test", password_hash="x")
+        user = await uow.users.create(
+            email=f"{uuid.uuid4().hex}@example.test", password_hash="x", display_name="Test User"
+        )
         for item_id in item_ids:
             await uow.knowledge.upsert_selection(
                 tender_id=tender_id,

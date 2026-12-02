@@ -280,6 +280,14 @@ READ_MATRIX: tuple[Read, ...] = (
         lambda w: f"/organizations/{w.org_id}/employees",
         ALL_ROLES,
     ),
+    # PR 48: the organization's members, names and roles for every role; the
+    # email field's own rule is tests/route/test_member_routes.py.
+    Read(
+        "GET",
+        "/organizations/{org_id}/members",
+        lambda w: f"/organizations/{w.org_id}/members",
+        ALL_ROLES,
+    ),
     Read(
         "GET",
         "/knowledge/{knowledge_item_id}",

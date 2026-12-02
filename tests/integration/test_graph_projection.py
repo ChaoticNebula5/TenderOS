@@ -52,7 +52,9 @@ async def _make_user() -> uuid.UUID:
     # constraint, unlike the looser columns other integration tests' own
     # actor_user_id=uuid.uuid4() shortcuts get away with.
     async with UnitOfWork() as uow:
-        user = await uow.users.create(email=f"{uuid.uuid4().hex}@example.test", password_hash="x")
+        user = await uow.users.create(
+            email=f"{uuid.uuid4().hex}@example.test", password_hash="x", display_name="Test User"
+        )
         await uow.commit()
         return user.id
 

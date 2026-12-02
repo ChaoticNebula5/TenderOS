@@ -21,6 +21,7 @@ import json
 import uuid
 
 import pytest
+from stream_facts import member_of_run_org
 from tenderos_api.routes.workflow import _workflow_progress_stream
 from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.tender import Tender
@@ -48,7 +49,7 @@ async def test_stream_emits_a_heartbeat_then_a_real_task_created_event():
         run = await uow.workflow.create_run(tender_id, "v1", {})
         await uow.commit()
 
-    gen = await _workflow_progress_stream(run.id)
+    gen = await _workflow_progress_stream(run.id, await member_of_run_org(run.id))
     first_chunk = await anext(gen)
     assert first_chunk == ": heartbeat\n\n", (
         "nothing has happened yet - must not fabricate an event"
@@ -98,7 +99,7 @@ async def test_stream_delivers_task_started_when_a_task_begins():
 
     # Opened after the task.created event: the stream's starting set skips
     # what was already there (plan item 54), so the next message is ours.
-    gen = await _workflow_progress_stream(run.id)
+    gen = await _workflow_progress_stream(run.id, await member_of_run_org(run.id))
     assert await anext(gen) == ": heartbeat\n\n"
 
     async with UnitOfWork() as uow:
@@ -132,7 +133,7 @@ async def test_stream_ignores_events_from_a_different_run():
         watched_run = await uow.workflow.create_run(tender_id, "v1", {})
         await uow.commit()
 
-    gen = await _workflow_progress_stream(watched_run.id)
+    gen = await _workflow_progress_stream(watched_run.id, await member_of_run_org(watched_run.id))
     first_chunk = await anext(gen)
     assert first_chunk == ": heartbeat\n\n"
 

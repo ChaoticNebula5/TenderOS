@@ -38,7 +38,10 @@ async def test_dispatcher_marks_event_dispatched_on_success():
     """Depends on outbox_dispatcher's retry/backoff TODO being implemented -
     currently raises NotImplementedError on every pending event."""
     registered = await auth_service.register(
-        email="dispatch@example.com", password="hunter2", organization_name="Dispatch Org"
+        email="dispatch@example.com",
+        password="hunter2",
+        organization_name="Dispatch Org",
+        display_name="Test User",
     )
     tender = await tender_service.create_tender(
         organization_id=registered.organization.id,
@@ -172,6 +175,7 @@ async def test_two_concurrent_dispatchers_claim_each_event_exactly_once(monkeypa
         email="concurrent-dispatch@example.com",
         password="hunter2",
         organization_name="Concurrent Dispatch Org",
+        display_name="Test User",
     )
     tenders = [
         await tender_service.create_tender(
@@ -231,7 +235,7 @@ async def _a_pending_event(email: str) -> OutboxEvent:
     """A TenderCreated event, which routes to the maintenance queue as
     job outbox-{event.id} (outbox_dispatcher._default_dispatch)."""
     registered = await auth_service.register(
-        email=email, password="hunter2", organization_name=f"{email} org"
+        email=email, password="hunter2", organization_name=f"{email} org", display_name="Test User"
     )
     tender = await tender_service.create_tender(
         organization_id=registered.organization.id,
@@ -700,7 +704,10 @@ async def test_two_document_uploaded_events_for_one_document_enqueue_two_jobs():
     """An upload and a later explicit reprocess of the same document are two
     DocumentUploaded events; each must get its own ingest job."""
     registered = await auth_service.register(
-        email="two-ingests@example.com", password="hunter2", organization_name="Two Ingests Org"
+        email="two-ingests@example.com",
+        password="hunter2",
+        organization_name="Two Ingests Org",
+        display_name="Test User",
     )
     tender = await tender_service.create_tender(
         organization_id=registered.organization.id,
@@ -770,7 +777,10 @@ async def test_two_knowledge_imports_for_one_document_enqueue_two_jobs():
 
 async def test_operation_requested_routes_to_run_operation_with_its_kinds_timeout():
     registered = await auth_service.register(
-        email="dispatch-op@example.com", password="hunter2", organization_name="Dispatch Op Org"
+        email="dispatch-op@example.com",
+        password="hunter2",
+        organization_name="Dispatch Op Org",
+        display_name="Test User",
     )
     tender = await tender_service.create_tender(
         organization_id=registered.organization.id,

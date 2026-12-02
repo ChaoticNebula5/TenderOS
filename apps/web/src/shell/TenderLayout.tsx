@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, NavLink, useLocation, useParams } from "react-router-dom";
 import { getTender, listGates, listWorkflowRuns } from "../api/client";
 import type { GateType } from "../api/client";
+import { useAuth } from "../auth/useAuth";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { GATE_SCREENS, gateScreenPath } from "../gates/gateScreens";
 import { describeStatus } from "../status/statusMap";
@@ -83,16 +84,21 @@ export function TenderLayout() {
   const { pathname } = useLocation();
   const [runStatus, setRunStatus] = useState<string | null>(null);
   const [tenderName, setTenderName] = useState<string | null>(null);
+  const [tenderOrganizationId, setTenderOrganizationId] = useState<string | null>(null);
   const [latestRun, setLatestRun] = useState<LatestRun | null>(null);
+  const { selectOrganization } = useAuth();
 
   useEffect(() => {
     setTenderName(null);
+    setTenderOrganizationId(null);
     setLatestRun(null);
     if (!tenderId) return;
     let cancelled = false;
     getTender(tenderId)
       .then((tender) => {
-        if (!cancelled) setTenderName(tender.name);
+        if (cancelled) return;
+        setTenderName(tender.name);
+        setTenderOrganizationId(tender.organization_id);
       })
       .catch(() => {
         // No name shown; the steps still work.
@@ -101,6 +107,15 @@ export function TenderLayout() {
       cancelled = true;
     };
   }, [tenderId]);
+
+  // PR 48 (decision 0144): a bid's URL shows the bid's organisation. A
+  // colleague's link to a bid in the person's other organisation switches to
+  // it and remembers it, so the Bids list behind it is that organisation's.
+  // selectOrganization ignores an organisation the person does not belong
+  // to; the bid's own read has already answered 403 for them then.
+  useEffect(() => {
+    if (tenderOrganizationId !== null) selectOrganization(tenderOrganizationId);
+  }, [tenderOrganizationId, selectOrganization]);
 
   // Re-read on every step change, and when a screen reports a different
   // status (a decision just moved the run on).

@@ -60,7 +60,8 @@ export function Login() {
           email,
           password,
           organization_name: organizationName,
-          display_name: displayName || null,
+          // PR 48: required; the api trims it and refuses a blank name.
+          display_name: displayName,
         });
         startSession(result.access_token);
       }
@@ -141,10 +142,12 @@ export function Login() {
                   onChange={(e) => setOrganizationName(e.target.value)}
                 />
               </Field>
-              <Field label="Your display name (optional)">
+              <Field label="Your display name">
                 <input
                   type="text"
                   autoComplete="name"
+                  required
+                  maxLength={80}
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                 />

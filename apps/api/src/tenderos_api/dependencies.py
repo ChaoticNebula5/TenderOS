@@ -525,19 +525,23 @@ def require_permission(action: str) -> Callable[..., Awaitable[User]]:
     return _dependency
 
 
-def require_permission_for_sse(action: str) -> Callable[..., Awaitable[User]]:
+def require_permission_for_sse(action: str) -> Callable[..., Awaitable["AuthorizedActor"]]:
     """Same resolve-and-check as require_permission(action), sourcing
     current_user from get_current_user_for_sse instead of get_current_user -
     the one difference GET .../events/stream needs, since EventSource can't
-    send the header every other route's auth relies on."""
+    send the header every other route's auth relies on.
+
+    PR 48: returns the AuthorizedActor (user, organization, role), because
+    the stream re-checks on every poll that the user is still an active
+    member of that organization, and ends when they are not."""
 
     async def _dependency(
         request: Request, current_user: User = Depends(get_current_user_for_sse)
-    ) -> User:
+    ) -> AuthorizedActor:
         organization_id = await _resolve_organization_id(request)
-        await _check_permission(organization_id, current_user, action)
+        role = await _check_permission(organization_id, current_user, action)
         _bind_request_log_context(request, organization_id)
-        return current_user
+        return AuthorizedActor(user=current_user, organization_id=organization_id, role=role)
 
     _dependency.rbac_action = action  # type: ignore[attr-defined]
     return _dependency

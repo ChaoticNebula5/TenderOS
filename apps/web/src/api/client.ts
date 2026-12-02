@@ -371,7 +371,8 @@ async function apiUploadMultiple<T>(path: string, files: File[]): Promise<T> {
 export interface UserResponse {
   id: string;
   email: string;
-  display_name: string | null;
+  // PR 48: required; every user has one (migration 052).
+  display_name: string;
   is_active: boolean;
 }
 
@@ -379,7 +380,7 @@ export interface RegisterRequest {
   email: string;
   password: string;
   organization_name: string;
-  display_name?: string | null;
+  display_name: string;
 }
 
 export interface RegisterResponse {
@@ -402,6 +403,8 @@ export interface TokenResponse {
 
 export interface MeMembership {
   organization_id: string;
+  // PR 48: the organisation switcher labels each membership by name.
+  organization_name: string;
   role: string;
 }
 

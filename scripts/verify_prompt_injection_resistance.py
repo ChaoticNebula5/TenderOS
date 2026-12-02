@@ -175,6 +175,7 @@ async def _make_org_and_tender(label: str) -> tuple[uuid.UUID, uuid.UUID, uuid.U
         email=f"injection-verify-{suffix}@tenderos.local",
         password="verification-run-not-a-real-account",
         organization_name=f"Injection Verify Org {suffix}",
+        display_name="Test User",
     )
     tender = await tender_service.create_tender(
         organization_id=registered.organization.id,

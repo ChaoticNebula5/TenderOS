@@ -21,6 +21,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from rq import Queue
 from sqlalchemy import select, update
+from stream_facts import member_of
 from tenderos_api.main import app
 from tenderos_api.outbox_stream import open_outbox_event_stream
 from tenderos_api.routes.operations import OperationKind, _operation_message
@@ -57,7 +58,12 @@ async def _register(client: AsyncClient, email: str) -> tuple[dict[str, str], st
     # A throwaway generated password: these tests never log in again.
     response = await client.post(
         "/auth/register",
-        json={"email": email, "password": uuid.uuid4().hex, "organization_name": f"{email} org"},
+        json={
+            "email": email,
+            "password": uuid.uuid4().hex,
+            "organization_name": f"{email} org",
+            "display_name": "Test User",
+        },
     )
     assert response.status_code == 201, response.text
     body = response.json()
@@ -344,6 +350,7 @@ async def test_the_operation_stream_sends_a_heartbeat_then_each_status_reached()
         payload_key="operation_id",
         resource_id=operation_id,
         to_message=_operation_message,
+        viewer=await member_of(uuid.UUID(org_id)),
     )
     # 'queued' was announced before the stream opened: not replayed.
     assert await anext(gen) == ": heartbeat\n\n"
