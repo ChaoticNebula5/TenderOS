@@ -48,7 +48,9 @@ async def _make_actor_with_membership(org_id: uuid.UUID, role: Role = Role.ADMIN
     # set, same "authorized for anything in their own org" shape
     # auth_service.register's own default membership already establishes.
     async with UnitOfWork() as uow:
-        user = await uow.users.create(email=f"{uuid.uuid4().hex}@example.test", password_hash="x")
+        user = await uow.users.create(
+            email=f"{uuid.uuid4().hex}@example.test", password_hash="x", display_name="Test User"
+        )
         await uow.memberships.create(org_id, user.id, role)
         await uow.commit()
         return user.id
@@ -212,6 +214,7 @@ async def test_set_candidate_selection_rejects_a_role_outside_the_authorized_org
         email=f"{uuid.uuid4().hex}@example.test",
         password="hunter2hunter2",
         organization_name="Role Auth Org A",
+        display_name="Test User",
     )
     org_b, tender_b = await _make_org_and_tender("Role Auth Org B")
     employee_b = await _make_employee(org_b, "Org B Candidate")

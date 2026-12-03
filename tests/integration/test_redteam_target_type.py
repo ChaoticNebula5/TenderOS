@@ -72,7 +72,9 @@ async def _seed_every_way_to_reach_a_target() -> tuple[uuid.UUID, dict[str, uuid
         org_id, tender_id = org.id, tender.id
 
     async with UnitOfWork() as uow:
-        user = await uow.users.create(email=f"{uuid.uuid4().hex}@example.test", password_hash="x")
+        user = await uow.users.create(
+            email=f"{uuid.uuid4().hex}@example.test", password_hash="x", display_name="Test User"
+        )
         employee, _ = await uow.knowledge.create_employee(
             organization_id=org_id,
             name="Removed Employee",

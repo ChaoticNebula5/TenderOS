@@ -27,7 +27,12 @@ async def _client() -> AsyncClient:
 async def _register_and_create_tender(client: AsyncClient, email: str, org_name: str) -> tuple:
     register = await client.post(
         "/auth/register",
-        json={"email": email, "password": "hunter2", "organization_name": org_name},
+        json={
+            "email": email,
+            "password": "hunter2",
+            "organization_name": org_name,
+            "display_name": "Test User",
+        },
     )
     data = register.json()
     token = data["access_token"]
@@ -209,6 +214,7 @@ async def test_documents_are_not_visible_across_organizations():
                 "email": "docs-api-outsider@example.com",
                 "password": "hunter2",
                 "organization_name": "Docs API Outsider Org",
+                "display_name": "Test User",
             },
         )
         outsider_token = outsider.json()["access_token"]
@@ -248,6 +254,7 @@ async def test_documents_upload_list_and_reprocess_reject_a_caller_outside_the_o
                 "email": "docs-api-outsider2@example.com",
                 "password": "hunter2",
                 "organization_name": "Docs API Outsider Org 2",
+                "display_name": "Test User",
             },
         )
         outsider_headers = {"Authorization": f"Bearer {outsider.json()['access_token']}"}

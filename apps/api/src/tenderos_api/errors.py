@@ -311,6 +311,19 @@ class AlreadyMemberError(APIError):
         super().__init__(409, "ALREADY_MEMBER", "User already belongs to this organization.")
 
 
+class MemberNotFoundError(APIError):
+    def __init__(self) -> None:
+        super().__init__(404, "MEMBER_NOT_FOUND", "That user is not a member of this organization.")
+
+
+class LastAdminError(APIError):
+    """PR 48 (decision 3): removing or demoting the organization's only
+    admin, the admin themself included."""
+
+    def __init__(self) -> None:
+        super().__init__(409, "LAST_ADMIN", "An organization needs at least one admin.")
+
+
 class EmailAlreadyRegisteredError(APIError):
     def __init__(self) -> None:
         super().__init__(409, "EMAIL_ALREADY_REGISTERED", "That email is already registered.")

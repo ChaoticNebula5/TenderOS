@@ -51,7 +51,7 @@ Docker-internal hostnames the containers use to reach each other, not
 reachable from the host); `uv run pytest` alone does not, and will refuse
 to run against `.env`'s default Postgres DSN.
 
-The Playwright scenario (`apps/web/e2e/full-flow.spec.ts`) is separate from
+The Playwright scenario (`apps/web/e2e/golden-path.spec.ts`) is separate from
 the backend suite - it drives a real browser against a running
 `docker compose up` stack (`npm --prefix apps/web run test:e2e`), not a
 mocked one, and is not part of `make test`. Locally, start that stack with

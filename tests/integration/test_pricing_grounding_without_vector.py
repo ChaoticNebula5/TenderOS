@@ -109,7 +109,9 @@ async def _grounding_chunks(tender_id: uuid.UUID) -> list:
 
 async def _user() -> uuid.UUID:
     async with UnitOfWork() as uow:
-        user = await uow.users.create(email=f"{uuid.uuid4().hex}@example.test", password_hash="x")
+        user = await uow.users.create(
+            email=f"{uuid.uuid4().hex}@example.test", password_hash="x", display_name="Test User"
+        )
         await uow.commit()
         return user.id
 

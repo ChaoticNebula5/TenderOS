@@ -38,6 +38,7 @@ async def _make_org_and_user() -> tuple[uuid.UUID, uuid.UUID]:
         email=f"{uuid.uuid4()}@example.com",
         password="hunter2",
         organization_name="Knowledge Import Job Test Org",
+        display_name="Test User",
     )
     return registered.organization.id, registered.user.id
 

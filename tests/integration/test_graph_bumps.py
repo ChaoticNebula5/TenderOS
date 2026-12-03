@@ -61,6 +61,7 @@ async def _bid() -> dict[str, uuid.UUID]:
         email=f"{uuid.uuid4().hex}@example.com",
         password=uuid.uuid4().hex,
         organization_name="Bump Org",
+        display_name="Test User",
     )
     tender = await create_tender(
         organization_id=registered.organization.id,

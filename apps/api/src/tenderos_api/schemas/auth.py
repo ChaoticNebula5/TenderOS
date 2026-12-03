@@ -1,13 +1,25 @@
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, EmailStr
+from pydantic import AfterValidator, BaseModel, EmailStr
+from tenderos_backend.core.display_name import normalize_display_name
+
+# PR 48 (decision 3): a display name, under core/display_name.py's rule
+# (trimmed, 1 to 80 characters, no control character). One type for every
+# request that sets a name, so registration and PATCH /auth/me cannot differ;
+# a name that breaks the rule is a 422 naming the part it broke.
+DisplayName = Annotated[str, AfterValidator(normalize_display_name)]
 
 
 class RegisterRequest(BaseModel):
     email: EmailStr
     password: str
     organization_name: str
-    display_name: str | None = None
+    display_name: DisplayName
+
+
+class UpdateMeRequest(BaseModel):
+    display_name: DisplayName
 
 
 class LoginRequest(BaseModel):
@@ -25,7 +37,7 @@ class TokenResponse(BaseModel):
 class UserResponse(BaseModel):
     id: UUID
     email: str
-    display_name: str | None
+    display_name: str
     is_active: bool
 
 
@@ -38,6 +50,8 @@ class RegisterResponse(BaseModel):
 
 class MeMembership(BaseModel):
     organization_id: UUID
+    # PR 48: the organization switcher labels each membership by name.
+    organization_name: str
     role: str
 
 

@@ -10,6 +10,7 @@ import type {
   WorkflowRunResponse,
 } from "../api/client";
 import { formatDate } from "../format/date";
+import { StandInAuthProvider } from "../auth/StandInAuthProvider";
 import { TenderLayout } from "../shell/TenderLayout";
 import { RequirementRegister } from "./RequirementRegister";
 
@@ -102,11 +103,13 @@ function gate(status: RequirementReviewGateResponse["status"]): RequirementRevie
 function renderScreen() {
   return render(
     <MemoryRouter initialEntries={["/tenders/t1/requirements"]}>
-      <Routes>
-        <Route path="/tenders/:tenderId" element={<TenderLayout />}>
-          <Route path="requirements" element={<RequirementRegister />} />
-        </Route>
-      </Routes>
+      <StandInAuthProvider>
+        <Routes>
+          <Route path="/tenders/:tenderId" element={<TenderLayout />}>
+            <Route path="requirements" element={<RequirementRegister />} />
+          </Route>
+        </Routes>
+      </StandInAuthProvider>
     </MemoryRouter>,
   );
 }

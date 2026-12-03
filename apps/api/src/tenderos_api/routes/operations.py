@@ -40,7 +40,7 @@ from tenderos_backend.domain.services import operation_service, tender_service
 
 from tenderos_api.dependencies import get_current_user, get_current_user_for_sse
 from tenderos_api.errors import OrgAccessDeniedError
-from tenderos_api.outbox_stream import open_outbox_event_stream
+from tenderos_api.outbox_stream import StreamViewer, open_outbox_event_stream
 from tenderos_api.schemas.operations import OperationResponse
 from tenderos_api.schemas.workflow import SSETicketResponse
 from tenderos_api.sse_tickets import SCOPE_OPERATION, TICKET_TTL_SECONDS, mint_sse_ticket
@@ -141,14 +141,17 @@ async def stream_operation_events(
     operation_id: UUID, current_user: User = Depends(get_current_user_for_sse)
 ) -> StreamingResponse:
     """Pushes one message per status the operation reaches (a wake-up
-    signal: the client re-reads GET /operations/{operation_id})."""
-    await _authorized_operation(operation_id, current_user)
+    signal: the client re-reads GET /operations/{operation_id}). Ends at the
+    next poll once the caller is no longer an active member of the
+    operation's organization (PR 48)."""
+    operation = await _authorized_operation(operation_id, current_user)
     return StreamingResponse(
         await open_outbox_event_stream(
             event_types=[EVENT_OPERATION_STATUS_CHANGED],
             payload_key="operation_id",
             resource_id=operation_id,
             to_message=_operation_message,
+            viewer=StreamViewer(user_id=current_user.id, organization_id=operation.organization_id),
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},

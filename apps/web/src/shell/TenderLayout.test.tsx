@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { AuthContext } from "../auth/authContextValue";
 import { TenderLayout } from "./TenderLayout";
 import { useReportRunStatus } from "./runStatus";
 
@@ -24,15 +25,28 @@ function Reporting({ status }: { status: string | null }) {
   );
 }
 
+// PR 48: TenderLayout asks the auth context to show the bid's organisation;
+// these tests are about the run badge, so the context is a stand-in.
 function renderAt(path: string, status: string | null) {
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/tenders/:tenderId" element={<TenderLayout />}>
-          <Route path="requirements" element={<Reporting status={status} />} />
-          <Route path="proposal" element={<main>silent screen</main>} />
-        </Route>
-      </Routes>
+      <AuthContext.Provider
+        value={{
+          meResponse: null,
+          organizationId: null,
+          selectOrganization: () => {},
+          refresh: async () => {},
+          logout: async () => {},
+          loggedOut: false,
+        }}
+      >
+        <Routes>
+          <Route path="/tenders/:tenderId" element={<TenderLayout />}>
+            <Route path="requirements" element={<Reporting status={status} />} />
+            <Route path="proposal" element={<main>silent screen</main>} />
+          </Route>
+        </Routes>
+      </AuthContext.Provider>
     </MemoryRouter>,
   );
 }

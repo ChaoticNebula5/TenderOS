@@ -23,7 +23,10 @@ async def register_org_and_tender(
     email: str, organization_name: str, tender_name: str
 ) -> tuple[RegisterResult, Tender]:
     registered = await auth_service.register(
-        email=email, password="hunter2", organization_name=organization_name
+        email=email,
+        password="hunter2",
+        organization_name=organization_name,
+        display_name="Test User",
     )
     tender = await tender_service.create_tender(
         organization_id=registered.organization.id,

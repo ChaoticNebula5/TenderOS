@@ -25,8 +25,8 @@ afterEach(() => {
 });
 
 const MEMBER: MeResponse = {
-  user: { id: "u1", email: "person@example.com", display_name: null, is_active: true },
-  memberships: [{ organization_id: "org-1", role: "member" }],
+  user: { id: "u1", email: "person@example.com", display_name: "Pat Person", is_active: true },
+  memberships: [{ organization_id: "org-1", organization_name: "Example Org", role: "member" }],
 };
 
 // Stands in for the real AuthProvider (AuthContext.tsx) - deliberately not
@@ -48,6 +48,7 @@ function AuthHarness({ children }: { children: ReactNode }) {
         value={{
           meResponse,
           organizationId: meResponse?.memberships[0]?.organization_id ?? null,
+          selectOrganization: () => {},
           refresh: async () => setMeResponse(MEMBER),
           logout: async () => setMeResponse(null),
           loggedOut: false,

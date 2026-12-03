@@ -64,7 +64,9 @@ async def _tender_with_employee() -> tuple[uuid.UUID, uuid.UUID]:
         await session.commit()
         org_id, tender_id = org.id, tender.id
     async with UnitOfWork() as uow:
-        user = await uow.users.create(email=f"{uuid.uuid4().hex}@example.test", password_hash="x")
+        user = await uow.users.create(
+            email=f"{uuid.uuid4().hex}@example.test", password_hash="x", display_name="Test User"
+        )
         item, _ = await uow.knowledge.create_employee(
             organization_id=org_id, name="E", content_fingerprint=uuid.uuid4().hex, title="E"
         )

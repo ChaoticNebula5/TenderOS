@@ -21,11 +21,20 @@ opened and committed after, or was stamped after the database clock stepped
 back (Docker Desktop's VM steps it back about 1 s every ~28 s;
 KNOWN_LIMITATIONS.md). Tracking ids depends on none of that: an event is
 sent once it is visible, whatever its stamp.
+
+PR 48 (decision 0144): a stream belongs to a viewer, the user who opened it
+and the organization they were allowed into. Each poll first asks, in the
+same unit of work as its event query, whether that user is still an active
+member of that organization; when they have been removed, or deactivated,
+the stream ends at that poll. Before, an open stream ran until the client
+disconnected, whatever happened to its viewer (it sent ids and statuses
+only, and every read it prompted was refused).
 """
 
 import asyncio
 import json
 from collections.abc import AsyncIterator, Callable, Iterable
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -35,6 +44,15 @@ from tenderos_backend.db.models.outbox import OutboxEvent
 from tenderos_backend.db.unit_of_work import UnitOfWork
 
 POLL_INTERVAL_SECONDS = 1.0
+
+
+@dataclass(frozen=True)
+class StreamViewer:
+    """Who a stream is for: checked on every poll (PR 48)."""
+
+    user_id: UUID
+    organization_id: UUID
+
 
 # Plan item 55: the only payload keys a stream may filter on. Each is written
 # into the SQL as a literal, so migration 026's expression indexes on
@@ -63,9 +81,11 @@ async def open_outbox_event_stream(
     payload_key: str,
     resource_id: UUID,
     to_message: Callable[[OutboxEvent], dict[str, Any]],
+    viewer: StreamViewer,
 ) -> AsyncIterator[str]:
     """Read the ids of the matching events that already exist, then return
-    the stream of every later one.
+    the stream of every later one, for as long as the viewer is still an
+    active member (PR 48).
 
     Await this before the response starts (the routes do), so the starting
     set is fixed before the client's EventSource reports the connection
@@ -79,7 +99,7 @@ async def open_outbox_event_stream(
             select(OutboxEvent.id).where(*_matching(event_types, payload_key, resource_id))
         )
         already_there = set(result.scalars().all())
-    return _poll(event_types, payload_key, resource_id, to_message, already_there)
+    return _poll(event_types, payload_key, resource_id, to_message, already_there, viewer)
 
 
 async def _poll(
@@ -88,6 +108,7 @@ async def _poll(
     resource_id: UUID,
     to_message: Callable[[OutboxEvent], dict[str, Any]],
     sent: set[UUID],
+    viewer: StreamViewer,
 ) -> AsyncIterator[str]:
     """Yield an SSE `data:` line for each matching event not in `sent`,
     oldest stamp first within a poll (for the reader; nothing depends on
@@ -103,6 +124,10 @@ async def _poll(
     """
     while True:
         async with UnitOfWork() as uow:
+            # PR 48: the viewer removed from the organization, or
+            # deactivated, ends the stream here (one indexed lookup).
+            if not await uow.memberships.active_member(viewer.organization_id, viewer.user_id):
+                return
             result = await uow.session.execute(
                 select(OutboxEvent)
                 .where(

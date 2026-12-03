@@ -10,6 +10,7 @@ import type {
   WorkflowRunResponse,
 } from "../api/client";
 import { ApiError } from "../api/client";
+import { StandInAuthProvider } from "../auth/StandInAuthProvider";
 import { TenderLayout } from "../shell/TenderLayout";
 import { Readiness } from "./Readiness";
 
@@ -93,11 +94,13 @@ function gate(): FinalReadinessGateResponse {
 function renderScreen() {
   return render(
     <MemoryRouter initialEntries={["/tenders/t1/readiness"]}>
-      <Routes>
-        <Route path="/tenders/:tenderId" element={<TenderLayout />}>
-          <Route path="readiness" element={<Readiness />} />
-        </Route>
-      </Routes>
+      <StandInAuthProvider>
+        <Routes>
+          <Route path="/tenders/:tenderId" element={<TenderLayout />}>
+            <Route path="readiness" element={<Readiness />} />
+          </Route>
+        </Routes>
+      </StandInAuthProvider>
     </MemoryRouter>,
   );
 }

@@ -94,6 +94,7 @@ async def _request_red_team(request_id: str | None) -> tuple[str, str]:
                 "email": f"pr30-{uuid.uuid4().hex[:8]}@example.com",
                 "password": uuid.uuid4().hex,
                 "organization_name": "PR 30 org",
+                "display_name": "Test User",
             },
         )
         assert registered.status_code == 201, registered.text

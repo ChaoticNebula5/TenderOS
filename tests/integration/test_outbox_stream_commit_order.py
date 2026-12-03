@@ -17,6 +17,7 @@ from datetime import timedelta
 
 import pytest
 from sqlalchemy import select, update
+from stream_facts import member_of_run_org
 from tenderos_api import outbox_stream
 from tenderos_api.routes.workflow import _workflow_progress_stream
 from tenderos_backend.db.models.organization import Organization
@@ -90,7 +91,7 @@ async def test_an_event_committed_after_a_later_stamped_one_still_reaches_the_st
     """Two specialist branches finishing together: the one whose
     transaction began first commits second."""
     run_id, first_task, second_task = await _run_with_two_tasks("commit order")
-    gen = await _workflow_progress_stream(run_id)
+    gen = await _workflow_progress_stream(run_id, await member_of_run_org(run_id))
     try:
         assert await anext(gen) == HEARTBEAT  # the stream's starting point is set
 
@@ -119,7 +120,7 @@ async def test_an_event_stamped_before_one_already_sent_still_reaches_the_stream
     than one the stream has already sent. Simulated by moving the later
     event's stamp back 5 s before it commits."""
     run_id, first_task, second_task = await _run_with_two_tasks("clock step")
-    gen = await _workflow_progress_stream(run_id)
+    gen = await _workflow_progress_stream(run_id, await member_of_run_org(run_id))
     try:
         assert await anext(gen) == HEARTBEAT
 
@@ -155,7 +156,7 @@ async def test_an_event_from_a_transaction_open_when_the_stream_starts_still_rea
     run_id, task, _ = await _run_with_two_tasks("stream start")
     async with UnitOfWork() as slow:
         await slow.workflow.mark_task_completed(task, output_refs={})
-        gen = await _workflow_progress_stream(run_id)
+        gen = await _workflow_progress_stream(run_id, await member_of_run_org(run_id))
         assert await anext(gen) == HEARTBEAT  # starting point set while slow is open
         await slow.commit()
     try:

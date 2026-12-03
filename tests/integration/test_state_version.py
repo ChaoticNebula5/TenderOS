@@ -14,7 +14,10 @@ async def test_bump_state_version_increments_by_one():
     amendment impact - is all later-block territory), so this is its only
     coverage: a direct call against the repository method."""
     registered = await auth_service.register(
-        email="statever@example.com", password="hunter2", organization_name="StateVer Org"
+        email="statever@example.com",
+        password="hunter2",
+        organization_name="StateVer Org",
+        display_name="Test User",
     )
     tender = await tender_service.create_tender(
         organization_id=registered.organization.id,
@@ -61,7 +64,10 @@ async def test_concurrent_bumps_all_land_fixed_with_for_update():
     itself takes), which makes a second bump wait in the same way.
     """
     registered = await auth_service.register(
-        email="statever-race@example.com", password="hunter2", organization_name="StateVer Race Org"
+        email="statever-race@example.com",
+        password="hunter2",
+        organization_name="StateVer Race Org",
+        display_name="Test User",
     )
     tender = await tender_service.create_tender(
         organization_id=registered.organization.id,

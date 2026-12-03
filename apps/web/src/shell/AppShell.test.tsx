@@ -8,7 +8,8 @@ import { AuthContext } from "../auth/authContextValue";
 import { AppShell, PageContent } from "./AppShell";
 import { TenderLayout } from "./TenderLayout";
 
-// Guards the shell side of e2e/full-flow.spec.ts's page-wide locators
+// Guards the shell side of e2e/golden-path.spec.ts's page-wide locators (the
+// copy of the frozen spec PR 48 deleted)
 // (DESIGN.md Restyle batches and the batch 2 locator audit). If any of
 // these elements appears in the shell, a spec line that scans the whole
 // page can match it - several of them silently (:1253 / :1258 count and
@@ -21,8 +22,8 @@ afterEach(() => {
 });
 
 const MEMBER: MeResponse = {
-  user: { id: "u1", email: "person@example.com", display_name: null, is_active: true },
-  memberships: [{ organization_id: "org-1", role: "member" }],
+  user: { id: "u1", email: "person@example.com", display_name: "Pat Person", is_active: true },
+  memberships: [{ organization_id: "org-1", organization_name: "Example Org", role: "member" }],
 };
 
 function renderShellAt(path: string, logout: () => Promise<void> = async () => {}) {
@@ -32,6 +33,7 @@ function renderShellAt(path: string, logout: () => Promise<void> = async () => {
         value={{
           meResponse: MEMBER,
           organizationId: "org-1",
+          selectOrganization: () => {},
           refresh: async () => {},
           logout,
           loggedOut: false,
@@ -76,7 +78,7 @@ describe("AppShell", () => {
   );
 
   it.each(["/", "/tenders/t1", "/tenders/t1/requirements"])(
-    "at %s has one button, Log out, in the top bar beside the email",
+    "at %s has one button, Log out, in the top bar beside the name",
     (path) => {
       const { container } = renderShellAt(path);
       const buttons = shellParts(container).flatMap((el) => [...el.querySelectorAll("button")]);
@@ -84,7 +86,8 @@ describe("AppShell", () => {
 
       const button = screen.getByRole("button", { name: LOG_OUT });
       expect(button.closest("header")).not.toBeNull();
-      expect(button.previousElementSibling).toHaveTextContent("person@example.com");
+      // PR 48: the display name, never the email.
+      expect(button.previousElementSibling).toHaveTextContent("Pat Person");
     },
   );
 
@@ -93,7 +96,7 @@ describe("AppShell", () => {
     const user = userEvent.setup();
     renderShellAt("/", () => new Promise<void>((resolve) => (finish = resolve)));
 
-    const button = screen.getByRole("button", { name: "Log out person@example.com" });
+    const button = screen.getByRole("button", { name: "Log out Pat Person" });
     expect(button).toHaveTextContent(/^Log out$/);
 
     // While it runs, the name is what the button shows.
@@ -103,7 +106,7 @@ describe("AppShell", () => {
 
     finish();
 
-    expect(await screen.findByRole("button", { name: "Log out person@example.com" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Log out Pat Person" })).toBeEnabled();
   });
 
   it("disables the button only while logout() runs", async () => {

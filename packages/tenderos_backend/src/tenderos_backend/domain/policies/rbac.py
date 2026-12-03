@@ -281,6 +281,20 @@ ACTION_ROLES: dict[str, frozenset[Role]] = {
     "view_personal_details": frozenset(
         {Role.BID_MANAGER, Role.SOLUTION_ARCHITECT, Role.TALENT_REVIEWER, Role.ADMIN}
     ),
+    # PR 48 (decision 3): the organization's members, their names and roles,
+    # for every member. A member's email is shown only to a caller holding
+    # manage_users_roles (tenderos_api.redaction), the admin who manages them.
+    "view_members": frozenset(
+        {
+            Role.BID_MANAGER,
+            Role.SOLUTION_ARCHITECT,
+            Role.TALENT_REVIEWER,
+            Role.COMMERCIAL_REVIEWER,
+            Role.PROPOSAL_WRITER,
+            Role.APPROVER,
+            Role.ADMIN,
+        }
+    ),
 }
 
 # PR 47: the actions that only read. The read-access matrix test
@@ -299,5 +313,6 @@ READ_ACTIONS: frozenset[str] = frozenset(
         "view_gates",
         "view_proposal_trace",
         "view_compliance_trace",
+        "view_members",
     }
 )

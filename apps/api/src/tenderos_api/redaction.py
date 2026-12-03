@@ -17,6 +17,9 @@ Hiding ids is for consistency, not the protection itself: a resume id can
 still be met elsewhere (an evidence trace's document_id). The file route
 (B5b) checks the document's own kind before serving it, and that check is
 the control.
+
+PR 48 adds members: every member reads the organization's names and roles,
+and only an admin (manage_users_roles) reads their emails.
 """
 
 from tenderos_backend.core.enums import Role
@@ -24,8 +27,19 @@ from tenderos_backend.domain.policies.rbac import ACTION_ROLES
 from tenderos_backend.domain.services import knowledge_service
 
 from tenderos_api.schemas.knowledge import EmployeeResponse, KnowledgeItemResponse
+from tenderos_api.schemas.memberships import MemberResponse
 
 _PERSONAL_DETAILS = "view_personal_details"
+# PR 48: a member's email is read by the admin who manages members.
+_MANAGE_MEMBERS = "manage_users_roles"
+
+
+def hide_member_email(member: MemberResponse, role: Role) -> MemberResponse:
+    """The member as this role may read them: the email only for a role
+    holding manage_users_roles (PR 48, decision 3)."""
+    if role in ACTION_ROLES[_MANAGE_MEMBERS]:
+        return member
+    return member.model_copy(update={"email": None})
 
 
 def may_read_personal_details(role: Role) -> bool:

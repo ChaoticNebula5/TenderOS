@@ -35,6 +35,7 @@ async def _org_tender_and_employee() -> tuple[uuid.UUID, uuid.UUID, uuid.UUID, u
         email=f"{uuid.uuid4().hex}@example.com",
         password="hunter2hunter2",
         organization_name="KnowledgeSelection Org",
+        display_name="Test User",
     )
     tender = await create_tender(
         organization_id=registered.organization.id,
@@ -166,6 +167,7 @@ async def test_import_employee_master_row_is_idempotent_on_retry():
         email=f"{uuid.uuid4().hex}@example.com",
         password="hunter2hunter2",
         organization_name="Retry Idempotency Org",
+        display_name="Test User",
     )
     org_id = registered.organization.id
     async with UnitOfWork() as uow:
@@ -205,6 +207,7 @@ async def test_import_employee_master_row_concurrent_delivery_converges_not_cras
         email=f"{uuid.uuid4().hex}@example.com",
         password="hunter2hunter2",
         organization_name="Concurrent Import Org",
+        display_name="Test User",
     )
     org_id = registered.organization.id
     async with UnitOfWork() as uow:
@@ -248,6 +251,7 @@ async def test_import_certification_row_with_blank_employee_ref_routes_to_review
         email=f"{uuid.uuid4().hex}@example.com",
         password="hunter2hunter2",
         organization_name="Blank Employee Ref Org",
+        display_name="Test User",
     )
     org_id = registered.organization.id
     document, _is_new = await document_service.create_document(
@@ -292,6 +296,7 @@ async def test_import_certification_row_is_idempotent_on_retry():
         email=f"{uuid.uuid4().hex}@example.com",
         password="hunter2hunter2",
         organization_name="Cert Retry Idempotency Org",
+        display_name="Test User",
     )
     org_id = registered.organization.id
     document, _is_new = await document_service.create_document(
@@ -346,6 +351,7 @@ async def test_import_certification_row_concurrent_delivery_converges_not_crashe
         email=f"{uuid.uuid4().hex}@example.com",
         password="hunter2hunter2",
         organization_name="Cert Concurrent Org",
+        display_name="Test User",
     )
     org_id = registered.organization.id
     async with UnitOfWork() as uow:
@@ -418,6 +424,7 @@ async def test_uq_employee_code_per_org_is_enforced_at_the_database_level():
         email=f"{uuid.uuid4().hex}@example.com",
         password="hunter2hunter2",
         organization_name="Employee Code Uniqueness Org",
+        display_name="Test User",
     )
     org_id = registered.organization.id
 
@@ -450,6 +457,7 @@ async def _org_and_resume_batch() -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
         email=f"{uuid.uuid4().hex}@example.com",
         password="hunter2hunter2",
         organization_name="Resume Import Org",
+        display_name="Test User",
     )
     org_id = registered.organization.id
     async with UnitOfWork() as uow:
@@ -649,6 +657,7 @@ async def test_record_batch_parse_failure_gives_the_batch_a_real_terminal_status
         email=f"{uuid.uuid4().hex}@example.com",
         password="hunter2hunter2",
         organization_name="Parse Failure Org",
+        display_name="Test User",
     )
     org_id = registered.organization.id
     async with UnitOfWork() as uow:
@@ -681,6 +690,7 @@ async def test_a_finished_batch_with_no_items_reads_completed_not_queued():
         email=f"{uuid.uuid4().hex}@example.com",
         password="hunter2hunter2",
         organization_name="Empty Capability Statement Org",
+        display_name="Test User",
     )
     async with UnitOfWork() as uow:
         batch = await uow.knowledge.create_import_batch(
@@ -710,6 +720,7 @@ async def test_record_batch_parse_failure_is_idempotent_on_retry():
         email=f"{uuid.uuid4().hex}@example.com",
         password="hunter2hunter2",
         organization_name="Parse Failure Retry Org",
+        display_name="Test User",
     )
     org_id = registered.organization.id
     async with UnitOfWork() as uow:
@@ -816,6 +827,7 @@ async def _removed_master_employee() -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
         email=f"{uuid.uuid4().hex}@example.com",
         password="hunter2hunter2",
         organization_name="Removed Employee Org",
+        display_name="Test User",
     )
     org_id = registered.organization.id
     async with UnitOfWork() as uow:
@@ -870,6 +882,7 @@ async def test_an_employee_verified_then_removed_is_not_listed_as_bid_eligible()
         email=f"{uuid.uuid4().hex}@example.com",
         password="hunter2hunter2",
         organization_name="Bid Eligible Archive Org",
+        display_name="Test User",
     )
     org_id = registered.organization.id
     ids = {}
@@ -916,6 +929,7 @@ async def test_archiving_or_restoring_a_selected_employee_bumps_only_the_bids_se
         email=f"{uuid.uuid4().hex}@example.com",
         password="hunter2hunter2",
         organization_name="Roster Change Org",
+        display_name="Test User",
     )
     org_id, actor_id = registered.organization.id, registered.user.id
     async with UnitOfWork() as uow:
@@ -1020,6 +1034,7 @@ async def test_archiving_any_knowledge_item_bumps_every_bid_citing_it():
         email=f"{uuid.uuid4().hex}@example.com",
         password="hunter2hunter2",
         organization_name="Archive Citing Org",
+        display_name="Test User",
     )
     org_id, actor_id = registered.organization.id, registered.user.id
     async with UnitOfWork() as uow:
@@ -1073,6 +1088,7 @@ async def test_an_employees_archive_bumps_bids_citing_them_and_bids_selecting_th
         email=f"{uuid.uuid4().hex}@example.com",
         password="hunter2hunter2",
         organization_name="Archive Union Org",
+        display_name="Test User",
     )
     org_id, actor_id = registered.organization.id, registered.user.id
     async with UnitOfWork() as uow:
@@ -1118,6 +1134,7 @@ async def test_a_new_import_row_converging_on_an_existing_employee_bumps_its_bid
         email=f"{uuid.uuid4().hex}@example.com",
         password="hunter2hunter2",
         organization_name="Converging Import Org",
+        display_name="Test User",
     )
     org_id, actor_id = registered.organization.id, registered.user.id
     async with UnitOfWork() as uow:

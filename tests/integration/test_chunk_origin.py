@@ -57,6 +57,7 @@ async def _org_user_tender() -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
         email=f"{uuid.uuid4().hex}@example.com",
         password=uuid.uuid4().hex,
         organization_name=f"Chunk Origin {uuid.uuid4().hex[:8]}",
+        display_name="Test User",
     )
     org_id, user_id = registered.organization.id, registered.user.id
     async with get_session() as session:

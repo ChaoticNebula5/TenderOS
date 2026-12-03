@@ -34,7 +34,12 @@ async def _client() -> AsyncClient:
 async def _register_admin(client: AsyncClient, email: str, org_name: str) -> tuple[str, str]:
     resp = await client.post(
         "/auth/register",
-        json={"email": email, "password": "hunter2", "organization_name": org_name},
+        json={
+            "email": email,
+            "password": "hunter2",
+            "organization_name": org_name,
+            "display_name": "Test User",
+        },
     )
     data = resp.json()
     return data["access_token"], data["organization_id"]

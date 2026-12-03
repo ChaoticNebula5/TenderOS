@@ -38,6 +38,14 @@
   baseline is therefore re-staged after every batch. The baseline
   comparison at the end covers every batch's rewrites.
 
+  Encoding. detect-secrets opens each file with Python's default encoding
+  and skips any file it cannot decode, silently, as if it were binary. On
+  Linux (CI) that encoding is UTF-8; on Windows it is the ANSI code page
+  (cp1252), so a UTF-8 file holding, say, Devanagari was never scanned here
+  while CI scanned it (PR 48: CI found a secret this script had passed). The
+  hook therefore runs in Python's UTF-8 mode (PYTHONUTF8=1), set for the
+  child processes only and restored when they finish.
+
   Scope: tracked files only, like CI, unless -Files is given. A new file is
   checked by a full run once it is tracked (git add).
 
@@ -151,12 +159,16 @@ try {
     Write-Host "repo:     $repo"
     Write-Host "copy:     $tmp ($($scanList.Count) files to scan, $($batches.Count) batch(es) of at most $MaxChars characters)"
     if ($SelfTest) { Write-Host "selftest: planted $plantedName in the copy only" }
-    Write-Host "command:  detect-secrets-hook --baseline $baselineName <files>  ($(& uv run --project $repo detect-secrets --version))"
 
     $hookOutput = New-Object System.Collections.Generic.List[string]
     $codes = @()
+    # Python's UTF-8 mode for the hook, as CI reads files (see Encoding in the
+    # description). Restored in the finally below.
+    $prevPythonUtf8 = $env:PYTHONUTF8
+    $env:PYTHONUTF8 = "1"
     Push-Location $tmp
     try {
+        Write-Host "command:  PYTHONUTF8=1 detect-secrets-hook --baseline $baselineName <files>  ($(& uv run --project $repo detect-secrets --version))"
         for ($b = 0; $b -lt $batches.Count; $b++) {
             $batch = $batches[$b]
             # Captured (and echoed in full) so new findings can be listed below. The
@@ -173,6 +185,11 @@ try {
         }
     } finally {
         Pop-Location
+        if ($null -eq $prevPythonUtf8) {
+            Remove-Item Env:PYTHONUTF8 -ErrorAction SilentlyContinue
+        } else {
+            $env:PYTHONUTF8 = $prevPythonUtf8
+        }
     }
 
     $baselineHashAfter = (Get-FileHash -Algorithm SHA256 -LiteralPath $realBaseline).Hash

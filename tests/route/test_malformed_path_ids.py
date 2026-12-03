@@ -49,6 +49,8 @@ _EXPECTED_PARAMETER_NAMES = {
     "section_id",
     "submission_item_id",
     "tender_id",
+    # PR 48: the members routes (PATCH and DELETE .../members/{user_id}).
+    "user_id",
 }
 
 

@@ -9,10 +9,14 @@ from tenderos_backend.db.models.workflow import WorkflowTask
 from tenderos_backend.domain.services import tender_service, workflow_service
 from tenderos_backend.orchestration.retry import PROVIDER_RETRY_ERROR_CODES
 
-from tenderos_api.dependencies import require_permission, require_permission_for_sse
+from tenderos_api.dependencies import (
+    AuthorizedActor,
+    require_permission,
+    require_permission_for_sse,
+)
 from tenderos_api.errors import DocumentsNotReadyError, WorkflowRunActiveAPIError
 from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
-from tenderos_api.outbox_stream import open_outbox_event_stream
+from tenderos_api.outbox_stream import StreamViewer, open_outbox_event_stream
 from tenderos_api.schemas.workflow import (
     AuditEventResponse,
     SSETicketResponse,
@@ -62,7 +66,7 @@ def _workflow_message(event: OutboxEvent) -> dict:
     }
 
 
-async def _workflow_progress_stream(run_id: UUID) -> AsyncIterator[str]:
+async def _workflow_progress_stream(run_id: UUID, viewer: StreamViewer) -> AsyncIterator[str]:
     """The run's progress stream: the five workflow event types for this
     run, as G13's dotted wire names. The polling loop itself lives in
     tenderos_api/outbox_stream.py (moved there in Phase 4 so async
@@ -84,15 +88,18 @@ async def _workflow_progress_stream(run_id: UUID) -> AsyncIterator[str]:
         payload_key="workflow_run_id",
         resource_id=run_id,
         to_message=_workflow_message,
+        viewer=viewer,
     )
 
 
 @router.get("/workflow-runs/{run_id}/events/stream")
 async def stream_workflow_events(
-    run_id: UUID, current_user: User = Depends(require_permission_for_sse("view_workflow"))
+    run_id: UUID,
+    actor: AuthorizedActor = Depends(require_permission_for_sse("view_workflow")),
 ) -> StreamingResponse:
+    viewer = StreamViewer(user_id=actor.user.id, organization_id=actor.organization_id)
     return StreamingResponse(
-        await _workflow_progress_stream(run_id),
+        await _workflow_progress_stream(run_id, viewer),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
     )

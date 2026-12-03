@@ -59,7 +59,15 @@
   margin-left: auto;
 }
 
-.topbar__email {
+/* PR 48: the organisation switcher, plain until the redesign restyles it. */
+.topbar__organization {
+  max-width: 14rem;
+  min-width: 0;
+  font: inherit;
+  font-size: var(--text-label);
+}
+
+.topbar__name {
   min-width: 0;
   overflow: hidden;
   color: var(--ink-3);
@@ -79,7 +87,7 @@
    useful: at 390px it had 23px beside the button. The button's name carries it
    instead (AppShell.tsx). */
 @media (max-width: 599.98px) {
-  .topbar__email {
+  .topbar__name {
     display: none;
   }
 }

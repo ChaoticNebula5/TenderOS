@@ -92,7 +92,7 @@ async def _decision_held_open(
     gate_id: uuid.UUID,
     decision: str,
     decided_by: uuid.UUID | None = None,
-    display_name: str | None = None,
+    display_name: str = "Another Approver",
 ):
     """A decision written as gate_service.record_decision writes it, in a
     transaction that commits only when the block ends: by `decided_by`, or
@@ -125,7 +125,7 @@ async def _decision_held_open(
         await uow.commit()
 
 
-def _decided(decision: str, display_name: str | None = None) -> FirstWriter:
+def _decided(decision: str, display_name: str = "Another Approver") -> FirstWriter:
     """Another approver's decision."""
     return lambda gate_id: _decision_held_open(gate_id, decision, display_name=display_name)
 
@@ -276,7 +276,9 @@ async def test_a_decision_is_timed_by_the_database_clock():
     writes with."""
     gate_id, _decide = await _service_gate()
     async with UnitOfWork() as uow:
-        user = await uow.users.create(email=f"{uuid.uuid4().hex}@example.test", password_hash="x")
+        user = await uow.users.create(
+            email=f"{uuid.uuid4().hex}@example.test", password_hash="x", display_name="Test User"
+        )
         started = (await uow.session.execute(text("SELECT now()"))).scalar_one()
         gate = await uow.gates.record_decision(
             gate_id=gate_id,
@@ -343,6 +345,7 @@ async def _api_gate():
                 # A throwaway account: the token below is all the test uses.
                 "password": uuid.uuid4().hex,
                 "organization_name": "Gate Race Org",
+                "display_name": "Test User",
             },
         )
         auth = {"Authorization": f"Bearer {registered.json()['access_token']}"}
@@ -393,8 +396,8 @@ async def _decision_audit_rows(gate_id: uuid.UUID) -> int:
 
 
 async def test_the_api_answers_409_to_the_same_decision_by_another_approver():
-    """Q7: who decided and when are in the error's details. The approver has
-    no display name, so their email stands in."""
+    """Q7: who decided and when are in the error's details, the decider by
+    display name (PR 48: every user has one, and an email never stands in)."""
     gate_id, response = await _api_race(_decided("approve"), "approve")
 
     assert response.status_code == 409
@@ -407,7 +410,7 @@ async def test_the_api_answers_409_to_the_same_decision_by_another_approver():
     assert user is not None and gate is not None and gate.decided_at is not None
     assert error["details"] == {
         "decided_by": str(decider),
-        "decided_by_name": user.email,
+        "decided_by_name": user.display_name,
         "decided_at": gate.decided_at.isoformat(),
         "decision": "approve",
     }
