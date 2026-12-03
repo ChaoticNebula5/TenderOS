@@ -225,9 +225,15 @@ def register_actor(client: TestClient, registration_body):
     """
 
     def _register(
-        email: str | None = None, org_name: str = "Route Test Org"
+        email: str | None = None,
+        org_name: str = "Route Test Org",
+        display_name: str = "Route Test User",
     ) -> tuple[dict[str, str], str, str]:
-        response = client.post("/auth/register", json=registration_body(email, org_name))
+        # PR 49: display_name, for tests that tell people apart by name.
+        response = client.post(
+            "/auth/register",
+            json=registration_body(email, org_name, display_name=display_name),
+        )
         assert response.status_code == 201, response.text
         body = response.json()
         headers = {"Authorization": f"Bearer {body['access_token']}"}

@@ -57,6 +57,8 @@ class EmployeeResponse(BaseModel):
     profile_review_status: str
     profile_last_verified_at: datetime | None
     profile_verified_by: UUID | None
+    # PR 49: the verifier's display name (tenderos_api.user_names).
+    profile_verified_by_name: str | None = None
     resume_document_id: UUID | None
     # Plan item 128 (Q6 a): the resumes whose projects were not linked to
     # this employee, for the employee page's notice. Set by the routes that
@@ -293,6 +295,11 @@ class KnowledgeSelectionResponse(BaseModel):
     deselected_at: datetime | None
     deselected_by: UUID | None
     change_reason: str | None
+    # PR 49: the two people's display names (tenderos_api.user_names). A
+    # default, because the change's idempotent replay answers with the body
+    # stored before PR 49 added them.
+    selected_by_name: str | None = None
+    deselected_by_name: str | None = None
 
     model_config = {"from_attributes": True}
 

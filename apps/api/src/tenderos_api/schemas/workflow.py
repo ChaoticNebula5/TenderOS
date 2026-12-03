@@ -26,6 +26,9 @@ class AuditEventResponse(BaseModel):
     id: UUID
     actor_type: str
     actor_id: str
+    # PR 49: the acting person's display name when actor_type is "user";
+    # null for a system actor, whose actor_id is not a user id.
+    actor_name: str | None = None
     action: str
     target_type: str | None
     target_id: UUID | None

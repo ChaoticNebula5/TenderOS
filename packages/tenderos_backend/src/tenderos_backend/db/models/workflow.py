@@ -14,7 +14,12 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
+from tenderos_backend.core.enums import Role
 from tenderos_backend.db.models.base import Base, CreatedAtMixin, UUIDPrimaryKeyMixin
+
+# PR 49 (migration 053): the roles ck_gate_decided_by_role allows, as
+# ck_membership_role lists them; a new role needs a migration for both.
+_ROLE_VALUES = ",".join(f"'{role.value}'" for role in Role)
 
 # Phase 4 plan item 43: the statuses in which a run is still in progress. A
 # run waiting at a gate is active, and so is one with a retry scheduled (it
@@ -165,6 +170,11 @@ class ApprovalGate(UUIDPrimaryKeyMixin, Base):
             name="ck_approval_gate_status",
         ),
         UniqueConstraint("workflow_run_id", "gate_key", name="uq_gate_key"),
+        CheckConstraint(
+            "decided_by_role IS NULL OR "
+            f"(decided_by IS NOT NULL AND decided_by_role IN ({_ROLE_VALUES}))",
+            name="ck_gate_decided_by_role",
+        ),
     )
 
     tender_id: Mapped[uuid.UUID] = mapped_column(
@@ -180,6 +190,10 @@ class ApprovalGate(UUIDPrimaryKeyMixin, Base):
     decided_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id"), nullable=True
     )
+    # PR 49: the decider's role when they decided, read in the decision's
+    # own transaction (gate_service.record_decision). Null with no decider,
+    # and for a gate decided before migration 053 ("role not recorded").
+    decided_by_role: Mapped[str | None] = mapped_column(nullable=True)
     decision_payload: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     requested_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), nullable=False, server_default=func.now()

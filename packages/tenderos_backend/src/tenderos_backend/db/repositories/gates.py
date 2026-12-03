@@ -114,6 +114,7 @@ class GateRepository:
         status: str,
         decision_payload: dict,
         require_tender_state_version: int | None = None,
+        decided_by_role: str | None = None,
     ) -> ApprovalGate | None:
         """Record the decision on a gate that is still pending, and return
         the decided gate; None if it is no longer pending (decided, or
@@ -151,6 +152,9 @@ class GateRepository:
             .values(
                 status=status,
                 decided_by=decided_by,
+                # PR 49 (migration 053): the role read in the decision's
+                # transaction; None only for callers that record no role.
+                decided_by_role=decided_by_role,
                 decision_payload=decision_payload,
                 # Plan item 59, fix 9: the database's clock, as
                 # close_pending_for_run's closing above uses, so a gate's

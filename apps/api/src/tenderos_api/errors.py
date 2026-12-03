@@ -352,16 +352,18 @@ class CsrfCheckFailedError(APIError):
 class GateAlreadyDecidedError(APIError):
     # Q7 (PR 20): also the answer to another approver's same decision, so
     # the message no longer says "different". details say who decided
-    # (decided_by, and decided_by_name: their display name, else their
-    # email), when (decided_at, ISO 8601) and what (decision); the first
-    # two and the last are None for a gate a cancel closed. The gate panel
-    # builds its sentence from them.
+    # (decided_by, decided_by_name: their display name, and since PR 49
+    # decided_by_role: the role they decided as), when (decided_at, ISO
+    # 8601) and what (decision); all but decided_at are None for a gate a
+    # cancel closed, and decided_by_role is None for a gate decided before
+    # migration 053. The gate panel builds its sentence from them.
     def __init__(
         self,
         decided_by: str | None = None,
         decided_by_name: str | None = None,
         decided_at: str | None = None,
         decision: str | None = None,
+        decided_by_role: str | None = None,
     ) -> None:
         super().__init__(
             409,
@@ -370,6 +372,7 @@ class GateAlreadyDecidedError(APIError):
             details={
                 "decided_by": decided_by,
                 "decided_by_name": decided_by_name,
+                "decided_by_role": decided_by_role,
                 "decided_at": decided_at,
                 "decision": decision,
             },

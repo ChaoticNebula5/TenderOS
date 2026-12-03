@@ -34,6 +34,25 @@ class MembershipRepository:
         )
         return result.scalar_one_or_none()
 
+    async def get_for_share(
+        self, organization_id: uuid.UUID, user_id: uuid.UUID
+    ) -> OrganizationMembership | None:
+        """The membership, its row locked FOR SHARE until the transaction
+        ends (PR 49: a gate decision stores the decider's role read this
+        way). A role change or a removal (membership_service, which updates
+        or deletes this row) waits for the decision, or the decision waits
+        for it, so the role stored is the role at the moment of the write."""
+        result = await self._session.execute(
+            select(OrganizationMembership)
+            .where(
+                OrganizationMembership.organization_id == organization_id,
+                OrganizationMembership.user_id == user_id,
+            )
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+        return result.scalar_one_or_none()
+
     async def list_for_user(self, user_id: uuid.UUID) -> list[OrganizationMembership]:
         # PR 48: in the order the person joined (then by organization id, so
         # two joined in one transaction still have one order). Before, no

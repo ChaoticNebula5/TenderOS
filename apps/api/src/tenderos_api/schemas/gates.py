@@ -3,6 +3,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
+from tenderos_backend.core.enums import Role
 
 from tenderos_api.schemas.readiness import ReadinessBlocker, ReadinessCounts
 
@@ -128,6 +129,27 @@ class FinalReadinessSummary(BaseModel):
 # carries live_summary, its counts as they are now (gate_summary_service),
 # for a pending gate only; None once decided. `summary` stays the snapshot
 # taken when the gate opened, the record of what the reviewer was shown.
+class GateDecider(BaseModel):
+    """PR 49: one person who may decide the gate, and the role that lets them."""
+
+    user_id: UUID
+    display_name: str
+    role: Role
+
+
+# PR 49 (item 66's B2b, decision 0145): who decided, as which role, who may
+# decide, and whether the caller may. Each has a default because a decision's
+# idempotent replay answers with the body stored when it was decided, which
+# before PR 49 had none of them.
+#   decided_by_name: the decider's current display name (from users, so a
+#     removed member's name resolves); null when no person decided.
+#   decided_by_role: their role when they decided, stored with the decision;
+#     null when no person decided, and for a gate decided before migration
+#     053 (decided_by set, role null: "role not recorded").
+#   deciders: every current, active member whose role may decide this gate
+#     type, by name; the same whatever the gate's status.
+#   can_decide: the gate is pending AND the caller's role may decide its type
+#     (gate_service.can_decide says what it deliberately ignores).
 class _GateResponseBase(BaseModel):
     gate_id: UUID
     workflow_run_id: UUID
@@ -136,6 +158,10 @@ class _GateResponseBase(BaseModel):
     allowed_decisions: list[str]
     decision_payload: dict | None
     decided_by: UUID | None
+    decided_by_name: str | None = None
+    decided_by_role: Role | None = None
+    deciders: list[GateDecider] = []
+    can_decide: bool = False
     requested_at: datetime
     decided_at: datetime | None
 

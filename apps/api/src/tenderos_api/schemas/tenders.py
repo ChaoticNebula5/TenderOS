@@ -26,6 +26,9 @@ class TenderResponse(BaseModel):
     status: str
     state_version: int
     created_by: UUID | None
+    # PR 49: the creator's display name (tenderos_api.user_names). A default,
+    # because creating a bid replays the body stored before PR 49 added it.
+    created_by_name: str | None = None
     created_at: datetime
     updated_at: datetime
 

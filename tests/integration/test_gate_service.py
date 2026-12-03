@@ -17,6 +17,7 @@ from datetime import date
 
 import pytest
 from sqlalchemy import select
+from tenderos_backend.core.enums import Role
 from tenderos_backend.db.models.audit import AuditEvent
 from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.tender import Tender
@@ -42,11 +43,16 @@ async def _org_and_tender(name: str) -> tuple[uuid.UUID, uuid.UUID]:
         return org.id, tender.id
 
 
-async def _make_user() -> uuid.UUID:
+async def _make_user(*organization_ids: uuid.UUID) -> uuid.UUID:
+    """A user who is an admin in each organization: PR 49, record_decision
+    reads the decider's role in its own transaction and refuses a caller
+    whose role may not decide the gate."""
     async with UnitOfWork() as uow:
         user = await uow.users.create(
             email=f"{uuid.uuid4().hex}@example.test", password_hash="x", display_name="Test User"
         )
+        for organization_id in organization_ids:
+            await uow.memberships.create(organization_id, user.id, Role.ADMIN)
         await uow.commit()
         return user.id
 
@@ -86,7 +92,7 @@ async def test_waived_decision_is_recorded_distinctly_from_a_normal_one():
     # Each gate opens its own run, and a tender has at most one active run
     # (plan item 43), so the second gate gets its own tender.
     waived_org_id, waived_tender_id = await _org_and_tender("WaiverPersistedWaived")
-    actor_id = await _make_user()
+    actor_id = await _make_user(org_id, waived_org_id)
 
     normal_gate_id = await _open_gate(tender_id, "final_readiness")
     waived_gate_id = await _open_gate(waived_tender_id, "final_readiness")
@@ -134,7 +140,7 @@ async def test_waived_defaults_to_false_when_not_specified():
     # final_readiness approval that never needed a waiver) must not carry a
     # spurious "waived" record just because the parameter exists now.
     org_id, tender_id = await _org_and_tender("WaiverDefault")
-    actor_id = await _make_user()
+    actor_id = await _make_user(org_id)
     gate_id = await _open_gate(tender_id, "requirement_review")
 
     gate, _ = await gate_service.record_decision(

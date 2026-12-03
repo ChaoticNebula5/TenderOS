@@ -24,6 +24,7 @@ from tenderos_api.schemas.workflow import (
     WorkflowTaskResponse,
 )
 from tenderos_api.sse_tickets import SCOPE_WORKFLOW_RUN, TICKET_TTL_SECONDS, mint_sse_ticket
+from tenderos_api.user_names import display_names
 
 router = APIRouter(tags=["workflow"])
 
@@ -206,7 +207,27 @@ async def list_workflow_events(
     run_id: UUID, current_user: User = Depends(require_permission("view_workflow"))
 ) -> list[AuditEventResponse]:
     events = await workflow_service.list_events(run_id)
-    return [AuditEventResponse.model_validate(e, from_attributes=True) for e in events]
+    responses = [AuditEventResponse.model_validate(e, from_attributes=True) for e in events]
+    # PR 49: the acting person's name, for user actors only (a system
+    # actor's id is not a user id), from one names query for the list.
+    actors = {r.id: _user_actor_id(r) for r in responses}
+    names = await display_names(actors.values())
+    return [r.model_copy(update={"actor_name": _name_of(names, actors[r.id])}) for r in responses]
+
+
+def _name_of(names: dict[UUID, str], user_id: UUID | None) -> str | None:
+    return None if user_id is None else names.get(user_id)
+
+
+def _user_actor_id(event: AuditEventResponse) -> UUID | None:
+    """The actor's user id when the actor is a user, else None. An
+    actor_id that is not a UUID names no user."""
+    if event.actor_type != "user":
+        return None
+    try:
+        return UUID(event.actor_id)
+    except ValueError:
+        return None
 
 
 @router.post("/workflow-runs/{run_id}/cancel", response_model=WorkflowRunResponse)

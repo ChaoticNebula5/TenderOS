@@ -36,6 +36,7 @@ from tenderos_api.schemas.knowledge import (
     SetKnowledgeSelectionRequest,
     VerifyEmployeeRequest,
 )
+from tenderos_api.user_names import add_names
 
 router = APIRouter(tags=["knowledge"])
 
@@ -51,6 +52,10 @@ _MANAGE = "manage_organization_knowledge"
 # only while every _MANAGE role also reads personal details;
 # test_personal_details_routes.py fails the day that stops being true.
 _VIEW = "view_knowledge"
+# PR 49 (decision 0145): the names each response carries beside its user ids
+# (tenderos_api.user_names).
+_EMPLOYEE_NAMES = {"profile_verified_by": "profile_verified_by_name"}
+_SELECTION_NAMES = {"selected_by": "selected_by_name", "deselected_by": "deselected_by_name"}
 
 
 @router.post(
@@ -490,12 +495,12 @@ async def list_bid_eligible_employees(
     PR 47: every member reads it; personal details are hidden by role.
     """
     employees = await knowledge_service.list_bid_eligible_employees(org_id)
-    return [
-        hide_employee_personal_details(
-            EmployeeResponse.model_validate(e, from_attributes=True), actor.role
-        )
-        for e in employees
-    ]
+    # PR 49: each verifier's name, from one names query for the list.
+    responses = await add_names(
+        [EmployeeResponse.model_validate(e, from_attributes=True) for e in employees],
+        _EMPLOYEE_NAMES,
+    )
+    return [hide_employee_personal_details(r, actor.role) for r in responses]
 
 
 @router.get("/knowledge/{knowledge_item_id}", response_model=KnowledgeItemResponse)
@@ -565,7 +570,9 @@ async def _employee_response(employee: Employee) -> EmployeeResponse:
     resumes whose projects were not linked), for every route that answers
     with one employee: the page replaces what it shows with the answer, so a
     route leaving them out would hide the notice after an edit."""
-    response = EmployeeResponse.model_validate(employee, from_attributes=True)
+    [response] = await add_names(
+        [EmployeeResponse.model_validate(employee, from_attributes=True)], _EMPLOYEE_NAMES
+    )
     failures = await knowledge_service.list_project_link_failures(employee.knowledge_item_id)
     response.project_link_failures = [
         ProjectLinkFailureResponse.model_validate(f, from_attributes=True) for f in failures
@@ -658,7 +665,10 @@ async def list_knowledge_selections(
     current_user: User = Depends(require_permission(_VIEW)),
 ) -> list[KnowledgeSelectionResponse]:
     selections = await knowledge_service.list_knowledge_selections(tender_id, selected_only)
-    return [KnowledgeSelectionResponse.model_validate(s, from_attributes=True) for s in selections]
+    return await add_names(
+        [KnowledgeSelectionResponse.model_validate(s, from_attributes=True) for s in selections],
+        _SELECTION_NAMES,
+    )
 
 
 @router.put(
@@ -737,6 +747,9 @@ async def set_knowledge_selection(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Knowledge item not found"
         ) from exc
-    response = KnowledgeSelectionResponse.model_validate(updated, from_attributes=True)
+    [response] = await add_names(
+        [KnowledgeSelectionResponse.model_validate(updated, from_attributes=True)],
+        _SELECTION_NAMES,
+    )
     await idempotency.finalize(200, response.model_dump(mode="json"))
     return response
