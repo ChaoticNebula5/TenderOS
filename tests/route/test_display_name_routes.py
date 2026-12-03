@@ -13,17 +13,10 @@ from sqlalchemy import select
 from tenderos_backend.db.models.audit import AuditEvent
 from tenderos_backend.db.session import get_session
 
-_PASSWORD = "correct horse battery staple 1"
 
-
-def _register(client: TestClient, display_name: object) -> object:
-    body: dict[str, object] = {
-        "email": f"{uuid.uuid4()}@example.com",
-        "password": _PASSWORD,
-        "organization_name": "Name Rules Org",
-    }
-    if display_name is not None:
-        body["display_name"] = display_name
+def _register(client: TestClient, registration_body, display_name: object) -> object:
+    # The route tests' shared body and password (conftest.registration_body).
+    body = registration_body(org_name="Name Rules Org", display_name=display_name)
     return client.post("/auth/register", json=body)
 
 
@@ -32,22 +25,24 @@ def _register(client: TestClient, display_name: object) -> object:
     [None, "", "   ", "x" * 81, "Asha\tRao", "Asha\nRao", "Asha\u2028Rao"],
     ids=["missing", "empty", "spaces", "81 characters", "tab", "newline", "line separator"],
 )
-def test_register_refuses_a_name_that_breaks_the_rule(client: TestClient, display_name):
-    response = _register(client, display_name)
+def test_register_refuses_a_name_that_breaks_the_rule(
+    client: TestClient, registration_body, display_name
+):
+    response = _register(client, registration_body, display_name)
 
     assert response.status_code == 422, response.text
 
 
-def test_register_trims_the_name_and_returns_it(client: TestClient):
-    response = _register(client, "  Asha Rao  ")
+def test_register_trims_the_name_and_returns_it(client: TestClient, registration_body):
+    response = _register(client, registration_body, "  Asha Rao  ")
 
     assert response.status_code == 201, response.text
     assert response.json()["user"]["display_name"] == "Asha Rao"
 
 
-def test_register_accepts_a_name_with_joiners(client: TestClient):
+def test_register_accepts_a_name_with_joiners(client: TestClient, registration_body):
     name = "क्\u200dष अ\u200cय"
-    response = _register(client, name)
+    response = _register(client, registration_body, name)
 
     assert response.status_code == 201, response.text
     assert response.json()["user"]["display_name"] == name

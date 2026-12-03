@@ -185,7 +185,33 @@ def client() -> TestClient:
 
 
 @pytest.fixture
-def register_actor(client: TestClient):
+def registration_body():
+    """Factory: the body POST /auth/register takes, with the one test
+    password the route tests register with. register_actor sends it; a test
+    of registration's own answers (a refused name, say) builds its body here,
+    so no second password literal needs auditing (.secrets.baseline).
+    display_name=None leaves the field out.
+    """
+
+    def _body(
+        email: str | None = None,
+        org_name: str = "Route Test Org",
+        display_name: object = "Route Test User",
+    ) -> dict[str, object]:
+        body: dict[str, object] = {
+            "email": email or f"{uuid.uuid4()}@example.com",
+            "password": "correct horse battery staple 1",
+            "organization_name": org_name,
+        }
+        if display_name is not None:
+            body["display_name"] = display_name
+        return body
+
+    return _body
+
+
+@pytest.fixture
+def register_actor(client: TestClient, registration_body):
     """Factory fixture: real POST /auth/register through the actual route,
     not a fabricated token - route tests exercise the real auth path the
     same way every other test in this project uses real data over mocks.
@@ -201,16 +227,7 @@ def register_actor(client: TestClient):
     def _register(
         email: str | None = None, org_name: str = "Route Test Org"
     ) -> tuple[dict[str, str], str, str]:
-        email = email or f"{uuid.uuid4()}@example.com"
-        response = client.post(
-            "/auth/register",
-            json={
-                "email": email,
-                "password": "correct horse battery staple 1",
-                "organization_name": org_name,
-                "display_name": "Route Test User",
-            },
-        )
+        response = client.post("/auth/register", json=registration_body(email, org_name))
         assert response.status_code == 201, response.text
         body = response.json()
         headers = {"Authorization": f"Bearer {body['access_token']}"}
