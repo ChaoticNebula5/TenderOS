@@ -115,6 +115,7 @@ function finding(tenderId: string, note: string): PricingFindingResponse {
   return {
     id: `finding-${tenderId}`,
     tender_id: tenderId,
+    pricing_document_id: null,
     finding_type: "arithmetic_mismatch",
     item_a_ref: null,
     item_b_ref: null,

@@ -529,7 +529,17 @@ export interface TenderResponse {
   organization_id: string;
   name: string;
   client_name: string | null;
-  submission_date: string | null;
+  // PR 50 (decision 0146): the bid's facts. Optional: creating a bid replays
+  // the answer stored before PR 50 added them.
+  tender_number?: string | null;
+  // INR, as a decimal string ("1500000.00"), never a number.
+  estimated_value?: string | null;
+  // Always written in IST ("2027-03-31T15:00:00+05:30").
+  submission_due_at?: string | null;
+  // The due's IST calendar date ("2027-03-31").
+  submission_due_date?: string | null;
+  // False: the due was given as a date alone; show "time not set".
+  due_time_set?: boolean;
   status: string;
   state_version: number;
   created_by: string | null;
@@ -540,10 +550,29 @@ export interface TenderResponse {
   updated_at: string;
 }
 
+// PR 50: submission_due_at is a date alone ("2027-03-31": due at the end of
+// that IST day) or a date and time with its offset
+// ("2027-03-31T15:00:00+05:30"); a time without an offset is refused (422).
+// estimated_value is a string of digits with at most two decimal places.
+// An unknown field (the removed submission_date) is refused.
 export interface TenderCreateRequest {
   name: string;
   client_name?: string | null;
-  submission_date?: string | null;
+  tender_number?: string | null;
+  estimated_value?: string | null;
+  submission_due_at?: string | null;
+}
+
+// PATCH /tenders/{id}: a field not sent is left alone; null clears
+// client_name, tender_number, estimated_value and submission_due_at. No
+// screen sends it yet.
+export interface TenderUpdateRequest {
+  name?: string;
+  client_name?: string | null;
+  tender_number?: string | null;
+  estimated_value?: string | null;
+  submission_due_at?: string | null;
+  status?: string;
 }
 
 export function listTenders(orgId: string): Promise<TenderResponse[]> {
@@ -1447,12 +1476,26 @@ export interface PricingDocumentResponse {
   tender_id: string;
   document_id: string;
   sheet_name: string;
+  // PR 50 (decision 0146): the currency every priced line carries, else null.
   currency: string | null;
+  // The sheet's total as a decimal string, never rounded; null until the
+  // workbook is validated or when it cannot be read. Optional: older
+  // answers lack it.
+  grand_total?: string | null;
+  // "cell" (the Total row's own number) or "sum_of_lines".
+  grand_total_source?: "cell" | "sum_of_lines" | null;
+  // Rupees, lakhs or crores: null until a person sets it (B8). Compare the
+  // total with the bid's estimate only when currency is "INR", amount_unit
+  // is "rupees" and the bid has exactly one sheet with a total.
+  amount_unit?: string | null;
 }
 
 export interface PricingFindingResponse {
   id: string;
   tender_id: string;
+  // PR 50: the sheet the finding came from; null for cross_doc_mismatch,
+  // whose two sheets are item_a_ref and item_b_ref.
+  pricing_document_id: string | null;
   finding_type: string;
   item_a_ref: Record<string, unknown> | null;
   item_b_ref: Record<string, unknown> | null;

@@ -19,6 +19,7 @@ import pytest
 import pytest_asyncio
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
 from tenderos_backend.agents.schemas.redteam import RedteamCritique
+from tenderos_backend.core.ist import end_of_day_ist
 from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.repositories.tenders import TenderRepository
@@ -66,7 +67,9 @@ async def _org_and_tender(name: str) -> tuple[uuid.UUID, uuid.UUID]:
         session.add(org)
         await session.flush()
         tender = Tender(
-            organization_id=org.id, name=f"{name} Tender", submission_date=date(2026, 12, 1)
+            organization_id=org.id,
+            name=f"{name} Tender",
+            submission_due_at=end_of_day_ist(date(2026, 12, 1)),
         )
         session.add(tender)
         await session.flush()
@@ -266,7 +269,7 @@ async def _seed_all_seven(name: str) -> uuid.UUID:
 
     # 3. expired_certification (graph contradiction) - a compliant
     # decision backed by a cert that expired before the tender's own
-    # submission_date.
+    # due date (its IST calendar date).
     cert_holder_id = await _employee(org_id, "Cert Holder")
     expired_cert_id = await _certification(org_id, cert_holder_id, valid_until=date(2020, 1, 1))
     cert_requirement_id = await _requirement(tender_id, chunk_id)

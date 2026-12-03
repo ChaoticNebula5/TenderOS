@@ -480,3 +480,72 @@ async def test_every_read_answers_each_role_as_the_matrix_says(
     assert mismatches == [], f"{len(mismatches)} route and role pairs differ:\n" + "\n".join(
         mismatches
     )
+
+
+# PR 50 (item 66's B4, decision 0146): a pricing sheet's total is the bid's
+# own price. It is served only by reads the matrix gives to PRICING, wherever
+# a response carries it, nested or listed: a later route that embeds a
+# pricing document (a gate payload, history, the submission pack) fails here
+# until someone decides who reads it. The estimated value is the opposite: a
+# published bid fact on TenderResponse, for every member.
+PRICING_FIELDS = frozenset({"grand_total", "grand_total_source", "amount_unit"})
+
+
+def _schema_refs(node):
+    if isinstance(node, dict):
+        if "$ref" in node:
+            yield node["$ref"].rsplit("/", 1)[-1]
+        for value in node.values():
+            yield from _schema_refs(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _schema_refs(value)
+
+
+def _routes_serving(field_names: frozenset[str]) -> dict[tuple[str, str], set[str]]:
+    """Each route whose 2xx response reaches a component schema with one of
+    these fields, and those schemas' names."""
+    spec = app.openapi()
+    components = spec["components"]["schemas"]
+    found: dict[tuple[str, str], set[str]] = {}
+    for path, operations in spec["paths"].items():
+        for method, operation in operations.items():
+            reached: set[str] = set()
+            for code, response in operation.get("responses", {}).items():
+                if code.startswith("2"):
+                    reached.update(_schema_refs(response))
+            pending = list(reached)
+            while pending:
+                for name in _schema_refs(components.get(pending.pop(), {})):
+                    if name not in reached:
+                        reached.add(name)
+                        pending.append(name)
+            holders = {
+                name
+                for name in reached
+                if field_names & set(components.get(name, {}).get("properties", {}))
+            }
+            if holders:
+                found[(method.upper(), path)] = holders
+    return found
+
+
+def test_pricing_amounts_are_served_only_on_pricing_reads():
+    allowed = {(read.method, read.template): read.allowed for read in READ_MATRIX}
+    serving = _routes_serving(PRICING_FIELDS)
+    assert ("GET", "/tenders/{tender_id}/pricing-documents") in serving, "the walk found nothing"
+    wrong = sorted(
+        f"{method} {path} ({', '.join(sorted(holders))})"
+        for (method, path), holders in serving.items()
+        if allowed.get((method, path)) != PRICING
+    )
+    assert wrong == [], "a route serves a pricing sheet's total to more than the pricing roles"
+
+
+def test_the_estimated_value_is_a_bid_fact_every_member_reads():
+    serving = _routes_serving(frozenset({"estimated_value"}))
+    assert {name for holders in serving.values() for name in holders} == {"TenderResponse"}
+    allowed = {(read.method, read.template): read.allowed for read in READ_MATRIX}
+    for read_key in (("GET", "/tenders/{tender_id}"), ("GET", "/organizations/{org_id}/tenders")):
+        assert read_key in serving
+        assert allowed[read_key] == ALL_ROLES, read_key

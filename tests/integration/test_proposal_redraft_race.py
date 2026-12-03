@@ -21,6 +21,7 @@ from datetime import date
 import pytest
 from sqlalchemy import select, text
 from tenderos_backend.agents.schemas.proposal import ProposalSectionDraft
+from tenderos_backend.core.ist import end_of_day_ist
 from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.proposal import ProposalSection
 from tenderos_backend.db.models.tender import Tender
@@ -53,7 +54,9 @@ async def _draft_section() -> tuple[uuid.UUID, uuid.UUID]:
         session.add(org)
         await session.flush()
         tender = Tender(
-            organization_id=org.id, name="Proposal Race", submission_date=date(2026, 12, 1)
+            organization_id=org.id,
+            name="Proposal Race",
+            submission_due_at=end_of_day_ist(date(2026, 12, 1)),
         )
         session.add(tender)
         await session.flush()

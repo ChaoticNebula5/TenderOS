@@ -17,6 +17,7 @@ from datetime import date
 
 import pytest
 from tenderos_backend.agents.schemas.compliance import ComplianceProposal
+from tenderos_backend.core.ist import end_of_day_ist
 from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.session import get_session
@@ -54,7 +55,11 @@ async def _bid() -> dict:
         org = Organization(name=f"Not met {uuid.uuid4().hex[:8]} Org")
         session.add(org)
         await session.flush()
-        tender = Tender(organization_id=org.id, name="Not met", submission_date=date(2026, 12, 1))
+        tender = Tender(
+            organization_id=org.id,
+            name="Not met",
+            submission_due_at=end_of_day_ist(date(2026, 12, 1)),
+        )
         session.add(tender)
         await session.commit()
         org_id, tender_id = org.id, tender.id

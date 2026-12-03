@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     TIMESTAMP,
@@ -22,6 +23,12 @@ class PricingDocument(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "pricing_documents"
     __table_args__ = (
         UniqueConstraint("document_id", "sheet_name", name="uq_pricing_document_sheet"),
+        CheckConstraint(
+            "(grand_total IS NULL AND grand_total_source IS NULL) OR "
+            "(grand_total IS NOT NULL AND grand_total_source IS NOT NULL "
+            "AND grand_total_source IN ('cell','sum_of_lines'))",
+            name="ck_pricing_grand_total_source",
+        ),
     )
 
     tender_id: Mapped[uuid.UUID] = mapped_column(
@@ -31,7 +38,16 @@ class PricingDocument(UUIDPrimaryKeyMixin, Base):
         UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False
     )
     sheet_name: Mapped[str] = mapped_column(nullable=False)
+    # PR 50: written at each validation (commercial_service): the one
+    # currency every priced row carries, else None. Never set before PR 50.
     currency: Mapped[str | None] = mapped_column(nullable=True)
+    # PR 50 (migration 054, decision 0146): the sheet's total as the workbook
+    # holds it, never rounded, and where it came from: 'cell' (the Total
+    # row's own number) or 'sum_of_lines' (the supported =SUM formula, summed
+    # from the lines). Both None when it cannot be read
+    # (pricing_checks.workbook_total).
+    grand_total: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
+    grand_total_source: Mapped[str | None] = mapped_column(nullable=True)
 
 
 class PricingLineItem(UUIDPrimaryKeyMixin, Base):

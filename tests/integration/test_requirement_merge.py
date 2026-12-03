@@ -23,6 +23,8 @@ from sqlalchemy import select, text
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
 from tenderos_backend.agents.requirements import verify as verify_module
 from tenderos_backend.agents.schemas.requirements import VerificationOutput
+from tenderos_backend.core.bid_facts import Due
+from tenderos_backend.core.ist import end_of_day_ist
 from tenderos_backend.db.models.audit import AuditEvent
 from tenderos_backend.db.models.compliance import ComplianceEntry, ComplianceEvidence
 from tenderos_backend.db.models.outbox import OutboxEvent
@@ -78,7 +80,7 @@ async def _bid() -> dict[str, Any]:
         organization_id=org_id,
         name="Item 126 Bid",
         created_by=actor_id,
-        submission_date=date(2026, 12, 1),
+        due=Due(at=end_of_day_ist(date(2026, 12, 1)), time_set=False),
     )
     async with UnitOfWork() as uow:
         document = await uow.documents.create(

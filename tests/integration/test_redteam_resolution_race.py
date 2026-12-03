@@ -19,6 +19,7 @@ from datetime import date
 
 import pytest
 from sqlalchemy import select, text
+from tenderos_backend.core.ist import end_of_day_ist
 from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.redteam import RedteamFinding
 from tenderos_backend.db.models.tender import Tender
@@ -63,7 +64,9 @@ async def _finding(*, retired_by_system: bool) -> tuple[uuid.UUID, uuid.UUID, Re
         session.add(org)
         await session.flush()
         tender = Tender(
-            organization_id=org.id, name="Red Team Race", submission_date=date(2026, 12, 1)
+            organization_id=org.id,
+            name="Red Team Race",
+            submission_due_at=end_of_day_ist(date(2026, 12, 1)),
         )
         session.add(tender)
         await session.flush()

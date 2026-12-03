@@ -23,6 +23,8 @@ from tenderos_backend.domain.services.pricing_checks import (
     find_duplicate_costs,
     finding_fingerprint,
     group_rows,
+    sheet_currency,
+    workbook_total,
 )
 
 
@@ -99,6 +101,19 @@ async def _persist_pricing_cells(
                         formula=cell.formula,
                         currency=cell.currency,
                     )
+            # PR 50 (decision 0146): the sheet's total and currency, from the
+            # same parsed cells, here where both the workflow's commercial
+            # step and G9's manual re-validation pass. pricing_line_items
+            # keeps no cell roles, so this is the one point that can tell
+            # the Total row from a line.
+            rows, grand_total = group_rows(sheet_cells)
+            total = workbook_total(rows, grand_total)
+            await uow.commercial.set_pricing_document_summary(
+                pricing_document,
+                grand_total=total.value,
+                grand_total_source=total.source,
+                currency=sheet_currency(rows),
+            )
             persisted.append(pricing_document)
         await uow.commit()
     return persisted

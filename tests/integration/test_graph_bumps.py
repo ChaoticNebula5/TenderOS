@@ -9,7 +9,8 @@ by tests/unit/test_projection_bump_guard.py; these check the conditions.
 """
 
 import uuid
-from datetime import date
+from datetime import date, datetime
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -32,6 +33,8 @@ from tenderos_backend.agents.schemas.talent import (
     TalentStrength,
 )
 from tenderos_backend.agents.talent.extract_roles import RequirementRef
+from tenderos_backend.core.bid_facts import Due
+from tenderos_backend.core.ist import IST, end_of_day_ist
 from tenderos_backend.db.models.knowledge import KnowledgeRelationship
 from tenderos_backend.db.models.outbox import OutboxEvent
 from tenderos_backend.db.unit_of_work import UnitOfWork
@@ -67,7 +70,7 @@ async def _bid() -> dict[str, uuid.UUID]:
         organization_id=registered.organization.id,
         name="Bump Bid",
         created_by=registered.user.id,
-        submission_date=date(2027, 1, 15),
+        due=Due(at=end_of_day_ist(date(2027, 1, 15)), time_set=False),
     )
     return {"org": registered.organization.id, "actor": registered.user.id, "tender": tender.id}
 
@@ -199,20 +202,37 @@ async def test_two_selection_changes_in_one_transaction_get_two_versions_and_two
 # ----------------------------------------------------------------------
 
 
-async def test_a_bid_edit_bumps_for_its_name_status_or_date_not_its_client():
+async def test_a_bid_edit_bumps_for_its_name_status_or_due_date_not_its_other_facts():
+    """PR 50 (decision 0146): the graph's Tender node carries the due time's
+    IST calendar date, so only a change of that date bumps. The bid was
+    created due on 15 Jan 2027 (end of day IST)."""
     bid = await _bid()
     tender_id = bid["tender"]
     start = await _version(tender_id)
     await tender_service.update_tender(tender_id, client_name="New Client")
     assert await _version(tender_id) == start, "the client name is not projected"
-    await tender_service.update_tender(tender_id, submission_date=date(2027, 1, 15))
-    assert await _version(tender_id) == start, "the same date changes nothing"
-    updated = await tender_service.update_tender(tender_id, submission_date=date(2027, 2, 15))
+    await tender_service.update_tender(tender_id, tender_number="GEM/2027/B/1234567")
+    await tender_service.update_tender(tender_id, estimated_value=Decimal("1500000.00"))
+    assert await _version(tender_id) == start, "the number and the estimate are not projected"
+    await tender_service.update_tender(
+        tender_id, due=Due(at=end_of_day_ist(date(2027, 1, 15)), time_set=False)
+    )
+    assert await _version(tender_id) == start, "the same due changes nothing"
+    # 00:30 IST on 15 Jan is 14 Jan 19:00 UTC: still 15 Jan in IST.
+    await tender_service.update_tender(
+        tender_id, due=Due(at=datetime(2027, 1, 15, 0, 30, tzinfo=IST), time_set=True)
+    )
+    assert await _version(tender_id) == start, "a new time on the same IST day changes nothing"
+    updated = await tender_service.update_tender(
+        tender_id, due=Due(at=end_of_day_ist(date(2027, 2, 15)), time_set=False)
+    )
     assert await _version(tender_id) == start + 1
     assert updated is not None and updated.updated_at is not None, "still readable after close"
+    await tender_service.update_tender(tender_id, due=None)
+    assert await _version(tender_id) == start + 2, "clearing the due changes the node's date"
     await tender_service.update_tender(tender_id, name="Renamed Bid")
     await tender_service.update_tender(tender_id, status="submitted")
-    assert await _version(tender_id) == start + 3
+    assert await _version(tender_id) == start + 4
 
 
 # ----------------------------------------------------------------------

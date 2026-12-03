@@ -13751,3 +13751,17 @@ PR 49 added, to every response that carries a person's user id, their display na
 - **Answers stored before PR 49 replay without the new fields.** An idempotent replay (a gate decision, a bid's creation, a selection change) answers with the body stored at the time, for the 24 hours a record is kept; the fields are optional in `client.ts` for that reason.
 - **Adding a role needs a migration for two constraints.** `ck_membership_role` and `ck_gate_decided_by_role` both list the seven roles.
 - **No screen reads these fields yet.** `client.ts` carries the types; the redesign's screens use them.
+
+## [Phase 4 plan item 66, PR 50, 2026-12-03, decision 0146] Bid facts and a pricing sheet's total: what stays open
+
+PR 50 gave a bid a tender number, an estimated value (INR) and a due time stored as an instant (migration 054, replacing the date-only `submission_date`), and gave each pricing sheet its total and currency on the pricing read. Money is a decimal string end to end.
+
+- **IST is the only time zone.** A due time is stored as an instant and always written back in IST (`+05:30`); its IST calendar date is what the graph's expired-certification check compares. A bid due in another time zone is entered as its IST equivalent.
+- **A certificate stays valid until 05:30 IST the day after its `valid_until`.** Evidence validity judges a certificate against today's UTC date (`core/evidence_validity.py`), not the IST date, so for its first five and a half hours each IST day still counts the previous day. Unchanged by PR 50.
+- **Dates moved by the migration read "time not set".** An existing `submission_date` became 23:59:59 IST of that day with `due_time_set` false (6 development bids on 2026-12-03). A screen shows the date without a time and never counts down to an invented hour.
+- **A sheet's unit (rupees, lakhs, crores) is never read.** The parser needs the exact header `Line Total` in row 1, so a header naming its unit fails to parse, and no title row is read; "INR" in a Currency cell says nothing about lakhs. `amount_unit` is always null until a person sets it (B8). A screen compares a total with the bid's estimate only when `currency` is `INR`, `amount_unit` is `rupees` and the bid has exactly one sheet with a total, so in PR 50 it never does.
+- **A bid with several pricing sheets has no single price.** Each sheet carries its own total (240 development bids have two); totals are never added, since a summary sheet repeats its schedules' totals and two workbooks may be alternatives. B8's replace and kinds settle which workbook is the price.
+- **Some totals cannot be read.** A Total row with a formula other than the supported `=SUM(D2:Dn)`, or a sum over a line that cannot be resolved, has no total (`grand_total` null). A literal number is served as the sheet shows it, even when it disagrees with the lines; the open `wrong_total` finding says so.
+- **Totals appear after the next validation.** Pricing sheets validated before PR 50 (480 in development) read `grand_total` and `currency` null until the workbook is validated again; a migration does not read object storage.
+- **Pricing findings' amounts are still floats.** `PricingFindingResponse.delta` and a finding's expected and actual values predate PR 50 and are numbers, not decimal strings.
+- **Answers stored before PR 50 replay without the new fields.** A bid's creation replays the body stored at the time, for the 24 hours a record is kept; the fields are optional in `client.ts`.

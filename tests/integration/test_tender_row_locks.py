@@ -21,6 +21,8 @@ from datetime import date
 
 import pytest
 from sqlalchemy import select, text
+from tenderos_backend.core.bid_facts import Due
+from tenderos_backend.core.ist import end_of_day_ist
 from tenderos_backend.db.models.commercial import PricingFinding
 from tenderos_backend.db.models.compliance import ComplianceEntry
 from tenderos_backend.db.models.organization import Organization
@@ -57,7 +59,9 @@ async def _bid() -> _Bid:
         session.add(org)
         await session.flush()
         tender = Tender(
-            organization_id=org.id, name="Tender Locks", submission_date=date(2026, 12, 1)
+            organization_id=org.id,
+            name="Tender Locks",
+            submission_due_at=end_of_day_ist(date(2026, 12, 1)),
         )
         session.add(tender)
         await session.flush()
@@ -381,12 +385,15 @@ async def test_a_bid_edit_stores_both_the_field_and_the_new_version():
     bid = await _bid()
     before = await _state_version(bid.tender_id)
     await tender_service.update_tender(
-        bid.tender_id, name="Renamed", submission_date=date(2027, 3, 1), status="submitted"
+        bid.tender_id,
+        name="Renamed",
+        due=Due(at=end_of_day_ist(date(2027, 3, 1)), time_set=False),
+        status="submitted",
     )
     stored = await _tender(bid.tender_id)
-    assert (stored.name, stored.submission_date, stored.status) == (
+    assert (stored.name, stored.submission_due_at, stored.status) == (
         "Renamed",
-        date(2027, 3, 1),
+        end_of_day_ist(date(2027, 3, 1)),
         "submitted",
     )
     assert stored.state_version == before + 1

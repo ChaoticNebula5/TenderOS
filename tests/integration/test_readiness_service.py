@@ -27,6 +27,7 @@ import pytest_asyncio
 from neo4j.exceptions import Neo4jError, ServiceUnavailable, TransientError
 from readiness_facts import add_parsed_document, mark_chunks_read, project_and_review
 from sqlalchemy import select, update
+from tenderos_backend.core.ist import end_of_day_ist
 from tenderos_backend.db.models.knowledge import Employee
 from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.readiness import ReadinessReport
@@ -59,7 +60,9 @@ async def _org_and_tender(name: str) -> tuple[uuid.UUID, uuid.UUID]:
         session.add(org)
         await session.flush()
         tender = Tender(
-            organization_id=org.id, name=f"{name} Tender", submission_date=date(2026, 12, 1)
+            organization_id=org.id,
+            name=f"{name} Tender",
+            submission_due_at=end_of_day_ist(date(2026, 12, 1)),
         )
         session.add(tender)
         await session.flush()

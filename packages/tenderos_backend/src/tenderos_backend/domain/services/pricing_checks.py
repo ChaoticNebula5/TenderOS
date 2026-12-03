@@ -1,5 +1,8 @@
+import decimal
+import math
 import uuid
 from dataclasses import dataclass
+from decimal import Decimal
 
 from tenderos_backend.agents.commercial.parse_pricing_workbook import ParsedPricingCell
 from tenderos_backend.core.hashing import sha256_hex
@@ -285,6 +288,123 @@ def evaluate_row_arithmetic(row: LogicalRow) -> PricingFindingDraft | None:
     return None
 
 
+def line_total_factors(rows: list[LogicalRow]) -> list[tuple[float, ...]] | None:
+    """Each line's total as the numbers that make it: (its own displayed
+    value,) for a literal line, (unit cost, quantity) for the supported
+    =B{row}*C{row} formula (openpyxl never caches a value for a formula it
+    did not evaluate, so there is nothing displayed to read). None when any
+    line cannot be resolved (no total, an unsupported formula, a missing
+    number): then no total of the sheet can be trusted either.
+
+    Shared by check_grand_total (float sums, unchanged since B8B, so its
+    findings and their fingerprints stay the same) and workbook_total (the
+    same lines summed in Decimal, PR 50).
+    """
+    factors: list[tuple[float, ...]] = []
+    for row in rows:
+        if row.line_total is None:
+            return None
+        if row.line_total.formula is not None:
+            expected_formula = (
+                f"={row.unit_cost.cell_ref}*{row.quantity.cell_ref}"
+                if row.unit_cost and row.quantity
+                else None
+            )
+            normalised_actual = "".join(row.line_total.formula.split()).casefold()
+            normalised_expected = (
+                "".join(expected_formula.split()).casefold() if expected_formula else None
+            )
+            if normalised_expected is None or normalised_actual != normalised_expected:
+                return None
+            if row.unit_cost is None or row.quantity is None:
+                return None
+            if row.unit_cost.numeric_value is None or row.quantity.numeric_value is None:
+                return None
+            factors.append((row.unit_cost.numeric_value, row.quantity.numeric_value))
+        elif row.line_total.numeric_value is not None:
+            factors.append((row.line_total.numeric_value,))
+        else:
+            return None
+    return factors
+
+
+def is_supported_sum(grand_total: ParsedPricingCell, rows: list[LogicalRow]) -> bool:
+    """The grand total's formula is the one supported shape: =SUM(D2:D{last
+    line}), spaces and case ignored."""
+    if grand_total.formula is None or not rows:
+        return False
+    expected = f"=SUM(D2:D{rows[-1].row_number})".casefold()
+    return "".join(grand_total.formula.split()).casefold() == expected
+
+
+GRAND_TOTAL_FROM_CELL = "cell"
+GRAND_TOTAL_FROM_LINES = "sum_of_lines"
+
+
+@dataclass(frozen=True)
+class WorkbookTotal:
+    value: Decimal | None
+    source: str | None  # GRAND_TOTAL_FROM_CELL, GRAND_TOTAL_FROM_LINES, or None
+
+
+_NO_TOTAL = WorkbookTotal(None, None)
+
+# Enough digits that a product of two cell values (each at most 17
+# significant digits) and their sum are exact, never rounded by Decimal's
+# default 28-digit context.
+_EXACT = decimal.Context(prec=80)
+
+
+def cell_decimal(value: float) -> Decimal:
+    """A cell's number as the shortest decimal that reads back as the same
+    double (its repr), so 0.1 is 0.1 and not the double's full binary
+    expansion. A whole number loses its ".0"."""
+    if value.is_integer():
+        return Decimal(int(value))
+    return Decimal(repr(value))
+
+
+def workbook_total(rows: list[LogicalRow], grand_total: ParsedPricingCell | None) -> WorkbookTotal:
+    """The sheet's total, served on pricing reads (PR 50, decision 0146):
+
+    - the Total row holds a number: that number, source "cell", even when it
+      disagrees with the lines (check_grand_total's wrong_total finding says
+      so; the sheet still shows, and submits, that number);
+    - the Total row holds the supported =SUM formula: the lines summed in
+      Decimal, exactly as check_grand_total sums them, source
+      "sum_of_lines" (a workbook openpyxl wrote has no cached value there);
+    - otherwise (no Total row, another formula, an unresolvable line): none.
+    """
+    if grand_total is None:
+        return _NO_TOTAL
+    if grand_total.formula is not None:
+        if not is_supported_sum(grand_total, rows):
+            return _NO_TOTAL
+        factors = line_total_factors(rows)
+        if factors is None:
+            return _NO_TOTAL
+        total = Decimal(0)
+        for line in factors:
+            product = Decimal(1)
+            for number in line:
+                product = _EXACT.multiply(product, cell_decimal(number))
+            total = _EXACT.add(total, product)
+        return WorkbookTotal(total, GRAND_TOTAL_FROM_LINES)
+    if grand_total.numeric_value is None:
+        return _NO_TOTAL
+    return WorkbookTotal(cell_decimal(grand_total.numeric_value), GRAND_TOTAL_FROM_CELL)
+
+
+def sheet_currency(rows: list[LogicalRow]) -> str | None:
+    """The one currency every priced line carries, else None (no Currency
+    column, a line without one, or two currencies). The Total row has no
+    currency cell and is not a line."""
+    currencies = {row.currency.currency if row.currency else None for row in rows}
+    if len(currencies) != 1:
+        return None
+    return currencies.pop()
+
+
 def check_grand_total(
     rows: list[LogicalRow], grand_total: ParsedPricingCell | None
 ) -> PricingFindingDraft | None:
@@ -316,41 +436,16 @@ def check_grand_total(
     if grand_total is None:
         return None
 
-    line_total_values: list[float] = []
-    for row in rows:
-        if row.line_total is None:
-            return None
-        if row.line_total.formula is not None:
-            expected_formula = (
-                f"={row.unit_cost.cell_ref}*{row.quantity.cell_ref}"
-                if row.unit_cost and row.quantity
-                else None
-            )
-            normalised_actual = "".join(row.line_total.formula.split()).casefold()
-            normalised_expected = (
-                "".join(expected_formula.split()).casefold() if expected_formula else None
-            )
-            if normalised_expected is None or normalised_actual != normalised_expected:
-                return None  # an unresolved row makes the grand total unverifiable too
-            if row.unit_cost is None or row.quantity is None:
-                return None
-            if row.unit_cost.numeric_value is None or row.quantity.numeric_value is None:
-                return None
-            line_total_values.append(row.unit_cost.numeric_value * row.quantity.numeric_value)
-        elif row.line_total.numeric_value is not None:
-            line_total_values.append(row.line_total.numeric_value)
-        else:
-            return None
-
-    expected_sum = sum(line_total_values)
+    factors = line_total_factors(rows)
+    if factors is None:
+        return None  # an unresolved row makes the grand total unverifiable too
+    # math.prod of one factor is that factor, of two their product: the
+    # same float arithmetic this check has always done (PR 50 moved the
+    # loop into line_total_factors, which workbook_total shares).
+    expected_sum = sum(math.prod(line) for line in factors)
 
     if grand_total.formula is not None:
-        expected_formula = f"=SUM(D2:D{rows[-1].row_number})" if rows else None
-        normalised_actual = "".join(grand_total.formula.split()).casefold()
-        normalised_expected = (
-            "".join(expected_formula.split()).casefold() if expected_formula else None
-        )
-        if normalised_expected is not None and normalised_actual == normalised_expected:
+        if is_supported_sum(grand_total, rows):
             return None
         return PricingFindingDraft(
             finding_type="needs_human_review",

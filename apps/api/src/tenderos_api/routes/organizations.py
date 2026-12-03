@@ -64,7 +64,9 @@ async def create_tender(
         name=body.name,
         created_by=current_user.id,
         client_name=body.client_name,
-        submission_date=body.submission_date,
+        tender_number=body.tender_number,
+        estimated_value=body.estimated_value,
+        due=body.submission_due_at,
         before_commit=store_response,
     )
     [response] = await tender_responses([tender])
