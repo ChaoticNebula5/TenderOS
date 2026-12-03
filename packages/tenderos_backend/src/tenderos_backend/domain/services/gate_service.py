@@ -2,6 +2,8 @@ import uuid
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 
+from tenderos_backend.core.enums import Role
+from tenderos_backend.db.models.user import User
 from tenderos_backend.db.models.workflow import ApprovalGate
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.events.outbox_events import (
@@ -10,15 +12,21 @@ from tenderos_backend.domain.events.outbox_events import (
     gate_decision_recorded_idempotency_key,
     gate_decision_recorded_payload,
 )
-from tenderos_backend.orchestration.gates import status_for_decision
+from tenderos_backend.domain.policies.rbac import ACTION_ROLES
+from tenderos_backend.orchestration.gates import (
+    GATE_TYPES,
+    action_for_gate_type,
+    status_for_decision,
+)
 
 
 class GateAlreadyDecidedError(Exception):
     """The gate is no longer pending and this decision is not a replay of
-    the recorded one (Q7, PR 20): who decided it (their id, and their
-    display name or else email), when, and what. A gate a cancel closed has
-    no decider and no decision, so those are None; decided_at is when the
-    cancel closed it."""
+    the recorded one (Q7, PR 20): who decided it (their id, their display
+    name, and since PR 49 the role they decided as), when, and what. A gate
+    a cancel closed has no decider and no decision, so those are None;
+    decided_at is when the cancel closed it. decided_by_role is also None
+    for a gate decided before migration 053 (role not recorded)."""
 
     def __init__(
         self,
@@ -26,12 +34,58 @@ class GateAlreadyDecidedError(Exception):
         decided_by_name: str | None,
         decided_at: datetime | None,
         decision: str | None,
+        decided_by_role: str | None = None,
     ) -> None:
         super().__init__(decision)
         self.decided_by = decided_by
         self.decided_by_name = decided_by_name
         self.decided_at = decided_at
         self.decision = decision
+        self.decided_by_role = decided_by_role
+
+
+class DeciderNotPermittedError(Exception):
+    """PR 49 (decision 0145, Q1): read in the decision's own transaction,
+    the caller is no longer a member of the gate's organization, or their
+    role no longer holds the gate type's action (a demotion or removal that
+    landed after the route's permission check). Nothing was written; the
+    route answers 403 ORG_ACCESS_DENIED, like the check it repeats."""
+
+
+def role_may_decide(role: Role | str, gate_type: str) -> bool:
+    """Whether a member with this role may decide a gate of this type:
+    the role holds GATE_TYPE_ACTIONS[gate_type] in rbac.ACTION_ROLES."""
+    return Role(role) in ACTION_ROLES[action_for_gate_type(gate_type)]
+
+
+def can_decide(role: Role | str | None, gate: ApprovalGate) -> bool:
+    """PR 49: whether the decision buttons are offered to a caller with
+    this role. True only while the gate is pending AND the role may decide
+    its type, so a screen never offers a decision the server refuses for
+    role or for state. It deliberately ignores refusals about how or when
+    one decides (the Idempotency-Key, READINESS_CHANGED and
+    READINESS_NOT_WAIVED on a final approval, a moved state version, another
+    person deciding first): each has its own answer the screen handles."""
+    return role is not None and gate.status == "pending" and role_may_decide(role, gate.gate_type)
+
+
+async def deciders_by_gate_type(
+    uow: UnitOfWork, organization_id: uuid.UUID
+) -> dict[str, list[tuple[User, Role]]]:
+    """PR 49: for every gate type, each current, active member of the
+    organization whose role may decide it, with that role, by display name
+    then user id (the members read's order). One query for every gate type,
+    so a run's whole gate list costs one; a deactivated user cannot sign in
+    and is left out."""
+    deciders: dict[str, list[tuple[User, Role]]] = {gate_type: [] for gate_type in GATE_TYPES}
+    for membership, user in await uow.memberships.list_for_organization(organization_id):
+        if not user.is_active:
+            continue
+        role = Role(membership.role)
+        for gate_type, people in deciders.items():
+            if role_may_decide(role, gate_type):
+                people.append((user, role))
+    return deciders
 
 
 class TenderStateMovedError(Exception):
@@ -70,6 +124,7 @@ async def _replay_or_conflict(
         decided_by_name=name,
         decided_at=gate.decided_at,
         decision=recorded,
+        decided_by_role=gate.decided_by_role,
     )
 
 
@@ -159,6 +214,19 @@ async def record_decision(
             await uow.commit()
             return replayed, is_new
 
+        # PR 49 (decision 0145, Q1): the decider's role, read here, after the
+        # gate's lock and in this transaction, its membership row locked FOR
+        # SHARE so a concurrent role change or removal waits for this
+        # decision (or this waits for it). The route checked the role in an
+        # earlier transaction; a demotion or removal landing since then is
+        # refused here, nothing written. Lock order: gate, then membership;
+        # membership_service takes the organization row, then the membership,
+        # and never a gate, so the two cannot deadlock.
+        membership = await uow.memberships.get_for_share(organization_id, decided_by)
+        if membership is None or not role_may_decide(membership.role, gate.gate_type):
+            raise DeciderNotPermittedError()
+        decided_by_role = Role(membership.role).value
+
         decision_payload: dict = {"decision": decision, "notes": notes, "waived": waived}
         if waived:
             decision_payload["waived_blockers"] = waived_blockers or []
@@ -169,6 +237,7 @@ async def record_decision(
             status=status_for_decision(decision),
             decision_payload=decision_payload,
             require_tender_state_version=require_tender_state_version,
+            decided_by_role=decided_by_role,
         )
         if updated is None:
             # Plan item 57: another request decided (or a cancel closed) the
@@ -196,7 +265,7 @@ async def record_decision(
             payload=gate_decision_recorded_payload(gate_id, gate.workflow_run_id),
             idempotency_key=gate_decision_recorded_idempotency_key(gate_id),
         )
-        audit_after: dict = {"decision": decision, "waived": waived}
+        audit_after: dict = {"decision": decision, "waived": waived, "role": decided_by_role}
         if waived:
             audit_after["waived_blockers"] = waived_blockers or []
         await uow.audit.create(

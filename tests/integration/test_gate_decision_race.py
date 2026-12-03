@@ -96,7 +96,8 @@ async def _decision_held_open(
 ):
     """A decision written as gate_service.record_decision writes it, in a
     transaction that commits only when the block ends: by `decided_by`, or
-    by another approver (a new user, with `display_name`) when None."""
+    by another approver (a new user, with `display_name`) when None. PR 49:
+    stored with the role the service stores, the approver's."""
     if decided_by is None:
         async with UnitOfWork() as uow:
             user = await uow.users.create(
@@ -112,6 +113,7 @@ async def _decision_held_open(
             decided_by=decided_by,
             status=status_for_decision(decision),
             decision_payload={"decision": decision, "notes": None, "waived": False},
+            decided_by_role="approver",
         )
         assert gate is not None
         await uow.outbox.create(
@@ -411,6 +413,7 @@ async def test_the_api_answers_409_to_the_same_decision_by_another_approver():
     assert error["details"] == {
         "decided_by": str(decider),
         "decided_by_name": user.display_name,
+        "decided_by_role": "approver",
         "decided_at": gate.decided_at.isoformat(),
         "decision": "approve",
     }

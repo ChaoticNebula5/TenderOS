@@ -1,9 +1,11 @@
 import logging
+from collections.abc import Sequence
 from typing import Any, cast
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
+from tenderos_backend.core.enums import Role
 from tenderos_backend.core.log_context import bind_log_context
 from tenderos_backend.db.models.user import User
 from tenderos_backend.db.models.workflow import ApprovalGate
@@ -15,10 +17,15 @@ from tenderos_backend.domain.services import (
     tender_service,
 )
 
-from tenderos_api.dependencies import require_gate_decision_permission, require_permission
+from tenderos_api.dependencies import (
+    AuthorizedActor,
+    require_gate_decision_permission,
+    require_permission_with_org,
+)
 from tenderos_api.errors import (
     GateAlreadyDecidedError,
     GateTargetUpdatesError,
+    OrgAccessDeniedError,
     ReadinessChangedError,
     ReadinessNotWaivedError,
 )
@@ -29,11 +36,13 @@ from tenderos_api.schemas.gates import (
     CostBudgetGateResponse,
     FinalReadinessGateResponse,
     FindingResolutionGateResponse,
+    GateDecider,
     GateDecisionRequest,
     GateResponse,
     RequirementReviewGateResponse,
     ResourceSelectionGateResponse,
 )
+from tenderos_api.user_names import display_names, unit_of_work
 
 router = APIRouter(tags=["gates"])
 logger = logging.getLogger(__name__)
@@ -150,7 +159,14 @@ _GATE_TYPE_TO_RESPONSE_CLASS: dict[str, type[BaseModel]] = {
 }
 
 
-def _gate_to_response(gate: ApprovalGate, live_summary: dict | None = None) -> GateResponse:
+def _gate_to_response(
+    gate: ApprovalGate,
+    live_summary: dict | None = None,
+    *,
+    decided_by_name: str | None = None,
+    deciders: Sequence[tuple[User, Role]] = (),
+    can_decide: bool = False,
+) -> GateResponse:
     response_class = _GATE_TYPE_TO_RESPONSE_CLASS[gate.gate_type]
     extra = {} if live_summary is None else {"live_summary": live_summary}
     # cast, not a plain return: the dict lookup above guarantees
@@ -171,6 +187,13 @@ def _gate_to_response(gate: ApprovalGate, live_summary: dict | None = None) -> G
             allowed_decisions=gate.request_payload.get("allowed_decisions", []),
             decision_payload=gate.decision_payload,
             decided_by=gate.decided_by,
+            decided_by_name=decided_by_name,
+            decided_by_role=gate.decided_by_role,
+            deciders=[
+                GateDecider(user_id=user.id, display_name=user.display_name, role=role)
+                for user, role in deciders
+            ],
+            can_decide=can_decide,
             requested_at=gate.requested_at,
             decided_at=gate.decided_at,
             **extra,
@@ -178,29 +201,58 @@ def _gate_to_response(gate: ApprovalGate, live_summary: dict | None = None) -> G
     )
 
 
-async def _gate_with_live_counts(gate: ApprovalGate) -> GateResponse:
-    """Plan item 73: a pending gate's response carries its counts as they
-    are now (gate_summary_service.live_summary), so the panel can show them
-    above the snapshot taken when the gate opened."""
-    return _gate_to_response(gate, await gate_summary_service.live_summary(gate))
+async def _gate_responses(
+    gates: Sequence[ApprovalGate],
+    organization_id: UUID,
+    caller_role: Role | None,
+    *,
+    uow: UnitOfWork | None = None,
+    live_counts: bool = False,
+) -> list[GateResponse]:
+    """PR 49 (decision 0145): the gates as responses, each with its
+    decider's name, the people who may decide it and whether the caller
+    may. One names query and one members query for the whole list, in the
+    caller's unit of work when it has one (the decision's stored answer is
+    built inside the decision's transaction).
+
+    live_counts (plan item 73): a pending gate's response also carries its
+    counts as they are now (gate_summary_service.live_summary), so the panel
+    can show them above the snapshot taken when the gate opened."""
+    async with unit_of_work(uow) as session_uow:
+        names = await display_names((g.decided_by for g in gates), session_uow)
+        deciders = await gate_service.deciders_by_gate_type(session_uow, organization_id)
+    responses = []
+    for gate in gates:
+        live_summary = await gate_summary_service.live_summary(gate) if live_counts else None
+        responses.append(
+            _gate_to_response(
+                gate,
+                live_summary,
+                decided_by_name=names.get(gate.decided_by) if gate.decided_by else None,
+                deciders=deciders[gate.gate_type],
+                can_decide=gate_service.can_decide(caller_role, gate),
+            )
+        )
+    return responses
 
 
 @router.get("/workflow-runs/{run_id}/gates", response_model=list[GateResponse])
 async def list_gates(
-    run_id: UUID, current_user: User = Depends(require_permission("view_gates"))
+    run_id: UUID, actor: AuthorizedActor = Depends(require_permission_with_org("view_gates"))
 ) -> list[GateResponse]:
     gates = await gate_service.list_gates_for_run(run_id)
-    return [await _gate_with_live_counts(g) for g in gates]
+    return await _gate_responses(gates, actor.organization_id, actor.role, live_counts=True)
 
 
 @router.get("/gates/{gate_id}", response_model=GateResponse)
 async def get_gate(
-    gate_id: UUID, current_user: User = Depends(require_permission("view_gates"))
+    gate_id: UUID, actor: AuthorizedActor = Depends(require_permission_with_org("view_gates"))
 ) -> GateResponse:
     gate = await gate_service.get_gate(gate_id)
     if gate is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gate not found")
-    return await _gate_with_live_counts(gate)
+    [response] = await _gate_responses([gate], actor.organization_id, actor.role, live_counts=True)
+    return response
 
 
 @router.post("/gates/{gate_id}/decision", response_model=GateResponse)
@@ -296,12 +348,20 @@ async def decide_gate(
     # its replayable answer commit together. A retry after a crash on either
     # side of that commit replays or decides again, never both; a refused
     # decision stores nothing and the dependency releases the key.
+    #
+    # PR 49: the stored answer carries the decider's name and the deciders,
+    # read in the decision's transaction, and the first answer is that same
+    # body, so it and every replay agree. can_decide is false: the gate is
+    # decided (gate_service.can_decide), whoever asks.
+    answers: list[GateResponse] = []
+
     async def store_response(uow: UnitOfWork, decided: ApprovalGate) -> None:
-        stored = _gate_to_response(decided)
+        [stored] = await _gate_responses([decided], tender.organization_id, None, uow=uow)
         await idempotency.finalize_in(uow, 200, stored.model_dump(mode="json"))
+        answers.append(stored)
 
     try:
-        updated, _is_new = await gate_service.record_decision(
+        _decided, _is_new = await gate_service.record_decision(
             gate_id=gate_id,
             organization_id=tender.organization_id,
             decided_by=current_user.id,
@@ -319,9 +379,17 @@ async def decide_gate(
             decided_by_name=exc.decided_by_name,
             decided_at=exc.decided_at.isoformat() if exc.decided_at is not None else None,
             decision=exc.decision,
+            decided_by_role=exc.decided_by_role,
         ) from exc
+    except gate_service.DeciderNotPermittedError as exc:
+        # PR 49 (Q1): the role, read again in the decision's transaction, no
+        # longer permits it (a demotion or removal since the route's check).
+        # Nothing was written, and the idempotency dependency releases this
+        # request's key (tenderos_api.idempotency), so a retry with the same
+        # key is decided afresh rather than replayed as this refusal.
+        raise OrgAccessDeniedError() from exc
     except gate_service.TenderStateMovedError as exc:
         _log_readiness_changed(gate, VERSION_MOVED, latest, fresh)
         raise ReadinessChangedError() from exc
 
-    return _gate_to_response(updated)
+    return answers[-1]

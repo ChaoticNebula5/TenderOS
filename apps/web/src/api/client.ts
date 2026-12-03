@@ -413,6 +413,33 @@ export interface MeResponse {
   memberships: MeMembership[];
 }
 
+// PR 49: the answer to POST /organizations/{org_id}/memberships (adding a
+// member), kept in step with the api; no screen calls it yet.
+export interface MembershipResponse {
+  id: string;
+  organization_id: string;
+  user_id: string;
+  display_name: string;
+  role: string;
+  created_at: string;
+}
+
+// PR 49: one row of GET /workflow-runs/{run_id}/events, kept in step with
+// the api; no screen calls it yet. actor_name is the acting person's display
+// name when actor_type is "user", null for a system actor.
+export interface AuditEventResponse {
+  id: string;
+  actor_type: string;
+  actor_id: string;
+  actor_name: string | null;
+  action: string;
+  target_type: string | null;
+  target_id: string | null;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  created_at: string;
+}
+
 // Plan item 34, options 3 and 2: logout ends the session on the server too.
 // POST /auth/logout revokes the cookie's whole refresh-token family, clears
 // the cookie, and needs no access token, which may already have expired.
@@ -506,6 +533,9 @@ export interface TenderResponse {
   status: string;
   state_version: number;
   created_by: string | null;
+  // PR 49: the creator's display name. Optional: creating a bid replays the
+  // answer stored before PR 49 added it.
+  created_by_name?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -667,8 +697,25 @@ interface GateResponseBase {
   allowed_decisions: string[];
   decision_payload: Record<string, unknown> | null;
   decided_by: string | null;
+  // PR 49 (decision 0145). Optional: a decision's replay answers with the
+  // body stored when it was decided, which before PR 49 had none of these.
+  // decided_by_name: the decider's current display name; null when no
+  // person decided. decided_by_role: their role when they decided; null when
+  // no person decided, and for a gate decided before PR 49 (role not
+  // recorded). deciders: every member who may decide this gate type.
+  // can_decide: the gate is pending and the caller's role may decide it.
+  decided_by_name?: string | null;
+  decided_by_role?: string | null;
+  deciders?: GateDecider[];
+  can_decide?: boolean;
   requested_at: string;
   decided_at: string | null;
+}
+
+export interface GateDecider {
+  user_id: string;
+  display_name: string;
+  role: string;
 }
 
 // Plan item 73, decision 3: `summary` is the snapshot taken when the gate
@@ -913,6 +960,8 @@ export interface EmployeeResponse {
   profile_review_status: string;
   profile_last_verified_at: string | null;
   profile_verified_by: string | null;
+  // PR 49: the verifier's display name.
+  profile_verified_by_name?: string | null;
   resume_document_id: string | null;
   // Plan item 128: the resumes whose projects were not linked to this
   // employee. Sent by the routes that answer with one employee; null on the
@@ -1453,6 +1502,10 @@ export interface KnowledgeSelectionResponse {
   deselected_at: string | null;
   deselected_by: string | null;
   change_reason: string | null;
+  // PR 49: the two people's display names. Optional: a selection change
+  // replays the answer stored before PR 49 added them.
+  selected_by_name?: string | null;
+  deselected_by_name?: string | null;
 }
 
 export function listKnowledgeSelections(tenderId: string): Promise<KnowledgeSelectionResponse[]> {

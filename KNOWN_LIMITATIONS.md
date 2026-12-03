@@ -13740,3 +13740,14 @@ Resolves the entry above, "A rate-limited request (429) is shown as
 - **No members screen yet.** The routes exist; the redesign builds the screen. Until then an admin adds a member with `POST /organizations/{org_id}/memberships` and changes or removes them through the API.
 - **Backfilled names are email local parts** for every user that had none (development data only), and a downgrade of migration 052 keeps them: nothing records which names were backfilled.
 - **Comments that cite the frozen spec.** About a hundred comments in `apps/web` and three in the backend cite `full-flow.spec.ts` lines as the source of a DOM contract. The file is deleted (blob `a2a50eba` in history); `golden-path.spec.ts` is its copy and holds the same contracts at different lines. The comments are updated as the redesign changes each screen.
+
+## [Phase 4 plan item 66, PR 49, 2026-12-03, decision 0145] Names, deciders' roles and who may decide: what stays open
+
+PR 49 added, to every response that carries a person's user id, their display name beside it; to every gate, the role its decider held when they decided (stored with the decision, migration 053), the members who may decide it and whether the caller may (`can_decide`). A decision now reads the decider's role again in its own transaction and is refused (403 `ORG_ACCESS_DENIED`, nothing written) when a demotion or removal since the route's check means they no longer may.
+
+- **Gates decided before PR 49 show no role.** `decided_by_role` is null for them ("role not recorded"; 940 development gates on 2026-12-03). Nothing backfills it: the decider's current role would be a guess.
+- **Names are current, roles are historical.** A gate shows its decider's name as it is now, and the role they held then. A renamed person is the same person; their authority at the moment of the decision is what the role records.
+- **`can_decide` is about who, not how.** It is true while the gate is open and the caller's role may decide its type. A final approval can still be refused for readiness (`READINESS_CHANGED`, `READINESS_NOT_WAIVED`), and anyone can lose a race to another decider (409); the screen handles those answers.
+- **Answers stored before PR 49 replay without the new fields.** An idempotent replay (a gate decision, a bid's creation, a selection change) answers with the body stored at the time, for the 24 hours a record is kept; the fields are optional in `client.ts` for that reason.
+- **Adding a role needs a migration for two constraints.** `ck_membership_role` and `ck_gate_decided_by_role` both list the seven roles.
+- **No screen reads these fields yet.** `client.ts` carries the types; the redesign's screens use them.

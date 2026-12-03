@@ -11,13 +11,15 @@ class AddMembershipRequest(BaseModel):
 
 
 class MembershipResponse(BaseModel):
+    """The membership just added (POST .../memberships). PR 49: with the
+    added person's display name beside their user id."""
+
     id: UUID
     organization_id: UUID
     user_id: UUID
+    display_name: str
     role: str
     created_at: datetime
-
-    model_config = {"from_attributes": True}
 
 
 class ChangeMemberRoleRequest(BaseModel):
