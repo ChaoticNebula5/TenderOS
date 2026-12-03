@@ -33,7 +33,9 @@ class InvalidDisplayNameError(ValueError):
     """The name breaks the rule; the message says which part."""
 
 
-def _is_control(character: str) -> bool:
+def is_control_character(character: str) -> bool:
+    """Unicode category Cc, or a line or paragraph separator (both break a
+    line). Shared with the tender-number rule (core/bid_facts.py)."""
     return unicodedata.category(character) == "Cc" or character in _LINE_BREAKING_SEPARATORS
 
 
@@ -46,7 +48,7 @@ def normalize_display_name(raw: str) -> str:
         raise InvalidDisplayNameError(
             f"A display name can be at most {MAX_DISPLAY_NAME_LENGTH} characters."
         )
-    if any(_is_control(character) for character in name):
+    if any(is_control_character(character) for character in name):
         raise InvalidDisplayNameError(
             "A display name cannot contain a tab, a line break or another control character."
         )

@@ -21,6 +21,8 @@ from datetime import date
 import pytest
 from sqlalchemy import select
 from tenderos_backend.agents.schemas.proposal import ProposalClaimDraft, ProposalSectionDraft
+from tenderos_backend.core.bid_facts import Due
+from tenderos_backend.core.ist import end_of_day_ist
 from tenderos_backend.db.models.proposal import ProposalClaim, ProposalSection
 from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.unit_of_work import UnitOfWork
@@ -44,7 +46,7 @@ async def _bid() -> uuid.UUID:
         organization_id=registered.organization.id,
         name="Claim factual merge bid",
         created_by=registered.user.id,
-        submission_date=date(2027, 1, 15),
+        due=Due(at=end_of_day_ist(date(2027, 1, 15)), time_set=False),
     )
     return tender.id
 

@@ -15,11 +15,12 @@ becomes a fourth instance instead of after.
 """
 
 import uuid
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
+from tenderos_backend.core.ist import END_OF_DAY, IST, end_of_day_ist
 from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.session import get_session
@@ -59,13 +60,19 @@ async def _make_user() -> uuid.UUID:
         return user.id
 
 
-async def _org_and_tender(name: str) -> tuple[uuid.UUID, uuid.UUID]:
+_DUE = end_of_day_ist(date(2026, 12, 1))
+
+
+async def _org_and_tender(name: str, due: datetime | None = _DUE) -> tuple[uuid.UUID, uuid.UUID]:
     async with get_session() as session:
         org = Organization(name=f"{name} Org")
         session.add(org)
         await session.flush()
         tender = Tender(
-            organization_id=org.id, name=f"{name} Tender", submission_date=date(2026, 12, 1)
+            organization_id=org.id,
+            name=f"{name} Tender",
+            submission_due_at=due,
+            due_time_set=due is not None and due.time() != END_OF_DAY,
         )
         session.add(tender)
         await session.flush()
@@ -392,6 +399,58 @@ async def test_expired_certification_contradiction_found():
     contradictions = await graph_service.find_contradictions(tender_id)
     categories = {c["category"] for c in contradictions}
     assert "expired_certification" in categories
+
+
+# PR 50 (decision 0146): the check compares the certificate with the due
+# time's IST calendar date. A due at 02:00 IST on 1 April is 31 March 20:30
+# UTC: judged on its UTC date, a certificate that lapsed on 31 March would
+# pass. A certificate counts through its valid_until day.
+@pytest.mark.parametrize(
+    ("due", "valid_until", "flagged"),
+    [
+        pytest.param(
+            end_of_day_ist(date(2027, 4, 1)), date(2027, 3, 31), True, id="date-alone-day-before"
+        ),
+        pytest.param(
+            end_of_day_ist(date(2027, 4, 1)), date(2027, 4, 1), False, id="date-alone-same-day"
+        ),
+        pytest.param(
+            datetime(2027, 4, 1, 2, 0, tzinfo=IST),
+            date(2027, 3, 31),
+            True,
+            id="0200-ist-day-before",
+        ),
+        pytest.param(
+            datetime(2027, 4, 1, 2, 0, tzinfo=IST), date(2027, 4, 1), False, id="0200-ist-same-day"
+        ),
+    ],
+)
+async def test_an_expired_certificate_is_judged_on_the_due_times_ist_date(
+    due: datetime, valid_until: date, flagged: bool
+):
+    org_id, tender_id = await _org_and_tender("IstDue", due=due)
+    chunk_id = await _chunk(tender_id, "req")
+    requirement_id = await _requirement(tender_id, chunk_id)
+    employee_id = await _employee(org_id, "Certificate Holder")
+    cert_id = await _certification(org_id, employee_id, valid_until=valid_until)
+    await _select(tender_id, employee_id)
+    await _select(tender_id, cert_id)
+    evidence_id = await _evidence_link(tender_id, cert_id)
+    await _compliance_entry(requirement_id, [evidence_id], status="fully_compliant")
+
+    await graph_service.project_tender(tender_id)
+
+    async with get_neo4j_session() as session:
+        record = await (
+            await session.run(
+                "MATCH (t:Tender {id: $id}) RETURN t.submission_date AS due_date", id=str(tender_id)
+            )
+        ).single()
+    assert record is not None
+    assert record["due_date"].to_native() == date(2027, 4, 1), "the node holds the IST date"
+    contradictions = await graph_service.find_contradictions(tender_id)
+    categories = {c["category"] for c in contradictions}
+    assert ("expired_certification" in categories) is flagged
 
 
 # ----------------------------------------------------------------------

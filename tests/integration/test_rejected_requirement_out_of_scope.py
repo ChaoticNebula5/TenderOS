@@ -22,6 +22,8 @@ import pytest
 import pytest_asyncio
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
 from tenderos_backend.agents.schemas.redteam import RedteamCritique
+from tenderos_backend.core.bid_facts import Due
+from tenderos_backend.core.ist import end_of_day_ist
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import (
     gate_summary_service,
@@ -63,7 +65,7 @@ async def _bid() -> dict[str, Any]:
         organization_id=org_id,
         name="Item 97 Bid",
         created_by=actor_id,
-        submission_date=date(2026, 12, 1),
+        due=Due(at=end_of_day_ist(date(2026, 12, 1)), time_set=False),
     )
     ids: dict[str, Any] = {"org": org_id, "actor": actor_id, "tender": tender.id}
     async with UnitOfWork() as uow:

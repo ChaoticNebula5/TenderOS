@@ -1,9 +1,11 @@
 import uuid
-from datetime import date
+from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tenderos_backend.core.unset import UNSET, Maybe
 from tenderos_backend.db.models.tender import Tender
 
 
@@ -21,15 +23,21 @@ class TenderRepository:
         organization_id: uuid.UUID,
         name: str,
         client_name: str | None = None,
-        submission_date: date | None = None,
         created_by: uuid.UUID | None = None,
+        tender_number: str | None = None,
+        estimated_value: Decimal | None = None,
+        submission_due_at: datetime | None = None,
+        due_time_set: bool = False,
     ) -> Tender:
         tender = Tender(
             organization_id=organization_id,
             name=name,
             client_name=client_name,
-            submission_date=submission_date,
             created_by=created_by,
+            tender_number=tender_number,
+            estimated_value=estimated_value,
+            submission_due_at=submission_due_at,
+            due_time_set=due_time_set,
         )
         self._session.add(tender)
         await self._session.flush()
@@ -64,21 +72,32 @@ class TenderRepository:
         self,
         tender_id: uuid.UUID,
         name: str | None = None,
-        client_name: str | None = None,
-        submission_date: date | None = None,
         status: str | None = None,
+        client_name: Maybe[str | None] = UNSET,
+        tender_number: Maybe[str | None] = UNSET,
+        estimated_value: Maybe[Decimal | None] = UNSET,
+        submission_due_at: Maybe[datetime | None] = UNSET,
+        due_time_set: Maybe[bool] = UNSET,
     ) -> Tender | None:
+        """name and status: None leaves them alone (neither can be cleared).
+        The rest (PR 50): UNSET leaves a field alone, None clears it."""
         tender = await self._session.get(Tender, tender_id)
         if tender is None:
             return None
         if name is not None:
             tender.name = name
-        if client_name is not None:
-            tender.client_name = client_name
-        if submission_date is not None:
-            tender.submission_date = submission_date
         if status is not None:
             tender.status = status
+        if client_name is not UNSET:
+            tender.client_name = client_name
+        if tender_number is not UNSET:
+            tender.tender_number = tender_number
+        if estimated_value is not UNSET:
+            tender.estimated_value = estimated_value
+        if submission_due_at is not UNSET:
+            tender.submission_due_at = submission_due_at
+        if due_time_set is not UNSET:
+            tender.due_time_set = due_time_set
         await self._session.flush()
         # updated_at is server-side (onupdate=func.now()) - flush() alone
         # does not populate it back onto the in-memory object for an

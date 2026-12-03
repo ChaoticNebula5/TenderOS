@@ -1,4 +1,5 @@
 import uuid
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +28,22 @@ class CommercialRepository:
         self._session.add(pricing_document)
         await self._session.flush()
         return pricing_document
+
+    async def set_pricing_document_summary(
+        self,
+        pricing_document: PricingDocument,
+        *,
+        grand_total: Decimal | None,
+        grand_total_source: str | None,
+        currency: str | None,
+    ) -> None:
+        """PR 50: the sheet's total and currency, rewritten at every
+        validation from the parsed cells (commercial_service), so a
+        re-validation corrects what an earlier one stored."""
+        pricing_document.grand_total = grand_total
+        pricing_document.grand_total_source = grand_total_source
+        pricing_document.currency = currency
+        await self._session.flush()
 
     async def get_pricing_document(self, pricing_document_id: uuid.UUID) -> PricingDocument | None:
         return await self._session.get(PricingDocument, pricing_document_id)

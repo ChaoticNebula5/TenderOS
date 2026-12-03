@@ -28,6 +28,7 @@ from collections.abc import Mapping
 
 from neo4j import AsyncSession as Neo4jSession
 
+from tenderos_backend.core.ist import ist_date
 from tenderos_backend.db.models.knowledge import (
     Capability,
     Certification,
@@ -322,7 +323,12 @@ async def project_tender(
                 # cert.valid_until against tender.submission_date - missing
                 # this property meant that check could never fire, caught
                 # live by test_expired_certification_contradiction_found.
-                "submission_date": tender.submission_date,
+                # PR 50 (decision 0146): the due time's IST calendar date,
+                # never its UTC date (a bid due at 02:00 IST is due that IST
+                # day), still a Date, so the Cypher compares two dates.
+                "submission_date": (
+                    ist_date(tender.submission_due_at) if tender.submission_due_at else None
+                ),
             }
         ],
     )

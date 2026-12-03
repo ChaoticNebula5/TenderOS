@@ -27,6 +27,7 @@ import uuid
 from datetime import date
 
 import pytest
+from tenderos_backend.core.ist import end_of_day_ist
 from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.session import get_session
@@ -65,7 +66,9 @@ async def _tender() -> uuid.UUID:
         session.add(org)
         await session.flush()
         tender = Tender(
-            organization_id=org.id, name="Grounding Tender", submission_date=date(2026, 12, 1)
+            organization_id=org.id,
+            name="Grounding Tender",
+            submission_due_at=end_of_day_ist(date(2026, 12, 1)),
         )
         session.add(tender)
         await session.flush()

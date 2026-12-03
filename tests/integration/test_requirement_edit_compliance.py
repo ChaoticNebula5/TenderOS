@@ -37,6 +37,7 @@ from _lock_waits import first_then_second, pause_once
 from sqlalchemy import select, text
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
 from tenderos_backend.agents.schemas.compliance import ComplianceProposal
+from tenderos_backend.core.ist import end_of_day_ist
 from tenderos_backend.db.models.audit import AuditEvent
 from tenderos_backend.db.models.compliance import ComplianceEntry
 from tenderos_backend.db.models.organization import Organization
@@ -75,7 +76,11 @@ async def _bid() -> dict:
         org = Organization(name=f"Text edit {uuid.uuid4().hex[:8]} Org")
         session.add(org)
         await session.flush()
-        tender = Tender(organization_id=org.id, name="Text edit", submission_date=date(2026, 12, 1))
+        tender = Tender(
+            organization_id=org.id,
+            name="Text edit",
+            submission_due_at=end_of_day_ist(date(2026, 12, 1)),
+        )
         session.add(tender)
         await session.commit()
         org_id, tender_id = org.id, tender.id

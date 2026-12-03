@@ -233,7 +233,7 @@ async def test_get_graph_trace_returns_a_tender_node_with_its_submission_date(
     headers, _, org_id = register_actor()
     tender = client.post(
         f"/organizations/{org_id}/tenders",
-        json={"name": "Graph Route Test Bid 6b", "submission_date": "2027-03-31"},
+        json={"name": "Graph Route Test Bid 6b", "submission_due_at": "2027-03-31"},
         headers=headers,
     ).json()
     await _requirement(tender["id"])

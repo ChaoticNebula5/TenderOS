@@ -25,6 +25,7 @@ from datetime import date
 import pytest
 from sqlalchemy import select, text, update
 from tenderos_backend.core.enums import Role
+from tenderos_backend.core.ist import end_of_day_ist
 from tenderos_backend.db.models.audit import AuditEvent
 from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.tender import Tender
@@ -92,7 +93,11 @@ async def _organization() -> tuple[uuid.UUID, uuid.UUID]:
         org = Organization(name=f"Gate People {uuid.uuid4().hex[:6]}")
         uow.session.add(org)
         await uow.session.flush()
-        tender = Tender(organization_id=org.id, name="People bid", submission_date=date(2027, 1, 1))
+        tender = Tender(
+            organization_id=org.id,
+            name="People bid",
+            submission_due_at=end_of_day_ist(date(2027, 1, 1)),
+        )
         uow.session.add(tender)
         await uow.session.flush()
         await uow.commit()

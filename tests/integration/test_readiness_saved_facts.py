@@ -21,6 +21,7 @@ from rq.timeouts import JobTimeoutException
 from sqlalchemy import func, select
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
 from tenderos_backend.agents.schemas.redteam import RedteamCritique
+from tenderos_backend.core.ist import end_of_day_ist
 from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.redteam import RedteamFinding, RedteamPass
 from tenderos_backend.db.models.tender import Tender
@@ -53,7 +54,9 @@ async def _tender(name: str) -> uuid.UUID:
         session.add(org)
         await session.flush()
         tender = Tender(
-            organization_id=org.id, name=f"{name} Tender", submission_date=date(2026, 12, 1)
+            organization_id=org.id,
+            name=f"{name} Tender",
+            submission_due_at=end_of_day_ist(date(2026, 12, 1)),
         )
         session.add(tender)
         await session.commit()
