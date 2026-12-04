@@ -257,7 +257,10 @@ async def run_workflow(workflow_run_id: str) -> None:
         "plan_version": 0,
         "active_gate_id": None,
         "revision_count": 0,
-        "max_revisions": 2,
+        # PR 51: the limit the run was created with (the max_revisions
+        # setting then), never the setting now. From here it lives in the
+        # checkpoint, so resumes and retries keep it too.
+        "max_revisions": run.max_revisions,
         "retry_budget_remaining": 10,
         "dispatch_task_ids": [],
         "completed_task_ids": [],

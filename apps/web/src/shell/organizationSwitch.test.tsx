@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as apiClient from "../api/client";
-import type { MeResponse, TenderResponse } from "../api/client";
+import type { BidListItemResponse, MeResponse } from "../api/client";
 import { AuthProvider } from "../auth/AuthContext";
 import { organizationKey } from "../auth/organizationChoice";
 import { useAuth } from "../auth/useAuth";
@@ -58,7 +58,7 @@ function personAs(
 
 const TWO = person(["org-1", "First Org"], ["org-2", "Second Org"]);
 
-function tender(organizationId: string): TenderResponse {
+function tender(organizationId: string): BidListItemResponse {
   return {
     id: "t9",
     organization_id: organizationId,
@@ -66,11 +66,17 @@ function tender(organizationId: string): TenderResponse {
     client_name: null,
     submission_due_at: null,
     due_time_set: false,
-    status: "draft",
+    status: "created",
     state_version: 1,
     created_by: null,
     created_at: "2026-12-02T00:00:00Z",
     updated_at: "2026-12-02T00:00:00Z",
+    // PR 51: getTender serves the bid list's item.
+    phase: { number: 1, label: "The tender" },
+    documents: { total: 0, parsed: 0, failed: 0 },
+    run: null,
+    open_gate: null,
+    outcome: null,
   };
 }
 
@@ -242,7 +248,7 @@ describe("a bid's URL", () => {
     me.mockResolvedValue(TWO);
     // The bid's read answers after /auth/me, as it does when the session is
     // already loaded: nothing else re-reads what was remembered after it.
-    let answer: (value: TenderResponse) => void = () => {};
+    let answer: (value: BidListItemResponse) => void = () => {};
     getTender.mockReturnValue(new Promise((resolve) => (answer = resolve)));
 
     renderAt("/tenders/t9");

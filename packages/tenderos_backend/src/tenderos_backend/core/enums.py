@@ -1,5 +1,5 @@
 import enum
-from typing import Literal
+from typing import Literal, get_args
 
 
 class Role(enum.StrEnum):
@@ -83,3 +83,20 @@ def coarse_status_for(status: WorkflowStatus) -> str:
     if status == "created":
         return "queued"
     return "running"
+
+
+# PR 51 (item 66's B3, decision 0147): workflow_runs.step, where a run is.
+# The graph's own fine-grained statuses, less "created" (a queued run has
+# no step yet: null) and the four terminal ones, which never overwrite a
+# step: an ended run keeps the step it ended at, so a failure can say where
+# it happened. ck_workflow_run_step lists these values (migration 055), so a
+# new one needs a migration, as the role constraints do.
+RUN_STEPS: tuple[WorkflowStatus, ...] = tuple(
+    status for status in get_args(WorkflowStatus) if status != "created" and status not in _TERMINAL
+)
+
+
+def step_for(status: WorkflowStatus) -> WorkflowStatus | None:
+    """The step a status write records, or None to leave the step alone
+    (a terminal status, and "created", which no node writes)."""
+    return status if status in RUN_STEPS else None

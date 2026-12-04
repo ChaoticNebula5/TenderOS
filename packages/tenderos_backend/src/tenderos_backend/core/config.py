@@ -163,6 +163,16 @@ class Settings(BaseSettings):
     # MAX_EXTRACTION_BATCH_TOKENS.
     max_tender_cost_usd: float = 25.0
 
+    # PR 51 (item 66's B3 and decision 8, decision 0147): how many automatic
+    # revision passes a run may make after the red team before a person
+    # resolves what is left (orchestration/routing.py route_after_red_team).
+    # It was the literal 2 in the worker's starting state. A run stores the
+    # value it was created with (workflow_runs.max_revisions) and reads only
+    # that, so changing this never changes a running run. 0 turns automatic
+    # revision off. 5 is a ceiling against a runaway, not a measurement: each
+    # pass is a paid compliance or drafting pass and another red team.
+    max_revisions: int = Field(default=2, ge=0, le=5)
+
 
 def _reject_fake_provider_in_production(llm_provider: str, app_env: str) -> None:
     """B17's hard guard, not a preference: a public single-VM demo (Phase 4)

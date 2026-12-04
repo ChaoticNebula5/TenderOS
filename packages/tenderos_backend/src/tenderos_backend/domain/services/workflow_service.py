@@ -2,7 +2,8 @@ import uuid
 
 from sqlalchemy.exc import IntegrityError
 
-from tenderos_backend.core.enums import WorkflowStatus, coarse_status_for
+from tenderos_backend.core.config import settings
+from tenderos_backend.core.enums import WorkflowStatus, coarse_status_for, step_for
 from tenderos_backend.core.prompts import bundle_version
 from tenderos_backend.db.models.audit import AuditEvent
 from tenderos_backend.db.models.workflow import ACTIVE_RUN_STATUSES, WorkflowRun, WorkflowTask
@@ -67,6 +68,8 @@ async def create_workflow_run(
                 tender_id=tender_id,
                 prompt_bundle_version=bundle_version(),
                 model_config={},
+                # PR 51: the run keeps the limit it starts with.
+                max_revisions=settings.max_revisions,
             )
         except IntegrityError as exc:
             # The index refused a second active run (two tabs, or two clicks
@@ -195,9 +198,16 @@ async def sync_run_status(run_id: uuid.UUID, status: WorkflowStatus) -> None:
     RunNoLongerActiveError stops the calling node; the workflow jobs catch
     it and return quietly. Before, a node still running in a cancelled run's
     job could write a non-terminal status over "cancelled" and revive it.
+
+    PR 51 (decision 0147): the step (core.enums.step_for) is written with
+    the status, in the same UPDATE. This is the only writer of
+    workflow_runs.step. A terminal status leaves the step where the run
+    ended, which is how a failure can say where it happened.
     """
     async with UnitOfWork() as uow:
-        written = await uow.workflow.update_run_status(run_id, coarse_status_for(status))
+        written = await uow.workflow.update_run_status(
+            run_id, coarse_status_for(status), step=step_for(status)
+        )
         await uow.commit()
     if not written:
         raise RunNoLongerActiveError(run_id, f"status {status!r}")

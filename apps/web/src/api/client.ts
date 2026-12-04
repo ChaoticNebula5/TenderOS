@@ -524,6 +524,11 @@ export function me(): Promise<MeResponse> {
 // G2. Tenders - mirrors apps/api/src/tenderos_api/schemas/tenders.py
 // ----------------------------------------------------------------------
 
+// PR 51 (decision 0147): a bid's status (ck_tender_status). Nothing in the
+// workflow writes it; a person does, through PATCH. "created" is the one open
+// status; the Home read lists open bids by default.
+export type TenderStatus = "created" | "submitted" | "withdrawn" | "won" | "lost";
+
 export interface TenderResponse {
   id: string;
   organization_id: string;
@@ -540,7 +545,8 @@ export interface TenderResponse {
   submission_due_date?: string | null;
   // False: the due was given as a date alone; show "time not set".
   due_time_set?: boolean;
-  status: string;
+  // PR 51: "created" is open; the other four close a bid.
+  status: TenderStatus;
   state_version: number;
   created_by: string | null;
   // PR 49: the creator's display name. Optional: creating a bid replays the
@@ -572,19 +578,146 @@ export interface TenderUpdateRequest {
   tender_number?: string | null;
   estimated_value?: string | null;
   submission_due_at?: string | null;
-  status?: string;
+  // PR 51: any other value is refused (422).
+  status?: TenderStatus;
 }
 
-export function listTenders(orgId: string): Promise<TenderResponse[]> {
-  return apiFetch<TenderResponse[]>(`/organizations/${orgId}/tenders`);
+// PR 51 (decision 0147): where a bid is. The Home read
+// (GET /organizations/{org_id}/tenders) and the bid read
+// (GET /tenders/{tender_id}) serve the same item, built by the same backend
+// code (domain/bid_progress.py decides the phase and the outcome), so no
+// screen works either out for itself. Who holds the bid follows from it:
+// open_gate.can_decide is "Needs you"; an active run with no open gate is
+// TenderOS working; outcome.kind "signed_off" is Approved.
+
+export interface BidPhase {
+  number: 1 | 2 | 3;
+  label: "The tender" | "Our response" | "Signed off";
+}
+
+// Requirement extraction's batches answered out of batches to answer. It
+// never goes down, across a retry too. Done equal to total while the run is
+// still at extracting_requirements: the mandatory requirements are being
+// checked.
+export interface ExtractionProgress {
+  done: number;
+  total: number;
+}
+
+// The run's step: where it is, or where it ended (null before its first
+// step). The graph's fine-grained statuses (core/enums.py RUN_STEPS).
+export type RunStep =
+  | "planning"
+  | "extracting_requirements"
+  | "awaiting_requirement_review"
+  | "awaiting_cost_budget_review"
+  | "running_specialists"
+  | "awaiting_compliance_review"
+  | "awaiting_resource_selection"
+  | "awaiting_commercial_approval"
+  | "drafting"
+  | "projecting_graph"
+  | "red_teaming"
+  | "awaiting_finding_resolution"
+  | "generating_readiness"
+  | "awaiting_final_approval";
+
+// The bid's latest run.
+export interface BidRunSummary {
+  id: string;
+  status: string;
+  step: RunStep | null;
+  revision_count: number;
+  max_revisions: number;
+  started_at: string | null;
+  completed_at: string | null;
+  extraction: ExtractionProgress | null;
+}
+
+// Every document on the bid, by parse status: total 0 is "Add the tender
+// documents"; no run and parsed equal to total is "Start the run".
+export interface BidDocumentCounts {
+  total: number;
+  parsed: number;
+  failed: number;
+}
+
+// The final review's snapshot without its blocker list.
+export interface FinalReadinessCounts {
+  ready: boolean;
+  blocker_count: number;
+  counts: ReadinessCounts | null;
+}
+
+interface OpenGateBase {
+  gate_id: string;
+  requested_at: string;
+  deciders: GateDecider[];
+  can_decide: boolean;
+}
+
+// The latest run's review waiting on a person. Its summary is the snapshot
+// from when the review opened; the review page shows live counts.
+export type BidOpenGate =
+  | (OpenGateBase & { gate_type: "requirement_review"; summary: RequirementReviewSummary })
+  | (OpenGateBase & { gate_type: "compliance_review"; summary: ComplianceReviewSummary })
+  | (OpenGateBase & { gate_type: "resource_selection"; summary: ResourceSelectionSummary })
+  | (OpenGateBase & { gate_type: "commercial_approval"; summary: CommercialApprovalSummary })
+  | (OpenGateBase & { gate_type: "finding_resolution"; summary: FindingResolutionSummary })
+  | (OpenGateBase & { gate_type: "cost_budget"; summary: CostBudgetSummary })
+  | (OpenGateBase & { gate_type: "final_readiness"; summary: FinalReadinessCounts });
+
+export type RunFailureCode =
+  | "TIMED_OUT"
+  | "WORKER_LOST"
+  | "NEXT_STEP_NOT_STARTED"
+  | "AI_PROVIDER_FAILED"
+  | "AI_ANSWER_UNREADABLE"
+  | "UNEXPECTED_ERROR";
+
+// A fixed code and its plain message ("Timed out taking requirements").
+export interface RunFailureReason {
+  code: RunFailureCode;
+  message: string;
+}
+
+// How the latest run ended. gate_type and the decider: the final review
+// for signed_off, the review that asked for changes, or the one a reviewer
+// stopped the bid at.
+export interface BidOutcome {
+  kind: "signed_off" | "changes_requested" | "cancelled" | "stopped" | "failed";
+  gate_type: string | null;
+  decided_by: string | null;
+  decided_by_name: string | null;
+  decided_at: string | null;
+  reason: RunFailureReason | null;
+}
+
+export interface BidListItemResponse extends TenderResponse {
+  phase: BidPhase;
+  documents: BidDocumentCounts;
+  run: BidRunSummary | null;
+  open_gate: BidOpenGate | null;
+  outcome: BidOutcome | null;
+}
+
+export type BidListState = "open" | "closed" | "all";
+
+// Open bids by default; closest due first, no due last, then by name.
+export function listTenders(
+  orgId: string,
+  state: BidListState = "open",
+): Promise<BidListItemResponse[]> {
+  return apiFetch<BidListItemResponse[]>(`/organizations/${orgId}/tenders?state=${state}`);
 }
 
 export function createTender(orgId: string, body: TenderCreateRequest): Promise<TenderResponse> {
   return apiFetch<TenderResponse>(`/organizations/${orgId}/tenders`, { method: "POST", body });
 }
 
-export function getTender(tenderId: string): Promise<TenderResponse> {
-  return apiFetch<TenderResponse>(`/tenders/${tenderId}`);
+// PR 51: the bid list's item for this one bid.
+export function getTender(tenderId: string): Promise<BidListItemResponse> {
+  return apiFetch<BidListItemResponse>(`/tenders/${tenderId}`);
 }
 
 // ----------------------------------------------------------------------
@@ -635,6 +768,11 @@ export interface WorkflowRunResponse {
   created_at: string;
   // Plan item 19: why a failed run failed; null for any other run.
   error_code?: "WORKER_LOST" | "DISPATCH_FAILED" | "JOB_TIMEOUT" | null;
+  // PR 51: where the run is, or ended; its automatic revision passes and the
+  // limit it started with. Optional: a replayed body may predate them.
+  step?: RunStep | null;
+  revision_count?: number;
+  max_revisions?: number | null;
 }
 
 export interface WorkflowTaskResponse {
@@ -657,6 +795,10 @@ export interface WorkflowTaskResponse {
   retry_due_at?: string | null;
   retrying?: boolean;
   waiting_on_provider?: boolean;
+  // PR 51: requirement extraction's batches answered out of batches to
+  // answer (never going down); null for every other task.
+  progress_done?: number | null;
+  progress_total?: number | null;
 }
 
 export function createWorkflowRun(
@@ -774,6 +916,9 @@ export interface ComplianceReviewSummary {
   compliance_entry_count: number;
   pending_count: number;
   high_risk_count: number;
+  // PR 51: every entry by status, for the tally ("34 met, 2 partly met").
+  // Absent on a review opened before PR 51.
+  status_counts?: Record<string, number> | null;
 }
 
 export interface ComplianceReviewGateResponse extends GateResponseBase {

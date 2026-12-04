@@ -544,7 +544,12 @@ def test_pricing_amounts_are_served_only_on_pricing_reads():
 
 def test_the_estimated_value_is_a_bid_fact_every_member_reads():
     serving = _routes_serving(frozenset({"estimated_value"}))
-    assert {name for holders in serving.values() for name in holders} == {"TenderResponse"}
+    # PR 51: the bid list's item extends TenderResponse, and OpenAPI writes
+    # an inherited model's fields out again, so it is a holder of its own.
+    assert {name for holders in serving.values() for name in holders} == {
+        "TenderResponse",
+        "BidListItemResponse",
+    }
     allowed = {(read.method, read.template): read.allowed for read in READ_MATRIX}
     for read_key in (("GET", "/tenders/{tender_id}"), ("GET", "/organizations/{org_id}/tenders")):
         assert read_key in serving

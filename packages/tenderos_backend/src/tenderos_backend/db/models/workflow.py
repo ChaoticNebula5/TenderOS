@@ -14,7 +14,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
-from tenderos_backend.core.enums import Role
+from tenderos_backend.core.enums import RUN_STEPS, Role
 from tenderos_backend.db.models.base import Base, CreatedAtMixin, UUIDPrimaryKeyMixin
 
 # PR 49 (migration 053): the roles ck_gate_decided_by_role allows, as
@@ -70,6 +70,22 @@ class WorkflowRun(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
             "error_code IN (" + ",".join(f"'{c}'" for c in RUN_ERROR_CODES) + ")",
             name="ck_workflow_run_error_code",
         ),
+        # PR 51 (migration 055): where the run is (core/enums.py RUN_STEPS).
+        CheckConstraint(
+            "step IN (" + ",".join(f"'{s}'" for s in RUN_STEPS) + ")",
+            name="ck_workflow_run_step",
+        ),
+        CheckConstraint(
+            "revision_count >= 0 AND revision_count <= max_revisions",
+            name="ck_workflow_run_revisions",
+        ),
+        # The Home read's latest run per bid (DISTINCT ON tender_id).
+        Index(
+            "idx_workflow_runs_tender_latest",
+            "tender_id",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
     )
 
     tender_id: Mapped[uuid.UUID] = mapped_column(
@@ -100,6 +116,18 @@ class WorkflowRun(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     current_job_id: Mapped[str | None] = mapped_column(nullable=True)
     current_job_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     error_code: Mapped[str | None] = mapped_column(nullable=True)
+    # PR 51 (migration 055, decision 0147). The step the run is at, or ended
+    # at: written only by workflow_service.sync_run_status, with the status
+    # (WorkflowRepository.update_run_status). Null until the first node runs.
+    step: Mapped[str | None] = mapped_column(nullable=True)
+    # The revision passes made so far (targeted_replan_node writes it) and
+    # the limit this run started with: the max_revisions setting at
+    # creation. The run reads its own limit, so changing the setting never
+    # changes a running run. No server default: create_run always writes it.
+    revision_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    max_revisions: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
 class WorkflowTask(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
@@ -110,6 +138,14 @@ class WorkflowTask(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
             name="ck_workflow_task_status",
         ),
         UniqueConstraint("workflow_run_id", "task_key", name="uq_workflow_task_key"),
+        # PR 51 (migration 055): both null (no progress reported), or both
+        # set with done between 0 and total.
+        CheckConstraint(
+            "(progress_done IS NULL AND progress_total IS NULL) OR "
+            "(progress_done IS NOT NULL AND progress_total IS NOT NULL "
+            "AND progress_done >= 0 AND progress_done <= progress_total)",
+            name="ck_workflow_task_progress",
+        ),
     )
 
     workflow_run_id: Mapped[uuid.UUID] = mapped_column(
@@ -143,6 +179,13 @@ class WorkflowTask(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     # job's _handle_graph_failure); cleared when that retry starts and when
     # the run ends (WorkflowRepository). Set only while a retry is waiting.
     retry_due_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    # PR 51 (migration 055): requirement extraction's batches answered out
+    # of batches to answer. Null for every other task. The total is written
+    # before the first batch, then each batch in its own short transaction;
+    # neither ever goes down, across a retry or a resume
+    # (orchestration/nodes/requirement_extraction.py).
+    progress_done: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    progress_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class WorkflowTaskDependency(UUIDPrimaryKeyMixin, Base):

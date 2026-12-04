@@ -23,6 +23,7 @@ direction is orchestration -> domain services, never the reverse.
 import uuid
 
 from tenderos_backend.core.config import settings
+from tenderos_backend.db.models.compliance import COMPLIANCE_ENTRY_STATUSES
 from tenderos_backend.db.models.workflow import ApprovalGate
 from tenderos_backend.db.unit_of_work import UnitOfWork
 
@@ -62,12 +63,20 @@ async def requirement_review_summary(uow: UnitOfWork, tender_id: uuid.UUID) -> d
 
 
 async def compliance_review_summary(uow: UnitOfWork, tender_id: uuid.UUID) -> dict:
+    """`status_counts` (PR 51): every entry by status, each status present
+    with 0 when none has it, for the tally Home and the review show ("34
+    met, 2 partly met, 1 no evidence, 1 clarification needed"). A snapshot
+    taken before PR 51 has none, and the tally is not shown."""
     entries = await uow.compliance.list_compliance_entries_for_tender(tender_id)
     pending = [e for e in entries if not e.human_approved]
+    status_counts = dict.fromkeys(COMPLIANCE_ENTRY_STATUSES, 0)
+    for entry in entries:
+        status_counts[entry.status] += 1
     return {
         "compliance_entry_count": len(entries),
         "pending_count": len(pending),
         "high_risk_count": len([e for e in pending if e.status in _HIGH_RISK_COMPLIANCE]),
+        "status_counts": status_counts,
     }
 
 

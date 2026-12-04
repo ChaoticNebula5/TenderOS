@@ -3,10 +3,12 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy import update as sa_update
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tenderos_backend.core.config import settings
 from tenderos_backend.db.models.outbox import OutboxEvent
 from tenderos_backend.db.models.workflow import (
     ACTIVE_RUN_STATUSES,
@@ -71,6 +73,41 @@ class RunAtGate:
     gate_id: uuid.UUID
 
 
+# The task a run's extraction progress is read from (PR 51).
+REQUIREMENT_EXTRACTION_TASK = "requirement_extraction"
+
+
+@dataclass(frozen=True)
+class GateBrief:
+    """PR 51: what the Home read needs of a gate, without its targets (a
+    requirement review's can list hundreds of ids, and Home polls)."""
+
+    id: uuid.UUID
+    workflow_run_id: uuid.UUID
+    gate_type: str
+    status: str
+    summary: dict
+    requested_at: datetime
+    decided_by: uuid.UUID | None
+    decided_at: datetime | None
+
+
+@dataclass(frozen=True)
+class TaskBrief:
+    """PR 51: what the Home read needs of a task: requirement extraction's
+    progress, and a failed task's error code."""
+
+    id: uuid.UUID
+    workflow_run_id: uuid.UUID
+    task_type: str
+    status: str
+    error_code: str | None
+    progress_done: int | None
+    progress_total: int | None
+    created_at: datetime
+    completed_at: datetime | None
+
+
 class RunNoLongerActiveError(Exception):
     """A write for a run that is completed, failed or cancelled was refused
     (plan item 44): a status write, or opening a gate. The workflow jobs
@@ -117,7 +154,11 @@ class WorkflowRepository:
         tender_id: uuid.UUID,
         prompt_bundle_version: str,
         model_config: dict,
+        max_revisions: int | None = None,
     ) -> WorkflowRun:
+        """PR 51: the run stores the revision limit it starts with, the
+        max_revisions setting unless the caller gives one (the service
+        passes the setting; test helpers rely on the default)."""
         # langgraph_thread_id has no derivation rule in the spec beyond "unique
         # text column" - generating the row's id client-side and reusing it as
         # the thread id keeps run <-> thread traceable one-to-one in a single
@@ -131,6 +172,7 @@ class WorkflowRepository:
             status="queued",
             prompt_bundle_version=prompt_bundle_version,
             model_config_json=model_config,
+            max_revisions=settings.max_revisions if max_revisions is None else max_revisions,
         )
         self._session.add(run)
         await self._session.flush()
@@ -161,13 +203,22 @@ class WorkflowRepository:
         )
         return result.scalar_one_or_none()
 
-    async def update_run_status(self, run_id: uuid.UUID, status: str) -> bool:
+    async def update_run_status(
+        self, run_id: uuid.UUID, status: str, step: str | None = None
+    ) -> bool:
         """Write a run's status, unless it is already completed, failed or
         cancelled: one conditional UPDATE, so a write racing a cancel can
         never revive the run (plan item 44, KNOWN_LIMITATIONS' cancellation
         race). Returns whether it was written; the status event is written
-        only then. Raises ValueError for a run that does not exist."""
+        only then. Raises ValueError for a run that does not exist.
+
+        PR 51: `step`, when given, is written in the same UPDATE. This is the
+        one method that writes workflow_runs.step, and sync_run_status its
+        one caller that passes one (tests/unit/test_run_step_writers.py). No
+        step (a cancel, a terminal status) leaves the step as it was."""
         values: dict = {"status": status}
+        if step is not None:
+            values["step"] = step
         if status == "running":
             values["started_at"] = func.coalesce(WorkflowRun.started_at, func.now())
         if status in TERMINAL_RUN_STATUSES:
@@ -292,6 +343,92 @@ class WorkflowRepository:
         if run is None:
             raise ValueError(f"WorkflowRun {run_id} not found")
         run.plan_version = plan_version
+
+    async def record_revision_count(self, run_id: uuid.UUID, revision_count: int) -> None:
+        """PR 51: the run's revision passes so far, for the API. Written by
+        targeted_replan_node as it starts a pass; GREATEST, so the node run
+        again after a retry can never lower it. The routing reads the graph
+        state's own copy, not this."""
+        await self._session.execute(
+            sa_update(WorkflowRun)
+            .where(WorkflowRun.id == run_id)
+            .values(revision_count=func.greatest(WorkflowRun.revision_count, revision_count))
+            .execution_options(synchronize_session=False)
+        )
+
+    async def latest_runs_for_tenders(
+        self, tender_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, WorkflowRun]:
+        """PR 51, the Home read: each bid's newest run (by creation, then
+        id), in one statement, on idx_workflow_runs_tender_latest."""
+        if not tender_ids:
+            return {}
+        result = await self._session.execute(
+            select(WorkflowRun)
+            .where(WorkflowRun.tender_id.in_(tender_ids))
+            .ext(distinct_on(WorkflowRun.tender_id))
+            .order_by(WorkflowRun.tender_id, WorkflowRun.created_at.desc(), WorkflowRun.id.desc())
+        )
+        return {run.tender_id: run for run in result.scalars().all()}
+
+    async def gate_briefs_for_runs(self, run_ids: list[uuid.UUID]) -> list[GateBrief]:
+        """PR 51, the Home read: every gate of these runs, oldest first, in
+        one statement, with the snapshot summary but not the targets."""
+        if not run_ids:
+            return []
+        result = await self._session.execute(
+            select(
+                ApprovalGate.id,
+                ApprovalGate.workflow_run_id,
+                ApprovalGate.gate_type,
+                ApprovalGate.status,
+                ApprovalGate.request_payload["summary"].label("summary"),
+                ApprovalGate.requested_at,
+                ApprovalGate.decided_by,
+                ApprovalGate.decided_at,
+            )
+            .where(ApprovalGate.workflow_run_id.in_(run_ids))
+            .order_by(ApprovalGate.requested_at, ApprovalGate.id)
+        )
+        return [
+            GateBrief(
+                id=row.id,
+                workflow_run_id=row.workflow_run_id,
+                gate_type=row.gate_type,
+                status=row.status,
+                summary=row.summary or {},
+                requested_at=row.requested_at,
+                decided_by=row.decided_by,
+                decided_at=row.decided_at,
+            )
+            for row in result.all()
+        ]
+
+    async def task_briefs_for_runs(self, run_ids: list[uuid.UUID]) -> list[TaskBrief]:
+        """PR 51, the Home read: each run's requirement-extraction task and
+        its failed tasks, in one statement."""
+        if not run_ids:
+            return []
+        result = await self._session.execute(
+            select(
+                WorkflowTask.id,
+                WorkflowTask.workflow_run_id,
+                WorkflowTask.task_type,
+                WorkflowTask.status,
+                WorkflowTask.error_code,
+                WorkflowTask.progress_done,
+                WorkflowTask.progress_total,
+                WorkflowTask.created_at,
+                WorkflowTask.completed_at,
+            ).where(
+                WorkflowTask.workflow_run_id.in_(run_ids),
+                or_(
+                    WorkflowTask.task_type == REQUIREMENT_EXTRACTION_TASK,
+                    WorkflowTask.status == "failed",
+                ),
+            )
+        )
+        return [TaskBrief(**row._asdict()) for row in result.all()]
 
     async def try_reserve_retry_budget(
         self, run_id: uuid.UUID, cost: int, ceiling: int
@@ -659,6 +796,68 @@ class WorkflowRepository:
                 WorkflowTask.retry_due_at.is_not(None),
             )
             .values(retry_due_at=None)
+            .execution_options(synchronize_session=False)
+        )
+
+    async def record_task_documents(
+        self, task_id: uuid.UUID, document_ids: list[uuid.UUID]
+    ) -> None:
+        """PR 51: the documents a requirement extraction read on its first
+        attempt, in order, kept in its input_refs so a retry reads the same
+        ones (orchestration/nodes/requirement_extraction.py). Ids of
+        documents, not chunks: the tasks read returns input_refs and is
+        polled, and a bid has a handful of documents but thousands of
+        chunks."""
+        task = await self._session.get(WorkflowTask, task_id)
+        if task is None:
+            raise ValueError(f"WorkflowTask {task_id} not found")
+        task.input_refs = {**task.input_refs, "document_ids": [str(d) for d in document_ids]}
+
+    async def plan_task_progress(self, task_id: uuid.UUID, total: int) -> None:
+        """PR 51: the number of parts this task will work through, written
+        before it counts any. Neither number goes down: a retry that plans
+        fewer keeps the larger total, and keeps the parts already done."""
+        await self._session.execute(
+            sa_update(WorkflowTask)
+            .where(WorkflowTask.id == task_id)
+            .values(
+                progress_total=func.greatest(func.coalesce(WorkflowTask.progress_total, 0), total),
+                progress_done=func.coalesce(WorkflowTask.progress_done, 0),
+            )
+            .execution_options(synchronize_session=False)
+        )
+
+    async def record_part_done(self, task_id: uuid.UUID, position: int) -> None:
+        """PR 51: parts 1 to `position` are done. Only ever raises the count
+        (a retry walks the parts done before again without moving it), never
+        past the total, and only while the task runs: a cancelled run's task
+        is skipped and its count stays where it was."""
+        await self._session.execute(
+            sa_update(WorkflowTask)
+            .where(
+                WorkflowTask.id == task_id,
+                WorkflowTask.status == "running",
+                WorkflowTask.progress_total.is_not(None),
+            )
+            .values(
+                progress_done=func.greatest(
+                    WorkflowTask.progress_done, func.least(position, WorkflowTask.progress_total)
+                )
+            )
+            .execution_options(synchronize_session=False)
+        )
+
+    async def finish_task_progress(self, task_id: uuid.UUID) -> None:
+        """PR 51: every part is done. In the transaction that marks the task
+        completed, under the same condition (still pending or running)."""
+        await self._session.execute(
+            sa_update(WorkflowTask)
+            .where(
+                WorkflowTask.id == task_id,
+                WorkflowTask.status.in_(_UNFINISHED_TASK_STATUSES),
+                WorkflowTask.progress_total.is_not(None),
+            )
+            .values(progress_done=WorkflowTask.progress_total)
             .execution_options(synchronize_session=False)
         )
 
