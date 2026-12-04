@@ -32,8 +32,8 @@ class PatchComplianceRequest(BaseModel):
     """G7's PATCH /compliance/{compliance_id} - a human override. Both
     fields optional (a reviewer may edit just the status, just the
     reasoning, or both) but at least one edit is expected; the route itself
-    still always sets human_approved=True and always audits, even if only
-    one field changed.
+    still always sets human_approved=True and audits any change, even of
+    one field (PR 52: an override that changes nothing writes no row).
     """
 
     status: ComplianceStatus | None = None

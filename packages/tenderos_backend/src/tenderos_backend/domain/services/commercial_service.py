@@ -377,7 +377,14 @@ async def resolve_pricing_finding_in_uow(
 ) -> PricingFinding:
     """The transaction-open, no-commit core of resolve_pricing_finding,
     which opens its own UnitOfWork, calls this and commits once - see
-    compliance_service.approve_compliance_entry_in_uow's own docstring."""
+    compliance_service.approve_compliance_entry_in_uow's own docstring.
+
+    PR 52 (decision 0148): resolving a finding already resolved writes no
+    audit row (pricing_finding_resolve is in the bid's history, where a
+    second click showed a second resolve). Only a person resolves a pricing
+    finding, so already resolved is that person's act, recorded once. The
+    grounding still runs: it is idempotent (its fingerprint check), so a
+    repeat adds no link and no bump."""
     finding = await uow.commercial.get_pricing_finding(pricing_finding_id)
     if finding is None:
         raise PricingFindingNotFoundError()
@@ -397,17 +404,18 @@ async def resolve_pricing_finding_in_uow(
     before = {"resolved": finding.resolved}
     updated = await uow.commercial.update_pricing_finding(pricing_finding_id, resolved=True)
     await _ground_pricing_finding(uow, updated)
-    await uow.audit.create(
-        organization_id=tender.organization_id,
-        actor_type="user",
-        actor_id=str(actor_user_id),
-        action="pricing_finding_resolve",
-        tender_id=tender.id,
-        target_type="pricing_finding",
-        target_id=pricing_finding_id,
-        before=before,
-        after={"resolved": True},
-    )
+    if not before["resolved"]:
+        await uow.audit.create(
+            organization_id=tender.organization_id,
+            actor_type="user",
+            actor_id=str(actor_user_id),
+            action="pricing_finding_resolve",
+            tender_id=tender.id,
+            target_type="pricing_finding",
+            target_id=pricing_finding_id,
+            before=before,
+            after={"resolved": True},
+        )
     return updated
 
 

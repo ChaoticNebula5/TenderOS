@@ -13,6 +13,10 @@ audited before, through their real routes.
   all: no row, no history row, no state version, no outbox event.
 - A proposal section names who last edited it (migration 056), served with
   the editor's name; a redraft, a new row, names nobody.
+- Picking a candidate, approving or overriding a compliance entry and
+  resolving a pricing finding were audited before PR 52 on every request;
+  each now writes its row only on a change, so sending one twice shows it
+  once in the history.
 
 The history read's own rules are in test_bid_history_routes.py.
 """
@@ -26,6 +30,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from tenderos_backend.db.models.audit import AuditEvent
+from tenderos_backend.db.models.document import Document
 from tenderos_backend.db.models.knowledge import TenderKnowledgeSelection
 from tenderos_backend.db.models.outbox import OutboxEvent
 from tenderos_backend.db.unit_of_work import UnitOfWork
@@ -319,6 +324,188 @@ async def test_the_same_selection_twice_changes_the_bid_once_and_keeps_who_chose
         chosen.selected_at,
         "matches the site lead role",
     )
+
+
+async def _role_matches(tender_id: str, *employee_ids: str) -> tuple[str, list[str]]:
+    """A role on the bid with one match, never picked, per employee."""
+    async with UnitOfWork() as uow:
+        role = await uow.talent.create_role_requirement(
+            tender_id=uuid.UUID(tender_id),
+            role_name="Site lead",
+            content_fingerprint=uuid.uuid4().hex,
+        )
+        matches = [
+            await uow.talent.create_role_match(role.id, uuid.UUID(employee), score=0.5)
+            for employee in employee_ids
+        ]
+        await uow.commit()
+        return str(role.id), [str(m.id) for m in matches]
+
+
+async def test_the_same_pick_twice_is_one_row_and_a_deselect_never_picked_writes_nothing(
+    client: TestClient, register_actor
+):
+    headers, user_id, org_id = register_actor()
+    tender_id = _bid(client, headers, org_id)
+    dana = await _employee(org_id, "Dana Whitfield")
+    ravi = await _employee(org_id, "Ravi Menon")
+    role_id, (dana_match, _ravi_match) = await _role_matches(tender_id, dana, ravi)
+    start = await _version(tender_id)
+
+    def pick(employee: str, selected: bool, key: str) -> Callable[[], object]:
+        def send() -> None:
+            response = client.post(
+                f"/roles/{role_id}/select-candidate",
+                json={"employee_knowledge_item_id": employee, "selected": selected},
+                headers={**headers, "Idempotency-Key": key},
+            )
+            assert response.status_code == 200, response.text
+
+        return send
+
+    [picked] = await _written(tender_id, pick(dana, True, "pick-1"))
+    assert (picked.action, picked.actor_id, str(picked.target_id)) == (
+        "role_select",
+        user_id,
+        dana_match,
+    )
+    assert await _version(tender_id) == start + 1
+
+    # The same pick under a new key (a double click, a retry): nothing.
+    assert await _written(tender_id, pick(dana, True, "pick-2")) == []
+    assert await _version(tender_id) == start + 1
+
+    # human_selected is NOT NULL: a match never picked is not selected, so
+    # deselecting it changes nothing.
+    assert await _written(tender_id, pick(ravi, False, "unpick-ravi")) == []
+    assert await _version(tender_id) == start + 1
+
+    # Deselecting the pick is a change.
+    [unpicked] = await _written(tender_id, pick(dana, False, "unpick-dana"))
+    assert unpicked.action == "role_deselect"
+    assert await _version(tender_id) == start + 2
+
+
+async def _document(tender_id: str, text: str) -> tuple[uuid.UUID, uuid.UUID]:
+    """A parsed client document on the bid, and its one chunk."""
+    async with UnitOfWork() as uow:
+        document = Document(
+            tender_id=uuid.UUID(tender_id),
+            side="client",
+            doc_type="rfp",
+            filename="schedule-b.xlsx",
+            storage_key=uuid.uuid4().hex,
+            sha256=uuid.uuid4().hex,
+            parse_status="parsed",
+        )
+        uow.session.add(document)
+        await uow.session.flush()
+        chunk = await uow.documents.create_chunk(
+            document_id=document.id,
+            chunk_index=0,
+            chunk_text=text,
+            normalized_text=text.lower(),
+            content_hash=uuid.uuid4().hex,
+        )
+        await uow.commit()
+        return document.id, chunk.id
+
+
+async def test_approving_or_overriding_compliance_again_writes_nothing(
+    client: TestClient, register_actor
+):
+    headers, _, org_id = register_actor()
+    tender_id = _bid(client, headers, org_id)
+    text = "The bidder shall maintain a site office within ten kilometres."
+    _, chunk_id = await _document(tender_id, text)
+    async with UnitOfWork() as uow:
+        requirement = await uow.requirements.create(
+            tender_id=uuid.UUID(tender_id),
+            display_code="REQ-001",
+            requirement_text=text,
+            normalized_text=text.lower(),
+            category="eligibility",
+            mandatory=True,
+            source_chunk_id=chunk_id,
+            content_fingerprint=uuid.uuid4().hex,
+        )
+        entry = await uow.compliance.create_compliance_entry(
+            requirement_id=requirement.id,
+            status="partially_compliant",
+            reasoning_summary="The office is 12 km away.",
+        )
+        await uow.commit()
+    start = await _version(tender_id)
+
+    def approve() -> None:
+        response = client.post(
+            f"/compliance/{entry.id}/approve",
+            json={"status": "partially_compliant"},
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+
+    def override(body: dict) -> Callable[[], object]:
+        def send() -> None:
+            response = client.patch(f"/compliance/{entry.id}", json=body, headers=headers)
+            assert response.status_code == 200, response.text
+
+        return send
+
+    [approved] = await _written(tender_id, approve)
+    assert approved.action == "compliance_approve"
+    assert await _version(tender_id) == start + 1
+    # Approving an approved entry again: nothing.
+    assert await _written(tender_id, approve) == []
+    assert await _version(tender_id) == start + 1
+
+    # A new status is a change, and so a row; sent again, nothing.
+    decision = {"status": "non_compliant", "reasoning_summary": "The office is 15 km away."}
+    [overridden] = await _written(tender_id, override(decision))
+    assert overridden.action == "compliance_override"
+    assert overridden.after["status"] == "non_compliant"
+    assert await _version(tender_id) == start + 2
+    assert await _written(tender_id, override(decision)) == []
+    assert await _written(tender_id, override({"status": "non_compliant"})) == []
+    assert await _version(tender_id) == start + 2
+
+    # New reasoning alone is a change: a row, but no bump (the graph does
+    # not carry the reasoning).
+    [reworded] = await _written(
+        tender_id, override({"reasoning_summary": "The office is 15 km away by road."})
+    )
+    assert reworded.before["reasoning_summary"] == "The office is 15 km away."
+    assert await _version(tender_id) == start + 2
+
+
+async def test_resolving_a_pricing_finding_again_writes_nothing(client: TestClient, register_actor):
+    headers, user_id, org_id = register_actor()
+    tender_id = _bid(client, headers, org_id)
+    document_id, _ = await _document(tender_id, "Line total mismatch.")
+    async with UnitOfWork() as uow:
+        sheet = await uow.commercial.create_pricing_document(
+            tender_id=uuid.UUID(tender_id), document_id=document_id, sheet_name="Schedule"
+        )
+        finding = await uow.commercial.create_pricing_finding(
+            tender_id=uuid.UUID(tender_id),
+            finding_type="wrong_total",
+            note="Line total mismatch.",
+            content_fingerprint=uuid.uuid4().hex,
+            pricing_document_id=sheet.id,
+        )
+        await uow.commit()
+    start = await _version(tender_id)
+
+    def resolve() -> None:
+        response = client.post(f"/pricing-findings/{finding.id}/resolve", headers=headers)
+        assert response.status_code == 200, response.text
+
+    [resolved] = await _written(tender_id, resolve)
+    assert (resolved.action, resolved.actor_id) == ("pricing_finding_resolve", user_id)
+    # Its evidence link is a graph node: one bump, on the first resolve.
+    assert await _version(tender_id) == start + 1
+    assert await _written(tender_id, resolve) == []
+    assert await _version(tender_id) == start + 1
 
 
 async def test_a_section_names_its_last_editor_and_a_redraft_names_nobody(

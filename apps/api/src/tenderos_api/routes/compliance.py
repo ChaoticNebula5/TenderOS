@@ -48,8 +48,9 @@ async def patch_compliance(
     current_user: User = Depends(require_permission("approve_compliance")),
 ) -> ComplianceResponse:
     """A human directly overriding the proposed status and/or reasoning -
-    always audited, always sets human_approved=True (compliance_service.
-    override_compliance_entry). Unlike requirements' PATCH (which supports a
+    audited whenever it changes the entry (PR 52: a repeat that changes
+    nothing writes no row), always sets human_approved=True
+    (compliance_service.override_compliance_entry). Unlike requirements' PATCH (which supports a
     bare confirm with no field edits), this route expects at least one real
     edit; PRD 8.4's evidence-sufficiency invariant is NOT re-checked against
     an override - a human overriding the system's own proposal is exactly

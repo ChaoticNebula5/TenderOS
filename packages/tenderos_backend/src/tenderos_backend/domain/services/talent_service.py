@@ -689,21 +689,25 @@ async def _set_human_selected_in_uow(
 
     before = {"human_selected": match.human_selected}
     updated = await uow.talent.update_role_match(role_match_id, human_selected=selected)
-    await uow.audit.create(
-        organization_id=tender.organization_id,
-        actor_type="user",
-        actor_id=str(actor_user_id),
-        action="role_select" if selected else "role_deselect",
-        tender_id=tender.id,
-        target_type="role_match",
-        target_id=role_match_id,
-        before=before,
-        after={"human_selected": selected},
-    )
-    # Part C's State-version invariant: "role assignment change" is one
-    # of the listed graph-relevant mutations. Only when it changed (plan
-    # item 95): re-selecting a selected candidate changes no FILLS edge.
+    # Only when it changed. The bump since plan item 95: re-selecting a
+    # selected candidate changes no FILLS edge (Part C's State-version
+    # invariant lists "role assignment change"). The audit row since PR 52
+    # (decision 0148): role_select and role_deselect are in the bid's
+    # history, and a double click or a retry under a new key showed the
+    # pick twice. human_selected is NOT NULL, so a match never picked is
+    # simply not selected, and deselecting it changes nothing.
     if before["human_selected"] != selected:
+        await uow.audit.create(
+            organization_id=tender.organization_id,
+            actor_type="user",
+            actor_id=str(actor_user_id),
+            action="role_select" if selected else "role_deselect",
+            tender_id=tender.id,
+            target_type="role_match",
+            target_id=role_match_id,
+            before=before,
+            after={"human_selected": selected},
+        )
         await uow.tenders.bump_state_version(tender.id)
     return updated
 
