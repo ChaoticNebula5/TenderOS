@@ -77,7 +77,8 @@ TENDER_STATUS_ACTIONS: dict[str, str] = {
 TENDER_DETAILS_EDIT = "tender_details_edit"
 # TenderOS finished a task (WorkflowRepository.mark_task_completed).
 TASK_COMPLETED = "task_completed"
-# A person chose, or dropped, a knowledge item for a bid
+# A person chose a knowledge item for a bid, or excluded it (an item never
+# chosen included), written only when that changes the selection
 # (knowledge_service.record_knowledge_selection_in_uow).
 KNOWLEDGE_SELECT = "knowledge_select"
 KNOWLEDGE_DESELECT = "knowledge_deselect"

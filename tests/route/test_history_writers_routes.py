@@ -8,7 +8,9 @@ audited before, through their real routes.
   number.
 - Choosing knowledge for a bid (PUT .../knowledge-selections/{item}):
   knowledge_select or knowledge_deselect, at the one writer every selection
-  passes through.
+  passes through, only for a change. A first deselect is a change (never
+  chosen is its own state); a PUT that changes nothing writes nothing at
+  all: no row, no history row, no state version, no outbox event.
 - A proposal section names who last edited it (migration 056), served with
   the editor's name; a redraft, a new row, names nobody.
 
@@ -24,6 +26,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from tenderos_backend.db.models.audit import AuditEvent
+from tenderos_backend.db.models.knowledge import TenderKnowledgeSelection
+from tenderos_backend.db.models.outbox import OutboxEvent
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import tender_service
 
@@ -212,30 +216,109 @@ async def test_choosing_knowledge_for_a_bid_is_audited_and_shown_to_every_member
     assert "matches the site lead role" not in str(page)
 
 
-async def test_deselecting_knowledge_never_chosen_for_the_bid_writes_nothing(
+async def _version(tender_id: str) -> int:
+    async with UnitOfWork() as uow:
+        tender = await uow.tenders.get(uuid.UUID(tender_id))
+        assert tender is not None
+        return tender.state_version
+
+
+async def _selection_events(tender_id: str) -> list[OutboxEvent]:
+    """The bid's KnowledgeSelectionChanged outbox rows."""
+    query = select(OutboxEvent).where(
+        OutboxEvent.event_type == "KnowledgeSelectionChanged",
+        OutboxEvent.payload["tender_id"].astext == tender_id,
+    )
+    async with UnitOfWork() as uow:
+        return list((await uow.session.execute(query)).scalars())
+
+
+async def _selection(tender_id: str, item_id: str) -> TenderKnowledgeSelection:
+    async with UnitOfWork() as uow:
+        row = await uow.knowledge.get_selection(uuid.UUID(tender_id), uuid.UUID(item_id))
+        assert row is not None
+        return row
+
+
+async def test_a_first_deselect_excludes_an_item_never_chosen_and_a_second_changes_nothing(
     client: TestClient, register_actor
 ):
-    # An item with no selection row was never chosen: not selected. A
-    # deselection leaves it so, and the history has nothing to show.
-    headers, _, org_id = register_actor()
+    # Never chosen is its own state (no selection row, no USED_IN edge).
+    # Excluding the item writes a row the projector turns into USED_IN
+    # {selected: false}, which D6 reads: a change like any other.
+    headers, user_id, org_id = register_actor()
     tender_id = _bid(client, headers, org_id)
     item_id = await _employee(org_id, "Ravi Menon")
     path = f"/tenders/{tender_id}/knowledge-selections/{item_id}"
+    start = await _version(tender_id)
+    answers: list[dict] = []
 
-    response = client.put(
-        path, json={"selected": False}, headers={**headers, "Idempotency-Key": "deselect-new"}
-    )
-    assert response.status_code == 200, response.text
-    assert response.json()["selected"] is False
-    assert await _rows(tender_id, "knowledge_select", "knowledge_deselect") == []
+    def deselect(key: str) -> None:
+        response = client.put(
+            path, json={"selected": False}, headers={**headers, "Idempotency-Key": key}
+        )
+        assert response.status_code == 200, response.text
+        answers.append(response.json())
 
-    # Choosing it afterwards is a change: one row.
-    response = client.put(
-        path, json={"selected": True}, headers={**headers, "Idempotency-Key": "select-new"}
+    first = await _written(tender_id, lambda: deselect("deselect-1"))
+    assert [(row.action, row.after) for row in first] == [
+        ("knowledge_deselect", {"selected": False})
+    ]
+    excluded = await _selection(tender_id, item_id)
+    assert (excluded.selected, str(excluded.deselected_by)) == (False, user_id)
+    assert await _version(tender_id) == start + 1
+    assert len(await _selection_events(tender_id)) == 1
+
+    # The same deselect again: nothing at all, and the same row answered.
+    assert await _written(tender_id, lambda: deselect("deselect-2")) == []
+    assert await _version(tender_id) == start + 1
+    assert len(await _selection_events(tender_id)) == 1
+    assert (await _selection(tender_id, item_id)).deselected_at == excluded.deselected_at
+    assert answers[1] == answers[0]
+
+
+async def test_the_same_selection_twice_changes_the_bid_once_and_keeps_who_chose_it(
+    client: TestClient, register_actor, add_member_with_role
+):
+    headers, user_id, org_id = register_actor(display_name="Asha Admin")
+    email = f"{uuid.uuid4()}@example.com"
+    manager, _, _ = register_actor(email=email)
+    add_member_with_role(headers, org_id, email, "bid_manager")
+    tender_id = _bid(client, headers, org_id)
+    item_id = await _employee(org_id, "Dana Whitfield")
+    path = f"/tenders/{tender_id}/knowledge-selections/{item_id}"
+    start = await _version(tender_id)
+
+    first = client.put(
+        path,
+        json={"selected": True, "change_reason": "matches the site lead role"},
+        headers={**headers, "Idempotency-Key": "select-1"},
     )
-    assert response.status_code == 200, response.text
+    assert first.status_code == 200, first.text
+    chosen = await _selection(tender_id, item_id)
+
+    # Another person sends the same selection with a reason of their own
+    # (a double click on a shared screen): a reason explains a change, and
+    # there is none, so it is dropped.
+    second = client.put(
+        path,
+        json={"selected": True, "change_reason": "clicked again"},
+        headers={**manager, "Idempotency-Key": "select-2"},
+    )
+    assert second.status_code == 200, second.text
+    assert second.json() == first.json()
+
+    assert await _version(tender_id) == start + 1
+    [event] = await _selection_events(tender_id)
+    assert event.payload["selected"] is True
     [row] = await _rows(tender_id, "knowledge_select", "knowledge_deselect")
-    assert row.action == "knowledge_select"
+    assert (row.action, row.actor_id) == ("knowledge_select", user_id)
+    kept = await _selection(tender_id, item_id)
+    assert (str(kept.selected_by), kept.selected_at, kept.change_reason) == (
+        user_id,
+        chosen.selected_at,
+        "matches the site lead role",
+    )
 
 
 async def test_a_section_names_its_last_editor_and_a_redraft_names_nobody(

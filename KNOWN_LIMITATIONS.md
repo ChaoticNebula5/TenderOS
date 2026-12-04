@@ -11189,9 +11189,12 @@ Resolves the entry above, "A rate-limited request (429) is shown as
   - `decide_gate`: nothing; `record_decision` replays an identical decision.
   - `trigger_graph_projection`: one more projection run; the projection is a
     rebuild, so the graph ends the same.
-  - `set_knowledge_selection`, `select_candidate`: the same selection, plus
-    one more audit row and one more `state_version` bump, so a report built
-    on the old version reads as stale and is generated again.
+  - `set_knowledge_selection`: nothing, since PR 52 (decision 0148). The
+    selection already matches, so no row, history row, `state_version` bump
+    or event is written, and the existing row is answered.
+  - `select_candidate`: the same selection, plus one more audit row and one
+    more `state_version` bump, so a report built on the old version reads as
+    stale and is generated again.
   - `generate_proposal`: the active operation if it is still running, else
     a second generation, which repeats the LLM spend on a live provider.
   - `create_workflow_run`: 409 `WORKFLOW_RUN_ACTIVE` naming the first run
@@ -13790,5 +13793,6 @@ Plan item 66, work item B6 (decision 0148). `GET /tenders/{tender_id}/history` s
 - **Rows less than a second apart can show out of order.** The order is the database clock's, and a clock corrected backwards reorders them: on 2026-12-04 the development Docker VM's clock stepped back about 0.3 s between two requests. Only rows that close together are affected.
 - **A requirement confirmed without `action` reads "edited".** The PATCH stores a bare confirm sent with no action as an edit.
 - **A target removed since has no label.** A requirement merged away, say, is served with its kind and id only.
+- **A reason sent with an unchanged knowledge selection is dropped.** A PUT that leaves an item as it is writes nothing, its reason included: a reason explains a change. The selection keeps the reason, person and time of the change that set it.
 - **One section in the development data names its editor.** Migration 056 read the newest person edit of each section from its audit rows: 1 of 716 sections had one.
 - **No screen reads the history yet.** `client.ts` carries the types; the redesign's bid page and its full history use them.
