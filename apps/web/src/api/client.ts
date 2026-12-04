@@ -720,6 +720,124 @@ export function getTender(tenderId: string): Promise<BidListItemResponse> {
   return apiFetch<BidListItemResponse>(`/tenders/${tenderId}`);
 }
 
+// PR 52: a bid's history (GET /tenders/{tender_id}/history), mirrors
+// apps/api/src/tenderos_api/schemas/history.py. Rows grouped on the server:
+// one actor, one family, no more than 10 minutes between rows. An entry
+// carries action keys, the actor, times, counts and target labels, never a
+// before or after value or a note. Pricing rows reach pricing roles only.
+// tests/unit/test_history_schema.py holds these lists equal to the API's.
+export type HistoryFamily =
+  | "bid"
+  | "documents"
+  | "run"
+  | "tenderos_work"
+  | "requirements"
+  | "submission_items"
+  | "compliance"
+  | "team"
+  | "knowledge"
+  | "proposal"
+  | "red_team"
+  | "reviews"
+  | "pricing";
+
+export type HistoryActionKey =
+  | "bid_created"
+  | "bid_marked_submitted"
+  | "bid_marked_withdrawn"
+  | "bid_marked_won"
+  | "bid_marked_lost"
+  | "bid_reopened"
+  | "bid_details_edited"
+  | "document_added"
+  | "run_started"
+  | "run_cancelled"
+  | "run_stopped_worker_lost"
+  | "run_stopped_timed_out"
+  | "work_finished"
+  | "requirement_confirmed"
+  | "requirement_set_aside"
+  | "requirement_edited"
+  | "requirements_merged"
+  | "requirement_split"
+  | "submission_item_changed"
+  | "compliance_approved"
+  | "compliance_overridden"
+  | "compliance_approval_cleared_on_reevaluation"
+  | "compliance_approval_cleared_on_requirement_edit"
+  | "candidate_selected"
+  | "candidate_deselected"
+  | "knowledge_selected"
+  | "knowledge_deselected"
+  | "proposal_section_edited"
+  | "redteam_finding_resolved"
+  | "review_decided"
+  | "pricing_finding_resolved";
+
+// What a label's fields hold, by kind: document (name: file name);
+// requirement and compliance_entry (code: the requirement's code, name: its
+// opening words); proposal_section (name); approval_gate (name: the review
+// type, detail: its decision); role_match (name: the role, detail: the
+// person); redteam_finding (name: its category); submission_item (name);
+// pricing_finding (name: its type, detail: the sheet); knowledge_item
+// (name: its title, detail: its type); workflow_task (name: the task type).
+// A target since removed has no name.
+export type HistoryTargetKind =
+  | "document"
+  | "requirement"
+  | "compliance_entry"
+  | "proposal_section"
+  | "approval_gate"
+  | "role_match"
+  | "redteam_finding"
+  | "submission_item"
+  | "pricing_finding"
+  | "knowledge_item"
+  | "workflow_task";
+
+export interface HistoryActor {
+  kind: "person" | "tenderos";
+  user_id: string | null;
+  display_name: string | null;
+}
+
+export interface HistoryTargetLabel {
+  kind: HistoryTargetKind;
+  id: string;
+  name: string | null;
+  code: string | null;
+  detail: string | null;
+}
+
+export interface BidHistoryEntry {
+  id: string;
+  family: HistoryFamily;
+  actor: HistoryActor;
+  at: string;
+  first_at: string;
+  count: number;
+  counts: Partial<Record<HistoryActionKey, number>>;
+  labels: Partial<Record<HistoryActionKey, HistoryTargetLabel[]>>;
+}
+
+export interface BidHistoryPage {
+  entries: BidHistoryEntry[];
+  next_cursor: string | null;
+}
+
+// Newest first; pass a page's next_cursor for the older page. limit 1 to 50.
+export function getBidHistory(
+  tenderId: string,
+  cursor?: string,
+  limit?: number,
+): Promise<BidHistoryPage> {
+  const params = new URLSearchParams();
+  if (cursor !== undefined) params.set("cursor", cursor);
+  if (limit !== undefined) params.set("limit", String(limit));
+  const query = params.toString();
+  return apiFetch<BidHistoryPage>(`/tenders/${tenderId}/history${query ? `?${query}` : ""}`);
+}
+
 // ----------------------------------------------------------------------
 // G2. Documents - mirrors apps/api/src/tenderos_api/schemas/documents.py
 // ----------------------------------------------------------------------
@@ -1760,6 +1878,12 @@ export interface ProposalSectionResponse {
   status: string;
   created_at: string;
   updated_at: string;
+  // PR 52: who last edited this row's content and when, with their name.
+  // Optional: a body stored before PR 52 lacks them. Null when no person
+  // has edited the row (a redraft's new row included).
+  last_edited_by?: string | null;
+  last_edited_by_name?: string | null;
+  last_edited_at?: string | null;
 }
 
 export interface ProposalClaimResponse {

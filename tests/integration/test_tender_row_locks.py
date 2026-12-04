@@ -386,6 +386,7 @@ async def test_a_bid_edit_stores_both_the_field_and_the_new_version():
     before = await _state_version(bid.tender_id)
     await tender_service.update_tender(
         bid.tender_id,
+        actor_user_id=uuid.uuid4(),
         name="Renamed",
         due=Due(at=end_of_day_ist(date(2027, 3, 1)), time_set=False),
         status="submitted",

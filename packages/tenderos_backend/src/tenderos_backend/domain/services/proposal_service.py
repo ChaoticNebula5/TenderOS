@@ -1,5 +1,6 @@
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Protocol
 
 from tenderos_backend.agents.llm.client import LLMClient
@@ -769,8 +770,14 @@ async def update_section_content(
             raise TenderNotFoundError()
 
         before = {"content": section.content, "status": section.status}
+        # PR 52 (migration 056): who last edited this row and when, the
+        # one writer of both. A redraft is a new row with neither.
         updated = await uow.proposal.update_proposal_section(
-            section_id, content=content, status="review"
+            section_id,
+            content=content,
+            status="review",
+            last_edited_by=actor_user_id,
+            last_edited_at=datetime.now(UTC),
         )
         # The section's status is on its graph node; its content is not
         # (plan item 95). A first edit moves a draft to review.

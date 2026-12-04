@@ -13,6 +13,12 @@ class ProposalSectionResponse(BaseModel):
     status: str
     created_at: datetime
     updated_at: datetime
+    # PR 52 (migration 056): the person who last edited this row's content
+    # and when ("Edited by you just now"), with their name (PR 49). Null for
+    # a row no person has edited, a redraft's new row included.
+    last_edited_by: UUID | None = None
+    last_edited_by_name: str | None = None
+    last_edited_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 

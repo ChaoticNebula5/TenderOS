@@ -61,6 +61,13 @@ READ_MATRIX: tuple[Read, ...] = (
         ALL_ROLES,
     ),
     Read("GET", "/tenders/{tender_id}", lambda w: f"/tenders/{w.tender_id}", ALL_ROLES),
+    # PR 52: the bid's history, every member's (pricing rows filtered inside).
+    Read(
+        "GET",
+        "/tenders/{tender_id}/history",
+        lambda w: f"/tenders/{w.tender_id}/history",
+        ALL_ROLES,
+    ),
     Read(
         "GET",
         "/tenders/{tender_id}/documents",

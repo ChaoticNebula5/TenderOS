@@ -209,29 +209,41 @@ async def test_a_bid_edit_bumps_for_its_name_status_or_due_date_not_its_other_fa
     bid = await _bid()
     tender_id = bid["tender"]
     start = await _version(tender_id)
-    await tender_service.update_tender(tender_id, client_name="New Client")
+    await tender_service.update_tender(
+        tender_id, actor_user_id=bid["actor"], client_name="New Client"
+    )
     assert await _version(tender_id) == start, "the client name is not projected"
-    await tender_service.update_tender(tender_id, tender_number="GEM/2027/B/1234567")
-    await tender_service.update_tender(tender_id, estimated_value=Decimal("1500000.00"))
+    await tender_service.update_tender(
+        tender_id, actor_user_id=bid["actor"], tender_number="GEM/2027/B/1234567"
+    )
+    await tender_service.update_tender(
+        tender_id, actor_user_id=bid["actor"], estimated_value=Decimal("1500000.00")
+    )
     assert await _version(tender_id) == start, "the number and the estimate are not projected"
     await tender_service.update_tender(
-        tender_id, due=Due(at=end_of_day_ist(date(2027, 1, 15)), time_set=False)
+        tender_id,
+        actor_user_id=bid["actor"],
+        due=Due(at=end_of_day_ist(date(2027, 1, 15)), time_set=False),
     )
     assert await _version(tender_id) == start, "the same due changes nothing"
     # 00:30 IST on 15 Jan is 14 Jan 19:00 UTC: still 15 Jan in IST.
     await tender_service.update_tender(
-        tender_id, due=Due(at=datetime(2027, 1, 15, 0, 30, tzinfo=IST), time_set=True)
+        tender_id,
+        actor_user_id=bid["actor"],
+        due=Due(at=datetime(2027, 1, 15, 0, 30, tzinfo=IST), time_set=True),
     )
     assert await _version(tender_id) == start, "a new time on the same IST day changes nothing"
     updated = await tender_service.update_tender(
-        tender_id, due=Due(at=end_of_day_ist(date(2027, 2, 15)), time_set=False)
+        tender_id,
+        actor_user_id=bid["actor"],
+        due=Due(at=end_of_day_ist(date(2027, 2, 15)), time_set=False),
     )
     assert await _version(tender_id) == start + 1
     assert updated is not None and updated.updated_at is not None, "still readable after close"
-    await tender_service.update_tender(tender_id, due=None)
+    await tender_service.update_tender(tender_id, actor_user_id=bid["actor"], due=None)
     assert await _version(tender_id) == start + 2, "clearing the due changes the node's date"
-    await tender_service.update_tender(tender_id, name="Renamed Bid")
-    await tender_service.update_tender(tender_id, status="submitted")
+    await tender_service.update_tender(tender_id, actor_user_id=bid["actor"], name="Renamed Bid")
+    await tender_service.update_tender(tender_id, actor_user_id=bid["actor"], status="submitted")
     assert await _version(tender_id) == start + 4
 
 

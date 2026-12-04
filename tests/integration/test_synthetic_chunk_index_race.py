@@ -346,11 +346,13 @@ async def test_two_holders_of_the_same_certificate_in_one_sheet_both_import():
     assert len(set(cited)) == 1, "both certificates cite the one synthetic chunk"
 
 
-async def test_one_finding_resolved_twice_at_once_grounds_once_and_audits_what_it_found():
+async def test_one_finding_resolved_twice_at_once_grounds_once_and_audits_once():
     """A double submit of one finding. The second resolve waits for the
-    first, then reads the finding again under the tender's lock: it adds no
-    second chunk or link, and its audit row's "before" says the finding was
-    already resolved (read before the lock, it said unresolved)."""
+    first, then reads the finding again under the tender's lock and finds it
+    resolved: it adds no second chunk or link, and since PR 52 (decision
+    0148) writes no audit row, a resolve of a resolved finding changing
+    nothing. Read before the lock, it would see the finding unresolved and
+    write a second row with before {"resolved": False}."""
     tender_id = await _tender()
     document_id, pricing_document_id = await _pricing_document(tender_id)
     finding = await _finding(tender_id, pricing_document_id, "Item 4 total is wrong.")
@@ -382,4 +384,4 @@ async def test_one_finding_resolved_twice_at_once_grounds_once_and_audits_what_i
             .scalars()
             .all()
         )
-    assert befores == [{"resolved": False}, {"resolved": True}]
+    assert befores == [{"resolved": False}]

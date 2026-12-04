@@ -1,6 +1,6 @@
 import uuid
 from collections.abc import Awaitable, Callable
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 from tenderos_backend.core.bid_facts import Due
@@ -14,6 +14,7 @@ from tenderos_backend.domain.events.outbox_events import (
     tender_created_idempotency_key,
     tender_created_payload,
 )
+from tenderos_backend.domain.history import TENDER_DETAILS_EDIT, TENDER_STATUS_ACTIONS
 
 
 async def create_tender(
@@ -85,6 +86,8 @@ async def get_tender(tender_id: uuid.UUID) -> Tender | None:
 
 async def update_tender(
     tender_id: uuid.UUID,
+    *,
+    actor_user_id: uuid.UUID,
     name: str | None = None,
     status: str | None = None,
     client_name: Maybe[str | None] = UNSET,
@@ -94,7 +97,14 @@ async def update_tender(
 ) -> Tender | None:
     """name and status: None leaves them alone. The rest: UNSET leaves a
     field alone and None clears it (PR 50, decision 0146; the route passes
-    UNSET for a field the request did not send)."""
+    UNSET for a field the request did not send).
+
+    PR 52 (decision 0148): audited for the bid's history. A changed status
+    is its own action per status (TENDER_STATUS_ACTIONS), so history reads
+    "marked the bid submitted" from the action, never from an after value;
+    any other changed fact is one TENDER_DETAILS_EDIT row. Only a field
+    that actually changed counts: a PATCH that changes nothing writes no
+    row. actor_user_id is required, so no edit goes unaudited."""
     async with UnitOfWork() as uow:
         # Plan item 59, fix 7: locked before the comparison below, so a
         # second edit of the bid waits for this one and compares with what it
@@ -123,6 +133,16 @@ async def update_tender(
             or (status is not None and status != current.status)
         ):
             await uow.tenders.bump_state_version(tender_id)
+        # Read before update(), which writes these same attributes.
+        changed = _changed_details(
+            current,
+            name=name,
+            client_name=client_name,
+            tender_number=tender_number,
+            estimated_value=estimated_value,
+            due=due,
+        )
+        previous_status = current.status
         tender = await uow.tenders.update(
             tender_id,
             name=name,
@@ -135,8 +155,81 @@ async def update_tender(
         )
         if tender is None:
             return None
+        if status is not None and status != previous_status:
+            await uow.audit.create(
+                organization_id=tender.organization_id,
+                actor_type="user",
+                actor_id=str(actor_user_id),
+                action=TENDER_STATUS_ACTIONS[status],
+                tender_id=tender.id,
+                target_type="tender",
+                target_id=tender.id,
+                before={"status": previous_status},
+                after={"status": status},
+            )
+        if changed:
+            await uow.audit.create(
+                organization_id=tender.organization_id,
+                actor_type="user",
+                actor_id=str(actor_user_id),
+                action=TENDER_DETAILS_EDIT,
+                tender_id=tender.id,
+                target_type="tender",
+                target_id=tender.id,
+                before={field: old for field, (old, _) in changed.items()},
+                after={field: new for field, (_, new) in changed.items()},
+            )
         await uow.commit()
         return tender
+
+
+type _Stored = str | bool | None
+
+
+def _stored(value: str | Decimal | datetime | bool | None) -> _Stored:
+    """A fact as the audit row's JSON holds it: an amount as its plain
+    digits (never an exponent), an instant in ISO 8601."""
+    if isinstance(value, Decimal):
+        return format(value, "f")
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return value
+
+
+def _changed_details(
+    current: Tender,
+    *,
+    name: str | None,
+    client_name: Maybe[str | None],
+    tender_number: Maybe[str | None],
+    estimated_value: Maybe[Decimal | None],
+    due: Maybe[Due | None],
+) -> dict[str, tuple[_Stored, _Stored]]:
+    """Each bid fact other than the status that this edit changes, as
+    (before, after). A field not sent (None for the name, UNSET for the
+    rest), or sent with the value it already has, is left out. An estimate
+    compares as a number, so 1500000.5 and 1500000.50 are no change."""
+    changes: dict[str, tuple[_Stored, _Stored]] = {}
+    if name is not None and name != current.name:
+        changes["name"] = (current.name, name)
+    if client_name is not UNSET and client_name != current.client_name:
+        changes["client_name"] = (current.client_name, client_name)
+    if tender_number is not UNSET and tender_number != current.tender_number:
+        changes["tender_number"] = (current.tender_number, tender_number)
+    if estimated_value is not UNSET and estimated_value != current.estimated_value:
+        changes["estimated_value"] = (
+            _stored(current.estimated_value),
+            _stored(estimated_value),
+        )
+    if due is not UNSET:
+        new_at = due.at if due is not None else None
+        new_time_set = due.time_set if due is not None else False
+        if (new_at, new_time_set) != (current.submission_due_at, current.due_time_set):
+            changes["submission_due_at"] = (
+                _stored(current.submission_due_at),
+                _stored(new_at),
+            )
+    return changes
 
 
 def _due_date(due: Due | None) -> date | None:

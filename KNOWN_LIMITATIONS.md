@@ -11189,9 +11189,12 @@ Resolves the entry above, "A rate-limited request (429) is shown as
   - `decide_gate`: nothing; `record_decision` replays an identical decision.
   - `trigger_graph_projection`: one more projection run; the projection is a
     rebuild, so the graph ends the same.
-  - `set_knowledge_selection`, `select_candidate`: the same selection, plus
-    one more audit row and one more `state_version` bump, so a report built
-    on the old version reads as stale and is generated again.
+  - `set_knowledge_selection`: nothing, since PR 52 (decision 0148). The
+    selection already matches, so no row, history row, `state_version` bump
+    or event is written, and the existing row is answered.
+  - `select_candidate`: nothing. The `state_version` bump has been written
+    only on a change since plan item 95, and the audit row since PR 52
+    (decision 0148); the same selection again changes neither.
   - `generate_proposal`: the active operation if it is still running, else
     a second generation, which repeats the LLM spend on a live provider.
   - `create_workflow_run`: 409 `WORKFLOW_RUN_ACTIVE` naming the first run
@@ -13779,3 +13782,18 @@ PR 51 gave a run its step (where it is, or where it ended), its automatic revisi
 - **Nothing in the workflow closes a bid.** Only a person does, by setting the status to `submitted`, `withdrawn`, `won` or `lost` (any other value is refused with 422); a signed-off bid stays open until then.
 - **A failure recorded nowhere reads "unexpected error".** A run that failed outside any task, with no run error code, has no more specific reason (3 development runs on 2026-12-03).
 - **No screen reads these fields yet.** `client.ts` carries the types; the redesign's Home uses them.
+
+## [Phase 4 plan item 66, PR 52, 2026-12-04, decision 0148] Each bid's history: what stays open
+
+Plan item 66, work item B6 (decision 0148). `GET /tenders/{tender_id}/history` serves a bid's audit rows, newest first, grouped on the server into entries (one actor, one family, no more than 10 minutes between rows), a page at a time. An entry carries action keys, the actor's name, times, counts and target labels, never a before or after value or a person's note. Pricing rows reach pricing roles only. Editing bid facts and choosing knowledge for a bid are now audited, and TenderOS writes a row when it finishes a task. A proposal section names who last edited it (migration 056).
+
+- **TenderOS's own work shows from PR 52 on, and only finished tasks.** Reading the requirements, checking compliance, proposing the team and checking pricing each write one row when they first finish. Drafting, the red team, readiness and a review opening write none yet. Runs from before PR 52 show no TenderOS rows: a task's stored completion time is its latest, which a retry can move, so none was backfilled.
+- **Starting a pricing check, a red team, a draft or a graph projection by hand is not in the history.** None of these writes an audit row yet; B7b adds them.
+- **A row committed by a slow transaction can land behind a page already read.** A row's time is when its transaction began. A refresh shows it.
+- **Rows less than a second apart can show out of order.** The order is the database clock's, and a clock corrected backwards reorders them: on 2026-12-04 the development Docker VM's clock stepped back about 0.3 s between two requests. Only rows that close together are affected.
+- **A requirement confirmed without `action` reads "edited".** The PATCH stores a bare confirm sent with no action as an edit.
+- **A target removed since has no label.** A requirement merged away, say, is served with its kind and id only.
+- **A reason sent with an unchanged knowledge selection is dropped.** A PUT that leaves an item as it is writes nothing, its reason included: a reason explains a change. The selection keeps the reason, person and time of the change that set it.
+- **Some actions sent twice show twice.** Choosing knowledge, picking a candidate, approving or overriding compliance and resolving a pricing finding write a row only when they change something. Confirming, editing or setting aside a requirement, a submission item's status, resolving a red-team finding and editing a proposal section still write one on every request, even when a second changes nothing. A document sent for processing again reads "added a document" each time. A split sent twice splits twice. Each is open for a decision.
+- **One section in the development data names its editor.** Migration 056 read the newest person edit of each section from its audit rows: 1 of 716 sections had one.
+- **No screen reads the history yet.** `client.ts` carries the types; the redesign's bid page and its full history use them.

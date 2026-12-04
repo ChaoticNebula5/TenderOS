@@ -3,13 +3,15 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import and_, exists, func, literal, or_, select
 from sqlalchemy import update as sa_update
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tenderos_backend.core.config import settings
+from tenderos_backend.db.models.audit import AuditEvent
 from tenderos_backend.db.models.outbox import OutboxEvent
+from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.models.workflow import (
     ACTIVE_RUN_STATUSES,
     RUN_JOB_TIMEOUT,
@@ -19,6 +21,7 @@ from tenderos_backend.db.models.workflow import (
     WorkflowTask,
     WorkflowTaskDependency,
 )
+from tenderos_backend.db.repositories.audit import AuditRepository
 from tenderos_backend.db.repositories.outbox import OutboxRepository
 from tenderos_backend.domain.events.outbox_events import (
     AGGREGATE_APPROVAL_GATE,
@@ -42,6 +45,7 @@ from tenderos_backend.domain.events.outbox_events import (
     workflow_task_started_idempotency_key,
     workflow_task_started_payload,
 )
+from tenderos_backend.domain.history import TASK_COMPLETED
 
 # Phase 4 plan item 77 (user decision, 2026-11-14): when a run reaches a
 # terminal status, its tasks that never finished are "skipped", so no task
@@ -148,6 +152,9 @@ class WorkflowRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
         self._outbox = OutboxRepository(session)
+        # PR 52: mark_task_completed's history row, for the same coverage
+        # reason as the outbox row above.
+        self._audit = AuditRepository(session)
 
     async def create_run(
         self,
@@ -975,12 +982,21 @@ class WorkflowRepository:
         extraction node's chunk marks, say). Postgres re-checks the status
         on the row a cancel just committed, so this holds when the two race.
         Before, the task was read and written whatever its status.
+
+        PR 52 (decision 0148): also the bid's history row for TenderOS's
+        work, TASK_COMPLETED, written here so every task node is covered,
+        and only when this UPDATE wrote the task (a cancelled run's skipped
+        task gets none). Once per task: a replayed node completes its task
+        again, but TenderOS did that work once, and the task row this UPDATE
+        locked serialises two completions of one task.
         """
         result = await self._session.execute(
             sa_update(WorkflowTask)
             .where(WorkflowTask.id == task_id, WorkflowTask.status.in_(_UNFINISHED_TASK_STATUSES))
             .values(status="completed", output_refs=output_refs, completed_at=datetime.now(UTC))
-            .returning(WorkflowTask.workflow_run_id, WorkflowTask.task_type)
+            .returning(
+                WorkflowTask.workflow_run_id, WorkflowTask.task_type, WorkflowTask.assigned_agent
+            )
         )
         row = result.one_or_none()
         if row is None:
@@ -993,7 +1009,46 @@ class WorkflowRepository:
             payload=workflow_task_completed_payload(row.workflow_run_id, task_id, row.task_type),
             idempotency_key=workflow_task_completed_idempotency_key(task_id),
         )
+        await self._record_task_completed(task_id, row.workflow_run_id, row.assigned_agent)
         return True
+
+    async def _record_task_completed(
+        self, task_id: uuid.UUID, workflow_run_id: uuid.UUID, assigned_agent: str
+    ) -> None:
+        """The task's history row, at its first completion: its run's bid
+        and organization, and whether a row exists already, in one read."""
+        # A lookup in uq_audit_task_completed (migration 056). The action is
+        # written into the SQL as a literal, not sent as a parameter: the
+        # planner uses a partial index only when it can prove the query's
+        # condition implies the index's, which a parameter in a reused
+        # (generic) plan never lets it prove.
+        already = (
+            exists()
+            .where(
+                AuditEvent.action == literal(TASK_COMPLETED, literal_execute=True),
+                AuditEvent.target_id == task_id,
+            )
+            .correlate(None)
+        )
+        bid = (
+            await self._session.execute(
+                select(WorkflowRun.tender_id, Tender.organization_id, already.label("already"))
+                .join(Tender, Tender.id == WorkflowRun.tender_id)
+                .where(WorkflowRun.id == workflow_run_id)
+            )
+        ).one()
+        if bid.already:
+            return
+        await self._audit.create(
+            organization_id=bid.organization_id,
+            actor_type="agent",
+            actor_id=assigned_agent,
+            action=TASK_COMPLETED,
+            tender_id=bid.tender_id,
+            workflow_run_id=workflow_run_id,
+            target_type="workflow_task",
+            target_id=task_id,
+        )
 
     async def mark_task_failed(self, task_id: uuid.UUID, error_code: str) -> bool:
         """A task node's work raised: the task reads Failed, with the error,

@@ -28,6 +28,12 @@ class ProposalSection(UUIDPrimaryKeyMixin, Base):
         UniqueConstraint(
             "tender_id", "section_name", "version", name="uq_proposal_section_version"
         ),
+        # PR 52 (migration 056): an editor implies a time; a time with no
+        # editor is an edit whose user row was deleted (SET NULL).
+        CheckConstraint(
+            "last_edited_by IS NULL OR last_edited_at IS NOT NULL",
+            name="ck_proposal_section_last_edit",
+        ),
     )
 
     tender_id: Mapped[uuid.UUID] = mapped_column(
@@ -50,6 +56,16 @@ class ProposalSection(UUIDPrimaryKeyMixin, Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
+    # PR 52 (migration 056): the person who last edited this row's content,
+    # and when. Written only by proposal_service.update_section_content. A
+    # TenderOS redraft is a new row (version + 1) with neither set, so the
+    # name never outlives the text it describes.
+    last_edited_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL", name="fk_proposal_sections_last_edited_by"),
+        nullable=True,
+    )
+    last_edited_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
 
 
 class ProposalClaim(UUIDPrimaryKeyMixin, Base):

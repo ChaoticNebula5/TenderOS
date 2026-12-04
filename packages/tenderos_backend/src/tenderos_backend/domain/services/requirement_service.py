@@ -507,6 +507,16 @@ async def list_requirements_for_tender(tender_id: uuid.UUID) -> list[Requirement
         return await uow.requirements.list_for_tender(tender_id)
 
 
+# PR 52 (decision 0148): the stored action for each review, written out so
+# tests/unit/test_history_actions.py reads every action the code writes.
+# No action (field edits, or a bare confirm) is stored as an edit.
+REQUIREMENT_REVIEW_ACTIONS: dict[str | None, str] = {
+    None: "requirement_edit",
+    "confirm": "requirement_confirm",
+    "reject": "requirement_reject",
+}
+
+
 async def patch_requirement(
     requirement_id: uuid.UUID,
     organization_id: uuid.UUID,
@@ -617,7 +627,7 @@ async def patch_requirement(
             organization_id=organization_id,
             actor_type="user",
             actor_id=str(actor_user_id),
-            action=f"requirement_{action or 'edit'}",
+            action=REQUIREMENT_REVIEW_ACTIONS[action],
             tender_id=updated.tender_id,
             target_type="requirement",
             target_id=updated.id,

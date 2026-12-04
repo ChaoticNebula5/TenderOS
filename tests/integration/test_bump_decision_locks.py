@@ -193,12 +193,14 @@ async def test_two_bid_edits_each_take_their_before_under_the_lock(monkeypatch):
     bid = await _bid()
     start = await _version(bid.tender)
     reached, release = pause_once(monkeypatch, TenderRepository, "update", after=True)
-    first = asyncio.create_task(tender_service.update_tender(bid.tender, name="Renamed"))
+    first = asyncio.create_task(
+        tender_service.update_tender(bid.tender, actor_user_id=bid.actor, name="Renamed")
+    )
     one, two, seen = await first_then_second(
         first,
         reached,
         release,
-        lambda: tender_service.update_tender(bid.tender, name=bid.name),
+        lambda: tender_service.update_tender(bid.tender, actor_user_id=bid.actor, name=bid.name),
         "the second bid edit never waited for the first",
     )
     _no_errors(one, two)

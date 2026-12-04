@@ -60,6 +60,7 @@ from tenderos_backend.domain.events.outbox_events import (
     resume_merge_approved_idempotency_key,
     resume_merge_approved_payload,
 )
+from tenderos_backend.domain.history import KNOWLEDGE_DESELECT, KNOWLEDGE_SELECT
 from tenderos_backend.domain.policies.rbac import ACTION_ROLES
 from tenderos_backend.domain.services.document_service import create_synthetic_chunk
 
@@ -3551,9 +3552,10 @@ async def record_knowledge_selection_in_uow(
     actor_user_id: uuid.UUID,
     change_reason: str | None = None,
 ) -> TenderKnowledgeSelection:
-    """The transaction-open, no-commit core of set_knowledge_selection: the
-    selection row, a new state version and its KnowledgeSelectionChanged
-    event, for a caller that has already checked access.
+    """The transaction-open, no-commit core of set_knowledge_selection: for
+    a change, the selection row, a history row, a new state version and its
+    KnowledgeSelectionChanged event, for a caller that has already checked
+    access; for no change, nothing (below).
 
     increment_state_version, not bump_state_version (plan item 95): the new
     version is this event's identity (its outbox key, the reanalysis job id
@@ -3562,9 +3564,50 @@ async def record_knowledge_selection_in_uow(
     first's key and be dropped as a duplicate. Today every selection change
     commits on its own (set_knowledge_selection, one per request), but
     nothing structural stops a batch.
+
+    PR 52 (decision 0148): only a change is written. A change is an item
+    with no selection row yet, or a row whose `selected` differs from the
+    request. Never chosen is its own state, not "not selected": the
+    projector writes every row, selected=false included, as a USED_IN
+    edge, D6 (find_deselected_fact_still_used_contradictions) reads
+    USED_IN {selected: false}, and preview_impact reports no edge as never
+    selected. So a first deselect is a real exclusion: it writes the row,
+    a knowledge_deselect history row, the version and the event.
+
+    A call that changes nothing writes nothing: no upsert, no history row,
+    no state version, no event, and the existing row is returned, so the
+    response has the same shape. A version bump would queue
+    reanalyze_knowledge_selection_change, which re-runs compliance for the
+    affected requirements (model calls on a live provider) and can clear a
+    reviewer's approval; an upsert would rename selected_by and
+    selected_at after whoever clicked last. A reason sent with no change is
+    dropped: a reason explains a change.
+
+    The history row (knowledge_select or knowledge_deselect) is written
+    here, the one writer every selection passes through. The reason a
+    person gave is kept in its metadata and never served.
     """
+    # The bid's row lock first, the one increment_state_version below takes
+    # again: two calls for one bid queue here, so the second reads what the
+    # first committed, and a double click under two idempotency keys
+    # changes the bid once.
+    await uow.tenders.get_for_update(tender.id)
+    existing = await uow.knowledge.get_selection(tender.id, knowledge_item_id)
+    if existing is not None and existing.selected == selected:
+        return existing
     updated = await uow.knowledge.upsert_selection(
         tender.id, knowledge_item_id, selected, actor_user_id, change_reason
+    )
+    await uow.audit.create(
+        organization_id=tender.organization_id,
+        actor_type="user",
+        actor_id=str(actor_user_id),
+        action=KNOWLEDGE_SELECT if selected else KNOWLEDGE_DESELECT,
+        tender_id=tender.id,
+        target_type="knowledge_item",
+        target_id=knowledge_item_id,
+        after={"selected": selected},
+        metadata={"change_reason": change_reason} if change_reason else None,
     )
     await uow.tenders.increment_state_version(tender.id)
     # tender is the same ORM instance increment_state_version's own

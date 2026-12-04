@@ -10,6 +10,7 @@ from tenderos_backend.db.repositories.compliance import ComplianceRepository
 from tenderos_backend.db.repositories.documents import DocumentRepository
 from tenderos_backend.db.repositories.gates import GateRepository
 from tenderos_backend.db.repositories.graph_projection import GraphProjectionRepository
+from tenderos_backend.db.repositories.history import HistoryRepository
 from tenderos_backend.db.repositories.idempotency import IdempotencyRepository
 from tenderos_backend.db.repositories.knowledge import KnowledgeRepository
 from tenderos_backend.db.repositories.memberships import MembershipRepository
@@ -41,6 +42,7 @@ class UnitOfWork:
         self.refresh_tokens: RefreshTokenRepository
         self.operations: AsyncOperationRepository
         self.audit: AuditRepository
+        self.history: HistoryRepository
         self.workflow: WorkflowRepository
         self.gates: GateRepository
         self.documents: DocumentRepository
@@ -67,6 +69,7 @@ class UnitOfWork:
         self.refresh_tokens = RefreshTokenRepository(self.session)
         self.operations = AsyncOperationRepository(self.session)
         self.audit = AuditRepository(self.session)
+        self.history = HistoryRepository(self.session)
         self.workflow = WorkflowRepository(self.session)
         self.gates = GateRepository(self.session)
         self.documents = DocumentRepository(self.session)

@@ -583,6 +583,13 @@ async def approve_compliance_entry_in_uow(
     lands on a status other than the one approved; a different status raises
     ComplianceEntryChangedError before anything is written. Lock order: the
     entry, then the tender (the bump).
+
+    PR 52 (decision 0148): an entry already approved changes nothing, so it
+    writes no audit row (compliance_approve is in the bid's history, where a
+    second click showed a second approval) and no bump, the one condition
+    for both. Already approved also means no text change is pending: the
+    one writer of requirement_changed_at (requirement_service.
+    _mark_decision_predates_edit) clears the approval in the same write.
     """
     entry = await uow.compliance.get_compliance_entry_for_update(compliance_entry_id)
     if entry is None:
@@ -603,25 +610,24 @@ async def approve_compliance_entry_in_uow(
     updated = await uow.compliance.update_compliance_entry(
         compliance_entry_id, human_approved=True, requirement_changed_at=None
     )
-    await uow.audit.create(
-        organization_id=tender.organization_id,
-        actor_type="user",
-        actor_id=str(actor_user_id),
-        action="compliance_approve",
-        tender_id=tender.id,
-        target_type="compliance_entry",
-        target_id=compliance_entry_id,
-        before=before,
-        after={"human_approved": True, "status": updated.status},
-    )
     # Part C's State-version invariant: "compliance change" is one of
     # the listed graph-relevant mutations, bumped in the same
     # transaction as the write it accompanies (KNOWN_LIMITATIONS.md:
     # "[B7/B8] tenders.state_version was never bumped" - this call was
     # missing from B7 through this fix in B8). Only when it changed (plan
-    # item 95): approving an entry already approved changes no graph, and
-    # gate decisions resend approvals.
+    # item 95), and the audit row too (PR 52, above).
     if not before["human_approved"]:
+        await uow.audit.create(
+            organization_id=tender.organization_id,
+            actor_type="user",
+            actor_id=str(actor_user_id),
+            action="compliance_approve",
+            tender_id=tender.id,
+            target_type="compliance_entry",
+            target_id=compliance_entry_id,
+            before=before,
+            after={"human_approved": True, "status": updated.status},
+        )
         await uow.tenders.bump_state_version(tender.id)
     return updated
 
@@ -644,16 +650,23 @@ async def override_compliance_entry(
     reasoning_summary: str | None = None,
 ) -> ComplianceEntry:
     """G7's PATCH /compliance/{compliance_id} - a human directly overriding
-    the proposed status and/or reasoning. Always audited (Build Guide test:
-    "Human override audited") and always sets human_approved=True - an
-    entry a human has just edited is, by definition, one they've now taken
-    responsibility for, whether or not they separately call the approve
-    route too.
+    the proposed status and/or reasoning. Audited whenever it changes the
+    entry (Build Guide test: "Human override audited") and always sets
+    human_approved=True - an entry a human has just edited is, by
+    definition, one they've now taken responsibility for, whether or not
+    they separately call the approve route too.
 
     Plan item 59: the entry is read under its row lock, so the audit's
     "before" and the bump decision see the entry as it is now. No shown
     status: the person picks the status themselves. Lock order: the entry,
     then the tender.
+
+    PR 52 (decision 0148): an override that leaves the status, the
+    reasoning, the approval and who decided as they were changes nothing
+    and writes no audit row (compliance_override is in the bid's history,
+    where a second click showed a second override). A pending text change
+    means the entry is not approved (approve's docstring), so clearing it
+    is always counted as a change here.
     """
     async with UnitOfWork() as uow:
         entry = await uow.compliance.get_compliance_entry_for_update(compliance_entry_id)
@@ -689,22 +702,24 @@ async def override_compliance_entry(
             fields["reasoning_summary"] = reasoning_summary
 
         updated = await uow.compliance.update_compliance_entry(compliance_entry_id, **fields)
-        await uow.audit.create(
-            organization_id=tender.organization_id,
-            actor_type="user",
-            actor_id=str(actor_user_id),
-            action="compliance_override",
-            tender_id=tender.id,
-            target_type="compliance_entry",
-            target_id=compliance_entry_id,
-            before=before,
-            after={
-                "status": updated.status,
-                "reasoning_summary": updated.reasoning_summary,
-                "human_approved": True,
-                "decided_by": "reviewer",
-            },
-        )
+        after = {
+            "status": updated.status,
+            "reasoning_summary": updated.reasoning_summary,
+            "human_approved": True,
+            "decided_by": "reviewer",
+        }
+        if after != before:
+            await uow.audit.create(
+                organization_id=tender.organization_id,
+                actor_type="user",
+                actor_id=str(actor_user_id),
+                action="compliance_override",
+                tender_id=tender.id,
+                target_type="compliance_entry",
+                target_id=compliance_entry_id,
+                before=before,
+                after=after,
+            )
         # See approve_compliance_entry's own comment - same invariant, same
         # fix. The graph's Compliance node carries the status and the
         # approval, not the reasoning, so a reasoning-only override of an
