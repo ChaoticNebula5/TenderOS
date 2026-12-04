@@ -104,7 +104,13 @@ _EXPECTED_SUMMARY_KEYS = {
         "submission_item_count",
         "clarification_count",
     },
-    "compliance_review": {"compliance_entry_count", "pending_count", "high_risk_count"},
+    "compliance_review": {
+        "compliance_entry_count",
+        "pending_count",
+        "high_risk_count",
+        # PR 51: every entry by status, for Home's tally.
+        "status_counts",
+    },
     "resource_selection": {
         "role_count",
         "candidate_count",

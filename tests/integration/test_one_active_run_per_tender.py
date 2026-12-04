@@ -168,6 +168,8 @@ async def test_a_different_violation_is_not_reported_as_an_active_run(monkeypatc
             status="not-a-status",
             prompt_bundle_version=kwargs["prompt_bundle_version"],
             model_config_json=kwargs["model_config"],
+            # PR 51: set, so the bad status is this row's only fault.
+            max_revisions=2,
         )
         self._session.add(run)
         await self._session.flush()

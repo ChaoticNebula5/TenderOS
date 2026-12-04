@@ -13765,3 +13765,17 @@ PR 50 gave a bid a tender number, an estimated value (INR) and a due time stored
 - **Totals appear after the next validation.** Pricing sheets validated before PR 50 (480 in development) read `grand_total` and `currency` null until the workbook is validated again; a migration does not read object storage.
 - **Pricing findings' amounts are still floats.** `PricingFindingResponse.delta` and a finding's expected and actual values predate PR 50 and are numbers, not decimal strings.
 - **Answers stored before PR 50 replay without the new fields.** A bid's creation replays the body stored at the time, for the 24 hours a record is kept; the fields are optional in `client.ts`.
+
+## [Phase 4 plan item 66, PR 51, 2026-12-03, decision 0147] Where a run is and the bid list: what stays open
+
+PR 51 gave a run its step (where it is, or where it ended), its automatic revision passes and the revision limit it started with, and gave requirement extraction a progress count that never goes down (migration 055). The bid list (`GET /organizations/{org_id}/tenders`, open bids by default) and the bid read (`GET /tenders/{tender_id}`) now serve the same item: the bid's phase, its documents, its latest run, the review waiting on a person with who may decide it, and how the last run ended with a fixed reason code. A bid's status is one of five values; `created` is the open one.
+
+- **Home's review counts are the snapshot from when the review opened.** The open review on the bid list carries the summary stored when the gate opened; an edit since (a requirement accepted, a finding resolved) shows on the review page, which counts live, and not on Home until the next review opens.
+- **A new step or bid status needs a migration.** `ck_workflow_run_step` lists the 14 steps and `ck_tender_status` the five statuses, like the role constraints.
+- **A document parsed between two extraction attempts waits for the next run.** The first attempt freezes the documents it extracts; a retry extracts the same ones, so its progress can only go up. A document parsed after that is not extracted by this run, and readiness names it (`document_not_extracted`).
+- **Progress counts batches, not requirements.** Done equal to total while the run is still extracting means the mandatory requirements are being checked; that check has no count of its own. Only requirement extraction reports progress; tasks from before PR 51 have none.
+- **Runs from before PR 51 have no step, except those waiting for a person.** The 250 development runs waiting at a review took the step of that review; every other existing run reads null, and the bid's phase falls back to its run's latest review. Their revision count was read from their red-team passes (one less than the passes, at most 2), which counts one short for a run that failed inside a revision.
+- **A changed revision limit applies to runs started after it.** `MAX_REVISIONS` (0 to 5, default 2) is stored on each run when it starts; a run keeps the limit it started with.
+- **Nothing in the workflow closes a bid.** Only a person does, by setting the status to `submitted`, `withdrawn`, `won` or `lost` (any other value is refused with 422); a signed-off bid stays open until then.
+- **A failure recorded nowhere reads "unexpected error".** A run that failed outside any task, with no run error code, has no more specific reason (3 development runs on 2026-12-03).
+- **No screen reads these fields yet.** `client.ts` carries the types; the redesign's Home uses them.

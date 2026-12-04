@@ -43,6 +43,7 @@ async def mark_chunks_read(tender_id: uuid.UUID) -> uuid.UUID:
                 status="completed",
                 prompt_bundle_version="test",
                 model_config_json={},
+                max_revisions=2,  # PR 51: a run states its limit (create_run writes the setting)
             )
         )
         await session.flush()

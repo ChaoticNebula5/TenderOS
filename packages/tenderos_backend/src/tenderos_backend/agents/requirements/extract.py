@@ -1,6 +1,7 @@
 import logging
 import uuid
 from dataclasses import dataclass, field
+from typing import Protocol
 
 from tenderos_backend.agents.llm.client import (
     LLMClient,
@@ -28,6 +29,18 @@ from tenderos_backend.domain.services.requirement_service import (
 logger = logging.getLogger(__name__)
 
 _AGENT_NAME = "requirement_extraction"
+
+
+class ExtractionProgress(Protocol):
+    """PR 51: told how many batches there are before the first call, then
+    each batch's position (1-based) once its answer and trace are written.
+    The workflow node's records them on its task; the eval scripts pass
+    none. Each call commits on its own, so a screen sees it while the next
+    batch runs."""
+
+    async def planned(self, total: int) -> None: ...
+
+    async def batch_done(self, position: int) -> None: ...
 
 
 @dataclass
@@ -94,17 +107,24 @@ async def extract_requirements(
     tender_id: uuid.UUID,
     workflow_run_id: uuid.UUID | None = None,
     task_id: uuid.UUID | None = None,
+    progress: ExtractionProgress | None = None,
 ) -> ExtractionResult:
     """Called once by orchestration/nodes/requirement.py's real extraction
     node - one LLM call per ExtractionBatch (agents/requirements/batch.py),
     never one call per document or per tender. Every call, success or
     failure, gets one agent_traces row (E1).
+
+    PR 51: `progress` hears the batch count first, then each batch as it is
+    answered, in order. Batches are answered one at a time, so the batches
+    done are always a prefix: 1 to k.
     """
     system_prompt = load_prompt("requirement_extraction")
     batches = build_batches(chunks)
     result = ExtractionResult()
+    if progress is not None:
+        await progress.planned(len(batches))
 
-    for batch in batches:
+    for position, batch in enumerate(batches, start=1):
         user_prompt = _render_batch_prompt(batch)
         try:
             llm_result = await call_with_repair(
@@ -135,6 +155,8 @@ async def extract_requirements(
             status="completed",
             outcome=llm_result,
         )
+        if progress is not None:
+            await progress.batch_done(position)
 
         for item in llm_result.parsed.requirements:
             ref = batch.resolve(item.source_chunk_ref)

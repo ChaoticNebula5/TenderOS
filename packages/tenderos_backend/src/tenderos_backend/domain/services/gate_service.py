@@ -1,6 +1,7 @@
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import datetime
+from typing import Protocol
 
 from tenderos_backend.core.enums import Role
 from tenderos_backend.db.models.user import User
@@ -58,7 +59,18 @@ def role_may_decide(role: Role | str, gate_type: str) -> bool:
     return Role(role) in ACTION_ROLES[action_for_gate_type(gate_type)]
 
 
-def can_decide(role: Role | str | None, gate: ApprovalGate) -> bool:
+class DecidableGate(Protocol):
+    """What can_decide reads of a gate: an ApprovalGate, or the Home read's
+    GateBrief (PR 51), so both use this one rule."""
+
+    @property
+    def gate_type(self) -> str: ...
+
+    @property
+    def status(self) -> str: ...
+
+
+def can_decide(role: Role | str | None, gate: DecidableGate) -> bool:
     """PR 49: whether the decision buttons are offered to a caller with
     this role. True only while the gate is pending AND the role may decide
     its type, so a screen never offers a decision the server refuses for

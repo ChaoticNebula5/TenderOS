@@ -64,6 +64,18 @@ class EvidenceLink(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     content_fingerprint: Mapped[str] = mapped_column(nullable=False)
 
 
+# PR 51: the values ck_compliance_entry_status allows, in the order a tally
+# lists them (gate_summary_service.compliance_review_summary).
+COMPLIANCE_ENTRY_STATUSES = (
+    "fully_compliant",
+    "partially_compliant",
+    "non_compliant",
+    "clarification_required",
+    "evidence_unavailable",
+    "not_reviewed",
+)
+
+
 class ComplianceEntry(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "compliance_entries"
     __table_args__ = (

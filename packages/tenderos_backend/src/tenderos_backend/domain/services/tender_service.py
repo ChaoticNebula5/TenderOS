@@ -71,9 +71,11 @@ async def create_tender(
         return tender
 
 
-async def list_tenders(organization_id: uuid.UUID) -> list[Tender]:
+async def list_tenders(organization_id: uuid.UUID, state: str = "all") -> list[Tender]:
+    """PR 51: open, closed or all of the organization's bids, closest due
+    first (TenderRepository.list_for_organization)."""
     async with UnitOfWork() as uow:
-        return await uow.tenders.list_for_organization(organization_id)
+        return await uow.tenders.list_for_organization(organization_id, state)
 
 
 async def get_tender(tender_id: uuid.UUID) -> Tender | None:

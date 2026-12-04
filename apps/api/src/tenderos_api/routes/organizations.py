@@ -1,11 +1,14 @@
 from collections.abc import Sequence
+from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.models.user import User
 from tenderos_backend.db.unit_of_work import UnitOfWork
-from tenderos_backend.domain.services import membership_service, tender_service
+from tenderos_backend.domain.bid_progress import PHASE_LABELS
+from tenderos_backend.domain.services import bid_list_service, membership_service, tender_service
+from tenderos_backend.domain.services.bid_list_service import BidSummary, OpenGate
 
 from tenderos_api.dependencies import (
     AuthorizedActor,
@@ -20,13 +23,18 @@ from tenderos_api.errors import (
 )
 from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
 from tenderos_api.redaction import hide_member_email
+from tenderos_api.schemas.gates import GateDecider
 from tenderos_api.schemas.memberships import (
     AddMembershipRequest,
     ChangeMemberRoleRequest,
     MemberResponse,
     MembershipResponse,
 )
-from tenderos_api.schemas.tenders import TenderCreateRequest, TenderResponse
+from tenderos_api.schemas.tenders import (
+    BidListItemResponse,
+    TenderCreateRequest,
+    TenderResponse,
+)
 from tenderos_api.user_names import add_names, display_names
 
 router = APIRouter(prefix="/organizations", tags=["organizations"])
@@ -39,6 +47,92 @@ async def tender_responses(
     one names query for the whole list. routes/tenders.py uses it too."""
     responses = [TenderResponse.model_validate(t, from_attributes=True) for t in tenders]
     return await add_names(responses, {"created_by": "created_by_name"}, uow)
+
+
+def _open_gate(open_gate: OpenGate) -> dict:
+    """The open review as the response's discriminated union reads it. The
+    final review's snapshot is cut to its counts (PR 51): the blocker list
+    stays on the Readiness page."""
+    gate = open_gate.gate
+    summary = gate.summary
+    if gate.gate_type == "final_readiness":
+        summary = {
+            "ready": bool(summary.get("ready")),
+            "blocker_count": len(summary.get("blockers") or []),
+            "counts": summary.get("counts") or None,
+        }
+    return {
+        "gate_id": gate.id,
+        "gate_type": gate.gate_type,
+        "requested_at": gate.requested_at,
+        "summary": summary,
+        "deciders": [
+            GateDecider(user_id=user.id, display_name=user.display_name, role=role)
+            for user, role in open_gate.deciders
+        ],
+        "can_decide": open_gate.can_decide,
+    }
+
+
+async def bid_items(summaries: list[BidSummary]) -> list[BidListItemResponse]:
+    """PR 51 (decision 0147): the bids as the Home read and the bid read
+    serve them, with every name (the creator's, the decider of how the last
+    run ended) from one names query. routes/tenders.py uses it too."""
+    names = await display_names(user_id for s in summaries for user_id in s.user_ids)
+    items = []
+    for summary in summaries:
+        tender = TenderResponse.model_validate(summary.tender, from_attributes=True)
+        run = summary.run
+        outcome = summary.outcome
+        items.append(
+            BidListItemResponse.model_validate(
+                {
+                    **tender.model_dump(exclude={"submission_due_date"}),
+                    "created_by_name": names.get(tender.created_by) if tender.created_by else None,
+                    "phase": {"number": summary.phase, "label": PHASE_LABELS[summary.phase]},
+                    "documents": {
+                        "total": summary.documents.total,
+                        "parsed": summary.documents.parsed,
+                        "failed": summary.documents.failed,
+                    },
+                    "run": None
+                    if run is None
+                    else {
+                        "id": run.id,
+                        "status": run.status,
+                        "step": run.step,
+                        "revision_count": run.revision_count,
+                        "max_revisions": run.max_revisions,
+                        "started_at": run.started_at,
+                        "completed_at": run.completed_at,
+                        "extraction": None
+                        if summary.extraction is None or summary.extraction.progress_total is None
+                        else {
+                            "done": summary.extraction.progress_done,
+                            "total": summary.extraction.progress_total,
+                        },
+                    },
+                    "open_gate": None
+                    if summary.open_gate is None
+                    else _open_gate(summary.open_gate),
+                    "outcome": None
+                    if outcome is None
+                    else {
+                        "kind": outcome.kind,
+                        "gate_type": outcome.gate_type,
+                        "decided_by": outcome.decided_by,
+                        "decided_by_name": names.get(outcome.decided_by)
+                        if outcome.decided_by
+                        else None,
+                        "decided_at": outcome.decided_at,
+                        "reason": None
+                        if outcome.reason is None
+                        else {"code": outcome.reason.code, "message": outcome.reason.message},
+                    },
+                }
+            )
+        )
+    return items
 
 
 @router.post("/{org_id}/tenders", response_model=TenderResponse, status_code=201)
@@ -73,14 +167,22 @@ async def create_tender(
     return response
 
 
-@router.get("/{org_id}/tenders", response_model=list[TenderResponse])
+@router.get("/{org_id}/tenders", response_model=list[BidListItemResponse])
 async def list_tenders(
-    org_id: UUID, current_user: User = Depends(require_permission("view_bid"))
-) -> list[TenderResponse]:
+    org_id: UUID,
+    state: Literal["open", "closed", "all"] = Query(default="open"),
+    actor: AuthorizedActor = Depends(require_permission_with_org("view_bid")),
+) -> list[BidListItemResponse]:
+    """PR 51 (decision 0147): the one bid list, Home's and the Bids
+    screen's. Open bids by default (status "created"); closed (submitted,
+    withdrawn, won, lost) or all on request. Closest due first, no due last,
+    then by name and id. Each bid carries its phase, its latest run, the
+    review waiting on a person and how the last run ended, in a fixed number
+    of queries however many bids there are (Home polls it)."""
     # PR 47: every member reads the bid list (it was create_bid, so only a
     # bid manager or admin could load Home). Creating a bid is unchanged.
-    tenders = await tender_service.list_tenders(org_id)
-    return await tender_responses(tenders)
+    summaries = await bid_list_service.list_bids(org_id, state, actor.role)
+    return await bid_items(summaries)
 
 
 @router.post("/{org_id}/memberships", response_model=MembershipResponse, status_code=201)

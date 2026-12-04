@@ -3,24 +3,36 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from tenderos_backend.core.unset import UNSET, Maybe
 from tenderos_backend.db.models.user import User
-from tenderos_backend.domain.services import tender_service
+from tenderos_backend.domain.services import bid_list_service, tender_service
 
-from tenderos_api.dependencies import require_permission
-from tenderos_api.routes.organizations import tender_responses
-from tenderos_api.schemas.tenders import TenderResponse, TenderUpdateRequest
+from tenderos_api.dependencies import (
+    AuthorizedActor,
+    require_permission,
+    require_permission_with_org,
+)
+from tenderos_api.routes.organizations import bid_items, tender_responses
+from tenderos_api.schemas.tenders import (
+    BidListItemResponse,
+    TenderResponse,
+    TenderUpdateRequest,
+)
 
 router = APIRouter(prefix="/tenders", tags=["tenders"])
 
 
-@router.get("/{tender_id}", response_model=TenderResponse)
+@router.get("/{tender_id}", response_model=BidListItemResponse)
 async def get_tender(
-    tender_id: UUID, current_user: User = Depends(require_permission("view_bid"))
-) -> TenderResponse:
+    tender_id: UUID,
+    actor: AuthorizedActor = Depends(require_permission_with_org("view_bid")),
+) -> BidListItemResponse:
+    """PR 51 (decision 0147): the bid list's item for this one bid, built by
+    the same code, so the bid page and Home agree on its phase, its open
+    review and its last run's outcome."""
     # PR 47: every member reads the bid; editing it stays create_bid.
-    tender = await tender_service.get_tender(tender_id)
-    if tender is None:
+    summary = await bid_list_service.get_bid(tender_id, actor.role)
+    if summary is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found")
-    [response] = await tender_responses([tender])
+    [response] = await bid_items([summary])
     return response
 
 

@@ -3,7 +3,7 @@ import uuid
 from datetime import UTC, datetime
 
 import sqlalchemy as sa
-from sqlalchemy import select, text, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import TSQUERY
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -249,7 +249,14 @@ class DocumentRepository:
         )
         return list(result.scalars().all())
 
-    async def list_chunks_for_tender(self, tender_id: uuid.UUID) -> list[DocumentChunk]:
+    async def list_chunks_for_tender(
+        self, tender_id: uuid.UUID, document_ids: list[uuid.UUID] | None = None
+    ) -> list[DocumentChunk]:
+        # PR 51: `document_ids` limits the list to those documents: a
+        # requirement extraction's retry reads exactly the documents its
+        # first attempt read, so it builds the same batches and the same
+        # prompts (and its progress count stays true). The order is the
+        # same either way.
         # Ordered by (document, chunk_index) so batch.py's provenance-respecting
         # batcher sees each document's chunks contiguously and in original
         # reading order - it groups consecutive same-provenance chunks, which
@@ -262,7 +269,7 @@ class DocumentRepository:
         # so its cells never reach the extractor. Filtered here, in the one
         # query extraction reads, so a retry, a resume or a later re-run
         # cannot forget it. The workbook keeps its chunks.
-        result = await self._session.execute(
+        query = (
             select(DocumentChunk)
             .join(Document, DocumentChunk.document_id == Document.id)
             .where(
@@ -272,7 +279,30 @@ class DocumentRepository:
             )
             .order_by(DocumentChunk.document_id, DocumentChunk.chunk_index)
         )
+        if document_ids is not None:
+            query = query.where(Document.id.in_(document_ids))
+        result = await self._session.execute(query)
         return list(result.scalars().all())
+
+    async def parse_counts_for_tenders(
+        self, tender_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, dict[str, int]]:
+        """PR 51, the Home read: each bid's documents by parse status, in one
+        statement. Every document on the bid counts, a workbook included:
+        kinds are the classifier's guess until people set them (B8). A bid
+        with no documents has no entry."""
+        if not tender_ids:
+            return {}
+        result = await self._session.execute(
+            select(Document.tender_id, Document.parse_status, func.count())
+            .where(Document.tender_id.in_(tender_ids))
+            .group_by(Document.tender_id, Document.parse_status)
+        )
+        counts: dict[uuid.UUID, dict[str, int]] = {}
+        for tender_id, parse_status, count in result.all():
+            if tender_id is not None:  # always: the query asked for these ids
+                counts.setdefault(tender_id, {})[parse_status] = count
+        return counts
 
     async def mark_chunks_extracted(self, chunk_ids: list[uuid.UUID], task_id: uuid.UUID) -> None:
         """Plan item 104: records that this requirement extraction task read

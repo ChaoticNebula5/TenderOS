@@ -63,6 +63,10 @@ class ComplianceReviewSummary(BaseModel):
     compliance_entry_count: int
     pending_count: int
     high_risk_count: int
+    # PR 51: how many entries hold each status, zeros included (the keys
+    # are db/models/compliance.py COMPLIANCE_ENTRY_STATUSES), for Home's
+    # tally. Null for a review that opened before PR 51.
+    status_counts: dict[str, int] | None = None
 
 
 class ResourceSelectionSummary(BaseModel):

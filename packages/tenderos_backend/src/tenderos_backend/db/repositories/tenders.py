@@ -6,7 +6,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tenderos_backend.core.unset import UNSET, Maybe
-from tenderos_backend.db.models.tender import Tender
+from tenderos_backend.db.models.tender import (
+    CLOSED_TENDER_STATUSES,
+    OPEN_TENDER_STATUSES,
+    Tender,
+)
+
+# PR 51: which of an organization's bids a list returns.
+BID_LIST_STATES = ("open", "closed", "all")
+_STATE_STATUSES = {"open": OPEN_TENDER_STATUSES, "closed": CLOSED_TENDER_STATUSES}
 
 
 class TenderRepository:
@@ -62,9 +70,18 @@ class TenderRepository:
         that had inserted one and was waiting to bump."""
         return await self._session.get(Tender, tender_id, with_for_update={"key_share": True})
 
-    async def list_for_organization(self, organization_id: uuid.UUID) -> list[Tender]:
+    async def list_for_organization(
+        self, organization_id: uuid.UUID, state: str = "all"
+    ) -> list[Tender]:
+        """PR 51 (decision 0147): the organization's bids, open (status
+        "created"), closed (the other four statuses) or all, closest due
+        first. A bid with no due comes last; then by name, then by id, so
+        the order is total and a poll never reorders two equal bids."""
+        query = select(Tender).where(Tender.organization_id == organization_id)
+        if state != "all":
+            query = query.where(Tender.status.in_(_STATE_STATUSES[state]))
         result = await self._session.execute(
-            select(Tender).where(Tender.organization_id == organization_id)
+            query.order_by(Tender.submission_due_at.asc().nulls_last(), Tender.name, Tender.id)
         )
         return list(result.scalars().all())
 

@@ -18,6 +18,14 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from tenderos_backend.db.models.base import Base, CreatedAtMixin, UUIDPrimaryKeyMixin
 
+# PR 51 (migration 055, decision 0147): a bid's status. Nothing in the
+# workflow writes it; a person does, through PATCH. "created" is the one
+# open status (the Home read lists open bids); the other four close a bid.
+# ck_tender_status lists these, so a new status needs a migration.
+OPEN_TENDER_STATUSES = ("created",)
+CLOSED_TENDER_STATUSES = ("submitted", "withdrawn", "won", "lost")
+TENDER_STATUSES = OPEN_TENDER_STATUSES + CLOSED_TENDER_STATUSES
+
 
 class Tender(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     __tablename__ = "tenders"
@@ -36,6 +44,10 @@ class Tender(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
         CheckConstraint(
             "due_time_set = false OR submission_due_at IS NOT NULL",
             name="ck_tender_due_time_needs_due",
+        ),
+        CheckConstraint(
+            "status IN (" + ",".join(f"'{s}'" for s in TENDER_STATUSES) + ")",
+            name="ck_tender_status",
         ),
     )
 

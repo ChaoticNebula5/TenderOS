@@ -31,6 +31,31 @@ def _build_llm_client(organization_id: uuid.UUID) -> LLMClient:
     return build_llm_client(organization_id=organization_id)
 
 
+class _TaskProgress:
+    """PR 51: extract_requirements' progress, written on the extraction
+    task, each step in its own short transaction so a screen sees it while
+    the next batch runs. The repository's writes only ever raise the
+    numbers: a retry walks the batches answered before again (from the
+    answer cache) without moving the count, then counts on from there.
+
+    Batches only. After the last one the node verifies the mandatory
+    requirements; the task then reads done equal to total while it is still
+    running."""
+
+    def __init__(self, task_id: uuid.UUID) -> None:
+        self._task_id = task_id
+
+    async def planned(self, total: int) -> None:
+        async with UnitOfWork() as uow:
+            await uow.workflow.plan_task_progress(self._task_id, total)
+            await uow.commit()
+
+    async def batch_done(self, position: int) -> None:
+        async with UnitOfWork() as uow:
+            await uow.workflow.record_part_done(self._task_id, position)
+            await uow.commit()
+
+
 async def requirement_extraction_node(state: TenderState) -> dict:
     """Replaces B3's no-op requirement_stub_node - the graph's first real
     LLM-backed work, between supervisor (which marks status
@@ -61,7 +86,24 @@ async def requirement_extraction_node(state: TenderState) -> dict:
             )
         # Plan item 77: Running from here, committed before the extraction.
         await uow.workflow.mark_task_running(task.id)
-        chunks = await uow.documents.list_chunks_for_tender(tender_id)
+        # PR 51 (decision 0147): the first attempt records the documents it
+        # reads; a retry or a resume after RQ's kill reads exactly those.
+        # Chunks are ordered by document id and labelled by position, so a
+        # document parsed in between would shift every later batch: new
+        # prompts (the answer cache misses, and a live call is paid again)
+        # and a different batch count (progress would no longer be a fact).
+        # Such a document is left unread here and readiness names it
+        # (document_not_extracted), as for one parsed after extraction.
+        frozen = task.input_refs.get("document_ids")
+        if frozen is None:
+            chunks = await uow.documents.list_chunks_for_tender(tender_id)
+            await uow.workflow.record_task_documents(
+                task.id, list(dict.fromkeys(chunk.document_id for chunk in chunks))
+            )
+        else:
+            chunks = await uow.documents.list_chunks_for_tender(
+                tender_id, [uuid.UUID(document_id) for document_id in frozen]
+            )
         await uow.commit()
     read_chunk_ids = [chunk.id for chunk in chunks]
 
@@ -74,6 +116,7 @@ async def requirement_extraction_node(state: TenderState) -> dict:
             tender_id,
             workflow_run_id=workflow_run_id,
             task_id=task.id,
+            progress=_TaskProgress(task.id),
         )
 
         requirements = await persist_extraction_results(tender_id, extraction.requirements)
@@ -119,6 +162,8 @@ async def requirement_extraction_node(state: TenderState) -> dict:
                 )
 
         async with UnitOfWork() as uow:
+            # PR 51: done equals total, with the completion.
+            await uow.workflow.finish_task_progress(task.id)
             await uow.workflow.mark_task_completed(
                 task.id,
                 output_refs={

@@ -18,6 +18,13 @@ class WorkflowRunResponse(BaseModel):
     # JOB_TIMEOUT), None for any other run. Defaulted so an idempotent
     # replay of a body cached before this field existed still validates.
     error_code: str | None = None
+    # PR 51 (decision 0147): where the run is (core/enums.py RUN_STEPS; null
+    # before its first step), and where it ended once it has; its automatic
+    # revision passes so far and the limit it started with. Defaulted for a
+    # replayed body cached before PR 51.
+    step: str | None = None
+    revision_count: int = 0
+    max_revisions: int | None = None
 
     model_config = {"from_attributes": True}
 
@@ -74,5 +81,9 @@ class WorkflowTaskResponse(BaseModel):
     retry_due_at: datetime | None = None
     retrying: bool = False
     waiting_on_provider: bool = False
+    # PR 51: requirement extraction's batches answered out of batches to
+    # answer; null for every other task. Neither goes down across a retry.
+    progress_done: int | None = None
+    progress_total: int | None = None
 
     model_config = {"from_attributes": True}

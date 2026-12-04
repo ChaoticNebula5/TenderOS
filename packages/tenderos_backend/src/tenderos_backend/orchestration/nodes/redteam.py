@@ -133,12 +133,26 @@ async def targeted_replan_node(state: TenderState) -> dict:
         # these two or None).
         return {"revision_dispatch_target": "none"}
 
-    return {
+    # PR 51: the run's revision count, for the API (the routing reads the
+    # state's copy). GREATEST in the repository, so this node run again
+    # after a retry cannot lower it.
+    async with UnitOfWork() as uow:
+        await uow.workflow.record_revision_count(workflow_run_id, next_revision)
+        await uow.commit()
+    result: dict = {
         "dispatch_task_ids": dispatch_task_ids,
         "pre_revision_finding_ids": state["open_critical_finding_ids"],
         "revision_count": next_revision,
         "revision_dispatch_target": revision_dispatch_target,
     }
+    if revision_dispatch_target == "specialist_dispatch":
+        # PR 51: under budget, cost_budget_gate_node writes no status, so
+        # without this the run read "red_teaming" while compliance ran
+        # again. A proposal-bound pass needs nothing here: proposal_
+        # drafting_node writes "drafting" as it starts.
+        await sync_run_status(workflow_run_id, "running_specialists")
+        result["status"] = "running_specialists"
+    return result
 
 
 async def finding_gate_node(state: TenderState) -> dict:
