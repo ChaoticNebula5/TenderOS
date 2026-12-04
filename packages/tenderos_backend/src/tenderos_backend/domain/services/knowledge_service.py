@@ -60,6 +60,7 @@ from tenderos_backend.domain.events.outbox_events import (
     resume_merge_approved_idempotency_key,
     resume_merge_approved_payload,
 )
+from tenderos_backend.domain.history import KNOWLEDGE_DESELECT, KNOWLEDGE_SELECT
 from tenderos_backend.domain.policies.rbac import ACTION_ROLES
 from tenderos_backend.domain.services.document_service import create_synthetic_chunk
 
@@ -3562,10 +3563,40 @@ async def record_knowledge_selection_in_uow(
     first's key and be dropped as a duplicate. Today every selection change
     commits on its own (set_knowledge_selection, one per request), but
     nothing structural stops a batch.
+
+    PR 52 (decision 0148): the bid's history row, knowledge_select or
+    knowledge_deselect, here, the one writer every selection change passes
+    through, and only when the effective selection changes (the rule bid
+    facts follow): the same PUT again, a double click or a retry, writes
+    none. The reason a person gave is kept in the row's metadata and never
+    served. The state version and the outbox event are unchanged: they
+    still move on every call.
     """
+    # The bid's row lock first, the one increment_state_version below takes
+    # again: two calls for one bid queue here, so the second reads what the
+    # first committed and a double click with two idempotency keys still
+    # writes one history row.
+    await uow.tenders.get_for_update(tender.id)
+    existing = await uow.knowledge.get_selection(tender.id, knowledge_item_id)
+    # The effective selection before this call. An item with no selection
+    # row was never chosen for this bid: not selected. Read into a bool now,
+    # because upsert_selection changes this same object in place.
+    was_selected = existing is not None and existing.selected
     updated = await uow.knowledge.upsert_selection(
         tender.id, knowledge_item_id, selected, actor_user_id, change_reason
     )
+    if selected != was_selected:
+        await uow.audit.create(
+            organization_id=tender.organization_id,
+            actor_type="user",
+            actor_id=str(actor_user_id),
+            action=KNOWLEDGE_SELECT if selected else KNOWLEDGE_DESELECT,
+            tender_id=tender.id,
+            target_type="knowledge_item",
+            target_id=knowledge_item_id,
+            after={"selected": selected},
+            metadata={"change_reason": change_reason} if change_reason else None,
+        )
     await uow.tenders.increment_state_version(tender.id)
     # tender is the same ORM instance increment_state_version's own
     # uow.session.get(Tender, tender_id) call resolved (one session,

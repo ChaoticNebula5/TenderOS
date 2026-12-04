@@ -13,6 +13,7 @@ from tenderos_api.schemas.proposal import (
     ProposalClaimTraceResponse,
     ProposalSectionResponse,
 )
+from tenderos_api.user_names import add_names
 
 router = APIRouter(tags=["proposal"])
 
@@ -23,6 +24,8 @@ _EDIT = "edit_proposal"
 # PR 47: reading the proposal (sections and their claims) is every member's;
 # only the writes below stay on _EDIT.
 _VIEW = "view_bid"
+# PR 52: the section's last editor, named beside the id (PR 49).
+_EDITOR_NAME = {"last_edited_by": "last_edited_by_name"}
 
 
 @router.get("/tenders/{tender_id}/proposal/sections", response_model=list[ProposalSectionResponse])
@@ -30,7 +33,10 @@ async def list_proposal_sections(
     tender_id: UUID, current_user: User = Depends(require_permission(_VIEW))
 ) -> list[ProposalSectionResponse]:
     sections = await proposal_service.list_proposal_sections_for_tender(tender_id)
-    return [ProposalSectionResponse.model_validate(s, from_attributes=True) for s in sections]
+    return await add_names(
+        [ProposalSectionResponse.model_validate(s, from_attributes=True) for s in sections],
+        _EDITOR_NAME,
+    )
 
 
 @router.post(
@@ -105,7 +111,10 @@ async def patch_proposal_section(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Proposal section not found"
         ) from exc
-    return ProposalSectionResponse.model_validate(updated, from_attributes=True)
+    [response] = await add_names(
+        [ProposalSectionResponse.model_validate(updated, from_attributes=True)], _EDITOR_NAME
+    )
+    return response
 
 
 @router.get("/proposal/claims/{claim_id}/trace", response_model=ProposalClaimTraceResponse)

@@ -1,0 +1,204 @@
+"""A bid's history: which audit actions it shows, and how (PR 52, decision 0148).
+
+Every audit action the code writes is in exactly one of two lists, and
+tests/unit/test_history_actions.py fails when one is in neither, in both, or
+when a list names an action nothing writes. So a new action can neither leak
+into a bid's history nor go missing from it without a decision here.
+
+- HISTORY_ACTIONS: the stored action, the key the API serves for it (a
+  stable name a screen turns into a sentence; the stored strings can change
+  under it), its family (rows group within a family, d below) and whether
+  it is pricing (served only to roles holding view_pricing).
+- NOT_SHOWN: every other action, each with its reason.
+
+Decision 6: an entry carries keys, actors, times, counts and target labels.
+The history read never selects before, after or metadata, so no value and
+no person's note (a note can hold anything, figures included) can reach it.
+
+Grouping (the read's one SQL statement, db/repositories/history.py): over
+the bid's visible rows, newest first by (created_at, id), a row starts a new
+entry when its actor, its family, its run (TenderOS rows only) or a gap of
+more than GROUP_GAP to the newer row differs. Each break depends only on a
+row and its newer neighbour, so a page that ends at the oldest row of its
+last entry can be continued below that row and gives the same entries the
+whole list would: no entry is split or served twice.
+"""
+
+import base64
+import binascii
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from tenderos_backend.domain.run_endings import ACTION_RUN_REAPED, ACTION_RUN_TIMED_OUT
+
+# PR 52, user: 10 minutes between adjacent rows.
+GROUP_GAP = timedelta(minutes=10)
+# Target labels per action key in one entry, newest first.
+MAX_LABELS_PER_KEY = 3
+DEFAULT_PAGE_SIZE = 20
+MAX_PAGE_SIZE = 50
+# A requirement's opening words, as queues show them (item 66's planner's
+# calls: the code and the opening words, no short titles).
+LABEL_TEXT_CHARS = 80
+
+# Actor types that are TenderOS rather than a person. One actor: TenderOS's
+# rows group together whatever the type says.
+TENDEROS_ACTOR_TYPES = frozenset({"agent", "system"})
+
+FAMILIES = (
+    "bid",
+    "documents",
+    "run",
+    "tenderos_work",
+    "requirements",
+    "submission_items",
+    "compliance",
+    "team",
+    "knowledge",
+    "proposal",
+    "red_team",
+    "reviews",
+    "pricing",
+)
+
+# The bid status a PATCH set, by its new status (PR 52, user): each is its
+# own action, so history reads "marked the bid submitted" from the action
+# itself, never from an after value. Back to "created" is a reopening.
+TENDER_STATUS_ACTIONS: dict[str, str] = {
+    "submitted": "tender_status_submitted",
+    "withdrawn": "tender_status_withdrawn",
+    "won": "tender_status_won",
+    "lost": "tender_status_lost",
+    "created": "tender_status_reopened",
+}
+# Any other bid fact a PATCH changed (name, client, tender number, the
+# estimated value, the due): one row, whichever and however many.
+TENDER_DETAILS_EDIT = "tender_details_edit"
+# TenderOS finished a task (WorkflowRepository.mark_task_completed).
+TASK_COMPLETED = "task_completed"
+# A person chose, or dropped, a knowledge item for a bid
+# (knowledge_service.record_knowledge_selection_in_uow).
+KNOWLEDGE_SELECT = "knowledge_select"
+KNOWLEDGE_DESELECT = "knowledge_deselect"
+
+
+@dataclass(frozen=True)
+class Shown:
+    key: str
+    family: str
+    pricing: bool = False
+
+
+HISTORY_ACTIONS: dict[str, Shown] = {
+    # The bid
+    "create_tender": Shown("bid_created", "bid"),
+    TENDER_STATUS_ACTIONS["submitted"]: Shown("bid_marked_submitted", "bid"),
+    TENDER_STATUS_ACTIONS["withdrawn"]: Shown("bid_marked_withdrawn", "bid"),
+    TENDER_STATUS_ACTIONS["won"]: Shown("bid_marked_won", "bid"),
+    TENDER_STATUS_ACTIONS["lost"]: Shown("bid_marked_lost", "bid"),
+    TENDER_STATUS_ACTIONS["created"]: Shown("bid_reopened", "bid"),
+    # The estimated value is a bid fact (PR 50), not pricing.
+    TENDER_DETAILS_EDIT: Shown("bid_details_edited", "bid"),
+    # Documents: every member's (decision 10), a workbook included. The
+    # label is the file name; a document record holds no figure.
+    "upload_client_docs": Shown("document_added", "documents"),
+    # The run
+    "create_workflow_run": Shown("run_started", "run"),
+    "cancel_workflow_run": Shown("run_cancelled", "run"),
+    ACTION_RUN_REAPED: Shown("run_stopped_worker_lost", "run"),
+    ACTION_RUN_TIMED_OUT: Shown("run_stopped_timed_out", "run"),
+    # TenderOS's own work. Checking pricing is every member's (PR 52, user):
+    # no figure, and the commercial review it leads to is every member's.
+    TASK_COMPLETED: Shown("work_finished", "tenderos_work"),
+    # Requirements. A confirm sent without action= is stored as an edit.
+    "requirement_confirm": Shown("requirement_confirmed", "requirements"),
+    "requirement_reject": Shown("requirement_set_aside", "requirements"),
+    "requirement_edit": Shown("requirement_edited", "requirements"),
+    "requirement_merge": Shown("requirements_merged", "requirements"),
+    "requirement_split": Shown("requirement_split", "requirements"),
+    "submission_item_status_change": Shown("submission_item_changed", "submission_items"),
+    # Compliance
+    "compliance_approve": Shown("compliance_approved", "compliance"),
+    "compliance_override": Shown("compliance_overridden", "compliance"),
+    "compliance_approval_cleared_on_reevaluation": Shown(
+        "compliance_approval_cleared_on_reevaluation", "compliance"
+    ),
+    "compliance_approval_cleared_on_requirement_edit": Shown(
+        "compliance_approval_cleared_on_requirement_edit", "compliance"
+    ),
+    # The team and the bid's knowledge: names and titles every member reads.
+    "role_select": Shown("candidate_selected", "team"),
+    "role_deselect": Shown("candidate_deselected", "team"),
+    KNOWLEDGE_SELECT: Shown("knowledge_selected", "knowledge"),
+    KNOWLEDGE_DESELECT: Shown("knowledge_deselected", "knowledge"),
+    # The proposal and the red team
+    "proposal_section_edit": Shown("proposal_section_edited", "proposal"),
+    "redteam_finding_resolve": Shown("redteam_finding_resolved", "red_team"),
+    # Reviews: every member's through the gates API, the commercial review
+    # included (PR 52, user). The label is the review type and its decision.
+    "record_gate_decision": Shown("review_decided", "reviews"),
+    # Pricing: a pricing finding is pricing data (view_pricing guards the
+    # findings read); its existence, type and sheet say where the prices
+    # are wrong.
+    "pricing_finding_resolve": Shown("pricing_finding_resolved", "pricing", pricing=True),
+}
+
+NOT_SHOWN: dict[str, str] = {
+    # About a person or a membership, never one bid (no tender id).
+    "register": "a person signing up",
+    "update_display_name": "a person's own name",
+    "add_membership": "the organization's members",
+    "change_member_role": "the organization's members",
+    "remove_membership": "the organization's members",
+    # The organization's knowledge library, shared by every bid (no tender
+    # id). Choosing an item for a bid is knowledge_select, shown above.
+    "upload_knowledge_docs": "the organization's knowledge library",
+    "knowledge_item_edit": "the organization's knowledge library",
+    "knowledge_import_item_approve": "the organization's knowledge library",
+    "knowledge_import_item_reject": "the organization's knowledge library",
+    "knowledge_import_item_retry": "the organization's knowledge library",
+    "knowledge_import_item_project_links_retry": "the organization's knowledge library",
+    "employee_master_apply": "the organization's talent library",
+    "employee_resume_merge": "the organization's talent library",
+    "employee_resume_replace": "the organization's talent library",
+    "employee_profile_edit": "the organization's talent library",
+    "employee_verify": "the organization's talent library",
+}
+
+ACTION_KEYS: tuple[str, ...] = tuple(shown.key for shown in HISTORY_ACTIONS.values())
+
+
+def is_tenderos(actor_type: str) -> bool:
+    return actor_type in TENDEROS_ACTOR_TYPES
+
+
+@dataclass(frozen=True)
+class Cursor:
+    """The oldest row of the last entry a page served. The next page reads
+    rows strictly older than it."""
+
+    created_at: datetime
+    id: uuid.UUID
+
+
+class InvalidCursorError(ValueError):
+    pass
+
+
+def encode_cursor(cursor: Cursor) -> str:
+    raw = f"{cursor.created_at.isoformat()}|{cursor.id}".encode()
+    return base64.urlsafe_b64encode(raw).decode("ascii")
+
+
+def decode_cursor(value: str) -> Cursor:
+    """The cursor a page gave, or InvalidCursorError (the route's 422)."""
+    try:
+        raw = base64.urlsafe_b64decode(value.encode("ascii")).decode()
+        at, row_id = raw.split("|")
+        created_at = datetime.fromisoformat(at)
+        if created_at.tzinfo is None:
+            raise ValueError("a cursor's time carries its offset")
+        return Cursor(created_at, uuid.UUID(row_id))
+    except (ValueError, UnicodeError, binascii.Error) as exc:
+        raise InvalidCursorError("not a history cursor") from exc

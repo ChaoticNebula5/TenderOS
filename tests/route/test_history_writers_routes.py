@@ -1,0 +1,279 @@
+"""PR 52 (decision 0148): the writes the bid's history needed that were not
+audited before, through their real routes.
+
+- Editing bid facts (PATCH /tenders/{id}, tender_service.update_tender): a
+  status change is its own action per status; any other changed fact is one
+  tender_details_edit row holding only the fields that changed; a PATCH
+  that changes nothing writes no row. The estimated value compares as a
+  number.
+- Choosing knowledge for a bid (PUT .../knowledge-selections/{item}):
+  knowledge_select or knowledge_deselect, at the one writer every selection
+  passes through.
+- A proposal section names who last edited it (migration 056), served with
+  the editor's name; a redraft, a new row, names nobody.
+
+The history read's own rules are in test_bid_history_routes.py.
+"""
+
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from tenderos_backend.db.models.audit import AuditEvent
+from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain.services import tender_service
+
+pytestmark = pytest.mark.asyncio
+
+
+def _bid(client: TestClient, headers: dict, org_id: str, name: str = "Bridge works") -> str:
+    response = client.post(f"/organizations/{org_id}/tenders", json={"name": name}, headers=headers)
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def _patch(client: TestClient, headers: dict, tender_id: str, body: dict) -> dict:
+    response = client.patch(f"/tenders/{tender_id}", json=body, headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def _rows(tender_id: str, *actions: str) -> list[AuditEvent]:
+    """The bid's audit rows with these actions (every action when none is
+    named), in no order that a test may rely on."""
+    query = select(AuditEvent).where(AuditEvent.tender_id == uuid.UUID(tender_id))
+    if actions:
+        query = query.where(AuditEvent.action.in_(actions))
+    async with UnitOfWork() as uow:
+        return list((await uow.session.execute(query)).scalars())
+
+
+async def _written(tender_id: str, call: Callable[[], object]) -> list[AuditEvent]:
+    """The bid's audit rows that `call` wrote, told apart by id. Never by
+    created_at: the database's clock is not monotonic here (on 2026-12-04
+    the Docker VM's clock stepped back about 0.3 s between two sequential
+    requests, so a later request's row read as older)."""
+    before = {row.id for row in await _rows(tender_id)}
+    call()
+    return [row for row in await _rows(tender_id) if row.id not in before]
+
+
+async def test_each_status_change_is_its_own_action_and_reopening_reads_reopened(
+    client: TestClient, register_actor
+):
+    headers, user_id, org_id = register_actor(display_name="Asha Admin")
+    tender_id = _bid(client, headers, org_id)
+
+    previous = "created"
+    for status, action in (
+        ("submitted", "tender_status_submitted"),
+        ("created", "tender_status_reopened"),
+        ("withdrawn", "tender_status_withdrawn"),
+        ("created", "tender_status_reopened"),
+        ("won", "tender_status_won"),
+        ("created", "tender_status_reopened"),
+        ("lost", "tender_status_lost"),
+    ):
+        [row] = await _written(
+            tender_id, lambda s=status: _patch(client, headers, tender_id, {"status": s})
+        )
+        assert row.action == action
+        assert (row.before, row.after) == ({"status": previous}, {"status": status})
+        assert (row.actor_type, row.actor_id, row.target_type) == ("user", user_id, "tender")
+        previous = status
+    # The same status again changes nothing.
+    assert (
+        await _written(tender_id, lambda: _patch(client, headers, tender_id, {"status": "lost"}))
+        == []
+    )
+
+    # The history reads each from the action: one entry, the bid family.
+    [entry] = client.get(f"/tenders/{tender_id}/history", headers=headers).json()["entries"]
+    assert entry["family"] == "bid"
+    assert entry["counts"] == {
+        "bid_created": 1,
+        "bid_marked_submitted": 1,
+        "bid_marked_withdrawn": 1,
+        "bid_marked_won": 1,
+        "bid_marked_lost": 1,
+        "bid_reopened": 3,
+    }
+
+
+async def test_a_details_edit_writes_one_row_of_only_the_fields_that_changed(
+    client: TestClient, register_actor
+):
+    headers, _, org_id = register_actor()
+    tender_id = _bid(client, headers, org_id, name="Bridge works")
+
+    def patch(body: dict) -> Callable[[], object]:
+        return lambda: _patch(client, headers, tender_id, body)
+
+    # The name is sent unchanged: not a change.
+    [row] = await _written(
+        tender_id,
+        patch(
+            {"name": "Bridge works", "client_name": "Metro Rail", "estimated_value": "1500000.5"}
+        ),
+    )
+    assert row.action == "tender_details_edit"
+    assert row.before == {"client_name": None, "estimated_value": None}
+    # The API stores the estimate to two places (PR 50).
+    assert row.after == {"client_name": "Metro Rail", "estimated_value": "1500000.50"}
+
+    # The same estimate written another way, the same client, and an empty
+    # PATCH: nothing changes, nothing is written.
+    assert (
+        await _written(
+            tender_id, patch({"estimated_value": "1500000.50", "client_name": "Metro Rail"})
+        )
+        == []
+    )
+    assert await _written(tender_id, patch({})) == []
+
+    # A due date, then the same date again.
+    [due] = await _written(tender_id, patch({"submission_due_at": "2027-03-31"}))
+    assert due.before == {"submission_due_at": None}
+    assert set(due.after) == {"submission_due_at"}
+    assert await _written(tender_id, patch({"submission_due_at": "2027-03-31"})) == []
+
+    # A cleared field is a change; a status and a fact in one PATCH are two
+    # rows, the status its own.
+    both = await _written(tender_id, patch({"client_name": None, "status": "submitted"}))
+    by_action = {row.action: row for row in both}
+    assert set(by_action) == {"tender_status_submitted", "tender_details_edit"}
+    cleared = by_action["tender_details_edit"]
+    assert (cleared.before, cleared.after) == ({"client_name": "Metro Rail"}, {"client_name": None})
+
+    # The service compares the estimate as a number: 1500000.5 against the
+    # stored 1500000.50 is no change (the route's parser already writes two
+    # places, so only a direct call can send the shorter form).
+    await tender_service.update_tender(
+        uuid.UUID(tender_id), actor_user_id=uuid.uuid4(), estimated_value=Decimal("1500000.5")
+    )
+    assert len(await _rows(tender_id, "tender_details_edit")) == 3
+
+
+async def _employee(org_id: str, name: str) -> str:
+    async with UnitOfWork() as uow:
+        item, _ = await uow.knowledge.create_employee(
+            organization_id=uuid.UUID(org_id),
+            name=name,
+            content_fingerprint=uuid.uuid4().hex,
+            title=name,
+        )
+        await uow.commit()
+        return str(item.id)
+
+
+async def test_choosing_knowledge_for_a_bid_is_audited_and_shown_to_every_member(
+    client: TestClient, register_actor, add_member_with_role
+):
+    headers, user_id, org_id = register_actor(display_name="Asha Admin")
+    email = f"{uuid.uuid4()}@example.com"
+    writer, _, _ = register_actor(email=email)
+    add_member_with_role(headers, org_id, email, "proposal_writer")
+    tender_id = _bid(client, headers, org_id)
+    item_id = await _employee(org_id, "Dana Whitfield")
+    path = f"/tenders/{tender_id}/knowledge-selections/{item_id}"
+
+    # Each PUT twice, under two idempotency keys (a double click, a retry):
+    # the second changes nothing and writes no history row.
+    for key, body in (
+        ("select-1", {"selected": True, "change_reason": "matches the site lead role"}),
+        ("select-2", {"selected": True}),
+        ("deselect-1", {"selected": False}),
+        ("deselect-2", {"selected": False}),
+    ):
+        response = client.put(path, json=body, headers={**headers, "Idempotency-Key": key})
+        assert response.status_code == 200, response.text
+
+    rows = await _rows(tender_id, "knowledge_select", "knowledge_deselect")
+    assert sorted(row.action for row in rows) == ["knowledge_deselect", "knowledge_select"]
+    by_action = {row.action: row for row in rows}
+    selected, deselected = by_action["knowledge_select"], by_action["knowledge_deselect"]
+    assert {(r.actor_id, r.target_type, str(r.target_id)) for r in (selected, deselected)} == {
+        (user_id, "knowledge_item", item_id)
+    }
+    assert (selected.after, deselected.after) == ({"selected": True}, {"selected": False})
+    # The reason a person gave is kept, never served.
+    assert selected.event_metadata == {"change_reason": "matches the site lead role"}
+
+    # A member without manage rights reads it, labelled with the title.
+    page = client.get(f"/tenders/{tender_id}/history", headers=writer).json()
+    [entry] = [e for e in page["entries"] if e["family"] == "knowledge"]
+    assert entry["counts"] == {"knowledge_selected": 1, "knowledge_deselected": 1}
+    [label] = entry["labels"]["knowledge_selected"]
+    assert (label["name"], label["detail"]) == ("Dana Whitfield", "employee")
+    assert "matches the site lead role" not in str(page)
+
+
+async def test_deselecting_knowledge_never_chosen_for_the_bid_writes_nothing(
+    client: TestClient, register_actor
+):
+    # An item with no selection row was never chosen: not selected. A
+    # deselection leaves it so, and the history has nothing to show.
+    headers, _, org_id = register_actor()
+    tender_id = _bid(client, headers, org_id)
+    item_id = await _employee(org_id, "Ravi Menon")
+    path = f"/tenders/{tender_id}/knowledge-selections/{item_id}"
+
+    response = client.put(
+        path, json={"selected": False}, headers={**headers, "Idempotency-Key": "deselect-new"}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["selected"] is False
+    assert await _rows(tender_id, "knowledge_select", "knowledge_deselect") == []
+
+    # Choosing it afterwards is a change: one row.
+    response = client.put(
+        path, json={"selected": True}, headers={**headers, "Idempotency-Key": "select-new"}
+    )
+    assert response.status_code == 200, response.text
+    [row] = await _rows(tender_id, "knowledge_select", "knowledge_deselect")
+    assert row.action == "knowledge_select"
+
+
+async def test_a_section_names_its_last_editor_and_a_redraft_names_nobody(
+    client: TestClient, register_actor
+):
+    headers, user_id, org_id = register_actor(display_name="Asha Admin")
+    tender_id = _bid(client, headers, org_id)
+    async with UnitOfWork() as uow:
+        section = await uow.proposal.create_proposal_section(
+            tender_id=uuid.UUID(tender_id), section_name="Approach", content="Drafted."
+        )
+        await uow.commit()
+
+    before = datetime.now(UTC)
+    response = client.patch(
+        f"/proposal/sections/{section.id}", json={"content": "Edited."}, headers=headers
+    )
+    assert response.status_code == 200, response.text
+    edited = response.json()
+    assert (edited["last_edited_by"], edited["last_edited_by_name"]) == (user_id, "Asha Admin")
+    edited_at = datetime.fromisoformat(edited["last_edited_at"])
+    assert before - timedelta(seconds=5) <= edited_at <= datetime.now(UTC) + timedelta(seconds=5)
+
+    # A redraft is a new row (version 2), with no editor.
+    async with UnitOfWork() as uow:
+        redraft = await uow.proposal.create_proposal_section(
+            tender_id=uuid.UUID(tender_id), section_name="Approach", content="Redrafted.", version=2
+        )
+        await uow.commit()
+
+    listed = {
+        s["id"]: s
+        for s in client.get(f"/tenders/{tender_id}/proposal/sections", headers=headers).json()
+    }
+    assert listed[str(section.id)]["last_edited_by_name"] == "Asha Admin"
+    assert listed[str(section.id)]["last_edited_at"] == edited["last_edited_at"]
+    assert (
+        listed[str(redraft.id)]["last_edited_by"],
+        listed[str(redraft.id)]["last_edited_by_name"],
+        listed[str(redraft.id)]["last_edited_at"],
+    ) == (None, None, None)

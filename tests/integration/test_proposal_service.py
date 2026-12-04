@@ -632,7 +632,14 @@ async def test_update_section_content_writes_audit_event():
     section = await proposal_service.persist_section_and_claims(
         tender_id, "Company Overview", draft, [], {}
     )
-    actor_id = uuid.uuid4()
+    # PR 52: a real person, as the route passes; the section now names its
+    # editor (migration 056's FK to users).
+    async with UnitOfWork() as uow:
+        user = await uow.users.create(
+            email=f"{uuid.uuid4().hex}@example.test", password_hash="x", display_name="Editor"
+        )
+        await uow.commit()
+    actor_id = user.id
 
     updated = await proposal_service.update_section_content(
         section.id, "Human-edited content.", actor_id
@@ -640,6 +647,7 @@ async def test_update_section_content_writes_audit_event():
 
     assert updated.content == "Human-edited content."
     assert updated.status == "review"
+    assert updated.last_edited_by == actor_id
     async with UnitOfWork() as uow:
         result = await uow.session.execute(
             select(AuditEvent).where(

@@ -13,8 +13,9 @@ client.ts's unions are read from the file.
 import inspect
 import re
 import typing
-from pathlib import Path
 
+from client_ts import client_field_union as _client_field_union
+from client_ts import client_union as _client_union
 from sqlalchemy import CheckConstraint
 from tenderos_api.routes import organizations
 from tenderos_api.schemas.tenders import BidOutcome, BidPhase, RunFailureReason, TenderStatus
@@ -27,30 +28,6 @@ from tenderos_backend.db.models.tender import (
 )
 from tenderos_backend.db.repositories.tenders import BID_LIST_STATES
 from tenderos_backend.domain.bid_progress import PHASE_LABELS, OutcomeKind, ReasonCode
-
-CLIENT_TS = Path(__file__).resolve().parent.parent.parent / "apps/web/src/api/client.ts"
-
-
-def _client_union(name: str) -> tuple[str, ...]:
-    """The string members of `export type <name> = "a" | "b";` in client.ts."""
-    match = re.search(
-        rf"^export type {name} =(.*?);", CLIENT_TS.read_text(encoding="utf-8"), re.M | re.S
-    )
-    assert match is not None, f"client.ts has no type {name}"
-    return tuple(re.findall(r'"([^"]+)"', match.group(1)))
-
-
-def _client_field_union(interface: str, field: str) -> tuple[str, ...]:
-    """The string members of `<field>: "a" | "b";` inside `interface <name>`."""
-    body = re.search(
-        rf"^export interface {interface} \{{(.*?)^\}}",
-        CLIENT_TS.read_text(encoding="utf-8"),
-        re.M | re.S,
-    )
-    assert body is not None, f"client.ts has no interface {interface}"
-    line = re.search(rf"^\s*{field}: (.*?);", body.group(1), re.M | re.S)
-    assert line is not None, f"{interface} has no field {field}"
-    return tuple(re.findall(r'"([^"]+)"', line.group(1)))
 
 
 def test_open_and_closed_split_the_five_statuses():

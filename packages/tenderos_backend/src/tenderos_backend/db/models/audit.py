@@ -20,6 +20,17 @@ class AuditEvent(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
             "action",
             postgresql_where=text("action IN ('workflow_run_reaped', 'workflow_run_timed_out')"),
         ),
+        # PR 52 (migration 056): one task_completed row per task. The once
+        # per task check (WorkflowRepository._record_task_completed) is a
+        # lookup here instead of a scan of every organisation's rows, and the
+        # database refuses a second row whatever the check sees. Partial: no
+        # other action is limited to one row per target.
+        Index(
+            "uq_audit_task_completed",
+            "target_id",
+            unique=True,
+            postgresql_where=text("action = 'task_completed'"),
+        ),
     )
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
