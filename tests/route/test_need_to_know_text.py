@@ -59,28 +59,28 @@ AUTHORING = frozenset({"bid_manager", "solution_architect", "proposal_writer", "
 # Every route whose response carries document text, or its place, by role.
 WALKED = frozenset(
     {
-        ("GET", "/tenders/{tender_id}/requirements"),
-        ("GET", "/requirements/{requirement_id}"),
-        ("PATCH", "/requirements/{requirement_id}"),
-        ("POST", "/requirements/{requirement_id}/verify"),
-        ("POST", "/requirements/merge"),
-        ("POST", "/requirements/{requirement_id}/split"),
-        ("GET", "/tenders/{tender_id}/roles"),
         ("GET", "/compliance/{compliance_id}/trace"),
         ("GET", "/proposal/claims/{claim_id}/trace"),
+        ("GET", "/requirements/{requirement_id}"),
+        ("GET", "/tenders/{tender_id}/requirements"),
+        ("GET", "/tenders/{tender_id}/roles"),
+        ("PATCH", "/requirements/{requirement_id}"),
+        ("POST", "/requirements/merge"),
+        ("POST", "/requirements/{requirement_id}/split"),
+        ("POST", "/requirements/{requirement_id}/verify"),
     }
 )
 
 # The seven operations that store their reply under an Idempotency-Key.
 KEYED_OPERATIONS = frozenset(
     {
+        "create_tender",
         "create_workflow_run",
         "gate_decision",
-        "resource_selection",
+        "graph_projection_trigger",
         "knowledge_selection_change",
         "proposal_generation",
-        "graph_projection_trigger",
-        "create_tender",
+        "resource_selection",
     }
 )
 
