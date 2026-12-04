@@ -10,10 +10,12 @@ from tenderos_backend.agents.knowledge.retrieval import (
 )
 from tenderos_backend.agents.llm.client import LLMClient
 from tenderos_backend.agents.schemas.compliance import ComplianceProposal
+from tenderos_backend.core.document_kinds import TextAccess
 from tenderos_backend.core.evidence_validity import today_utc
 from tenderos_backend.core.hashing import sha256_hex
 from tenderos_backend.db.models.compliance import ComplianceEntry
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain.services.cited_sources import EvidenceSource, evidence_sources_in_uow
 from tenderos_backend.domain.services.requirement_service import (
     _mark_decision_predates_edit,
     _text_changed,
@@ -746,21 +748,6 @@ async def list_compliance_entries_for_tender(tender_id: uuid.UUID) -> list[Compl
 
 
 @dataclass(frozen=True)
-class EvidenceTraceEntry:
-    evidence_link_id: uuid.UUID
-    source_kind: str
-    excerpt: str | None
-    verified: bool
-    validity_status: str
-    knowledge_item_id: uuid.UUID | None
-    knowledge_item_title: str | None
-    document_id: uuid.UUID | None
-    document_filename: str | None
-    page_num: int | None
-    heading_path: list | None
-
-
-@dataclass(frozen=True)
 class ComplianceTrace:
     requirement_id: uuid.UUID
     requirement_text: str
@@ -768,20 +755,29 @@ class ComplianceTrace:
     status: str
     reasoning_summary: str | None
     human_approved: bool
-    evidence: list[EvidenceTraceEntry]
+    # PR 53: the shape both traces share (cited_sources.EvidenceSource).
+    evidence: list[EvidenceSource]
     # Plan item 121: the analysis's own answer and whose decision is shown.
     automated_status: str
     automated_reasoning_summary: str | None
     decided_by: str
 
 
-async def get_compliance_trace(compliance_entry_id: uuid.UUID) -> ComplianceTrace:
+async def get_compliance_trace(
+    compliance_entry_id: uuid.UUID, *, access: TextAccess
+) -> ComplianceTrace:
     """B7's own build-list wording, walked literally: requirement ->
     compliance -> evidence -> source. One evidence_link resolves to a
     source in one of two ways (Part C: knowledge_item_id and/or
     source_chunk_id) - a knowledge_item name/type, and/or the document
     chunk (page/heading) and document (filename) it was drawn from, both
     populated when both are present rather than one crowding out the other.
+
+    PR 53 (decision 0149): `access` is the caller's, required. Each link is
+    read through cited_sources.evidence_sources_in_uow, the builder the
+    claim trace uses too: its excerpt by the caller's role, its item judged
+    now (plan items 89 and 91, through item_validity there), and a fixed
+    number of statements however many links the entry has.
     """
     async with UnitOfWork() as uow:
         entry = await uow.compliance.get_compliance_entry(compliance_entry_id)
@@ -791,60 +787,9 @@ async def get_compliance_trace(compliance_entry_id: uuid.UUID) -> ComplianceTrac
         if requirement is None:
             raise RequirementNotFoundError()
 
-        links = await uow.compliance.list_evidence_for_compliance_entry(entry.id)
-        # Plan items 89 and 91: a link's stored verified/validity_status are
-        # as of the last evaluation that cited it. A link with a knowledge
-        # item shows that item judged now (core/evidence_validity.py), the
-        # judgment readiness and the proposal's filter make, so this view
-        # never says Valid for a link they reject. A document excerpt has no
-        # item and shows its stored values.
-        live = await uow.knowledge.item_validity(
-            (link.knowledge_item_id for link in links if link.knowledge_item_id is not None),
-            today_utc(),
-        )
-        evidence_entries: list[EvidenceTraceEntry] = []
-        for link in links:
-            knowledge_item = None
-            if link.knowledge_item_id is not None:
-                knowledge_item = await uow.knowledge.get_knowledge_item(link.knowledge_item_id)
-
-            document_id = None
-            document_filename = None
-            page_num = None
-            heading_path = None
-            if link.source_chunk_id is not None:
-                chunk = await uow.documents.get_chunk(link.source_chunk_id)
-                if chunk is not None:
-                    page_num = chunk.page_num
-                    heading_path = chunk.heading_path
-                    document_id = chunk.document_id
-                    document = await uow.documents.get(chunk.document_id)
-                    if document is not None:
-                        document_filename = document.filename
-
-            evidence_entries.append(
-                EvidenceTraceEntry(
-                    evidence_link_id=link.id,
-                    source_kind=link.source_kind,
-                    excerpt=link.excerpt,
-                    verified=(
-                        live[link.knowledge_item_id].verified
-                        if link.knowledge_item_id is not None
-                        else link.verified
-                    ),
-                    validity_status=(
-                        live[link.knowledge_item_id].validity_status
-                        if link.knowledge_item_id is not None
-                        else link.validity_status
-                    ),
-                    knowledge_item_id=link.knowledge_item_id,
-                    knowledge_item_title=knowledge_item.title if knowledge_item else None,
-                    document_id=document_id,
-                    document_filename=document_filename,
-                    page_num=page_num,
-                    heading_path=heading_path,
-                )
-            )
+        link_ids = await uow.compliance.list_evidence_link_ids_for_compliance_entry(entry.id)
+        sources = await evidence_sources_in_uow(uow, link_ids, access=access)
+        evidence_entries = [sources[link_id] for link_id in link_ids if link_id in sources]
 
     return ComplianceTrace(
         requirement_id=requirement.id,

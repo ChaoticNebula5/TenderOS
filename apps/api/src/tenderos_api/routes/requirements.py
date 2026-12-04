@@ -2,70 +2,116 @@ from collections.abc import Sequence
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from tenderos_backend.core.enums import Role
 from tenderos_backend.db.models.requirement import Requirement
 from tenderos_backend.db.models.user import User
 from tenderos_backend.domain.services import requirement_service, tender_service
 
-from tenderos_api.dependencies import require_merge_permission, require_permission
+from tenderos_api.dependencies import (
+    AuthorizedActor,
+    require_merge_permission,
+    require_permission,
+    require_permission_with_org,
+)
 from tenderos_api.errors import MergeComplianceConflictAPIError, RequirementRejectedAPIError
+from tenderos_api.redaction import text_access
 from tenderos_api.schemas.requirements import (
     MergeRequirementsRequest,
     PatchRequirementRequest,
     PatchSubmissionItemRequest,
+    RequirementDetailResponse,
     RequirementResponse,
     SplitRequirementRequest,
     SubmissionItemResponse,
 )
+from tenderos_api.schemas.sources import SourceCitation, SourceLocation
 
 router = APIRouter(tags=["requirements"])
 
+# PR 53 (decision 0149): every route here that answers with a requirement
+# takes the caller's role (require_permission_with_org, or the merge route's
+# own dependency) and reads the citations through text_access(role). The
+# writes too: a role that may edit a requirement does not for that reason
+# read the pricing workbook it cites.
 
-async def _responses(requirements: Sequence[Requirement]) -> list[RequirementResponse]:
-    """The requirements as the API returns them, each with every chunk it
-    was found in (plan item 125), read in one query for the whole list."""
-    cited = await requirement_service.citations_for([r.id for r in requirements])
+
+async def _locations(requirements: Sequence[Requirement], role: Role) -> list[RequirementResponse]:
+    """The list: each requirement with every chunk it was found in (plan
+    item 125) and where each is (PR 53), with no source text. Two statements
+    for the whole list, and no text loaded."""
+    cited = await requirement_service.cited_sources_for(
+        [r.id for r in requirements], access=text_access(role), with_text=False
+    )
     return [
         RequirementResponse.model_validate(r, from_attributes=True).model_copy(
-            update={"source_chunk_ids": cited.get(r.id, [])}
+            update={
+                "source_chunk_ids": [c.chunk_id for c in cited.get(r.id, [])],
+                "citations": [
+                    SourceLocation.model_validate(c, from_attributes=True)
+                    for c in cited.get(r.id, [])
+                ],
+            }
         )
         for r in requirements
     ]
 
 
-async def _response(requirement: Requirement) -> RequirementResponse:
-    (response,) = await _responses([requirement])
+async def _details(
+    requirements: Sequence[Requirement], role: Role
+) -> list[RequirementDetailResponse]:
+    """One requirement, or the few a write answers with: each citation with
+    its text as this role may read it."""
+    cited = await requirement_service.cited_sources_for(
+        [r.id for r in requirements], access=text_access(role), with_text=True
+    )
+    return [
+        RequirementDetailResponse.model_validate(r, from_attributes=True).model_copy(
+            update={
+                "source_chunk_ids": [c.chunk_id for c in cited.get(r.id, [])],
+                "citations": [
+                    SourceCitation.model_validate(c, from_attributes=True)
+                    for c in cited.get(r.id, [])
+                ],
+            }
+        )
+        for r in requirements
+    ]
+
+
+async def _detail(requirement: Requirement, role: Role) -> RequirementDetailResponse:
+    (response,) = await _details([requirement], role)
     return response
 
 
 @router.get("/tenders/{tender_id}/requirements", response_model=list[RequirementResponse])
 async def list_requirements(
     tender_id: UUID,
-    current_user: User = Depends(require_permission("view_bid")),
+    actor: AuthorizedActor = Depends(require_permission_with_org("view_bid")),
 ) -> list[RequirementResponse]:
     # PR 47: every member reads the requirements (talent reviewer,
     # commercial reviewer and approver could not); every write here stays
     # review_requirements.
     requirements = await requirement_service.list_requirements_for_tender(tender_id)
-    return await _responses(requirements)
+    return await _locations(requirements, actor.role)
 
 
-@router.get("/requirements/{requirement_id}", response_model=RequirementResponse)
+@router.get("/requirements/{requirement_id}", response_model=RequirementDetailResponse)
 async def get_requirement(
     requirement_id: UUID,
-    current_user: User = Depends(require_permission("view_bid")),
-) -> RequirementResponse:
+    actor: AuthorizedActor = Depends(require_permission_with_org("view_bid")),
+) -> RequirementDetailResponse:
     requirement = await requirement_service.get_requirement(requirement_id)
     if requirement is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Requirement not found")
-    return await _response(requirement)
+    return await _detail(requirement, actor.role)
 
 
-@router.patch("/requirements/{requirement_id}", response_model=RequirementResponse)
+@router.patch("/requirements/{requirement_id}", response_model=RequirementDetailResponse)
 async def patch_requirement(
     requirement_id: UUID,
     body: PatchRequirementRequest,
-    current_user: User = Depends(require_permission("review_requirements")),
-) -> RequirementResponse:
+    actor: AuthorizedActor = Depends(require_permission_with_org("review_requirements")),
+) -> RequirementDetailResponse:
     requirement = await requirement_service.get_requirement(requirement_id)
     if requirement is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Requirement not found")
@@ -76,25 +122,25 @@ async def patch_requirement(
     updated = await requirement_service.patch_requirement(
         requirement_id,
         tender.organization_id,
-        current_user.id,
+        actor.user.id,
         requirement_text=body.requirement_text,
         category=body.category,
         mandatory=body.mandatory,
         action=body.action,
         notes=body.notes,
     )
-    return await _response(updated)
+    return await _detail(updated, actor.role)
 
 
 @router.post(
     "/requirements/{requirement_id}/verify",
-    response_model=RequirementResponse,
+    response_model=RequirementDetailResponse,
     status_code=status.HTTP_202_ACCEPTED,
 )
 async def verify_requirement(
     requirement_id: UUID,
-    current_user: User = Depends(require_permission("review_requirements")),
-) -> RequirementResponse:
+    actor: AuthorizedActor = Depends(require_permission_with_org("review_requirements")),
+) -> RequirementDetailResponse:
     """202: the real verification call happens later, on the worker (line
     538 forbids it inside this request) - the response reflects the
     requirement's state at request time, not a post-verification one that
@@ -104,14 +150,14 @@ async def verify_requirement(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Requirement not found")
 
     await requirement_service.request_verification(requirement_id)
-    return await _response(requirement)
+    return await _detail(requirement, actor.role)
 
 
-@router.post("/requirements/merge", response_model=RequirementResponse)
+@router.post("/requirements/merge", response_model=RequirementDetailResponse)
 async def merge_requirements(
     body: MergeRequirementsRequest,
-    current_user: User = Depends(require_merge_permission),
-) -> RequirementResponse:
+    actor: AuthorizedActor = Depends(require_merge_permission),
+) -> RequirementDetailResponse:
     first = await requirement_service.get_requirement(body.requirement_ids[0])
     if first is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Requirement not found")
@@ -126,7 +172,7 @@ async def merge_requirements(
             body.category,
             body.mandatory,
             tender.organization_id,
-            current_user.id,
+            actor.user.id,
         )
     except requirement_service.CrossTenderOperationError as exc:
         raise HTTPException(
@@ -155,15 +201,15 @@ async def merge_requirements(
             }
         ) from exc
 
-    return await _response(merged)
+    return await _detail(merged, actor.role)
 
 
-@router.post("/requirements/{requirement_id}/split", response_model=list[RequirementResponse])
+@router.post("/requirements/{requirement_id}/split", response_model=list[RequirementDetailResponse])
 async def split_requirement(
     requirement_id: UUID,
     body: SplitRequirementRequest,
-    current_user: User = Depends(require_permission("review_requirements")),
-) -> list[RequirementResponse]:
+    actor: AuthorizedActor = Depends(require_permission_with_org("review_requirements")),
+) -> list[RequirementDetailResponse]:
     requirement = await requirement_service.get_requirement(requirement_id)
     if requirement is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Requirement not found")
@@ -174,7 +220,7 @@ async def split_requirement(
     new_items = [item.model_dump(exclude_none=True) for item in body.new_items]
     try:
         created = await requirement_service.split_requirement(
-            requirement_id, new_items, tender.organization_id, current_user.id
+            requirement_id, new_items, tender.organization_id, actor.user.id
         )
     except requirement_service.RequirementNotFoundError as exc:
         raise HTTPException(
@@ -182,7 +228,7 @@ async def split_requirement(
         ) from exc
     except requirement_service.RequirementRejectedError as exc:
         raise RequirementRejectedAPIError(exc.display_codes) from exc
-    return await _responses(created)
+    return await _details(created, actor.role)
 
 
 # review_requirements, not a dedicated action: Part H's RBAC matrix never

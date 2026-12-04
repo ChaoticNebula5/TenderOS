@@ -4,8 +4,13 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from tenderos_backend.db.models.user import User
 from tenderos_backend.domain.services import compliance_service
 
-from tenderos_api.dependencies import require_permission
+from tenderos_api.dependencies import (
+    AuthorizedActor,
+    require_permission,
+    require_permission_with_org,
+)
 from tenderos_api.errors import ComplianceEntryChangedAPIError
+from tenderos_api.redaction import text_access
 from tenderos_api.schemas.compliance import (
     ApproveComplianceRequest,
     ComplianceResponse,
@@ -92,10 +97,15 @@ async def approve_compliance(
 @router.get("/compliance/{compliance_id}/trace", response_model=ComplianceTraceResponse)
 async def trace_compliance(
     compliance_id: UUID,
-    current_user: User = Depends(require_permission("view_compliance_trace")),
+    actor: AuthorizedActor = Depends(require_permission_with_org("view_compliance_trace")),
 ) -> ComplianceTraceResponse:
+    # PR 53 (decision 0149): each excerpt by the caller's role. A resume's
+    # is served with contact details hidden; a pricing note's and a
+    # workbook's are withheld from a role without view_pricing.
     try:
-        trace = await compliance_service.get_compliance_trace(compliance_id)
+        trace = await compliance_service.get_compliance_trace(
+            compliance_id, access=text_access(actor.role)
+        )
     except compliance_service.ComplianceEntryNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Compliance entry not found"

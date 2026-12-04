@@ -11,6 +11,7 @@ from datetime import date
 
 import docx
 import pytest
+from all_text import ALL_TEXT
 from sqlalchemy import select
 from tenderos_backend.agents.knowledge.retrieval import KnowledgeSearchResult
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
@@ -455,7 +456,7 @@ async def test_get_compliance_trace_walks_requirement_to_evidence_source():
     sufficiency = enforce_evidence_sufficiency(proposal, materialized)
     entry = await persist_compliance_decision(requirement_id, proposal, sufficiency, materialized)
 
-    trace = await get_compliance_trace(entry.id)
+    trace = await get_compliance_trace(entry.id, access=ALL_TEXT)
 
     assert trace.requirement_id == requirement_id
     assert trace.compliance_entry_id == entry.id
@@ -701,16 +702,16 @@ async def test_the_compliance_trace_reads_an_archived_source_as_invalid():
     entry, _ = await _evaluate(
         requirement_id, tender_id, [_cert_result(cert_id, chunk_id)], "fully_compliant"
     )
-    trace = await get_compliance_trace(entry.id)
+    trace = await get_compliance_trace(entry.id, access=ALL_TEXT)
     assert [e.validity_status for e in trace.evidence] == ["valid"]
 
     await _set_status_directly(cert_id, "archived")
-    trace = await get_compliance_trace(entry.id)
+    trace = await get_compliance_trace(entry.id, access=ALL_TEXT)
     assert [e.validity_status for e in trace.evidence] == ["invalid"]
     assert await _stored(trace.evidence[0].evidence_link_id) == (True, "valid"), (
         "the trace reads the source live; the stored row is untouched until an evaluation"
     )
 
     await _set_status_directly(cert_id, "active")
-    trace = await get_compliance_trace(entry.id)
+    trace = await get_compliance_trace(entry.id, access=ALL_TEXT)
     assert [e.validity_status for e in trace.evidence] == ["valid"]

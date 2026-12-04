@@ -1,12 +1,52 @@
 import uuid
+from collections.abc import Collection
+from dataclasses import dataclass
+from datetime import date
 
+import sqlalchemy as sa
 from sqlalchemy import delete, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tenderos_backend.core.document_kinds import TextAccess
 from tenderos_backend.db.models.compliance import ComplianceEntry, ComplianceEvidence, EvidenceLink
+from tenderos_backend.db.models.document import CHUNK_ORIGIN_SYNTHETIC, Document, DocumentChunk
+from tenderos_backend.db.models.knowledge import KnowledgeItem, PastProject
 from tenderos_backend.db.models.requirement import Requirement
+from tenderos_backend.db.repositories.documents import loadable_text
+
+
+@dataclass(frozen=True)
+class EvidenceSourceRow:
+    """One evidence link as ComplianceRepository.evidence_sources read it.
+    `excerpt` is None when the link has none (has_excerpt False) or when the
+    caller may not load it. The location and document fields are None for a
+    link with no chunk."""
+
+    evidence_link_id: uuid.UUID
+    source_kind: str
+    verified: bool
+    validity_status: str
+    knowledge_item_id: uuid.UUID | None
+    knowledge_item_title: str | None
+    valid_until: date | None
+    has_excerpt: bool
+    excerpt: str | None
+    chunk_id: uuid.UUID | None
+    synthetic: bool
+    page_num: int | None
+    sheet_name: str | None
+    heading_path: list[str] | None
+    document_id: uuid.UUID | None
+    document_filename: str | None
+    document_kind: str | None
+    page_count: int | None
+    on_bid: bool
+    is_past_project: bool
+    client_name: str | None
+    start_date: date | None
+    end_date: date | None
 
 
 class ComplianceRepository:
@@ -307,6 +347,109 @@ class ComplianceRepository:
             .where(ComplianceEvidence.compliance_entry_id == compliance_entry_id)
         )
         return list(result.scalars().all())
+
+    async def list_evidence_link_ids_for_compliance_entry(
+        self, compliance_entry_id: uuid.UUID
+    ) -> list[uuid.UUID]:
+        """The entry's evidence, as ids only (PR 53): the trace reads each
+        link's excerpt through evidence_sources, by the caller's role, so it
+        does not load the rows and their excerpts here. In the order the
+        links were made, so the trace lists them the same way each time."""
+        result = await self._session.execute(
+            select(EvidenceLink.id)
+            .join(ComplianceEvidence, ComplianceEvidence.evidence_link_id == EvidenceLink.id)
+            .where(ComplianceEvidence.compliance_entry_id == compliance_entry_id)
+            .order_by(EvidenceLink.created_at, EvidenceLink.id)
+        )
+        return list(result.scalars().all())
+
+    async def evidence_sources(
+        self, evidence_link_ids: Collection[uuid.UUID], *, access: TextAccess
+    ) -> dict[uuid.UUID, EvidenceSourceRow]:
+        """PR 53 (decision 0149): each evidence link with what both traces
+        show of it: its excerpt, the chunk and document it was drawn from,
+        its knowledge item and, for a past project, the client and dates. One
+        statement however many links, in place of up to four per link.
+
+        `access` is required. The excerpt is a stored copy of the chunk's
+        text, so it is selected through the same CASE as a chunk's text
+        (documents.loadable_text): an excerpt this caller may not read comes
+        back None and never leaves the database. The kind is read through
+        the live chunk, at request time, so a document re-kinded later is
+        judged by its kind now. A link with no chunk (a sentence
+        talent_service wrote, or a chunk a re-parse removed) has no document
+        to judge it by and is read as stored.
+        """
+        ids = set(evidence_link_ids)
+        if not ids:
+            return {}
+        on_bid = Document.tender_id.is_not(None)
+        no_chunk = DocumentChunk.id.is_(None)
+        excerpt = sa.case(
+            (sa.or_(no_chunk, loadable_text(access, on_bid=on_bid)), EvidenceLink.excerpt),
+            else_=None,
+        )
+        result = await self._session.execute(
+            select(
+                EvidenceLink.id.label("evidence_link_id"),
+                EvidenceLink.source_kind,
+                EvidenceLink.verified,
+                EvidenceLink.validity_status,
+                EvidenceLink.knowledge_item_id,
+                EvidenceLink.excerpt.is_not(None).label("has_excerpt"),
+                excerpt.label("excerpt"),
+                DocumentChunk.id.label("chunk_id"),
+                DocumentChunk.origin,
+                DocumentChunk.page_num,
+                DocumentChunk.sheet_name,
+                DocumentChunk.heading_path,
+                Document.id.label("document_id"),
+                Document.filename,
+                Document.doc_type,
+                Document.page_count,
+                on_bid.label("on_bid"),
+                KnowledgeItem.title,
+                KnowledgeItem.valid_until,
+                PastProject.knowledge_item_id.label("past_project_id"),
+                PastProject.client_name,
+                PastProject.start_date,
+                PastProject.end_date,
+            )
+            .select_from(EvidenceLink)
+            .outerjoin(DocumentChunk, DocumentChunk.id == EvidenceLink.source_chunk_id)
+            .outerjoin(Document, Document.id == DocumentChunk.document_id)
+            .outerjoin(KnowledgeItem, KnowledgeItem.id == EvidenceLink.knowledge_item_id)
+            .outerjoin(PastProject, PastProject.knowledge_item_id == KnowledgeItem.id)
+            .where(EvidenceLink.id.in_(ids))
+        )
+        return {
+            row.evidence_link_id: EvidenceSourceRow(
+                evidence_link_id=row.evidence_link_id,
+                source_kind=row.source_kind,
+                verified=row.verified,
+                validity_status=row.validity_status,
+                knowledge_item_id=row.knowledge_item_id,
+                knowledge_item_title=row.title,
+                valid_until=row.valid_until,
+                has_excerpt=row.has_excerpt,
+                excerpt=row.excerpt,
+                chunk_id=row.chunk_id,
+                synthetic=row.origin == CHUNK_ORIGIN_SYNTHETIC,
+                page_num=row.page_num,
+                sheet_name=row.sheet_name,
+                heading_path=None if row.chunk_id is None else list(row.heading_path or []),
+                document_id=row.document_id,
+                document_filename=row.filename,
+                document_kind=row.doc_type,
+                page_count=row.page_count,
+                on_bid=bool(row.on_bid) if row.document_id is not None else False,
+                is_past_project=row.past_project_id is not None,
+                client_name=row.client_name,
+                start_date=row.start_date,
+                end_date=row.end_date,
+            )
+            for row in result
+        }
 
     async def list_evidence_for_compliance_entries(
         self, compliance_entry_ids: list[uuid.UUID]

@@ -2,7 +2,7 @@ import uuid
 from collections.abc import Collection, Iterable
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import func, or_, select, union, update
+from sqlalchemy import CompoundSelect, func, or_, select, union, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -795,6 +795,49 @@ class KnowledgeRepository:
         self._session.add(employee)
         await self._session.flush()
         return knowledge_item, employee
+
+    async def contact_emails(
+        self,
+        *,
+        resume_document_ids: Collection[uuid.UUID],
+        knowledge_item_ids: Collection[uuid.UUID],
+    ) -> dict[uuid.UUID, set[str]]:
+        """PR 53 (decision 0149): the stored emails to hide in resume text,
+        keyed by the resume's document id and by the employee's knowledge
+        item id. One statement for the whole set; none for two empty sets.
+
+        A resume is linked to an employee three ways, and each is read:
+        - the employee whose resume_document_id it is (the current resume);
+        - the employee an import of it created or merged into (the import
+          item keeps source_document_id after a replacement moves
+          resume_document_id on);
+        - the employee the evidence's own knowledge item is (the caller
+          passes those ids), whichever document the chunk sits on.
+        """
+        documents = set(resume_document_ids)
+        items = set(knowledge_item_ids)
+        if not documents and not items:
+            return {}
+        has_email = Employee.email.is_not(None)
+        by_resume = select(Employee.resume_document_id.label("key"), Employee.email).where(
+            Employee.resume_document_id.in_(documents), has_email
+        )
+        by_import = (
+            select(KnowledgeImportItem.source_document_id.label("key"), Employee.email)
+            .join(
+                Employee,
+                Employee.knowledge_item_id == KnowledgeImportItem.target_knowledge_item_id,
+            )
+            .where(KnowledgeImportItem.source_document_id.in_(documents), has_email)
+        )
+        by_item = select(Employee.knowledge_item_id.label("key"), Employee.email).where(
+            Employee.knowledge_item_id.in_(items), has_email
+        )
+        statement: CompoundSelect = union(by_resume, by_import, by_item)
+        emails: dict[uuid.UUID, set[str]] = {}
+        for key, email in (await self._session.execute(statement)).all():
+            emails.setdefault(key, set()).add(email)
+        return emails
 
     async def get_employee(self, knowledge_item_id: uuid.UUID) -> Employee | None:
         return await self._session.get(Employee, knowledge_item_id)

@@ -6,11 +6,13 @@ from typing import Protocol
 from tenderos_backend.agents.llm.client import LLMClient
 from tenderos_backend.agents.proposal.draft_section import GroundedFactRef, draft_section
 from tenderos_backend.agents.schemas.proposal import ProposalClaimDraft, ProposalSectionDraft
+from tenderos_backend.core.document_kinds import TextAccess
 from tenderos_backend.core.evidence_validity import today_utc
 from tenderos_backend.core.hashing import sha256_hex
 from tenderos_backend.db.models.compliance import EvidenceLink
 from tenderos_backend.db.models.proposal import ProposalClaim, ProposalSection
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain.services.cited_sources import EvidenceSource, evidence_sources_in_uow
 from tenderos_backend.domain.services.commercial_service import pricing_finding_evidence_fingerprint
 
 # Compliance statuses PRD 8.4/E4 treat as an actual affirmative compliance
@@ -804,19 +806,6 @@ async def update_section_content(
 
 
 @dataclass(frozen=True)
-class ClaimEvidenceTraceEntry:
-    evidence_link_id: uuid.UUID
-    source_kind: str
-    excerpt: str | None
-    verified: bool
-    validity_status: str
-    knowledge_item_id: uuid.UUID | None
-    knowledge_item_title: str | None
-    document_id: uuid.UUID | None
-    document_filename: str | None
-
-
-@dataclass(frozen=True)
 class ProposalClaimTrace:
     claim_id: uuid.UUID
     claim_text: str
@@ -828,7 +817,7 @@ class ProposalClaimTrace:
     section_name: str
     requirement_ids: list[uuid.UUID]
     employee_knowledge_item_ids: list[uuid.UUID]
-    evidence: list[ClaimEvidenceTraceEntry]
+    evidence: list[EvidenceSource]
     # Re-derived at view time from the claim's own section, reusing exactly
     # the same _build_grounded_context call the drafting node made (not a
     # second, potentially-diverging copy of its scoping logic) - what's
@@ -839,7 +828,7 @@ class ProposalClaimTrace:
     # proposal_claims.claim_type are unrelated vocabularies with no mapping
     # between them (see KNOWN_LIMITATIONS.md). Excludes anything already in
     # `evidence` above, so cited and in-scope-but-uncited never overlap.
-    currently_in_scope_evidence: list[ClaimEvidenceTraceEntry]
+    currently_in_scope_evidence: list[EvidenceSource]
     # False for "Company Overview" (SECTION_TEMPLATES' one template that's
     # deliberately never data-gated - KNOWN_LIMITATIONS.md's "[B9] Section
     # templates are an interpretation" entry) and for any section name that
@@ -848,51 +837,7 @@ class ProposalClaimTrace:
     section_is_data_gated: bool
 
 
-async def _resolve_evidence_trace_entry(
-    uow: UnitOfWork, evidence_link_id: uuid.UUID
-) -> ClaimEvidenceTraceEntry | None:
-    link = await uow.compliance.get_evidence_link(evidence_link_id)
-    if link is None:
-        return None
-    knowledge_item = None
-    if link.knowledge_item_id is not None:
-        knowledge_item = await uow.knowledge.get_knowledge_item(link.knowledge_item_id)
-    # Plan items 89 and 91: a link with a knowledge item shows that item
-    # judged now (core/evidence_validity.py), the judgment readiness, the
-    # evidence filter and the compliance trace make, so this view never says
-    # Valid for a link readiness rejects. A document excerpt shows its stored
-    # values.
-    verified, validity_status = link.verified, link.validity_status
-    if link.knowledge_item_id is not None:
-        live = (await uow.knowledge.item_validity([link.knowledge_item_id], today_utc()))[
-            link.knowledge_item_id
-        ]
-        verified, validity_status = live.verified, live.validity_status
-
-    document_id = None
-    document_filename = None
-    if link.source_chunk_id is not None:
-        chunk = await uow.documents.get_chunk(link.source_chunk_id)
-        if chunk is not None:
-            document_id = chunk.document_id
-            document = await uow.documents.get(chunk.document_id)
-            if document is not None:
-                document_filename = document.filename
-
-    return ClaimEvidenceTraceEntry(
-        evidence_link_id=link.id,
-        source_kind=link.source_kind,
-        excerpt=link.excerpt,
-        verified=verified,
-        validity_status=validity_status,
-        knowledge_item_id=link.knowledge_item_id,
-        knowledge_item_title=knowledge_item.title if knowledge_item else None,
-        document_id=document_id,
-        document_filename=document_filename,
-    )
-
-
-async def get_proposal_trace(claim_id: uuid.UUID) -> ProposalClaimTrace:
+async def get_proposal_trace(claim_id: uuid.UUID, *, access: TextAccess) -> ProposalClaimTrace:
     """B9's own build-list wording, walked literally: claim -> evidence ->
     source, plus the requirement(s) and employee(s) the claim cites. Same
     per-evidence-link resolution shape as get_compliance_trace.
@@ -903,6 +848,13 @@ async def get_proposal_trace(claim_id: uuid.UUID) -> ProposalClaimTrace:
     _build_grounded_context for the claim's own section - the exact
     function the drafting node called - rather than a parallel guess at
     what "available" should mean.
+
+    PR 53 (decision 0149): `access` is the caller's, required. Both lists
+    are read in one batch through cited_sources.evidence_sources_in_uow,
+    the builder the compliance trace uses: each excerpt by the caller's
+    role (a resolved pricing finding's note only for a pricing role), each
+    item judged now (plan items 89 and 91, through item_validity there).
+    _build_grounded_context itself is drafting's and is not changed.
     """
     async with UnitOfWork() as uow:
         claim = await uow.proposal.get_proposal_claim(claim_id)
@@ -916,29 +868,32 @@ async def get_proposal_trace(claim_id: uuid.UUID) -> ProposalClaimTrace:
         employee_links = await uow.proposal.list_employees_for_claim(claim.id)
         evidence_links = await uow.proposal.list_evidence_for_claim(claim.id)
 
-        cited_evidence_ids: set[uuid.UUID] = set()
-        evidence_entries: list[ClaimEvidenceTraceEntry] = []
-        for link_row in evidence_links:
-            entry = await _resolve_evidence_trace_entry(uow, link_row.evidence_link_id)
-            if entry is None:
-                continue
-            cited_evidence_ids.add(entry.evidence_link_id)
-            evidence_entries.append(entry)
+        cited_ids = [link_row.evidence_link_id for link_row in evidence_links]
+        cited = set(cited_ids)
 
         template = next((t for t in SECTION_TEMPLATES if t.name == section.section_name), None)
         section_is_data_gated = template is not None and template.name != "Company Overview"
-        currently_in_scope_entries: list[ClaimEvidenceTraceEntry] = []
+        in_scope_ids: list[uuid.UUID] = []
         if template is not None:
             facts = await _build_grounded_context(uow, section.tender_id, template)
-            in_scope_ids = {
-                f.evidence_link_id
-                for f in facts
-                if f.kind == "evidence" and f.evidence_link_id is not None
-            }
-            for link_id in in_scope_ids - cited_evidence_ids:
-                entry = await _resolve_evidence_trace_entry(uow, link_id)
-                if entry is not None:
-                    currently_in_scope_entries.append(entry)
+            # In the facts' own order, each link once, so the list reads the
+            # same on every request.
+            in_scope_ids = list(
+                dict.fromkeys(
+                    f.evidence_link_id
+                    for f in facts
+                    if f.kind == "evidence"
+                    and f.evidence_link_id is not None
+                    and f.evidence_link_id not in cited
+                )
+            )
+
+        sources = await evidence_sources_in_uow(uow, [*cited_ids, *in_scope_ids], access=access)
+        # A link with no row (deleted since it was cited) is left out.
+        evidence_entries = [sources[link_id] for link_id in cited_ids if link_id in sources]
+        currently_in_scope_entries = [
+            sources[link_id] for link_id in in_scope_ids if link_id in sources
+        ]
 
     return ProposalClaimTrace(
         claim_id=claim.id,

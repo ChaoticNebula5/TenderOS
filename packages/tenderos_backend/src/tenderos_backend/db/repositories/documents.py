@@ -1,13 +1,15 @@
 import logging
 import uuid
+from collections.abc import Collection
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import sqlalchemy as sa
-from sqlalchemy import func, select, text, update
+from sqlalchemy import ColumnElement, func, select, text, update
 from sqlalchemy.dialects.postgresql import TSQUERY
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tenderos_backend.core.document_kinds import NOT_REQUIREMENT_SOURCES
+from tenderos_backend.core.document_kinds import NOT_REQUIREMENT_SOURCES, TextAccess
 from tenderos_backend.db.models.document import (
     CHUNK_ORIGIN_PARSED,
     CHUNK_ORIGIN_SYNTHETIC,
@@ -17,6 +19,41 @@ from tenderos_backend.db.models.document import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class CitedChunkRow:
+    """One cited chunk as DocumentRepository.cited_chunks read it: where it
+    sits, and its text when the caller may load it (None otherwise, and
+    always None when no text was asked for)."""
+
+    chunk_id: uuid.UUID
+    synthetic: bool
+    page_num: int | None
+    sheet_name: str | None
+    heading_path: list[str]
+    document_id: uuid.UUID
+    document_filename: str
+    document_kind: str
+    page_count: int | None
+    on_bid: bool
+    text: str | None
+
+
+def loadable_text(access: TextAccess, *, on_bid: ColumnElement[bool]) -> ColumnElement[bool]:
+    """The SQL twin of TextAccess.rule_for: true for a chunk whose text this
+    caller may load (in full or to be masked). Shared by the two reads that
+    select text by role, cited_chunks here and the evidence read
+    (ComplianceRepository.evidence_sources), so they cannot drift.
+    tests/integration/test_cited_chunks.py holds it equal to rule_for for
+    every kind, origin and scope.
+    """
+    pricing_note = sa.and_(DocumentChunk.origin == CHUNK_ORIGIN_SYNTHETIC, on_bid)
+    return sa.or_(
+        sa.and_(pricing_note, sa.literal(access.pricing_notes)),
+        sa.and_(sa.not_(pricing_note), Document.doc_type.in_(access.loadable)),
+    )
+
 
 # The first key of the two-key advisory lock create_synthetic_chunk takes per
 # document (plan item 59). Distinct from refresh_tokens.py's 3401 and
@@ -89,6 +126,61 @@ class DocumentRepository:
             select(Document.id, Document.doc_type).where(Document.id.in_(document_ids))
         )
         return {row.id: row.doc_type for row in result}
+
+    async def cited_chunks(
+        self, chunk_ids: Collection[uuid.UUID], *, access: TextAccess, with_text: bool
+    ) -> dict[uuid.UUID, CitedChunkRow]:
+        """PR 53 (decision 0149): each cited chunk with its document and its
+        place in it, in one statement however many chunks.
+
+        `access` is required: the text is selected through a CASE built from
+        it, so a chunk this caller may not read comes back with no text and
+        that text never leaves the database. `with_text=False` selects no
+        text at all (the requirements list carries locations only). A chunk
+        id with no row is absent.
+        """
+        ids = set(chunk_ids)
+        if not ids:
+            return {}
+        on_bid = Document.tender_id.is_not(None)
+        text_column = (
+            sa.case((loadable_text(access, on_bid=on_bid), DocumentChunk.chunk_text), else_=None)
+            if with_text
+            else sa.null()
+        )
+        result = await self._session.execute(
+            select(
+                DocumentChunk.id.label("chunk_id"),
+                DocumentChunk.origin,
+                DocumentChunk.page_num,
+                DocumentChunk.sheet_name,
+                DocumentChunk.heading_path,
+                Document.id.label("document_id"),
+                Document.filename,
+                Document.doc_type,
+                Document.page_count,
+                on_bid.label("on_bid"),
+                text_column.label("text"),
+            )
+            .join(Document, Document.id == DocumentChunk.document_id)
+            .where(DocumentChunk.id.in_(ids))
+        )
+        return {
+            row.chunk_id: CitedChunkRow(
+                chunk_id=row.chunk_id,
+                synthetic=row.origin == CHUNK_ORIGIN_SYNTHETIC,
+                page_num=row.page_num,
+                sheet_name=row.sheet_name,
+                heading_path=list(row.heading_path or []),
+                document_id=row.document_id,
+                document_filename=row.filename,
+                document_kind=row.doc_type,
+                page_count=row.page_count,
+                on_bid=row.on_bid,
+                text=row.text,
+            )
+            for row in result
+        }
 
     async def list_for_tender(self, tender_id: uuid.UUID) -> list[Document]:
         result = await self._session.execute(

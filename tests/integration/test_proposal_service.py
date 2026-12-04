@@ -12,6 +12,7 @@ from pathlib import Path
 
 import docx
 import pytest
+from all_text import ALL_TEXT
 from sqlalchemy import select
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
 from tenderos_backend.agents.schemas.commercial import FindingExplanation
@@ -466,7 +467,7 @@ async def test_get_proposal_trace_walks_claim_to_evidence_to_source():
     async with UnitOfWork() as uow:
         claims = await uow.proposal.list_proposal_claims_for_section(section.id)
 
-    trace = await proposal_service.get_proposal_trace(claims[0].id)
+    trace = await proposal_service.get_proposal_trace(claims[0].id, access=ALL_TEXT)
 
     assert trace.grounding_status == "grounded"
     assert trace.section_name == "Relevant Experience"
@@ -508,7 +509,7 @@ async def test_the_claim_trace_reads_an_archived_source_as_invalid():
         claim = (await uow.proposal.list_proposal_claims_for_section(section.id))[0]
 
     async def _cited_validity() -> list[str]:
-        trace = await proposal_service.get_proposal_trace(claim.id)
+        trace = await proposal_service.get_proposal_trace(claim.id, access=ALL_TEXT)
         return [e.validity_status for e in trace.evidence]
 
     assert await _cited_validity() == ["valid"]
@@ -554,7 +555,7 @@ async def test_get_proposal_trace_shows_currently_in_scope_evidence_for_unsuppor
         claims = await uow.proposal.list_proposal_claims_for_section(section.id)
     assert claims[0].grounding_status == "unsupported"
 
-    trace = await proposal_service.get_proposal_trace(claims[0].id)
+    trace = await proposal_service.get_proposal_trace(claims[0].id, access=ALL_TEXT)
 
     assert trace.evidence == []
     assert len(trace.currently_in_scope_evidence) == 1
@@ -593,7 +594,7 @@ async def test_get_proposal_trace_currently_in_scope_evidence_excludes_already_c
     async with UnitOfWork() as uow:
         claims = await uow.proposal.list_proposal_claims_for_section(section.id)
 
-    trace = await proposal_service.get_proposal_trace(claims[0].id)
+    trace = await proposal_service.get_proposal_trace(claims[0].id, access=ALL_TEXT)
 
     assert len(trace.evidence) == 1
     assert trace.evidence[0].evidence_link_id == real_links[0].id
@@ -620,7 +621,7 @@ async def test_get_proposal_trace_company_overview_is_not_data_gated():
     async with UnitOfWork() as uow:
         claims = await uow.proposal.list_proposal_claims_for_section(section.id)
 
-    trace = await proposal_service.get_proposal_trace(claims[0].id)
+    trace = await proposal_service.get_proposal_trace(claims[0].id, access=ALL_TEXT)
 
     assert trace.currently_in_scope_evidence == []
     assert trace.section_is_data_gated is False

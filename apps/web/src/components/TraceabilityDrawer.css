@@ -122,7 +122,8 @@
   overflow-wrap: anywhere;
 }
 
-.evidence__source {
+.evidence__source,
+.evidence__note {
   margin: var(--space-1) 0 0;
   color: var(--ink-2);
   font-size: var(--text-label);

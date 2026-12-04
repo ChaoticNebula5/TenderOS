@@ -175,6 +175,60 @@ describe("TraceabilityDrawer (restyle batch 5)", () => {
     expect(screen.getByText("Needs review")).toBeInTheDocument();
   });
 
+  // PR 53 (decision 0149): a withheld excerpt is null with text_withheld
+  // set. It must never read as "No excerpt recorded.": the well names who
+  // can read the text, from the server's text_restricted_to.
+  it("names who can read a withheld excerpt instead of saying none was recorded", async () => {
+    traceProposalClaim.mockResolvedValue(
+      trace({
+        evidence: [
+          evidence("pricing", {
+            excerpt: null,
+            text_withheld: true,
+            text_restricted_to: "pricing",
+          }),
+          evidence("personal", {
+            excerpt: null,
+            text_withheld: true,
+            text_restricted_to: "personal_details",
+          }),
+          evidence("nobody", { excerpt: null, text_withheld: true, text_restricted_to: "nobody" }),
+          evidence("none", { excerpt: null, text_withheld: false, text_restricted_to: null }),
+        ],
+      }),
+    );
+    render(<TraceabilityDrawer claimId="c1" onClose={vi.fn()} />);
+
+    expect(await screen.findByText("Only pricing roles can read this text.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Only roles that read personal details can read this text."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("This text cannot be shown.")).toBeInTheDocument();
+    // Exactly one entry has no excerpt recorded: the one nothing is withheld from.
+    expect(screen.getAllByText("No excerpt recorded.")).toHaveLength(1);
+    // A withheld entry keeps its source and its badges.
+    expect(screen.getAllByText("Past project · Port Expansion 2024")).toHaveLength(4);
+  });
+
+  it("says contact details were hidden under a masked excerpt, and only there", async () => {
+    traceProposalClaim.mockResolvedValue(
+      trace({
+        evidence: [
+          evidence("masked", {
+            excerpt: "Site lead. [contact hidden]. Ten years on metro depots.",
+            contact_details_masked: true,
+          }),
+          evidence("plain", { contact_details_masked: false }),
+        ],
+      }),
+    );
+    render(<TraceabilityDrawer claimId="c1" onClose={vi.fn()} />);
+
+    await screen.findByText("Site lead. [contact hidden]. Ten years on metro depots.");
+    expect(screen.getAllByText("Contact details hidden.")).toHaveLength(1);
+    expect(screen.getByText("Excerpt plain.")).toBeInTheDocument();
+  });
+
   it("returns focus to the trigger when unmounted", async () => {
     traceProposalClaim.mockResolvedValue(trace());
     const trigger = document.createElement("button");

@@ -4,8 +4,13 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from tenderos_backend.db.models.user import User
 from tenderos_backend.domain.services import operation_service, proposal_service, tender_service
 
-from tenderos_api.dependencies import require_permission
+from tenderos_api.dependencies import (
+    AuthorizedActor,
+    require_permission,
+    require_permission_with_org,
+)
 from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
+from tenderos_api.redaction import text_access
 from tenderos_api.schemas.operations import OperationResponse
 from tenderos_api.schemas.proposal import (
     PatchProposalSectionRequest,
@@ -119,10 +124,13 @@ async def patch_proposal_section(
 
 @router.get("/proposal/claims/{claim_id}/trace", response_model=ProposalClaimTraceResponse)
 async def trace_proposal_claim(
-    claim_id: UUID, current_user: User = Depends(require_permission("view_proposal_trace"))
+    claim_id: UUID,
+    actor: AuthorizedActor = Depends(require_permission_with_org("view_proposal_trace")),
 ) -> ProposalClaimTraceResponse:
+    # PR 53 (decision 0149): each excerpt in both lists by the caller's
+    # role, the same rule and builder as the compliance trace.
     try:
-        trace = await proposal_service.get_proposal_trace(claim_id)
+        trace = await proposal_service.get_proposal_trace(claim_id, access=text_access(actor.role))
     except proposal_service.ProposalClaimNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Proposal claim not found"

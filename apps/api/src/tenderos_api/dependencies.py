@@ -622,7 +622,7 @@ async def require_gate_decision_permission(
 
 async def require_merge_permission(
     body: MergeRequirementsRequest, current_user: User = Depends(get_current_user)
-) -> User:
+) -> AuthorizedActor:
     """RBAC for POST /requirements/merge specifically - that route has no
     {requirement_id} in its path (it takes several, in the body), so
     require_permission's path-param-based _resolve_organization_id has
@@ -631,11 +631,15 @@ async def require_merge_permission(
     shape as require_gate_decision_permission, just body-keyed instead of
     gate-type-keyed. FastAPI parses/validates `body` once and shares it with
     the route handler's own body parameter - not read twice.
+
+    PR 53: returns the AuthorizedActor (user, organization, role), as
+    require_permission_with_org does: the merged requirement's citations
+    are read by the caller's role.
     """
     if not body.requirement_ids:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="requirement_ids must not be empty"
         )
     organization_id = await _organization_id_for_requirement(body.requirement_ids[0])
-    await _check_permission(organization_id, current_user, "review_requirements")
-    return current_user
+    role = await _check_permission(organization_id, current_user, "review_requirements")
+    return AuthorizedActor(user=current_user, organization_id=organization_id, role=role)

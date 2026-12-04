@@ -1164,6 +1164,45 @@ export function decideGate(
 // verify are screen 8's actual scope.
 // ----------------------------------------------------------------------
 
+// PR 53 (decision 0149): where a piece of document text came from. Mirrors
+// apps/api/src/tenderos_api/schemas/sources.py. One set of field names for a
+// requirement's citations, a role's source and the evidence on both traces.
+// Location by format: a PDF has page_num (and page_count, for "Page 67 of
+// 240"), an Excel file sheet_name, a Word file heading_path (outermost
+// first, no page). At most one of page_num and sheet_name is set.
+// Need-to-know: text this caller may not read is null with text_withheld
+// true, and text_restricted_to says who can read it, so a screen writes its
+// sentence without working the rule out from document_kind.
+export type TextRestrictedTo = "pricing" | "personal_details" | "nobody";
+
+export interface SourceLocation {
+  chunk_id: string;
+  document_id: string;
+  document_filename: string;
+  document_kind: string;
+  page_num: number | null;
+  page_count: number | null;
+  sheet_name: string | null;
+  heading_path: string[];
+  text_withheld: boolean;
+  text_restricted_to: TextRestrictedTo | null;
+}
+
+// The place and the chunk's text. text is null exactly when text_withheld
+// is true. contact_details_masked: a resume's text is served to every role,
+// with contact details replaced by "[contact hidden]" for a role that does
+// not read personal details.
+export interface SourceCitation extends SourceLocation {
+  contact_details_masked: boolean;
+  text: string | null;
+}
+
+export interface PastProjectFacts {
+  client_name: string | null;
+  start_date: string | null;
+  end_date: string | null;
+}
+
 export interface RequirementResponse {
   id: string;
   tender_id: string;
@@ -1172,6 +1211,10 @@ export interface RequirementResponse {
   category: string;
   mandatory: boolean;
   source_chunk_id: string;
+  // PR 53: each chunk the requirement was found in, the primary citation
+  // first: its file and place, with no text (the list). Always sent;
+  // optional only so existing test fixtures need no change.
+  citations?: SourceLocation[];
   confidence: number | null;
   verified: boolean;
   // Plan item 59, Q5 (PR 21): when the last verdict was written. With
@@ -1196,18 +1239,28 @@ export function listRequirements(tenderId: string): Promise<RequirementResponse[
   return apiFetch<RequirementResponse[]>(`/tenders/${tenderId}/requirements`);
 }
 
+// PR 53: one requirement, as the single read and the writes answer: each
+// citation with its text, as the caller's role may read it.
+export interface RequirementDetailResponse extends RequirementResponse {
+  citations?: SourceCitation[];
+}
+
+export function getRequirement(requirementId: string): Promise<RequirementDetailResponse> {
+  return apiFetch<RequirementDetailResponse>(`/requirements/${requirementId}`);
+}
+
 export function patchRequirement(
   requirementId: string,
   body: PatchRequirementRequest,
-): Promise<RequirementResponse> {
-  return apiFetch<RequirementResponse>(`/requirements/${requirementId}`, {
+): Promise<RequirementDetailResponse> {
+  return apiFetch<RequirementDetailResponse>(`/requirements/${requirementId}`, {
     method: "PATCH",
     body,
   });
 }
 
-export function verifyRequirement(requirementId: string): Promise<RequirementResponse> {
-  return apiFetch<RequirementResponse>(`/requirements/${requirementId}/verify`, {
+export function verifyRequirement(requirementId: string): Promise<RequirementDetailResponse> {
+  return apiFetch<RequirementDetailResponse>(`/requirements/${requirementId}/verify`, {
     method: "POST",
   });
 }
@@ -1691,6 +1744,10 @@ export interface RoleRequirementResponse {
   min_experience_years: number | null;
   required_skills: unknown[];
   required_certs: unknown[];
+  // PR 53: the chunk the role was read from, with its file, place and text
+  // as the caller's role may read it; null for a role with no source.
+  // Always sent; optional only so existing test fixtures need no change.
+  source?: SourceCitation | null;
 }
 
 export interface RoleMatchResponse {
@@ -1905,6 +1962,22 @@ export interface ClaimEvidenceTraceResponse {
   knowledge_item_title: string | null;
   document_id: string | null;
   document_filename: string | null;
+  // PR 53 (decision 0149): the fields both traces serve of an evidence link
+  // (schemas/sources.py, EvidenceSourceFields). The document and place
+  // fields are null for a link with no chunk. excerpt is null when none was
+  // recorded and when it is withheld (text_withheld), which are different:
+  // text_restricted_to says who can read a withheld one. Always sent;
+  // optional only so existing test fixtures need no change.
+  document_kind?: string | null;
+  page_num?: number | null;
+  page_count?: number | null;
+  sheet_name?: string | null;
+  heading_path?: string[] | null;
+  valid_until?: string | null;
+  past_project?: PastProjectFacts | null;
+  text_withheld?: boolean;
+  text_restricted_to?: TextRestrictedTo | null;
+  contact_details_masked?: boolean;
 }
 
 export interface ProposalClaimTraceResponse {

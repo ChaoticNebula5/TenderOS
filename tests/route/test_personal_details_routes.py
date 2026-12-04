@@ -9,9 +9,12 @@ The roles are written out here, not read from rbac.py, so a wrong change
 there fails these tests instead of moving them.
 """
 
+import uuid
+
 import pytest
 from fastapi.testclient import TestClient
 from read_world import ROLES, ReadWorld, build_read_world
+from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.policies.rbac import ACTION_ROLES
 
 READS_PERSONAL_DETAILS = frozenset(
@@ -91,3 +94,51 @@ async def test_a_knowledge_item_from_a_resume_hides_its_source_from_the_other_ro
         for item in (capability.json(), by_id[world.capability_id]):
             assert item["source_document_id"] is not None, role
             assert item["personal_details_hidden"] is False, role
+
+
+@pytest.mark.asyncio
+async def test_a_knowledge_item_from_the_employee_master_hides_its_source_too(
+    client: TestClient, register_actor, add_member_with_role
+):
+    """PR 53 (decision 0149): the employee master is a sheet of contact
+    details, and only the personal-details roles may open it
+    (redaction.DOCUMENT_RULES). An employee imported from it points at it as
+    its source, so those ids are hidden like a resume's: the rule is the
+    table's, not the literal "resume" it was before."""
+    world = await build_read_world(client, register_actor, add_member_with_role)
+    org = uuid.UUID(world.org_id)
+    async with UnitOfWork() as uow:
+        master = await uow.documents.create(
+            organization_id=org,
+            tender_id=None,
+            side="company",
+            doc_type="employee_master",
+            filename="employee-master.xlsx",
+            mime_type="application/octet-stream",
+            file_size_bytes=1,
+            storage_key=f"test/{uuid.uuid4().hex}/employee-master.xlsx",
+            sha256=uuid.uuid4().hex,
+        )
+        item, _employee = await uow.knowledge.create_employee(
+            organization_id=org,
+            name="Imran Sheikh",
+            content_fingerprint=uuid.uuid4().hex,
+            title="Imran Sheikh",
+            source_document_id=master.id,
+        )
+        await uow.commit()
+
+    for role in ROLES:
+        listed = client.get(f"/organizations/{world.org_id}/knowledge", headers=world.headers[role])
+        assert listed.status_code == 200, (role, listed.text)
+        [from_list] = [i for i in listed.json() if i["id"] == str(item.id)]
+        one = client.get(f"/knowledge/{item.id}", headers=world.headers[role])
+        assert one.status_code == 200, (role, one.text)
+        for served in (one.json(), from_list):
+            if role in READS_PERSONAL_DETAILS:
+                assert served["source_document_id"] == str(master.id), role
+                assert served["personal_details_hidden"] is False, role
+            else:
+                assert served["source_document_id"] is None, role
+                assert served["source_chunk_id"] is None, role
+                assert served["personal_details_hidden"] is True, role

@@ -1,5 +1,6 @@
 import logging
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 
@@ -11,6 +12,7 @@ from tenderos_backend.agents.talent.score_candidates import (
     TalentEvidenceCandidateRef,
     score_candidate,
 )
+from tenderos_backend.core.document_kinds import TextAccess
 from tenderos_backend.core.enums import Role
 from tenderos_backend.core.evidence_validity import (
     EXPIRED,
@@ -24,6 +26,7 @@ from tenderos_backend.db.models.talent import RoleMatch, RoleRequirement
 from tenderos_backend.db.repositories.knowledge import KNOWLEDGE_ITEM_ARCHIVED
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.policies.rbac import ACTION_ROLES
+from tenderos_backend.domain.services.cited_sources import CitedSource, cited_sources_in_uow
 
 logger = logging.getLogger(__name__)
 
@@ -729,6 +732,23 @@ async def get_role_requirement(role_requirement_id: uuid.UUID) -> RoleRequiremen
 async def list_role_requirements_for_tender(tender_id: uuid.UUID) -> list[RoleRequirement]:
     async with UnitOfWork() as uow:
         return await uow.talent.list_role_requirements_for_tender(tender_id)
+
+
+async def sources_for_roles(
+    roles: Sequence[RoleRequirement], *, access: TextAccess
+) -> dict[uuid.UUID, CitedSource]:
+    """PR 53 (decision 0149): each role's source chunk as `access` may read
+    it, keyed by the role's id: the text the role was read from, with its
+    document and where in it. A role with no source chunk is absent. One
+    statement for the whole list."""
+    chunk_ids = {role.source_chunk_id for role in roles if role.source_chunk_id is not None}
+    async with UnitOfWork() as uow:
+        sources = await cited_sources_in_uow(uow, chunk_ids, access=access, with_text=True)
+    return {
+        role.id: sources[role.source_chunk_id]
+        for role in roles
+        if role.source_chunk_id is not None and role.source_chunk_id in sources
+    }
 
 
 async def list_role_matches_for_role(role_requirement_id: uuid.UUID) -> list[RoleMatch]:

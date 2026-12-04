@@ -2,6 +2,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from tenderos_api.schemas.sources import SourceCitation
+
 
 class RoleRequirementResponse(BaseModel):
     id: UUID
@@ -10,6 +12,10 @@ class RoleRequirementResponse(BaseModel):
     min_experience_years: float | None
     required_skills: list = Field(default_factory=list)
     required_certs: list = Field(default_factory=list)
+    # PR 53 (decision 0149): the chunk the role was read from, with its
+    # document, place and text as the caller's role may read it. Null for a
+    # role with no source chunk. Filled by the route, never read off the row.
+    source: SourceCitation | None = None
 
     model_config = {"from_attributes": True}
 
