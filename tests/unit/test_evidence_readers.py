@@ -49,10 +49,11 @@ DEFINITION_NAMES = {"item_validity", "evidence_validity", "FACT_COUNTS_CYPHER"}
 EVIDENCE_READERS = {
     ("agents/knowledge/retrieval.py", "search_company_knowledge"),
     ("domain/services/compliance_service.py", "_compute_candidate_signals"),
-    ("domain/services/compliance_service.py", "get_compliance_trace"),
+    # PR 53: both traces (get_compliance_trace, get_proposal_trace) read
+    # their evidence through this one builder, which judges each item now.
+    ("domain/services/cited_sources.py", "evidence_sources_in_uow"),
     ("domain/services/readiness_service.py", "_evaluate_readiness_once"),
     ("domain/services/proposal_service.py", "_prepare_evidence_facts"),
-    ("domain/services/proposal_service.py", "_resolve_evidence_trace_entry"),
     ("domain/services/talent_service.py", "_evidence_validity_status"),
     ("domain/services/talent_service.py", "_held_certificates"),
     ("domain/services/graph_service.py", "evaluate_evidence_coverage"),

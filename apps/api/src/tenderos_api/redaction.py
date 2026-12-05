@@ -20,8 +20,32 @@ the control.
 
 PR 48 adds members: every member reads the organization's names and roles,
 and only an admin (manage_users_roles) reads their emails.
+
+PR 53 (decision 0149) adds the rule for documents, once, as a table:
+DOCUMENT_RULES names, for every kind of document the code writes, the
+action that opens the file and reads its text in full, and what a role
+without that action gets of the text (masked or withheld). Three functions
+read it: document_read_action and may_read_document (the file route, B5b),
+and text_access, which every read that serves a chunk's text or an evidence
+excerpt is given. A kind the table does not name is readable by no role.
 """
 
+from typing import Literal
+
+from tenderos_backend.core.document_kinds import (
+    DOC_TYPE_AMENDMENT,
+    DOC_TYPE_ANNEXURE,
+    DOC_TYPE_CAPABILITY_STATEMENT,
+    DOC_TYPE_CERTIFICATION_DOCUMENTS,
+    DOC_TYPE_CLARIFICATION,
+    DOC_TYPE_EMPLOYEE_MASTER,
+    DOC_TYPE_PRICING_WORKBOOK,
+    DOC_TYPE_RESUME,
+    DOC_TYPE_RFP,
+    DOC_TYPE_UNCLASSIFIED,
+    RestrictedTo,
+    TextAccess,
+)
 from tenderos_backend.core.enums import Role
 from tenderos_backend.domain.policies.rbac import ACTION_ROLES
 from tenderos_backend.domain.services import knowledge_service
@@ -30,8 +54,76 @@ from tenderos_api.schemas.knowledge import EmployeeResponse, KnowledgeItemRespon
 from tenderos_api.schemas.memberships import MemberResponse
 
 _PERSONAL_DETAILS = "view_personal_details"
+_PRICING = "view_pricing"
+_BID = "view_bid"
+_KNOWLEDGE = "view_knowledge"
 # PR 48: a member's email is read by the admin who manages members.
 _MANAGE_MEMBERS = "manage_users_roles"
+
+# What a role WITHOUT the kind's action gets of its text.
+OtherRoles = Literal["masked", "withheld"]
+
+# kind -> (the action that opens the file and reads its text in full, what
+# the other roles get of the text). The one place this is decided.
+# - A resume's text is evidence every member checks (experience), so the
+#   other roles read it with contact details hidden (core/contact_masking).
+# - The employee master is a sheet of contact details: withheld.
+# - Every member holds view_bid and view_knowledge, so for those kinds the
+#   second value is never used; it says what a role added later without the
+#   action would get.
+DOCUMENT_RULES: dict[str, tuple[str, OtherRoles]] = {
+    DOC_TYPE_PRICING_WORKBOOK: (_PRICING, "withheld"),
+    DOC_TYPE_RESUME: (_PERSONAL_DETAILS, "masked"),
+    DOC_TYPE_EMPLOYEE_MASTER: (_PERSONAL_DETAILS, "withheld"),
+    DOC_TYPE_RFP: (_BID, "withheld"),
+    DOC_TYPE_AMENDMENT: (_BID, "withheld"),
+    DOC_TYPE_CLARIFICATION: (_BID, "withheld"),
+    DOC_TYPE_ANNEXURE: (_BID, "withheld"),
+    DOC_TYPE_UNCLASSIFIED: (_BID, "withheld"),
+    DOC_TYPE_CERTIFICATION_DOCUMENTS: (_KNOWLEDGE, "withheld"),
+    DOC_TYPE_CAPABILITY_STATEMENT: (_KNOWLEDGE, "withheld"),
+}
+
+# Who can read text withheld under each action: the screen's wording.
+_RESTRICTED_TO: dict[str, RestrictedTo] = {
+    _PRICING: "pricing",
+    _PERSONAL_DETAILS: "personal_details",
+}
+
+
+def document_read_action(kind: str) -> str | None:
+    """The action that opens a document of this kind and reads its text in
+    full. None for a kind the table does not name: no role reads it."""
+    rule = DOCUMENT_RULES.get(kind)
+    return rule[0] if rule is not None else None
+
+
+def may_read_document(kind: str, role: Role) -> bool:
+    """Whether this role may open a document of this kind (the file route,
+    B5b) and read its text as written."""
+    action = document_read_action(kind)
+    return action is not None and role in ACTION_ROLES[action]
+
+
+def text_access(role: Role) -> TextAccess:
+    """What this role may read of documents' text: the only builder of a
+    TextAccess, so every text-serving read gets the table's answer."""
+    full: set[str] = set()
+    masked: set[str] = set()
+    restricted: dict[str, RestrictedTo] = {}
+    for kind, (action, other_roles) in DOCUMENT_RULES.items():
+        if role in ACTION_ROLES[action]:
+            full.add(kind)
+        elif other_roles == "masked":
+            masked.add(kind)
+        else:
+            restricted[kind] = _RESTRICTED_TO.get(action, "nobody")
+    return TextAccess(
+        full=frozenset(full),
+        masked=frozenset(masked),
+        pricing_notes=role in ACTION_ROLES[_PRICING],
+        restricted=restricted,
+    )
 
 
 def hide_member_email(member: MemberResponse, role: Role) -> MemberResponse:
@@ -64,12 +156,19 @@ async def hide_resume_sources(
     items: list[KnowledgeItemResponse], role: Role
 ) -> list[KnowledgeItemResponse]:
     """The knowledge items as this role may read them: an item whose source
-    document is a resume loses both source ids. One query for the whole list,
-    and none at all for a role that reads personal details."""
+    document is one only personal-details roles may open (a resume, and
+    since PR 53 the employee master, by DOCUMENT_RULES) loses both source
+    ids. One query for the whole list, and none at all for a role that reads
+    personal details."""
     if may_read_personal_details(role):
         return items
     sources = {item.source_document_id for item in items if item.source_document_id is not None}
-    resumes = await knowledge_service.resume_document_ids(sources)
+    kinds = await knowledge_service.document_kinds_for(sources)
+    resumes = {
+        document_id
+        for document_id, kind in kinds.items()
+        if document_read_action(kind) == _PERSONAL_DETAILS
+    }
     return [
         item.model_copy(
             update={

@@ -3,6 +3,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from tenderos_api.schemas.sources import EvidenceSourceFields
+
 
 class ProposalSectionResponse(BaseModel):
     id: UUID
@@ -52,16 +54,12 @@ class PatchProposalSectionRequest(BaseModel):
     content: str
 
 
-class ClaimEvidenceTraceResponse(BaseModel):
-    evidence_link_id: UUID
-    source_kind: str
-    excerpt: str | None
-    verified: bool
-    validity_status: str
-    knowledge_item_id: UUID | None
-    knowledge_item_title: str | None
-    document_id: UUID | None
-    document_filename: str | None
+class ClaimEvidenceTraceResponse(EvidenceSourceFields):
+    """One evidence link on the claim trace, in either list. PR 53: the
+    fields are the shared set (schemas/sources.py), the same the compliance
+    trace serves, so it gains the page, the headings and the sheet with the
+    rest. A resolved pricing finding's note is an excerpt here: null with
+    text_withheld set for a role without view_pricing."""
 
 
 class ProposalClaimTraceResponse(BaseModel):

@@ -191,6 +191,12 @@ def get_idempotency_context(
             await _release_after_failure(context)
             raise
 
+    # PR 53: the operation, readable from the route table (as rbac_action
+    # is), so tests/route/test_need_to_know_text.py can tell which routes
+    # store their reply. The store is keyed by organization, operation and
+    # key, not by user, so a route whose reply differs by the caller's role
+    # must not take a key until PR 53b keys it per user.
+    _dependency.idempotency_operation = operation  # type: ignore[attr-defined]
     return _dependency
 
 

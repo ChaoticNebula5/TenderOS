@@ -1864,15 +1864,14 @@ async def get_knowledge_item(knowledge_item_id: uuid.UUID) -> KnowledgeItem | No
         return await uow.knowledge.get_knowledge_item(knowledge_item_id)
 
 
-async def resume_document_ids(document_ids: set[uuid.UUID]) -> set[uuid.UUID]:
-    """PR 47: which of these documents are resumes. A resume is stored with
-    doc_type "resume" by both the resume import and a resume replacement.
-    The redaction of personal details asks this for the source documents of
-    the knowledge items it answers with: an employee's own item and the past
-    projects read from that resume both point at the resume file."""
+async def document_kinds_for(document_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
+    """Each of these documents' kind, in one query; an id with no row is
+    absent. The redaction of personal details asks this for the source
+    documents of the knowledge items it answers with (PR 47), and decides by
+    its own table which kinds are need-to-know (PR 53: the rule exists once,
+    in tenderos_api.redaction, so no kind is named here)."""
     async with UnitOfWork() as uow:
-        doc_types = await uow.documents.doc_types_for(document_ids)
-    return {document_id for document_id, doc_type in doc_types.items() if doc_type == "resume"}
+        return await uow.documents.doc_types_for(document_ids)
 
 
 async def list_knowledge_for_org(

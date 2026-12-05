@@ -5,9 +5,15 @@ from tenderos_backend.db.models.talent import RoleMatch
 from tenderos_backend.db.models.user import User
 from tenderos_backend.domain.services import talent_service
 
-from tenderos_api.dependencies import require_permission
+from tenderos_api.dependencies import (
+    AuthorizedActor,
+    require_permission,
+    require_permission_with_org,
+)
 from tenderos_api.errors import ArchivedEmployeeSelectionAPIError
 from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
+from tenderos_api.redaction import text_access
+from tenderos_api.schemas.sources import SourceCitation
 from tenderos_api.schemas.talent import (
     RoleMatchResponse,
     RoleRequirementResponse,
@@ -20,14 +26,30 @@ router = APIRouter(tags=["talent"])
 @router.get("/tenders/{tender_id}/roles", response_model=list[RoleRequirementResponse])
 async def list_roles(
     tender_id: UUID,
-    current_user: User = Depends(require_permission("view_bid")),
+    actor: AuthorizedActor = Depends(require_permission_with_org("view_bid")),
 ) -> list[RoleRequirementResponse]:
     # PR 47: every member reads the team (roles, candidates and their fit);
     # selecting a candidate stays select_resource. RoleMatchResponse has no
     # personal-detail field, but its model-written strengths and gaps can
     # mention one (the scorer is given the location): KNOWN_LIMITATIONS.
     roles = await talent_service.list_role_requirements_for_tender(tender_id)
-    return [RoleRequirementResponse.model_validate(r, from_attributes=True) for r in roles]
+    # PR 53 (decision 0149): the chunk each role was read from, by the
+    # caller's role: one statement for the list. A role read from the
+    # pricing workbook keeps its place and loses its text for a role without
+    # view_pricing.
+    sources = await talent_service.sources_for_roles(roles, access=text_access(actor.role))
+    return [
+        RoleRequirementResponse.model_validate(r, from_attributes=True).model_copy(
+            update={
+                "source": (
+                    SourceCitation.model_validate(sources[r.id], from_attributes=True)
+                    if r.id in sources
+                    else None
+                )
+            }
+        )
+        for r in roles
+    ]
 
 
 @router.get("/roles/{role_id}/matches", response_model=list[RoleMatchResponse])

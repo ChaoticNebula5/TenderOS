@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import exists, select
 
+from tenderos_backend.core.document_kinds import TextAccess
 from tenderos_backend.core.hashing import sha256_hex
 from tenderos_backend.db.models.agent_trace import AgentTrace
 from tenderos_backend.db.models.compliance import ComplianceEntry
@@ -22,6 +23,7 @@ from tenderos_backend.domain.events.outbox_events import (
     requirement_verification_requested_idempotency_key,
     requirement_verification_requested_payload,
 )
+from tenderos_backend.domain.services.cited_sources import CitedSource, cited_sources_in_uow
 from tenderos_backend.ingestion.chunk import carried_overlap, normalize_text
 
 _CATEGORY_PREFIX = {
@@ -495,6 +497,29 @@ async def citations_for(requirement_ids: list[uuid.UUID]) -> dict[uuid.UUID, lis
     125): what the API returns as source_chunk_ids."""
     async with UnitOfWork() as uow:
         return await uow.requirements.list_citations(requirement_ids)
+
+
+async def cited_sources_for(
+    requirement_ids: list[uuid.UUID], *, access: TextAccess, with_text: bool
+) -> dict[uuid.UUID, list[CitedSource]]:
+    """PR 53 (decision 0149): each requirement's cited chunks as `access`
+    may read them, the primary citation first (list_citations' order), with
+    the document and the page, sheet or headings each was found at.
+    `with_text=False` is the list: locations only, no text loaded. Two
+    statements however many requirements: the citation order, then the
+    chunks with their documents."""
+    async with UnitOfWork() as uow:
+        cited = await uow.requirements.list_citations(requirement_ids)
+        sources = await cited_sources_in_uow(
+            uow,
+            {chunk_id for chunk_ids in cited.values() for chunk_id in chunk_ids},
+            access=access,
+            with_text=with_text,
+        )
+    return {
+        requirement_id: [sources[chunk_id] for chunk_id in chunk_ids if chunk_id in sources]
+        for requirement_id, chunk_ids in cited.items()
+    }
 
 
 async def get_requirement(requirement_id: uuid.UUID) -> Requirement | None:

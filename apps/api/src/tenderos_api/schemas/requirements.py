@@ -5,8 +5,13 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 from tenderos_backend.agents.schemas.requirements import RequirementCategory
 
+from tenderos_api.schemas.sources import SourceCitation, SourceLocation
 
-class RequirementResponse(BaseModel):
+
+class RequirementBase(BaseModel):
+    """A requirement's own fields. The two responses below add its
+    citations: places only, or places with text (PR 53)."""
+
     id: UUID
     tender_id: UUID
     display_code: str
@@ -31,6 +36,25 @@ class RequirementResponse(BaseModel):
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class RequirementResponse(RequirementBase):
+    """The requirements list (PR 53, decision 0149). Each citation is a
+    place with no text: the file, its kind, and the page, sheet or headings,
+    in the order of source_chunk_ids. A screen that shows the source text
+    reads the single requirement."""
+
+    citations: list[SourceLocation] = Field(default_factory=list)
+
+
+class RequirementDetailResponse(RequirementBase):
+    """One requirement: the single read, and what PATCH, verify, merge and
+    split answer with (PR 53). Each citation carries the chunk's text as the
+    caller's role may read it; text from a need-to-know document is null
+    with text_withheld set, on the writes too (a role that may edit a
+    requirement does not for that reason read the pricing workbook)."""
+
+    citations: list[SourceCitation] = Field(default_factory=list)
 
 
 class PatchRequirementRequest(BaseModel):

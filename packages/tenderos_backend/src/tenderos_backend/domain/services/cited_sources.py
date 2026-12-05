@@ -1,0 +1,213 @@
+"""What a caller is shown of the document text a bid cites (PR 53, decision
+0149): a requirement's cited chunks, a role's source, and the evidence both
+traces list.
+
+Two reads, each one statement however many rows it answers for, and each
+taking the caller's TextAccess as a required keyword:
+
+- `cited_sources_in_uow`: chunks, with their document and location;
+- `evidence_sources_in_uow`: evidence links, with the same plus the
+  knowledge item, its validity now and a past project's facts.
+
+Both apply the one rule (`TextAccess.rule_for`) to every row, and both mask
+a resume's contact details here, in the function that ran the query, so the
+API layer never holds unmasked text for a role that may not read it. Text a
+caller may not read at all was never selected (the repositories' CASE).
+"""
+
+import uuid
+from collections.abc import Collection
+from dataclasses import dataclass
+from datetime import date
+
+from tenderos_backend.core.contact_masking import mask_contact_details
+from tenderos_backend.core.document_kinds import RestrictedTo, TextAccess
+from tenderos_backend.core.evidence_validity import today_utc
+from tenderos_backend.db.unit_of_work import UnitOfWork
+
+
+@dataclass(frozen=True)
+class CitedSource:
+    """One cited chunk as this caller may read it. `text` is None when the
+    read asked for locations only, and when the text is withheld."""
+
+    chunk_id: uuid.UUID
+    document_id: uuid.UUID
+    document_filename: str
+    document_kind: str
+    page_num: int | None
+    page_count: int | None
+    sheet_name: str | None
+    heading_path: list[str]
+    text_withheld: bool
+    text_restricted_to: RestrictedTo | None
+    contact_details_masked: bool
+    text: str | None
+
+
+@dataclass(frozen=True)
+class PastProjectFacts:
+    client_name: str | None
+    start_date: date | None
+    end_date: date | None
+
+
+@dataclass(frozen=True)
+class EvidenceSource:
+    """One evidence link as both traces show it. The location and document
+    fields are None for a link with no chunk."""
+
+    evidence_link_id: uuid.UUID
+    source_kind: str
+    excerpt: str | None
+    verified: bool
+    validity_status: str
+    knowledge_item_id: uuid.UUID | None
+    knowledge_item_title: str | None
+    valid_until: date | None
+    past_project: PastProjectFacts | None
+    document_id: uuid.UUID | None
+    document_filename: str | None
+    document_kind: str | None
+    page_num: int | None
+    page_count: int | None
+    sheet_name: str | None
+    heading_path: list[str] | None
+    text_withheld: bool
+    text_restricted_to: RestrictedTo | None
+    contact_details_masked: bool
+
+
+async def cited_sources_in_uow(
+    uow: UnitOfWork,
+    chunk_ids: Collection[uuid.UUID],
+    *,
+    access: TextAccess,
+    with_text: bool,
+) -> dict[uuid.UUID, CitedSource]:
+    """Each chunk as `access` may read it. `with_text=False` answers with
+    locations only and loads no text (the requirements list). One statement,
+    and one more only when a resume's text is to be masked."""
+    rows = await uow.documents.cited_chunks(chunk_ids, access=access, with_text=with_text)
+    rules = {
+        chunk_id: access.rule_for(row.document_kind, synthetic=row.synthetic, on_bid=row.on_bid)
+        for chunk_id, row in rows.items()
+    }
+    to_mask = {
+        row.document_id
+        for chunk_id, row in rows.items()
+        if rules[chunk_id][0] == "masked" and row.text
+    }
+    stored = (
+        await uow.knowledge.contact_emails(resume_document_ids=to_mask, knowledge_item_ids=())
+        if to_mask
+        else {}
+    )
+    sources: dict[uuid.UUID, CitedSource] = {}
+    for chunk_id, row in rows.items():
+        rule, restricted_to = rules[chunk_id]
+        text, masked = row.text, False
+        if rule == "masked" and text:
+            text, masked = mask_contact_details(text, sorted(stored.get(row.document_id, ())))
+        sources[chunk_id] = CitedSource(
+            chunk_id=row.chunk_id,
+            document_id=row.document_id,
+            document_filename=row.document_filename,
+            document_kind=row.document_kind,
+            page_num=row.page_num,
+            # "Page 67 of 240": the count only beside a page.
+            page_count=row.page_count if row.page_num is not None else None,
+            sheet_name=row.sheet_name,
+            heading_path=row.heading_path,
+            text_withheld=rule == "withheld",
+            text_restricted_to=restricted_to,
+            contact_details_masked=masked,
+            text=None if rule == "withheld" else text,
+        )
+    return sources
+
+
+async def evidence_sources_in_uow(
+    uow: UnitOfWork, evidence_link_ids: Collection[uuid.UUID], *, access: TextAccess
+) -> dict[uuid.UUID, EvidenceSource]:
+    """Each evidence link as `access` may read it: the one builder both
+    traces use, in place of a copy each that read per link.
+
+    Three statements at most, however many links: the links with their
+    sources; their items judged now (plan items 89 and 91: the same
+    `item_validity` every evidence reader uses, so a trace never says Valid
+    for a link readiness rejects); and the stored emails, only when a
+    resume's excerpt is to be masked. A link with no knowledge item shows
+    its stored verified and validity_status.
+    """
+    rows = await uow.compliance.evidence_sources(evidence_link_ids, access=access)
+    live = await uow.knowledge.item_validity(
+        (row.knowledge_item_id for row in rows.values() if row.knowledge_item_id is not None),
+        today_utc(),
+    )
+    # A link with no chunk has no document to judge it by and is shown as
+    # stored (see ComplianceRepository.evidence_sources).
+    rules = {
+        link_id: access.rule_for(row.document_kind, synthetic=row.synthetic, on_bid=row.on_bid)
+        for link_id, row in rows.items()
+        if row.document_kind is not None
+    }
+    to_mask = [
+        row
+        for link_id, row in rows.items()
+        if link_id in rules and rules[link_id][0] == "masked" and row.excerpt
+    ]
+    stored = (
+        await uow.knowledge.contact_emails(
+            resume_document_ids={row.document_id for row in to_mask if row.document_id},
+            knowledge_item_ids={row.knowledge_item_id for row in to_mask if row.knowledge_item_id},
+        )
+        if to_mask
+        else {}
+    )
+    sources: dict[uuid.UUID, EvidenceSource] = {}
+    for link_id, row in rows.items():
+        rule, restricted_to = rules.get(link_id, ("full", None))
+        excerpt, masked = row.excerpt, False
+        if rule == "masked" and excerpt:
+            emails: set[str] = set()
+            if row.document_id is not None:
+                emails |= stored.get(row.document_id, set())
+            if row.knowledge_item_id is not None:
+                emails |= stored.get(row.knowledge_item_id, set())
+            excerpt, masked = mask_contact_details(excerpt, sorted(emails))
+        # Withheld means there is an excerpt and this caller may not read
+        # it. A link with none recorded has nothing withheld.
+        withheld = rule == "withheld" and row.has_excerpt
+        judged = live.get(row.knowledge_item_id) if row.knowledge_item_id is not None else None
+        sources[link_id] = EvidenceSource(
+            evidence_link_id=row.evidence_link_id,
+            source_kind=row.source_kind,
+            excerpt=None if rule == "withheld" else excerpt,
+            verified=judged.verified if judged is not None else row.verified,
+            validity_status=(judged.validity_status if judged is not None else row.validity_status),
+            knowledge_item_id=row.knowledge_item_id,
+            knowledge_item_title=row.knowledge_item_title,
+            valid_until=row.valid_until,
+            past_project=(
+                PastProjectFacts(
+                    client_name=row.client_name,
+                    start_date=row.start_date,
+                    end_date=row.end_date,
+                )
+                if row.is_past_project
+                else None
+            ),
+            document_id=row.document_id,
+            document_filename=row.document_filename,
+            document_kind=row.document_kind,
+            page_num=row.page_num,
+            # "Page 67 of 240": the count only beside a page.
+            page_count=row.page_count if row.page_num is not None else None,
+            sheet_name=row.sheet_name,
+            heading_path=row.heading_path,
+            text_withheld=withheld,
+            text_restricted_to=restricted_to if withheld else None,
+            contact_details_masked=masked,
+        )
+    return sources

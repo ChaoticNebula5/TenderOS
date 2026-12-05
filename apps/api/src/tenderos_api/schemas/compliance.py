@@ -4,6 +4,8 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 from tenderos_backend.agents.schemas.compliance import ComplianceStatus
 
+from tenderos_api.schemas.sources import EvidenceSourceFields
+
 
 class ComplianceResponse(BaseModel):
     id: UUID
@@ -48,18 +50,11 @@ class ApproveComplianceRequest(BaseModel):
     status: ComplianceStatus
 
 
-class EvidenceTraceResponse(BaseModel):
-    evidence_link_id: UUID
-    source_kind: str
-    excerpt: str | None
-    verified: bool
-    validity_status: str
-    knowledge_item_id: UUID | None
-    knowledge_item_title: str | None
-    document_id: UUID | None
-    document_filename: str | None
-    page_num: int | None
-    heading_path: list[str] | None
+class EvidenceTraceResponse(EvidenceSourceFields):
+    """One evidence link on the compliance trace. PR 53: the fields are the
+    shared set (schemas/sources.py), the same the claim trace serves, so it
+    gains the sheet, the page count, the document's kind, the item's
+    valid_until, a past project's facts and the need-to-know flags."""
 
 
 class ComplianceTraceResponse(BaseModel):

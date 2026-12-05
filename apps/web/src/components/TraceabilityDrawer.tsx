@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiError, traceProposalClaim } from "../api/client";
-import type { ClaimEvidenceTraceResponse, ProposalClaimTraceResponse } from "../api/client";
+import type {
+  ClaimEvidenceTraceResponse,
+  ProposalClaimTraceResponse,
+  TextRestrictedTo,
+} from "../api/client";
 import { humanize } from "../format/humanize";
 import { describeStatus, describeVerified } from "../status/statusMap";
 import { Button } from "./ui/Button";
@@ -240,11 +244,33 @@ export function TraceabilityDrawer({ claimId, onClose, returnFocusTo }: Traceabi
 // DESIGN.md Screen patterns, "Evidence view": the excerpt in a sunk well,
 // the source as ink-2 metadata, verified and validity as badges - never a
 // raw `source_kind:` prefix.
+//
+// PR 53 (decision 0149): an excerpt the caller's role may not read comes
+// back null with text_withheld set. That is not "no excerpt recorded", so
+// the well names who can read it, from the server's text_restricted_to (the
+// rule itself lives in the API, never here). A resume's excerpt is served
+// to every role; when its contact details were replaced, a line says so.
+const WITHHELD_TEXT: Record<TextRestrictedTo, string> = {
+  pricing: "Only pricing roles can read this text.",
+  personal_details: "Only roles that read personal details can read this text.",
+  nobody: "This text cannot be shown.",
+};
+
+function excerptText(entry: ClaimEvidenceTraceResponse): string {
+  if (entry.text_withheld) {
+    return WITHHELD_TEXT[entry.text_restricted_to ?? "nobody"];
+  }
+  return entry.excerpt ?? "No excerpt recorded.";
+}
+
 function EvidenceEntry({ entry }: { entry: ClaimEvidenceTraceResponse }) {
   const source = entry.knowledge_item_title ?? entry.document_filename ?? "Unknown source";
   return (
     <li className="evidence">
-      <p className="evidence__excerpt">{entry.excerpt ?? "No excerpt recorded."}</p>
+      <p className="evidence__excerpt">{excerptText(entry)}</p>
+      {entry.contact_details_masked && !entry.text_withheld ? (
+        <p className="evidence__note">Contact details hidden.</p>
+      ) : null}
       <p className="evidence__source">
         {humanize(entry.source_kind)} · {source}
       </p>

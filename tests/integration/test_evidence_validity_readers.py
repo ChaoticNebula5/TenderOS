@@ -21,6 +21,7 @@ from datetime import timedelta
 
 import pytest
 import pytest_asyncio
+from all_text import ALL_TEXT
 from readiness_facts import add_parsed_document, mark_chunks_read
 from sqlalchemy import update
 from tenderos_backend.agents.knowledge.retrieval import KnowledgeSearchResult
@@ -35,6 +36,7 @@ from tenderos_backend.domain.services import (
     proposal_service,
     readiness_service,
 )
+from tenderos_backend.domain.services.cited_sources import evidence_sources_in_uow
 from tenderos_backend.graph_projection.driver import get_session as get_neo4j_session
 
 pytestmark = pytest.mark.asyncio
@@ -174,14 +176,16 @@ async def _filter_offers(link) -> bool:
 
 
 async def _claim_trace(link_id: uuid.UUID) -> tuple[str, bool]:
+    # PR 53: both traces read a link through this one builder (the claim
+    # trace's own per-link copy is gone).
     async with UnitOfWork() as uow:
-        entry = await proposal_service._resolve_evidence_trace_entry(uow, link_id)
-    assert entry is not None
+        sources = await evidence_sources_in_uow(uow, [link_id], access=ALL_TEXT)
+    entry = sources[link_id]
     return entry.validity_status, entry.verified
 
 
 async def _compliance_trace(entry_id: uuid.UUID, link_id: uuid.UUID) -> tuple[str, bool]:
-    trace = await compliance_service.get_compliance_trace(entry_id)
+    trace = await compliance_service.get_compliance_trace(entry_id, access=ALL_TEXT)
     (entry,) = [e for e in trace.evidence if e.evidence_link_id == link_id]
     return entry.validity_status, entry.verified
 
