@@ -6,6 +6,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tenderos_backend.db.models.async_operation import (
+    ACTIVE_KEY_COLUMNS,
     ACTIVE_PREDICATE_SQL,
     ACTIVE_STATUSES,
     AsyncOperation,
@@ -34,15 +35,56 @@ class AsyncOperationRepository:
     async def get(self, operation_id: uuid.UUID) -> AsyncOperation | None:
         return await self._session.get(AsyncOperation, operation_id)
 
-    async def get_active(self, tender_id: uuid.UUID, kind: str) -> AsyncOperation | None:
+    async def get_active(
+        self, tender_id: uuid.UUID, kind: str, target_id: uuid.UUID | None = None
+    ) -> AsyncOperation | None:
+        """The one active operation of this kind for this target (PR 56).
+        `target_id` is None for a bid-wide kind, and the comparison treats
+        two nulls as equal, as uq_async_operation_active does (NULLS NOT
+        DISTINCT), so this reads at most the one row that index allows. A
+        targeted kind asked without its target would match nothing: its rows
+        all have one (ck_async_operation_target)."""
         result = await self._session.execute(
             select(AsyncOperation).where(
                 AsyncOperation.tender_id == tender_id,
                 AsyncOperation.kind == kind,
+                AsyncOperation.target_id.is_not_distinct_from(target_id),
                 AsyncOperation.status.in_(ACTIVE_STATUSES),
             )
         )
         return result.scalar_one_or_none()
+
+    async def list_active(self, tender_id: uuid.UUID, kind: str) -> list[AsyncOperation]:
+        """PR 56: every active operation of this kind on the bid, oldest
+        first. One row for a bid-wide kind; one per target for a targeted
+        one, so a reloaded screen finds each waiting row in one read."""
+        result = await self._session.execute(
+            select(AsyncOperation)
+            .where(
+                AsyncOperation.tender_id == tender_id,
+                AsyncOperation.kind == kind,
+                AsyncOperation.status.in_(ACTIVE_STATUSES),
+            )
+            .order_by(AsyncOperation.created_at, AsyncOperation.id)
+        )
+        return list(result.scalars().all())
+
+    async def count_created_since(
+        self, tender_id: uuid.UUID, kinds: tuple[str, ...], window: timedelta
+    ) -> int:
+        """PR 56: how many operations of these kinds were created for the
+        bid in the last `window`, whatever became of them. The daily cap on
+        manual analysis reads it (idx_async_operations_tender_kind_created)."""
+        result = await self._session.execute(
+            select(func.count())
+            .select_from(AsyncOperation)
+            .where(
+                AsyncOperation.tender_id == tender_id,
+                AsyncOperation.kind.in_(kinds),
+                AsyncOperation.created_at > func.now() - window,
+            )
+        )
+        return result.scalar_one()
 
     async def create_queued(
         self,
@@ -50,22 +92,30 @@ class AsyncOperationRepository:
         tender_id: uuid.UUID,
         kind: str,
         requested_by: uuid.UUID | None,
+        target_id: uuid.UUID | None = None,
     ) -> AsyncOperation | None:
         """Insert a queued operation, or nothing if this tender already has
-        an active (queued or running) operation of this kind: the partial
-        unique index uq_async_operation_active decides, so two concurrent
-        requests cannot both create one. Returns the new row, or None."""
+        an active (queued or running) operation of this kind for this
+        target: the partial unique index uq_async_operation_active decides,
+        so two concurrent requests cannot both create one. Returns the new
+        row, or None. `target_id` (PR 56) is the requirement of a
+        compliance_check or the knowledge item of a reanalysis_rerun, and
+        None for a bid-wide kind."""
         result = await self._session.execute(
             pg_insert(AsyncOperation)
             .values(
                 organization_id=organization_id,
                 tender_id=tender_id,
                 kind=kind,
+                target_id=target_id,
                 status="queued",
                 requested_by=requested_by,
             )
             .on_conflict_do_nothing(
-                index_elements=["tender_id", "kind"],
+                # PR 56 (migration 058): the index gained target_id, and the
+                # conflict target must name the index's own columns or
+                # Postgres finds no index to arbitrate with.
+                index_elements=list(ACTIVE_KEY_COLUMNS),
                 index_where=text(ACTIVE_PREDICATE_SQL),
             )
             .returning(AsyncOperation)

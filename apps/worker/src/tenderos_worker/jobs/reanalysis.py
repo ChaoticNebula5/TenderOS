@@ -6,7 +6,12 @@ from tenderos_backend.agents.llm.client import LLMClient
 from tenderos_backend.agents.llm.factory import build_llm_client
 from tenderos_backend.core.config import settings
 from tenderos_backend.core.log_context import bind_log_context
-from tenderos_backend.db.models.reanalysis_claim import REANALYSIS_GRAPH_STALE
+from tenderos_backend.db.models.reanalysis_claim import (
+    REANALYSIS_EVALUATION_FAILED,
+    REANALYSIS_GRAPH_STALE,
+    REANALYSIS_INTERNAL_ERROR,
+)
+from tenderos_backend.db.repositories.reanalysis_claims import FIRST_ATTEMPT
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.events.outbox_events import (
     AGGREGATE_COMPLIANCE_ENTRY,
@@ -152,12 +157,8 @@ async def reanalyze_knowledge_selection_change(
     #
     # Plan item 124: a job that cannot finish ends its claim failed, for
     # good. Nothing delivers a dispatched event again, so a claim left
-    # running was never taken over: it stayed running. A graph that kept
-    # moving through every attempt ends it GRAPH_STALE and the job returns
-    # (a moving bid, not a bug); any other exception ends it with the
-    # exception's class name and is raised again, so RQ files the job as
-    # failed with its traceback. What no code here sees (a lost worker, a
-    # timeout outside this code) the dispatcher's reaper ends.
+    # running was never taken over: it stayed running. _run_under_claim
+    # ends it at each of its exits, with one of four fixed codes (PR 56).
     claim_token = await reanalysis_service.claim_reanalysis(tid, kid, state_version)
     if claim_token is None:
         logger.info(
@@ -176,18 +177,61 @@ async def reanalyze_knowledge_selection_change(
     # coroutine in its own event loop task, so the binding ends with it.
     bind_log_context(reanalysis_claim_id=reanalysis_claim_id)
 
+    await _run_under_claim(tid, kid, state_version, FIRST_ATTEMPT, claim_token, reanalysis_claim_id)
+
+
+# How a reanalysis under a claim ended, for its caller (PR 56). The two
+# failures are the claim's own stored codes.
+APPLIED = "applied"
+NOTHING_TO_APPLY = "nothing_to_apply"
+
+
+async def _run_under_claim(
+    tid: uuid.UUID,
+    kid: uuid.UUID,
+    state_version: int,
+    attempt: int,
+    claim_token: uuid.UUID,
+    reanalysis_claim_id: uuid.UUID | None,
+) -> str:
+    """Run the reanalysis under a claim the caller holds, and end the claim:
+    the one body of a first delivery (attempt 1) and a re-run (PR 56).
+
+    The claim ends at one of four exits, each of which knows its own case
+    and writes one of the four fixed codes (reanalysis_claim.
+    REANALYSIS_FAILURE_CODES; the table's check refuses anything else):
+
+    - completed: every affected requirement and claim was worked out again.
+      Returns APPLIED.
+    - EVALUATION_FAILED (PR 56, D7): the loops finished everything they
+      could, and at least one compliance evaluation or regrounding failed.
+      Until PR 56 this claim completed, so a reanalysis in which every call
+      was rate limited left no trace in readiness, and a re-run during an
+      outage would have "succeeded" and removed the blocker with nothing
+      applied. Each failure is already logged with its traceback where it
+      happened. Returns the code; the job itself ends normally, as for
+      GRAPH_STALE.
+    - GRAPH_STALE: the graph moved on before every impact preview (a moving
+      bid, not a bug). Returns the code.
+    - INTERNAL_ERROR: any other exception. Its class name goes to the log
+      line here, never into the row, and the exception is raised again, so
+      RQ files the job as failed with its traceback.
+
+    A person applies a failed change again (the re-run); nothing retries by
+    itself. What no code here sees (a lost worker, a timeout outside this
+    code) the dispatcher's reaper ends as WORKER_LOST."""
     try:
-        await _reanalyze(tid, kid, state_version, reanalysis_claim_id)
-        completed = await reanalysis_service.complete_reanalysis(claim_token)
+        failures = await _reanalyze(tid, kid, state_version, reanalysis_claim_id, attempt)
     except _GraphKeptMovingError as moved:
         logger.warning(
-            "reanalysis failed: tender=%s knowledge_item=%s state_version=%s: the graph moved "
-            "on before each of %d impact previews (last: state version %s, projected %s, "
-            "reason %s); claim ended as %s. Readiness's reanalysis_not_applied blocker says "
-            "how to re-run it",
+            "reanalysis failed: tender=%s knowledge_item=%s state_version=%s attempt=%s: the "
+            "graph moved on before each of %d impact previews (last: state version %s, "
+            "projected %s, reason %s); claim ended as %s. Readiness's reanalysis_not_applied "
+            "blocker says how to apply it again",
             tid,
             kid,
             state_version,
+            attempt,
             moved.attempts,
             moved.stale.current_state_version,
             moved.stale.projected_state_version,
@@ -195,20 +239,86 @@ async def reanalyze_knowledge_selection_change(
             REANALYSIS_GRAPH_STALE,
         )
         await _fail_claim(claim_token, REANALYSIS_GRAPH_STALE)
-        return
+        return REANALYSIS_GRAPH_STALE
     except Exception as exc:
-        await _fail_claim(claim_token, type(exc).__name__)
-        raise
-    if not completed:
-        # The claim was taken over by another delivery, or the reaper ended
-        # it, before this job finished.
-        logger.warning(
-            "reanalysis: claim for tender=%s knowledge_item=%s state_version=%s was ended or "
-            "taken over before this job finished",
+        logger.error(
+            "reanalysis failed: tender=%s knowledge_item=%s state_version=%s attempt=%s: %s; "
+            "claim ended as %s",
             tid,
             kid,
             state_version,
+            attempt,
+            type(exc).__name__,
+            REANALYSIS_INTERNAL_ERROR,
         )
+        await _fail_claim(claim_token, REANALYSIS_INTERNAL_ERROR)
+        raise
+    if failures:
+        logger.warning(
+            "reanalysis failed: tender=%s knowledge_item=%s state_version=%s attempt=%s: %d "
+            "evaluation(s) or regrounding(s) failed (each logged above); claim ended as %s. "
+            "Readiness's reanalysis_not_applied blocker says how to apply it again",
+            tid,
+            kid,
+            state_version,
+            attempt,
+            failures,
+            REANALYSIS_EVALUATION_FAILED,
+        )
+        await _fail_claim(claim_token, REANALYSIS_EVALUATION_FAILED)
+        return REANALYSIS_EVALUATION_FAILED
+    if not await reanalysis_service.complete_reanalysis(claim_token):
+        # The claim was taken over by another delivery, or the reaper ended
+        # it, before this job finished.
+        logger.warning(
+            "reanalysis: claim for tender=%s knowledge_item=%s state_version=%s attempt=%s was "
+            "ended or taken over before this job finished",
+            tid,
+            kid,
+            state_version,
+            attempt,
+        )
+    return APPLIED
+
+
+async def rerun_reanalysis(
+    tender_id: uuid.UUID, knowledge_item_id: uuid.UUID, operation_id: uuid.UUID
+) -> str:
+    """PR 56: apply a failed knowledge change again, for a reanalysis_rerun
+    operation (jobs/operations.py). Returns how it ended: APPLIED,
+    NOTHING_TO_APPLY, or the code the new attempt's claim ended failed with
+    (GRAPH_STALE, EVALUATION_FAILED). An unexpected error is raised, after
+    the claim is ended INTERNAL_ERROR.
+
+    The work is the first delivery's own (_run_under_claim), under a new
+    claim row: the failed claim's tender, item and state version, the next
+    attempt, this operation's id (reanalysis_service.claim_rerun). As for
+    every attempt, the state version is the change's identity, not what is
+    read: the graph is projected at the bid's version now and the item's
+    current impact is taken from it. The attempt's model calls are recorded
+    under its claim, which names the operation.
+
+    NOTHING_TO_APPLY: the item no longer has a failed change waiting (it
+    was applied between the request and now), so nothing is claimed and
+    nothing runs."""
+    rerun = await reanalysis_service.claim_rerun(tender_id, knowledge_item_id, operation_id)
+    if rerun is None:
+        logger.info(
+            "reanalysis re-run: tender=%s knowledge_item=%s has no failed change to apply "
+            "again; nothing done",
+            tender_id,
+            knowledge_item_id,
+        )
+        return NOTHING_TO_APPLY
+    bind_log_context(reanalysis_claim_id=rerun.claim_id)
+    return await _run_under_claim(
+        tender_id,
+        knowledge_item_id,
+        rerun.state_version,
+        rerun.attempt,
+        rerun.claim_token,
+        rerun.claim_id,
+    )
 
 
 class _GraphKeptMovingError(Exception):
@@ -275,10 +385,25 @@ async def _project_and_preview(tid: uuid.UUID, kid: uuid.UUID) -> list[dict]:
 
 
 async def _reanalyze(
-    tid: uuid.UUID, kid: uuid.UUID, state_version: int, reanalysis_claim_id: uuid.UUID | None
-) -> None:
+    tid: uuid.UUID,
+    kid: uuid.UUID,
+    state_version: int,
+    reanalysis_claim_id: uuid.UUID | None,
+    attempt: int = FIRST_ATTEMPT,
+) -> int:
     """Steps (1) to (5) of reanalyze_knowledge_selection_change's docstring,
-    run under its claim."""
+    run under its claim. Returns how many compliance evaluations and
+    regroundings failed (PR 56, D7): each is logged and the loops go on, so
+    one failure does not stop the others, and the caller ends the claim
+    failed when the count is not zero. The graph-check step keeps its own
+    tolerance and is not counted.
+
+    PR 56: the two events are written insert-if-absent, and a re-run's keys
+    carry its attempt. A delivery that takes over a lapsed claim repeats its
+    own keys; with a plain insert that repeat was an IntegrityError, which
+    rolled back the regrounding it shares a transaction with and would now
+    count as a failed evaluation although every evaluation worked."""
+    failures = 0
     rows = await _project_and_preview(tid, kid)
     requirement_ids, claim_ids = _affected_ids(rows)
 
@@ -303,13 +428,13 @@ async def _reanalyze(
                 reanalysis_claim_id=reanalysis_claim_id,
             )
             async with UnitOfWork() as uow:
-                await uow.outbox.create(
+                await uow.outbox.create_if_absent(
                     aggregate_type=AGGREGATE_COMPLIANCE_ENTRY,
                     aggregate_id=entry.id,
                     event_type=EVENT_COMPLIANCE_CHANGED,
                     payload=compliance_changed_payload(entry.id, requirement_id, tid, entry.status),
                     idempotency_key=compliance_changed_idempotency_key(
-                        requirement_id, state_version
+                        requirement_id, state_version, attempt
                     ),
                 )
                 await uow.commit()
@@ -318,7 +443,8 @@ async def _reanalyze(
             # failing should not block reanalysis of the other affected
             # requirements or claims - same posture requirement_
             # extraction_node's own mandatory-verification loop already
-            # takes.
+            # takes. Counted (D7): the claim then ends EVALUATION_FAILED.
+            failures += 1
             logger.exception(
                 "reanalysis: compliance evaluation failed for requirement %s "
                 "(tender=%s, knowledge_item=%s)",
@@ -332,17 +458,20 @@ async def _reanalyze(
         try:
             async with UnitOfWork() as uow:
                 result = await reground_claim(uow, claim_id)
-                await uow.outbox.create(
+                await uow.outbox.create_if_absent(
                     aggregate_type=AGGREGATE_PROPOSAL_CLAIM,
                     aggregate_id=claim_id,
                     event_type=EVENT_PROPOSAL_CHANGED,
                     payload=proposal_changed_payload(
                         claim_id, tid, result.status, result.evidence_link_ids_considered
                     ),
-                    idempotency_key=proposal_changed_idempotency_key(claim_id, state_version),
+                    idempotency_key=proposal_changed_idempotency_key(
+                        claim_id, state_version, attempt
+                    ),
                 )
                 await uow.commit()
         except Exception:
+            failures += 1
             logger.exception(
                 "reanalysis: regrounding failed for claim %s (tender=%s, knowledge_item=%s)",
                 claim_id,
@@ -404,12 +533,15 @@ async def _reanalyze(
             continue
 
     logger.info(
-        "reanalysis complete: tender=%s knowledge_item=%s state_version=%s "
-        "requirements=%d claims=%d contradictions=%d",
+        "reanalysis ran: tender=%s knowledge_item=%s state_version=%s attempt=%s "
+        "requirements=%d claims=%d contradictions=%d failed=%d",
         tid,
         kid,
         state_version,
+        attempt,
         len(requirement_ids),
         len(claim_ids),
         len(contradiction_drafts),
+        failures,
     )
+    return failures

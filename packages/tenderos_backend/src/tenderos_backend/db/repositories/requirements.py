@@ -63,6 +63,19 @@ class RequirementRepository:
             populate_existing=True,
         )
 
+    async def texts_by_id(self, requirement_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+        """PR 56: these requirements' current wording, keyed by id, in one
+        statement; an empty list queries nothing. Read to tell whether a
+        compliance answer is for the wording a requirement has now."""
+        if not requirement_ids:
+            return {}
+        result = await self._session.execute(
+            select(Requirement.id, Requirement.requirement_text).where(
+                Requirement.id.in_(requirement_ids)
+            )
+        )
+        return {row.id: row.requirement_text for row in result.all()}
+
     async def list_for_tender(
         self, tender_id: uuid.UUID, include_rejected: bool = False
     ) -> list[Requirement]:

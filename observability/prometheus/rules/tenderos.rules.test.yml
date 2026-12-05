@@ -485,7 +485,7 @@ tests:
         severity: warning
       exp_annotations:
         summary: A knowledge-selection reanalysis failed within the last hour (GRAPH_STALE).
-        first_check: "GRAPH_STALE: the workflow worker's 'reanalysis failed' WARNING (the bid kept moving through every attempt). WORKER_LOST: the dispatcher's 'ended ... reanalysis claim(s)' WARNING (RQ's verdict or the lease). JOB_ERROR: the job's traceback, in the workflow worker's log and RQ's failed registry, names the exception (the claim's error_code holds its class name). Readiness's reanalysis_not_applied blocker tells the person how to re-run it."
+        first_check: "EVALUATION_FAILED: the 'compliance evaluation failed' or 'regrounding failed' ERROR lines before the job's 'reanalysis failed' WARNING name what could not be worked out; many at once is usually the AI provider (the LLM dashboard's calls by status and error_code). GRAPH_STALE: the 'reanalysis failed' WARNING (the bid kept moving through every attempt). INTERNAL_ERROR: the 'reanalysis failed' ERROR names the exception's class, and the job's traceback is in the worker's log and RQ's failed registry. WORKER_LOST: the dispatcher's 'ended ... reanalysis claim(s)' WARNING (RQ's verdict or the lease). A first attempt runs on the workflow worker, a re-run on the operations worker. Readiness's reanalysis_not_applied blocker tells the person to apply the change again."
         estimate: The 1 hour window is an estimate; revisit with the Gemini run and at hosting.
   - eval_time: 2400s
     alertname: ReanalysisFailed
@@ -495,7 +495,7 @@ tests:
         severity: warning
       exp_annotations:
         summary: A knowledge-selection reanalysis failed within the last hour (GRAPH_STALE).
-        first_check: "GRAPH_STALE: the workflow worker's 'reanalysis failed' WARNING (the bid kept moving through every attempt). WORKER_LOST: the dispatcher's 'ended ... reanalysis claim(s)' WARNING (RQ's verdict or the lease). JOB_ERROR: the job's traceback, in the workflow worker's log and RQ's failed registry, names the exception (the claim's error_code holds its class name). Readiness's reanalysis_not_applied blocker tells the person how to re-run it."
+        first_check: "EVALUATION_FAILED: the 'compliance evaluation failed' or 'regrounding failed' ERROR lines before the job's 'reanalysis failed' WARNING name what could not be worked out; many at once is usually the AI provider (the LLM dashboard's calls by status and error_code). GRAPH_STALE: the 'reanalysis failed' WARNING (the bid kept moving through every attempt). INTERNAL_ERROR: the 'reanalysis failed' ERROR names the exception's class, and the job's traceback is in the worker's log and RQ's failed registry. WORKER_LOST: the dispatcher's 'ended ... reanalysis claim(s)' WARNING (RQ's verdict or the lease). A first attempt runs on the workflow worker, a re-run on the operations worker. Readiness's reanalysis_not_applied blocker tells the person to apply the change again."
         estimate: The 1 hour window is an estimate; revisit with the Gemini run and at hosting.
   - eval_time: 3780s
     alertname: ReanalysisFailed
@@ -520,17 +520,19 @@ tests:
         severity: warning
       exp_annotations:
         summary: A knowledge-selection reanalysis failed within the last hour (WORKER_LOST).
-        first_check: "GRAPH_STALE: the workflow worker's 'reanalysis failed' WARNING (the bid kept moving through every attempt). WORKER_LOST: the dispatcher's 'ended ... reanalysis claim(s)' WARNING (RQ's verdict or the lease). JOB_ERROR: the job's traceback, in the workflow worker's log and RQ's failed registry, names the exception (the claim's error_code holds its class name). Readiness's reanalysis_not_applied blocker tells the person how to re-run it."
+        first_check: "EVALUATION_FAILED: the 'compliance evaluation failed' or 'regrounding failed' ERROR lines before the job's 'reanalysis failed' WARNING name what could not be worked out; many at once is usually the AI provider (the LLM dashboard's calls by status and error_code). GRAPH_STALE: the 'reanalysis failed' WARNING (the bid kept moving through every attempt). INTERNAL_ERROR: the 'reanalysis failed' ERROR names the exception's class, and the job's traceback is in the worker's log and RQ's failed registry. WORKER_LOST: the dispatcher's 'ended ... reanalysis claim(s)' WARNING (RQ's verdict or the lease). A first attempt runs on the workflow worker, a re-run on the operations worker. Readiness's reanalysis_not_applied blocker tells the person to apply the change again."
         estimate: The 1 hour window is an estimate; revisit with the Gemini run and at hosting.
-- name: a first job error (JOB_ERROR from 0 to 1) fires
+- name: a first bug (INTERNAL_ERROR from 0 to 1) fires under its own code, apart from an outage
   interval: 15s
   input_series:
+  - series: tenderos_reanalysis_claims_failed{error_code="EVALUATION_FAILED"}
+    values: 0x310
   - series: tenderos_reanalysis_claims_failed{error_code="GRAPH_STALE"}
     values: 0x310
+  - series: tenderos_reanalysis_claims_failed{error_code="INTERNAL_ERROR"}
+    values: 0x10 1x300
   - series: tenderos_reanalysis_claims_failed{error_code="WORKER_LOST"}
     values: 0x310
-  - series: tenderos_reanalysis_claims_failed{error_code="JOB_ERROR"}
-    values: 0x10 1x300
   alert_rule_test:
   - eval_time: 150s
     alertname: ReanalysisFailed
@@ -539,11 +541,36 @@ tests:
     alertname: ReanalysisFailed
     exp_alerts:
     - exp_labels:
-        error_code: JOB_ERROR
+        error_code: INTERNAL_ERROR
         severity: warning
       exp_annotations:
-        summary: A knowledge-selection reanalysis failed within the last hour (JOB_ERROR).
-        first_check: "GRAPH_STALE: the workflow worker's 'reanalysis failed' WARNING (the bid kept moving through every attempt). WORKER_LOST: the dispatcher's 'ended ... reanalysis claim(s)' WARNING (RQ's verdict or the lease). JOB_ERROR: the job's traceback, in the workflow worker's log and RQ's failed registry, names the exception (the claim's error_code holds its class name). Readiness's reanalysis_not_applied blocker tells the person how to re-run it."
+        summary: A knowledge-selection reanalysis failed within the last hour (INTERNAL_ERROR).
+        first_check: "EVALUATION_FAILED: the 'compliance evaluation failed' or 'regrounding failed' ERROR lines before the job's 'reanalysis failed' WARNING name what could not be worked out; many at once is usually the AI provider (the LLM dashboard's calls by status and error_code). GRAPH_STALE: the 'reanalysis failed' WARNING (the bid kept moving through every attempt). INTERNAL_ERROR: the 'reanalysis failed' ERROR names the exception's class, and the job's traceback is in the worker's log and RQ's failed registry. WORKER_LOST: the dispatcher's 'ended ... reanalysis claim(s)' WARNING (RQ's verdict or the lease). A first attempt runs on the workflow worker, a re-run on the operations worker. Readiness's reanalysis_not_applied blocker tells the person to apply the change again."
+        estimate: The 1 hour window is an estimate; revisit with the Gemini run and at hosting.
+- name: a first outage (EVALUATION_FAILED from 0 to 1) fires under its own code, apart from a bug
+  interval: 15s
+  input_series:
+  - series: tenderos_reanalysis_claims_failed{error_code="EVALUATION_FAILED"}
+    values: 0x10 1x300
+  - series: tenderos_reanalysis_claims_failed{error_code="GRAPH_STALE"}
+    values: 0x310
+  - series: tenderos_reanalysis_claims_failed{error_code="INTERNAL_ERROR"}
+    values: 0x310
+  - series: tenderos_reanalysis_claims_failed{error_code="WORKER_LOST"}
+    values: 0x310
+  alert_rule_test:
+  - eval_time: 150s
+    alertname: ReanalysisFailed
+    exp_alerts: []
+  - eval_time: 180s
+    alertname: ReanalysisFailed
+    exp_alerts:
+    - exp_labels:
+        error_code: EVALUATION_FAILED
+        severity: warning
+      exp_annotations:
+        summary: A knowledge-selection reanalysis failed within the last hour (EVALUATION_FAILED).
+        first_check: "EVALUATION_FAILED: the 'compliance evaluation failed' or 'regrounding failed' ERROR lines before the job's 'reanalysis failed' WARNING name what could not be worked out; many at once is usually the AI provider (the LLM dashboard's calls by status and error_code). GRAPH_STALE: the 'reanalysis failed' WARNING (the bid kept moving through every attempt). INTERNAL_ERROR: the 'reanalysis failed' ERROR names the exception's class, and the job's traceback is in the worker's log and RQ's failed registry. WORKER_LOST: the dispatcher's 'ended ... reanalysis claim(s)' WARNING (RQ's verdict or the lease). A first attempt runs on the workflow worker, a re-run on the operations worker. Readiness's reanalysis_not_applied blocker tells the person to apply the change again."
         estimate: The 1 hour window is an estimate; revisit with the Gemini run and at hosting.
 - name: a sustained limiter outage fires after 2 minutes
   interval: 15s

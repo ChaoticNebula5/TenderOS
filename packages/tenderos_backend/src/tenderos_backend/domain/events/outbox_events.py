@@ -219,6 +219,15 @@ def knowledge_selection_changed_idempotency_key(tender_id: uuid.UUID, state_vers
 # keys include state_version for the same reason
 # knowledge_selection_changed's own does: two different selection changes
 # affecting the same requirement/claim must not collide on the same key.
+#
+# PR 56: both are written insert-if-absent (OutboxRepository.
+# create_if_absent). A delivery that takes over a lapsed claim writes its
+# keys a second time; the first row stands and the newer payload is dropped.
+# That loses nothing today, because nothing reads either payload: the
+# dispatcher has no route for them, the re-drive tool no check, no stream
+# their type. A consumer added later must read the entry's or the claim's
+# current row by the id in the payload, and treat the payload's status as
+# what one evaluation saw, not as the present state.
 EVENT_COMPLIANCE_CHANGED = "ComplianceChanged"
 EVENT_PROPOSAL_CHANGED = "ProposalChanged"
 
@@ -237,8 +246,17 @@ def compliance_changed_payload(
     }
 
 
-def compliance_changed_idempotency_key(requirement_id: uuid.UUID, state_version: int) -> str:
-    return f"compliance_changed:{requirement_id}:{state_version}"
+def _attempt_suffix(attempt: int) -> str:
+    """PR 56: a re-run of a failed reanalysis has its claim's state version
+    again, so its events' keys carry its attempt. Attempt 1 (the outbox's
+    own delivery) keeps the key it always had."""
+    return "" if attempt == 1 else f":attempt{attempt}"
+
+
+def compliance_changed_idempotency_key(
+    requirement_id: uuid.UUID, state_version: int, attempt: int = 1
+) -> str:
+    return f"compliance_changed:{requirement_id}:{state_version}{_attempt_suffix(attempt)}"
 
 
 def proposal_changed_payload(
@@ -255,8 +273,10 @@ def proposal_changed_payload(
     }
 
 
-def proposal_changed_idempotency_key(claim_id: uuid.UUID, state_version: int) -> str:
-    return f"proposal_changed:{claim_id}:{state_version}"
+def proposal_changed_idempotency_key(
+    claim_id: uuid.UUID, state_version: int, attempt: int = 1
+) -> str:
+    return f"proposal_changed:{claim_id}:{state_version}{_attempt_suffix(attempt)}"
 
 
 # B14's own workflow-task/run progress events - what the SSE route (GET

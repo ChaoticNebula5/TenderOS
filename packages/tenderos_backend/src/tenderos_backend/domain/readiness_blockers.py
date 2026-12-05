@@ -104,7 +104,16 @@ IDS = "ids"
 # listed here carries no facts: its category, reason and target say it all.
 FACTS: dict[str, dict[str, str]] = {
     MANDATORY_REQUIREMENT_NOT_MET: {"answered_by": CODE, "approved": FLAG},
-    COMPLIANCE_DECISION_PREDATES_EDIT: {"status": CODE, "requirement_changed_at": INSTANT},
+    # analysed_for_new_wording (PR 56, D6): whether TenderOS has analysed
+    # the wording the requirement has now. It changes what the blocker says
+    # (analyse it again, or approve the new answer), so it is a fact and is
+    # hashed: a report holding this blocker gets a new identity when a check
+    # of the new wording lands.
+    COMPLIANCE_DECISION_PREDATES_EDIT: {
+        "status": CODE,
+        "requirement_changed_at": INSTANT,
+        "analysed_for_new_wording": FLAG,
+    },
     REOPENED_COMPLIANCE_DECISION: {"status": CODE, "automated_status": CODE},
     COMPLIANT_DECISION_WITHOUT_VALID_EVIDENCE: {
         "status": CODE,

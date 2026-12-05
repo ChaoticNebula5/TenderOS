@@ -262,6 +262,16 @@ async def _resolve_organization_id(request: Request) -> UUID:
     if finding_id is not None:
         return await _organization_id_for_redteam_finding(_path_uuid("finding_id", finding_id))
 
+    # PR 56: POST /reanalysis-claims/{reanalysis_claim_id}/rerun keys on the
+    # claim alone. Its own path name, not claim_id: that one is already the
+    # proposal claim's above, and reusing it would look this id up in the
+    # wrong table. One hop: reanalysis_claims carries tender_id.
+    reanalysis_claim_id = request.path_params.get("reanalysis_claim_id")
+    if reanalysis_claim_id is not None:
+        return await _organization_id_for_reanalysis_claim(
+            _path_uuid("reanalysis_claim_id", reanalysis_claim_id)
+        )
+
     raise HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST, detail="No organization context in path"
     )
@@ -432,6 +442,19 @@ async def _organization_id_for_redteam_finding(finding_id: UUID) -> UUID:
         if finding is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Finding not found")
         tender = await uow.tenders.get(finding.tender_id)
+    if tender is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found")
+    return tender.organization_id
+
+
+async def _organization_id_for_reanalysis_claim(reanalysis_claim_id: UUID) -> UUID:
+    async with UnitOfWork() as uow:
+        claim = await uow.reanalysis_claims.get(reanalysis_claim_id)
+        if claim is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Reanalysis claim not found"
+            )
+        tender = await uow.tenders.get(claim.tender_id)
     if tender is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found")
     return tender.organization_id

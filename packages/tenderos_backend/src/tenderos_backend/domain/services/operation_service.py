@@ -42,6 +42,11 @@ JOB_TIMEOUT_SECONDS: dict[str, int] = {
     "redteam_run": 600,
     "proposal_generation": 1800,
     "commercial_validation": 1800,
+    # PR 56. A check makes one call of up to 180 s and at most one repair
+    # (redteam_run's number). A re-run does what the reanalysis job does on
+    # the workflow queue, so it has that job's own timeout.
+    "compliance_check": 600,
+    "reanalysis_rerun": 1800,
 }
 LEASE_MARGIN = timedelta(seconds=60)
 
@@ -86,11 +91,27 @@ async def get_operation(operation_id: uuid.UUID) -> AsyncOperation | None:
         return await uow.operations.get(operation_id)
 
 
-async def get_active_operation(tender_id: uuid.UUID, kind: str) -> AsyncOperation | None:
-    """The tender's queued or running operation of this kind, if any (at
-    most one, by uq_async_operation_active)."""
+async def get_active_operation(
+    tender_id: uuid.UUID, kind: str, target_id: uuid.UUID | None = None
+) -> AsyncOperation | None:
+    """The tender's queued or running operation of this kind for this
+    target, if any (at most one, by uq_async_operation_active). `target_id`
+    is None for a bid-wide kind."""
     async with UnitOfWork() as uow:
-        return await uow.operations.get_active(tender_id, kind)
+        return await uow.operations.get_active(tender_id, kind, target_id)
+
+
+async def list_active_operations(tender_id: uuid.UUID, kind: str) -> list[AsyncOperation]:
+    """PR 56: every queued or running operation of this kind on the tender,
+    oldest first (one per target for a targeted kind)."""
+    async with UnitOfWork() as uow:
+        return await uow.operations.list_active(tender_id, kind)
+
+
+# PR 56: what a caller writes beside a newly created operation, in the same
+# transaction (its history row). Called only when an operation is created,
+# never for a request that is answered with the one already active.
+OnCreated = Callable[[UnitOfWork, AsyncOperation], Awaitable[None]]
 
 
 async def request_operation(
@@ -98,10 +119,19 @@ async def request_operation(
     tender_id: uuid.UUID,
     kind: str,
     requested_by: uuid.UUID | None,
+    target_id: uuid.UUID | None = None,
+    on_created: OnCreated | None = None,
 ) -> OperationRequest:
     """Create a queued operation and its OperationRequested event, or return
-    the tender's active operation of this kind if there is one (the same id
-    a second click should follow, not a second run).
+    the tender's active operation of this kind (for this target, PR 56) if
+    there is one: the same id a second click should follow, not a second
+    run.
+
+    `on_created` runs inside the transaction that inserted the operation,
+    before its commit, so what it writes (a history row) exists exactly when
+    the operation does. It is a function and not a row's values because the
+    history guard (tests/unit/test_history_actions.py) reads each audit
+    write's action from the call that makes it.
 
     The retry covers one race: the active operation finishes between the
     failed insert and the lookup, so neither finds a row. Two attempts are
@@ -110,7 +140,7 @@ async def request_operation(
     for _ in range(2):
         async with UnitOfWork() as uow:
             created = await uow.operations.create_queued(
-                organization_id, tender_id, kind, requested_by
+                organization_id, tender_id, kind, requested_by, target_id
             )
             if created is not None:
                 await uow.outbox.create(
@@ -121,12 +151,14 @@ async def request_operation(
                     idempotency_key=operation_requested_idempotency_key(created.id),
                 )
                 await _status_event(uow, created.id, "queued")
+                if on_created is not None:
+                    await on_created(uow, created)
                 await uow.commit()
                 # PR 30: the request's own line, so one operation reads end
                 # to end in the logs (the request id comes from the context).
                 logger.info("operation %s requested: %s on tender %s", created.id, kind, tender_id)
                 return OperationRequest(operation=created, created=True)
-            active = await uow.operations.get_active(tender_id, kind)
+            active = await uow.operations.get_active(tender_id, kind, target_id)
             if active is not None:
                 return OperationRequest(operation=active, created=False)
     raise RuntimeError(f"could not create or find an active {kind} operation for {tender_id}")

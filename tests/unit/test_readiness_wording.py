@@ -61,7 +61,8 @@ ROWS = {
     (rb.UNRESOLVED_MANDATORY_REQUIREMENT, "not_checked"): (
         _b(rb.UNRESOLVED_MANDATORY_REQUIREMENT, "requirement", "not_checked", labels=_REQ),
         "Mandatory requirement has no answer",
-        "ELIG-001 is mandatory and has not been checked for compliance yet. A new run checks it.",
+        "ELIG-001 is mandatory and has not been checked for compliance yet. Check it on the "
+        "Requirements page, or start a new run.",
     ),
     (rb.UNRESOLVED_MANDATORY_REQUIREMENT, "not_reviewed"): (
         _b(rb.UNRESOLVED_MANDATORY_REQUIREMENT, "requirement", "not_reviewed", labels=_REQ),
@@ -99,13 +100,14 @@ ROWS = {
             facts={
                 "status": "fully_compliant",
                 "requirement_changed_at": datetime(2026, 12, 1, tzinfo=UTC),
+                "analysed_for_new_wording": False,
             },
             labels=_REQ,
         ),
         "Wording changed after its answer",
-        "The wording of ELIG-001 changed after its compliance answer was given. Check the "
-        "answer against the new wording on the Compliance page, then approve it again or "
-        "change it.",
+        "The wording of ELIG-001 changed after its compliance answer was given. Analyse it "
+        "again, or check the answer against the new wording, then approve it or change it on "
+        "the Compliance page.",
     ),
     (rb.REOPENED_COMPLIANCE_DECISION, None): (
         _b(
@@ -269,8 +271,7 @@ ROWS = {
         ),
         "Knowledge change not applied",
         f"The change to 'ISO 27001 certificate' was not applied to this bid, {_NOT_REFLECTED} "
-        "It is selected for this bid. To apply the change, deselect it and select it again on "
-        "the Knowledge selections page.",
+        "It is selected for this bid. Apply the change again on the Knowledge selections page.",
     ),
     (rb.REANALYSIS_NOT_APPLIED, "item_deselected"): (
         _b(
@@ -281,8 +282,8 @@ ROWS = {
         ),
         "Knowledge change not applied",
         "The change to 'Past project: harbour dredging' was not applied to this bid, "
-        f"{_NOT_REFLECTED} It is not selected for this bid. To apply the change, select it and "
-        "deselect it again on the Knowledge selections page.",
+        f"{_NOT_REFLECTED} It is not selected for this bid. Apply the change again on the "
+        "Knowledge selections page.",
     ),
     (rb.REANALYSIS_NOT_APPLIED, "item_gone"): (
         _b(rb.REANALYSIS_NOT_APPLIED, "knowledge_item", "item_gone", labels={"item_title": None}),
@@ -320,6 +321,37 @@ def test_the_title_and_the_sentence(key):
     stored, title, sentence = ROWS[key]
     assert (stored["category"], stored["reason"]) == key
     assert render(stored) == (title, sentence)
+
+
+def _predates_edit(**facts):
+    return _b(
+        rb.COMPLIANCE_DECISION_PREDATES_EDIT,
+        "compliance_entry",
+        facts={
+            "status": "fully_compliant",
+            "requirement_changed_at": datetime(2026, 12, 1, tzinfo=UTC),
+            **facts,
+        },
+        labels=_REQ,
+    )
+
+
+def test_a_wording_change_reads_differently_once_the_new_wording_is_analysed():
+    """PR 56 (D6): one (category, reason), two sentences, by the fact. Once
+    TenderOS has analysed the wording the requirement has now, the person
+    is told to approve or change that answer, not to analyse again."""
+    analysed = render(_predates_edit(analysed_for_new_wording=True))
+    not_analysed = render(_predates_edit(analysed_for_new_wording=False))
+    assert analysed == (
+        "Wording changed after its answer",
+        "The wording of ELIG-001 changed, and TenderOS has analysed the new wording. Approve "
+        "its answer on the Compliance page, or change it.",
+    )
+    assert not_analysed.message.startswith(
+        "The wording of ELIG-001 changed after its compliance answer was given. Analyse it again"
+    )
+    # A blocker stored before the fact existed has none: not analysed.
+    assert render(_predates_edit()) == not_analysed
 
 
 # No raw id, code name or status name, and never "red team".

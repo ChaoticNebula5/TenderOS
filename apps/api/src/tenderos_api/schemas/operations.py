@@ -9,11 +9,16 @@ class OperationResponse(BaseModel):
     """An async operation's state as the web app sees it. The work's results
     are read from the feature's own routes (e.g. the red-team findings list)
     once status is "succeeded"; on "failed", error_code and error_message
-    are safe to show (never exception text)."""
+    are safe to show (never exception text).
+
+    target_id (PR 56): the requirement a compliance_check is for, or the
+    knowledge item a reanalysis_rerun is for; null for the bid-wide kinds.
+    A list of active checks is matched to its rows by it."""
 
     operation_id: UUID
     tender_id: UUID
     kind: str
+    target_id: UUID | None
     status: str
     error_code: str | None
     error_message: str | None
@@ -27,6 +32,7 @@ class OperationResponse(BaseModel):
             operation_id=operation.id,
             tender_id=operation.tender_id,
             kind=operation.kind,
+            target_id=operation.target_id,
             status=operation.status,
             error_code=operation.error_code,
             error_message=operation.error_message,

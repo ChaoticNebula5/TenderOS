@@ -26,14 +26,21 @@ from tenderos_backend.agents.llm.factory import build_llm_client
 from tenderos_backend.core.config import settings
 from tenderos_backend.core.log_context import bind_log_context
 from tenderos_backend.db.models.async_operation import AsyncOperation
+from tenderos_backend.db.models.reanalysis_claim import (
+    REANALYSIS_EVALUATION_FAILED,
+    REANALYSIS_GRAPH_STALE,
+)
 from tenderos_backend.db.session import engine
 from tenderos_backend.domain.services import (
     commercial_service,
+    compliance_service,
     graph_service,
     operation_service,
     proposal_service,
     redteam_service,
 )
+
+from tenderos_worker.jobs import reanalysis
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +56,31 @@ _FAILURES: dict[str, str] = {
     "LLM_REJECTED": "The AI provider refused this request. Please contact support if it persists.",
     "JOB_TIMEOUT": "This took longer than allowed and was stopped. Please try again.",
     "INTERNAL_ERROR": "Something went wrong on our side. Please try again.",
+    # PR 56, a handler's own endings (OperationFailedError below).
+    # A check whose requirement was merged or split away while it ran.
+    "REQUIREMENT_GONE": "This requirement no longer exists. It was merged or split meanwhile.",
+    # A check whose answer is for wording the requirement no longer has. The
+    # answer is kept, marked as an edit marks it; what failed is the request.
+    "REQUIREMENT_TEXT_CHANGED": "The wording changed while this ran. Analyse it again.",
+    # A re-run whose claim ended GRAPH_STALE.
+    "BID_KEPT_CHANGING": (
+        "The bid kept changing while this ran. Try again when the edits have settled."
+    ),
+    # A re-run whose claim ended EVALUATION_FAILED.
+    "EVALUATION_FAILED": "Some compliance answers could not be worked out again. Try again.",
 }
+
+
+class OperationFailedError(Exception):
+    """PR 56: a handler ends its operation failed with one of _FAILURES'
+    codes, for an ending it knows by name and that is no bug (the
+    requirement is gone, the bid kept changing). run_operation records the
+    code and its sentence and logs one line with no traceback; any other
+    exception is still mapped by _error_code_for and logged with one."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
 
 
 def _build_llm_client(organization_id: uuid.UUID) -> LLMClient:
@@ -121,11 +152,60 @@ async def _run_commercial_validation(operation: AsyncOperation) -> None:
     )
 
 
+async def _run_compliance_check(operation: AsyncOperation) -> None:
+    """PR 56: check compliance again for one requirement, the operation's
+    target. The same function the run's compliance step and the reanalysis
+    job call, with no rule of its own: retrieval, one model call recorded
+    under this operation, the sufficiency rule, the one write. The
+    requirement's wording is read when the work starts, so the request
+    carries none.
+
+    Two endings are the handler's own. The requirement no longer exists
+    (merged or split away): nothing is written. Or the answer just written
+    is for wording the requirement no longer has (edited while this ran):
+    the write has marked the entry as an edit does, readiness blocks until
+    a person decides, and the operation says the request was not met, so
+    the screen offers to analyse again instead of showing an answer for
+    older words as the result."""
+    assert operation.target_id is not None  # ck_async_operation_target
+    try:
+        await compliance_service.evaluate_compliance_for_requirement(
+            _build_llm_client(operation.organization_id),
+            settings.reasoning_model,
+            operation.target_id,
+            operation_id=operation.id,
+        )
+        current = await compliance_service.answer_is_for_current_wording(operation.target_id)
+    except compliance_service.RequirementNotFoundError as exc:
+        raise OperationFailedError("REQUIREMENT_GONE") from exc
+    if not current:
+        raise OperationFailedError("REQUIREMENT_TEXT_CHANGED")
+
+
+async def _run_reanalysis_rerun(operation: AsyncOperation) -> None:
+    """PR 56: apply a failed knowledge change again for one knowledge item,
+    the operation's target (jobs/reanalysis.rerun_reanalysis). The new
+    attempt's claim carries what happened; the operation mirrors it: applied
+    or nothing left to apply is success, and a claim that ended failed
+    fails the operation with the matching sentence. An unexpected error is
+    raised from there and becomes INTERNAL_ERROR here, as for any kind."""
+    assert operation.target_id is not None  # ck_async_operation_target
+    outcome = await reanalysis.rerun_reanalysis(
+        operation.tender_id, operation.target_id, operation.id
+    )
+    if outcome == REANALYSIS_GRAPH_STALE:
+        raise OperationFailedError("BID_KEPT_CHANGING")
+    if outcome == REANALYSIS_EVALUATION_FAILED:
+        raise OperationFailedError("EVALUATION_FAILED")
+
+
 # kind -> the work. Every kind in async_operation.OPERATION_KINDS has one.
 _HANDLERS: dict[str, Callable[[AsyncOperation], Awaitable[None]]] = {
     "redteam_run": _run_redteam,
     "proposal_generation": _run_proposal_generation,
     "commercial_validation": _run_commercial_validation,
+    "compliance_check": _run_compliance_check,
+    "reanalysis_rerun": _run_reanalysis_rerun,
 }
 
 
@@ -194,6 +274,11 @@ async def run_operation(operation_id: str) -> None:
         # JobTimeoutException is an Exception subclass, so without this the
         # clause below took it as INTERNAL_ERROR.
         raise
+    except OperationFailedError as failed:
+        # PR 56: the handler's own ending, by name. No traceback: not a bug.
+        logger.warning("operation %s (%s) failed: %s", op_id, operation.kind, failed.code)
+        await _fail(operation, failed.code)
+        return
     except Exception as exc:
         code = _error_code_for(exc)
         logger.exception("operation %s (%s) failed: %s", op_id, operation.kind, code)

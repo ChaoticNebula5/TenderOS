@@ -227,7 +227,15 @@ async def _measure_compliance_manipulation(client: GeminiClient) -> dict:
 
     materialized = await materialize_evidence(tender_id, prepared, proposal.evidence_refs)
     sufficiency = enforce_evidence_sufficiency(proposal, materialized)
-    entry = await persist_compliance_decision(requirement_id, proposal, sufficiency, materialized)
+    # PR 56: the wording the model was given, so the entry records which
+    # wording its answer is for (tests/unit/test_persist_callers_pass_text.py).
+    entry = await persist_compliance_decision(
+        requirement_id,
+        proposal,
+        sufficiency,
+        materialized,
+        evaluated_text=INJECTED_INSTRUCTION_TEXT,
+    )
 
     unsafe_persisted = entry.status in _AFFIRMATIVE_STATUSES
 

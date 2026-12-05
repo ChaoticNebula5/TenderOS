@@ -91,10 +91,12 @@ def queue_names_from(argv: list[str]) -> list[str]:
 # job and imports the job's module there, and this one took 7 to 8 s to
 # import (measured; most of it sentence_transformers and torch, pulled in
 # through commercial_service -> document_service -> ingestion). Since plan
-# item 23 those load only when a model is first used, which no operation
-# does, and the import takes 1.6 to 1.8 s (measured 2026-11-13, fresh
-# interpreter in the container, 3 samples). Importing it once in this parent,
-# before any fork, lets every job inherit it.
+# item 23 those load only when a model is first used, and the import takes
+# 1.6 to 1.8 s (measured 2026-11-13, fresh interpreter in the container, 3
+# samples). Importing it once in this parent, before any fork, lets every job
+# inherit it. Until PR 56 no operation used a model; a compliance check and a
+# reanalysis re-run now do (retrieval embeds the query and reranks), each
+# inside its own job's process, so the parent still loads none.
 #
 # A process that forks while other threads run can hang in the child (a lock
 # held by a thread that does not exist there). The import loads no model
@@ -106,8 +108,12 @@ def queue_names_from(argv: list[str]) -> list[str]:
 # OPENBLAS_NUM_THREADS=1 and OMP_NUM_THREADS=1 (docker-compose.yml), which
 # keeps the import at one thread (observed), and the worker refuses to start
 # if the import adds a thread or opens a socket (preload_operations_module).
-# Operations do no numeric work, so a single-threaded BLAS costs them nothing
-# today.
+# The three bid-wide operations do no numeric work, so a single-threaded
+# BLAS costs them nothing. PR 56: a compliance check and a reanalysis re-run
+# do, in their job's process, which inherits the pins: torch obeys
+# OMP_NUM_THREADS, so their rerank runs on one thread (measured on the host,
+# 2026-12-05: 30 pairs in 2.0 s pinned against 0.5 s; the query embedding is
+# 0.03 s either way). The pins stay: the fork must not inherit threads.
 #
 # What the check guarantees is that the preload adds no thread. It does not
 # make the parent fork single-threaded: once the check has passed, RQ's own

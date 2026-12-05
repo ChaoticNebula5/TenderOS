@@ -38,6 +38,7 @@ from tenderos_backend.domain.readiness_blockers import (
     report_content_hash,
 )
 from tenderos_backend.domain.readiness_blockers import blocker as _blocker
+from tenderos_backend.domain.services.compliance_service import analysed_current_wording
 from tenderos_backend.domain.services.graph_service import (
     GraphStaleError,
     check_freshness_with_retry,
@@ -456,6 +457,7 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         reopened = 0
         predates_edit = 0
         display_codes = {r.id: r.display_code for r in requirements}
+        wording = {r.id: r.requirement_text for r in requirements}
         # PR 55: who changed the wording, for blocker 13. The row that
         # cleared the approval is the system's; the person's own row (the
         # edit, merge or split) was written in the same transaction, so it
@@ -498,6 +500,12 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
                         facts={
                             "status": entry.status,
                             "requirement_changed_at": entry.requirement_changed_at,
+                            # PR 56 (D6): from the stored hash and the
+                            # live wording, the rule the compliance
+                            # responses serve.
+                            "analysed_for_new_wording": analysed_current_wording(
+                                entry, wording.get(entry.requirement_id)
+                            ),
                         },
                         labels=labels,
                         **_decided("changed_wording", changed_by),

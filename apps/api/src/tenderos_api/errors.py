@@ -227,6 +227,81 @@ class RequirementTextChangedAPIError(APIError):
         )
 
 
+class RequirementSetAsideAPIError(APIError):
+    # PR 56: a compliance check was asked for a set-aside requirement. 409,
+    # as the other state refusals here: restoring the requirement clears it.
+    # The run's compliance step skips a set-aside requirement too.
+    def __init__(self) -> None:
+        super().__init__(
+            409,
+            "REQUIREMENT_SET_ASIDE",
+            "This requirement is set aside. Restore it, then check its compliance.",
+        )
+
+
+_NOT_RERUNNABLE_MESSAGES: dict[str, str] = {
+    "not_failed": "This change is still being applied, or was applied.",
+    "already_applied": "This change has been applied since.",
+    "superseded": "A later attempt at this change failed. Apply that one again.",
+    "item_gone": (
+        "This knowledge item no longer exists, so its change cannot be applied again. "
+        "Sign off with a waiver."
+    ),
+}
+
+
+class ReanalysisNotRerunnableAPIError(APIError):
+    # PR 56: the claim named is not its knowledge item's blocking claim, or
+    # the item is gone (manual_analysis_service.ReanalysisNotRerunnableError).
+    # details.reason is one of not_failed, already_applied, superseded,
+    # item_gone, so the screen can re-read the claims and say which.
+    def __init__(self, reason: str) -> None:
+        super().__init__(
+            409,
+            "REANALYSIS_NOT_RERUNNABLE",
+            _NOT_RERUNNABLE_MESSAGES[reason],
+            details={"reason": reason},
+        )
+
+
+class ComplianceStepRunningAPIError(APIError):
+    # PR 56: the bid's run is in its compliance step, which is answering
+    # every requirement itself; a check or a re-run now would pay for the
+    # same answers a second time.
+    def __init__(self) -> None:
+        super().__init__(
+            409,
+            "COMPLIANCE_STEP_RUNNING",
+            "TenderOS is checking compliance for this bid now. Try again when that has finished.",
+        )
+
+
+class CostCheckPendingAPIError(APIError):
+    # PR 56: the bid's run is waiting at a cost check, the organization's
+    # "stop and ask before spending more on this bid".
+    def __init__(self) -> None:
+        super().__init__(
+            409,
+            "COST_CHECK_PENDING",
+            "This bid is waiting for a cost check. Decide it first.",
+        )
+
+
+class ManualAnalysisLimitReachedAPIError(APIError):
+    # PR 56: the bid has had its daily number of manual checks and re-runs
+    # (settings.manual_analysis_daily_limit, in any 24 hours). 429: the
+    # request is fine and will be accepted later. details.limit is the
+    # number, as text like every detail.
+    def __init__(self, limit: int) -> None:
+        super().__init__(
+            429,
+            "MANUAL_ANALYSIS_LIMIT_REACHED",
+            f"This bid has reached its limit of {limit} manual checks in 24 hours. "
+            "Try again later.",
+            details={"limit": str(limit)},
+        )
+
+
 class ImportItemDecisionError(APIError):
     # Plan item 80 (user decisions 2026-11-18): routes/knowledge.py's
     # translations of knowledge_service's approve and reject refusals. 409

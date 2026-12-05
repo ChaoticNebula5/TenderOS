@@ -83,6 +83,7 @@ async def _write_trace(
     workflow_run_id: uuid.UUID | None,
     task_id: uuid.UUID | None,
     reanalysis_claim_id: uuid.UUID | None = None,
+    operation_id: uuid.UUID | None = None,
     model: str,
     status: str,
     candidates: list[EvidenceCandidateRef],
@@ -95,6 +96,7 @@ async def _write_trace(
             workflow_run_id=workflow_run_id,
             task_id=task_id,
             reanalysis_claim_id=reanalysis_claim_id,
+            operation_id=operation_id,
             agent_name=_AGENT_NAME,
             model=model,
             prompt_version=bundle_version(),
@@ -132,9 +134,13 @@ async def propose_compliance(
     workflow_run_id: uuid.UUID | None = None,
     task_id: uuid.UUID | None = None,
     reanalysis_claim_id: uuid.UUID | None = None,
+    operation_id: uuid.UUID | None = None,
 ) -> ComplianceProposal:
     """E4's compliance-proposal call - one requirement, its retrieved
-    evidence candidates, one call. Never asked to echo requirement_id back
+    evidence candidates, one call. The call's trace is recorded under its
+    one owner: a run (workflow_run_id), a reanalysis claim, or, PR 56, the
+    operation that checks one requirement (operation_id). Never asked to
+    echo requirement_id back
     (same omission VerificationOutput already established), and never given
     real evidence_link UUIDs to cite, only labels - this function returns
     the LLM's raw proposal unmodified; it does not adjudicate it against
@@ -167,6 +173,7 @@ async def propose_compliance(
             workflow_run_id=workflow_run_id,
             task_id=task_id,
             reanalysis_claim_id=reanalysis_claim_id,
+            operation_id=operation_id,
             model=model,
             status="failed",
             candidates=candidates,
@@ -180,6 +187,7 @@ async def propose_compliance(
         workflow_run_id=workflow_run_id,
         task_id=task_id,
         reanalysis_claim_id=reanalysis_claim_id,
+        operation_id=operation_id,
         model=model,
         status="completed",
         candidates=candidates,

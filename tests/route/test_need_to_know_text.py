@@ -71,15 +71,19 @@ WALKED = frozenset(
     }
 )
 
-# The seven operations that store their reply under an Idempotency-Key.
+# The nine operations that store their reply under an Idempotency-Key. PR 56
+# adds compliance_check and reanalysis_rerun: each answers with an operation
+# (ids, a kind, a status, fixed sentences), the same for every caller.
 KEYED_OPERATIONS = frozenset(
     {
+        "compliance_check",
         "create_tender",
         "create_workflow_run",
         "gate_decision",
         "graph_projection_trigger",
         "knowledge_selection_change",
         "proposal_generation",
+        "reanalysis_rerun",
         "resource_selection",
     }
 )

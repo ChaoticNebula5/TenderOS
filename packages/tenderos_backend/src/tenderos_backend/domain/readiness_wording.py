@@ -159,9 +159,10 @@ def _sentence(stored: Mapping[str, Any]) -> str:
 
     if category == rb.UNRESOLVED_MANDATORY_REQUIREMENT:
         if reason == "not_checked":
+            # PR 56: one requirement can be checked by itself.
             return (
                 f"{req} is mandatory and has not been checked for compliance yet. "
-                "A new run checks it."
+                "Check it on the Requirements page, or start a new run."
             )
         if reason == "needs_clarification":
             return (
@@ -183,10 +184,19 @@ def _sentence(stored: Mapping[str, Any]) -> str:
             f"Compliance page. To submit without meeting it, {_WAIVE}"
         )
     if category == rb.COMPLIANCE_DECISION_PREDATES_EDIT:
+        # PR 56 (D6): two cases, by whether TenderOS has analysed the
+        # wording the requirement has now. Either way a person still has to
+        # decide: an analysis answer is not a person's decision. A blocker
+        # stored before the fact existed has none and reads as not analysed.
+        if facts.get("analysed_for_new_wording"):
+            return (
+                f"The wording of {req_inline} changed, and TenderOS has analysed the new "
+                "wording. Approve its answer on the Compliance page, or change it."
+            )
         return (
-            f"The wording of {req_inline} changed after its compliance answer was given. Check "
-            "the answer against the new wording on the Compliance page, then approve it again "
-            "or change it."
+            f"The wording of {req_inline} changed after its compliance answer was given. "
+            "Analyse it again, or check the answer against the new wording, then approve it "
+            "or change it on the Compliance page."
         )
     if category == rb.REOPENED_COMPLIANCE_DECISION:
         return (
@@ -259,15 +269,12 @@ def _sentence(stored: Mapping[str, Any]) -> str:
             )
         item = _quoted(labels, "item_title", "a knowledge item")
         failed = f"The change to {item} was not applied to this bid, {_NOT_REFLECTED}"
+        # PR 56: the failed change can be applied again by itself (the
+        # re-run), so the remedy is no longer two selection changes.
+        again = "Apply the change again on the Knowledge selections page."
         if reason == "item_selected":
-            return (
-                f"{failed} It is selected for this bid. To apply the change, deselect it and "
-                "select it again on the Knowledge selections page."
-            )
-        return (
-            f"{failed} It is not selected for this bid. To apply the change, select it and "
-            "deselect it again on the Knowledge selections page."
-        )
+            return f"{failed} It is selected for this bid. {again}"
+        return f"{failed} It is not selected for this bid. {again}"
     if category == rb.STALE_GRAPH_PROJECTION:
         if reason == "unreachable":
             return (

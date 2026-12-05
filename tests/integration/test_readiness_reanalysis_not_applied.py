@@ -1,8 +1,9 @@
 """Plan item 124 (the user's addition): readiness's reanalysis_not_applied
 blocker. A knowledge selection change whose reanalysis failed left the
 bid's compliance decisions, approvals and claim grounding not reflecting
-it; readiness blocks while the item's latest failed claim has no completed
-claim at a later state version.
+it; readiness blocks while the item's last ended claim, by state version
+then attempt, is a failed one (PR 56: a re-run is a later attempt at the
+same state version; its tests are test_reanalysis_rerun.py).
 
 Real readiness on real Postgres and Neo4j (the stale-graph blocker of a
 never-projected bid shows too; only this blocker is looked at). Claims are
@@ -95,10 +96,11 @@ def _sentence(stored: dict) -> str:
     return readiness_wording.render(stored).message
 
 
-async def test_a_failed_reanalysis_of_a_selected_item_says_deselect_then_select():
-    """B1. The blocker names the item, says it is selected, and gives the
-    re-run's two steps in the order that leaves it selected; a failed claim
-    of another bid does not reach this one."""
+async def test_a_failed_reanalysis_of_a_selected_item_says_so_and_to_apply_it_again():
+    """B1. The blocker names the item, says it is selected, and says where
+    to apply the change again (PR 56: the re-run; until then the remedy was
+    to deselect the item and select it again); a failed claim of another
+    bid does not reach this one."""
     org, tender = await _bid("not-applied")
     item = await _item(org, "ISO 27001 certificate")
     await _selection(tender, item, selected=True)
@@ -112,16 +114,16 @@ async def test_a_failed_reanalysis_of_a_selected_item_says_deselect_then_select(
     assert blocker["reason"] == "item_selected"
     assert blocker["labels"] == {"item_title": "ISO 27001 certificate"}
     assert _sentence(blocker) == _FAILED.format(name="'ISO 27001 certificate'") + (
-        "It is selected for this bid. To apply the change, deselect it and select it again "
-        "on the Knowledge selections page."
+        "It is selected for this bid. Apply the change again on the Knowledge selections page."
     )
 
 
-async def test_a_failed_reanalysis_of_a_deselected_item_says_select_then_deselect():
+async def test_a_failed_reanalysis_of_a_deselected_item_says_so_and_to_apply_it_again():
     """B6 (PR 40's review). Someone who deselected the item must end with it
-    deselected: reselecting it alone would clear the blocker but leave it
-    selected against their intent. A deselected item keeps its row
-    (selected false), so the row's presence alone is not a selection."""
+    deselected, so the blocker says which it is. A deselected item keeps its
+    row (selected false), so the row's presence alone is not a selection.
+    PR 56: applying the change again changes no selection, so the remedy is
+    the same sentence either way (it was select, then deselect again)."""
     org, tender = await _bid("not-applied-deselected")
     item = await _item(org, "Past project: harbour dredging")
     await _selection(tender, item, selected=False)
@@ -131,8 +133,7 @@ async def test_a_failed_reanalysis_of_a_deselected_item_says_select_then_deselec
 
     assert blocker["reason"] == "item_deselected"
     assert _sentence(blocker) == _FAILED.format(name="'Past project: harbour dredging'") + (
-        "It is not selected for this bid. To apply the change, select it and deselect it "
-        "again on the Knowledge selections page."
+        "It is not selected for this bid. Apply the change again on the Knowledge selections page."
     )
 
 

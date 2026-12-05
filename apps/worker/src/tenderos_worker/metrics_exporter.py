@@ -53,11 +53,12 @@ from tenderos_backend.db.models.async_operation import ACTIVE_STATUSES as ACTIVE
 from tenderos_backend.db.models.async_operation import OPERATION_STATUSES
 from tenderos_backend.db.models.reanalysis_claim import (
     REANALYSIS_CLAIM_STATUSES,
-    REANALYSIS_GRAPH_STALE,
-    REANALYSIS_WORKER_LOST,
+    REANALYSIS_FAILURE_CODES,
+    REANALYSIS_INTERNAL_ERROR,
 )
 from tenderos_backend.db.models.workflow import ACTIVE_RUN_STATUSES, RUN_STATUSES
 from tenderos_backend.db.observability import EXPORTER_LOGIN_VARIABLE, EXPORTER_ROLE, SCHEMA
+from tenderos_backend.domain import reanalysis_failures
 from tenderos_backend.domain.events.outbox_events import ALL_EVENT_TYPES
 from tenderos_backend.domain.run_endings import KNOWN_RUN_ENDINGS
 
@@ -128,21 +129,25 @@ _CLAIMS_FAILED = (
     "WHERE status = 'failed' GROUP BY error_code"
 )
 _CLAIMS_ORPHANED = f"SELECT count(*) FROM {SCHEMA}.reanalysis_claims WHERE lease_lapsed"
-# The failed gauge's error_code label is one of three, each always emitted
-# (PR 40's review). The job ends a claim with its exception's class name; as
-# its own label, a class failing for the first time would be a series that
-# first appears at its value, whose rise from the hour's minimum is 0, so
-# ReanalysisFailed would miss exactly the real faults. Every code that is not
-# one of the two this code writes counts as JOB_ERROR; the class name stays
-# on the claim row and in the job's traceback.
-CLAIM_FAILURE_JOB_ERROR = "JOB_ERROR"
-CLAIM_FAILURE_LABELS = (REANALYSIS_GRAPH_STALE, REANALYSIS_WORKER_LOST, CLAIM_FAILURE_JOB_ERROR)
+# The failed gauge's error_code label is the claim's stored code: one of
+# four, each always emitted (PR 56). A label must be a known, bounded set
+# that exists at 0 before its first failure: a series that first appears at
+# its value has a rise of 0 from the hour's minimum, so ReanalysisFailed
+# would miss exactly the first fault of a kind (PR 40's review). Until PR 56
+# the job stored an exception's class name, which is unbounded, so every
+# code but two was folded into one label, JOB_ERROR. The table's check now
+# holds the column to the four (migration 058), so the label is the code,
+# and an outage (EVALUATION_FAILED: the provider could not answer) reads
+# apart from a bug (INTERNAL_ERROR). The exception's class name is in the
+# job's log line and RQ's traceback, never a label.
+CLAIM_FAILURE_LABELS = REANALYSIS_FAILURE_CODES
 
 
 def claim_failure_label(error_code: str) -> str:
-    if error_code in (REANALYSIS_GRAPH_STALE, REANALYSIS_WORKER_LOST):
-        return error_code
-    return CLAIM_FAILURE_JOB_ERROR
+    """The label for a stored code: itself. A value outside the four, which
+    the table's check does not allow, is counted as INTERNAL_ERROR, so the
+    label set stays the four whatever a row holds."""
+    return reanalysis_failures.served_code(error_code) or REANALYSIS_INTERNAL_ERROR
 
 
 class ExporterRefusedError(RuntimeError):
@@ -367,10 +372,11 @@ def postgres_metrics(state: PostgresState, now: float) -> Iterator[Metric]:
     yield claims
     failed = GaugeMetricFamily(
         "tenderos_reanalysis_claims_failed",
-        "reanalysis claims that ended failed, by error code: GRAPH_STALE (the graph moved on "
-        "through every attempt), WORKER_LOST (the reaper: RQ's job will never finish it, or its "
-        "lease lapsed), or JOB_ERROR (the job raised; the claim row and the traceback name the "
-        "exception) (all three always, 0 when none)",
+        "reanalysis claims that ended failed, by the claim's stored error code: "
+        "EVALUATION_FAILED (some compliance answer or claim could not be worked out again), "
+        "GRAPH_STALE (the graph moved on through every attempt), INTERNAL_ERROR (the job "
+        "raised; its log line and traceback name the exception), WORKER_LOST (the reaper: RQ's "
+        "job will never finish it, or its lease lapsed) (all four always, 0 when none)",
         labels=["error_code"],
     )
     by_label = dict.fromkeys(CLAIM_FAILURE_LABELS, 0)

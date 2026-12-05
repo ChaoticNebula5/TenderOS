@@ -246,9 +246,12 @@ async def test_an_edit_of_an_approved_analysis_decisions_words_reopens_it_until_
     mine, reopened, counts = await _readiness(bid["tender"])
     assert [b["target_id"] for b in mine] == [str(entry_id)]
     # PR 55: the code is a label; the facts are the answer's status and when
-    # the wording changed.
+    # the wording changed. PR 56 (D6): and whether TenderOS has analysed the
+    # new wording. It has not: the answer here was written by hand with no
+    # wording, and nothing has checked the requirement since the edit.
     assert mine[0]["labels"] == {"requirement_code": "ELIG-001"}
     assert mine[0]["facts"] == {
+        "analysed_for_new_wording": False,
         "requirement_changed_at": row.requirement_changed_at.isoformat(),
         "status": "non_compliant",
     }

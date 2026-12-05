@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from tenderos_backend.core.config import settings
 from tenderos_backend.core.enums import WorkflowStatus, coarse_status_for, step_for
 from tenderos_backend.core.prompts import bundle_version
+from tenderos_backend.db.integrity import violated_constraint
 from tenderos_backend.db.models.audit import AuditEvent
 from tenderos_backend.db.models.workflow import ACTIVE_RUN_STATUSES, WorkflowRun, WorkflowTask
 from tenderos_backend.db.repositories.workflow import RunNoLongerActiveError
@@ -23,13 +24,6 @@ _CANCELLABLE_STATUSES = frozenset(ACTIVE_RUN_STATUSES)
 
 
 _ONE_ACTIVE_RUN_INDEX = "uq_workflow_runs_one_active_per_tender"
-
-
-def _violated_constraint(exc: IntegrityError) -> str | None:
-    """The constraint the database reported, from the driver's own error.
-    SQLAlchemy's asyncpg adapter keeps asyncpg's exception as the DBAPI
-    error's __cause__, and asyncpg puts the name on it; None when absent."""
-    return getattr(getattr(exc.orig, "__cause__", None), "constraint_name", None)
 
 
 class WorkflowRunActiveError(Exception):
@@ -81,7 +75,7 @@ async def create_workflow_run(
             # winner's commit, so the winner is visible to a fresh read; if
             # none is active any more (it finished in between), the original
             # error stands.
-            if _violated_constraint(exc) != _ONE_ACTIVE_RUN_INDEX:
+            if violated_constraint(exc) != _ONE_ACTIVE_RUN_INDEX:
                 raise
             await uow.rollback()
             async with UnitOfWork() as reread_uow:

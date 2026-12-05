@@ -11634,16 +11634,24 @@ Resolves the entry above, "A rate-limited request (429) is shown as
        of changes; the operations worker's proposal drafting and pricing
        validation move the version too, not only the API), then ends its
        claim `failed` as `GRAPH_STALE` and returns;
-     - any other exception ends the claim `failed` with the exception's
+     - ~~any other exception ends the claim `failed` with the exception's
        class name and is raised again (the metric counts it as
-       `JOB_ERROR`, so a first failure of a new kind still alerts);
+       `JOB_ERROR`, so a first failure of a new kind still alerts);~~
+       **Changed by PR 56 (2026-12-05, migration 058):** a claim's code is
+       one of four fixed codes, held by a check constraint. Any other
+       exception ends the claim `INTERNAL_ERROR` and is raised again; the
+       class name is in the job's log line, never in the row. The metric's
+       label is the stored code, so `JOB_ERROR` is gone;
      - the dispatcher's reaper, once a minute, ends a running claim whose
        RQ job will never finish it (failed, canceled, finished, unknown, or
        abandoned on two looks: the run reaper's own inspector) or whose
        lease lapsed (no Redis needed), as `WORKER_LOST` with the rule;
      - a failed claim is terminal; the person re-runs it with two
        selection changes that leave the item as it is now (a re-run
-       control is noted for the web redesign);
+       control is noted for the web redesign). **PR 56:** the API has the
+       re-run (`POST /reanalysis-claims/{id}/rerun`, a new attempt beside
+       the failed claim) and a read of the bid's claims; no screen calls
+       either yet (see the PR 56 entry);
      - readiness blocks the bid (`reanalysis_not_applied`) while an item's
        latest failed claim has no completed claim at a later version; its
        message says whether the item is selected and gives both steps in
@@ -11654,7 +11662,9 @@ Resolves the entry above, "A rate-limited request (429) is shown as
      - the metrics exporter counts claims by status, failed claims by
        `GRAPH_STALE`, `WORKER_LOST` or `JOB_ERROR` (each always emitted),
        and running claims whose lease lapsed; `ReanalysisFailed` alerts on
-       a rise from the hour's minimum.
+       a rise from the hour's minimum. **PR 56:** the labels are the four
+       stored codes (`EVALUATION_FAILED`, `GRAPH_STALE`, `INTERNAL_ERROR`,
+       `WORKER_LOST`), each always emitted.
      Tested in `test_reanalysis_guard.py`, `test_reanalysis_job.py`,
      `test_reanalysis_reaper.py`, `test_readiness_reanalysis_not_applied.py`
      and the final gate's route tests. A claim row is kept per selection
@@ -13863,7 +13873,7 @@ A readiness report now stores each blocker as facts (a reason, codes, flags, dat
 - **The first approval of a final gate that was pending when PR 55 arrived is refused once with `READINESS_CHANGED`.** The approval recomputes readiness, the new report's hash differs in kind from the latest stored one, and that reads as a change. The second approval passes. 10 final gates were pending in the development data.
 - **A signed-off bid keeps the blockers it waived as they were recorded then:** the old sentence for a waiver made before PR 55, and the title and sentence the approver was shown for one made since. A waiver made since also records which report was approved (`readiness_report_id`, `readiness_generation`). Earlier ones do not, and are not backfilled.
 - **The waiver rule is not applied backwards.** 4 of the 5 waived final gates in the development data have no reason and stay as they are. From PR 55 an approval with `waive: true` and no notes (or only spaces) is refused with 422 `WAIVER_REASON_REQUIRED`, also on a bid that turns out to be ready. `waive` on a rejection, a request for changes or another gate type is still ignored.
-- **A restored requirement that was set aside before compliance ran has no compliance answer until a new run.** It has no compliance entry, so the Compliance page does not list it. Readiness says so: a blocker when it is mandatory ("has not been checked for compliance yet. A new run checks it."), and the count `requirements_not_checked` either way; its response carries `compliance_checked: false`. Checking one requirement again without a run is not built (planned with the rest of the "check again" work).
+- **A restored requirement that was set aside before compliance ran has no compliance answer until a new run.** It has no compliance entry, so the Compliance page does not list it. Readiness says so: a blocker when it is mandatory ("has not been checked for compliance yet. A new run checks it."), and the count `requirements_not_checked` either way; its response carries `compliance_checked: false`. ~~Checking one requirement again without a run is not built (planned with the rest of the "check again" work).~~ **Resolved for the API by PR 56 (2026-12-05):** `POST /requirements/{id}/compliance-check` gives such a requirement its first answer without a run, and the blocker's sentence now ends "Check it on the Requirements page, or start a new run." No screen has the button yet (see the PR 56 entry).
 - **No screen restores or splits yet.** `PATCH /requirements/{id}` accepts `action: "restore"` and `client.ts` has `splitRequirement`, but the Requirements screen has no button for either until its redesign. `compliance_checked` and `requirements_not_checked` are served and only the count is shown (on the Readiness page).
 - **A split whose first part keeps the original's exact words is not protected against a second click.** A split is refused when the wording sent (`expected_text`) is not exactly the stored wording, and a split rewrites the original to its first part, so a repeat usually no longer matches. When the first part keeps the original's words, the stored wording is unchanged, the repeat matches, and the later parts are made again. An idempotency key cannot be added to this route: its answer carries citation text by role, and a stored answer must not be replayed to another role (PR 53). This stays a known limit.
 - **`expected_text` is compared exactly.** A client that trims or re-cases the wording it shows before sending it back is refused with 409 `REQUIREMENT_TEXT_CHANGED`.
@@ -13874,3 +13884,23 @@ A readiness report now stores each blocker as facts (a reason, codes, flags, dat
 - **A decision line names a person only while their account exists.** The name is looked up when the API answers and is never stored or hashed. After an account is deleted the line keeps its time and drops the name ("Decided on 3 Dec 2026, 14:05 IST."), and the report's identity does not move. The same holds for who added a file.
 - **Who decided is read from the audit trail, newest row per target.** A blocker whose decision left no audit row (rows written before those actions were audited, or by a test that writes the table directly) shows no decision line.
 - **The links' freshness is not something checking readiness again fixes.** "Links out of date" clears when the graph is projected at the bid's current version: a run's projection step, the Graph page's own retry when a graph read answers 409, or `POST /tenders/{id}/graph/project`. Generating readiness does not start a projection.
+
+## [Phase 4 plan item 66, PR 56, 2026-12-05, decision 0152] Checking one requirement's compliance again, and applying a failed knowledge change again: what stays open
+
+Two background operations, each on one row of a bid. `POST /requirements/{id}/compliance-check` (kind `compliance_check`, target the requirement) runs the same evaluation the run's compliance step runs, for one requirement, and is also a first check for a requirement that has no answer. `POST /reanalysis-claims/{id}/rerun` (kind `reanalysis_rerun`, target the knowledge item) applies a failed knowledge change again as a new attempt beside the failed claim, and `GET /tenders/{id}/reanalysis-claims` lists a bid's attempts. Both answer 202 with an operation to follow, need an `Idempotency-Key`, and are open to the roles that may approve a compliance answer. Migration 058. What that leaves open:
+
+- **No screen has the two buttons yet.** `client.ts` has `checkCompliance`, `rerunReanalysis`, `listReanalysisClaims` and `listActiveOperations`; no component calls them until the Requirements, Compliance and Knowledge selections screens are redesigned. Readiness's sentences already name the buttons ("Check it on the Requirements page", "Analyse it again", "Apply the change again on the Knowledge selections page"), so until then a person reading one of them has only the older way on: a new run, an approve or an override, or two selection changes.
+- **A check waits its turn.** There is one operations worker and it runs one job at a time, so a check queues behind a proposal draft, a final check or a pricing validation of any bid. Each check and each re-run also loads the two local models (embedding and reranking) in its own job process, because nothing is kept between jobs.
+- **Two evaluations of one requirement that start within moments of each other can both pay for the model call.** A check is refused while the run's compliance step is running (409 `COMPLIANCE_STEP_RUNNING`), but a step that starts just after a check was accepted, or a reanalysis and a check on one requirement, are not held apart. Both answers are written in order under the entry's lock, so the result is right; the cost is one extra call.
+- **The daily cap is a ceiling, not a meter.** A bid takes `MANUAL_ANALYSIS_DAILY_LIMIT` checks and re-runs together (200 by default) in any 24 hours, then 429 `MANUAL_ANALYSIS_LIMIT_REACHED`. The count is read before the operation is created and not under a lock, so requests arriving together can pass it by a few. It counts operations, not money, and a request answered with an operation already under way is not counted again.
+- **Manual checks are in no run's cost total.** Their model calls are recorded under the operation (and a re-run's under its claim), not under a run, so the cost check, which reads one run's spend, does not see them. A check is refused while a cost check is pending (409 `COST_CHECK_PENDING`); it is not refused because of what has been spent.
+- **A check whose requirement was reworded while it ran ends failed, with its answer kept.** The operation ends `REQUIREMENT_TEXT_CHANGED`; the answer written is for the older wording and the entry is marked as an edit marks it, so readiness blocks until a person approves it, changes it, or analyses again.
+- **`analysis_for_current_wording` is only known for answers written since PR 56.** An entry marked "text changed" whose answer was written before migration 058 has no record of which wording it was for and reads `false` ("not analysed for the new wording"), also when a run had in fact re-answered it after the edit. Checking it again records the wording. The comparison ignores case and spacing, as the edit's own "did the wording change" rule does.
+- **A re-run whose job stops without ending its claim reads as running for a while.** After a job timeout: until the claim's lease lapses and the reaper's next pass, about one to two minutes. After a worker crash early in a re-run: up to 31 minutes, the whole lease. Until then the claims read shows the attempt `running`, the failed row has `can_rerun: false`, and a new request is refused with 409 `REANALYSIS_NOT_RERUNNABLE` (`not_failed`). The operation itself is ended by its own reaper sooner.
+- **A re-run for a knowledge item that no longer exists is refused** (409, `item_gone`). The final gate's waiver, with its reason, is the way on, as readiness says.
+- **A re-run applies the item's state as it is now,** not as it was at the failed change: the graph is projected at the bid's current version and the item's present impact is worked out again. The attempt keeps the failed change's state version only as its identity.
+- **Any failed evaluation fails the whole attempt.** A reanalysis (first attempt or re-run) in which one requirement's evaluation or one claim's regrounding raised ends `EVALUATION_FAILED`, also when the others worked and their answers were written; readiness blocks and the change is applied again as a whole. A requirement merged or split away while the job ran counts as such a failure.
+- **A taken-over delivery's second event is dropped.** The reanalysis job's `ComplianceChanged` and `ProposalChanged` events are written insert-if-absent on their key, so a delivery that takes over a lapsed claim does not write a second event for a requirement or claim the first delivery already reported, even when its result differs. Nothing reads either event's payload today (no dispatcher route, no stream, no screen); a future consumer must read the current rows, as the comment in `outbox_events.py` says.
+- **No compliance write reads whether the bid is closed or signed off.** Approve, override, a check and a re-run all work on a bid whose status is `submitted`, `withdrawn`, `won` or `lost`, and on one whose final review was approved. An answer can therefore change after the sign-off: the entry and the bid's state version move, readiness read live shows the new state, and the sign-off's record (the report approved, the blockers waived) stays as it was. A knowledge selection change and a new run could already do this before PR 56. What a closed bid should refuse is one rule for all of them and is not decided here.
+- **A final gate approval can record a blocker one check behind.** A check that analyses new wording with the same status changes readiness's fact (`analysed_for_new_wording`) and sentence without moving the bid's state version. The approval recomputes readiness and compares report ids, so a check that finished before it is seen (`READINESS_CHANGED`); one that finishes between the recompute and the decision's write is not, and the decision records the blocker as the approver was shown it.
+- **An operation's failure message is fixed per code.** `REQUIREMENT_GONE`, `REQUIREMENT_TEXT_CHANGED`, `BID_KEPT_CHANGING` and `EVALUATION_FAILED` join the six that existed; a claim's failure is one of four codes with its own fixed sentence. Neither says which requirement or which provider error was behind it; the worker's log does.

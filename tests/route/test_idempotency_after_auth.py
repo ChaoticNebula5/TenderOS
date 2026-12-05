@@ -40,6 +40,10 @@ _EXPECTED = {
     ("POST", "/tenders/{tender_id}/proposal/generate"),
     ("POST", "/roles/{role_id}/select-candidate"),
     ("POST", "/tenders/{tender_id}/workflow-runs"),
+    # PR 56: a requirement's compliance check, and a failed reanalysis
+    # applied again.
+    ("POST", "/requirements/{requirement_id}/compliance-check"),
+    ("POST", "/reanalysis-claims/{reanalysis_claim_id}/rerun"),
 }
 
 
@@ -75,7 +79,7 @@ def _routes_taking_a_key() -> list[tuple[str, str]]:
 _ROUTES = _routes_taking_a_key()
 
 
-def test_the_routes_found_are_the_seven_expected():
+def test_the_routes_found_are_the_nine_expected():
     assert set(_ROUTES) == _EXPECTED
 
 

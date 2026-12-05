@@ -243,8 +243,9 @@ async def test_restored_before_compliance_ran_it_reads_as_not_checked(mandatory:
     ]
     assert result.counts["mandatory_requirements_unresolved"] == 1
     assert sentences(result, rb.UNRESOLVED_MANDATORY_REQUIREMENT) == [
+        # PR 56: one requirement can be checked by itself.
         f"{restored.display_code} is mandatory and has not been checked for compliance yet. "
-        "A new run checks it."
+        "Check it on the Requirements page, or start a new run."
     ]
 
 

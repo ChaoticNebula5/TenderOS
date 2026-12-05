@@ -254,10 +254,12 @@ async def test_a_changed_wording_names_who_changed_it_and_survives_their_removal
 
     (blocker,) = _of(first, PREDATES)
     assert blocker["title"] == "Wording changed after its answer"
+    # PR 56: the requirement can be analysed again by itself, so the
+    # sentence offers that first.
     assert blocker["message"] == (
-        "The wording of ELIG-001 changed after its compliance answer was given. Check the "
-        "answer against the new wording on the Compliance page, then approve it again or "
-        "change it."
+        "The wording of ELIG-001 changed after its compliance answer was given. Analyse it "
+        "again, or check the answer against the new wording, then approve it or change it on "
+        "the Compliance page."
     )
     # The person who edited, not the admin who had approved, and not the
     # system row that cleared the approval.
