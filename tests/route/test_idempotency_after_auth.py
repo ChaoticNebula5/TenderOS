@@ -83,11 +83,14 @@ def test_the_routes_found_are_the_seven_expected():
 def claim_spy(monkeypatch):
     """Stands in for idempotency._claim_or_replay, which the dependency
     looks up at call time. Records the call and answers 418, a status no
-    route uses, so a response says which side of the claim it came from."""
-    calls: list[str] = []
+    route uses, so a response says which side of the claim it came from.
 
-    async def _spy(request, operation, required):
-        calls.append(operation)
+    PR 53b: the claim is now handed the caller's user id, so the spy takes
+    it and records it beside the operation."""
+    calls: list[tuple[str, uuid.UUID]] = []
+
+    async def _spy(request, operation, required, user_id):
+        calls.append((operation, user_id))
         raise HTTPException(status_code=418, detail="claim reached")
 
     monkeypatch.setattr(idempotency, "_claim_or_replay", _spy)
@@ -117,7 +120,9 @@ def test_an_expired_token_is_rejected_before_the_key_is_claimed(
 
 
 def test_control_a_valid_token_reaches_the_claim(client: TestClient, register_actor, claim_spy):
-    headers, _, org_id = register_actor()
+    """PR 53b: and the claim is made in the name of the token's own user,
+    the id the record is then hashed with."""
+    headers, user_id, org_id = register_actor()
 
     response = client.post(
         f"/organizations/{org_id}/tenders",
@@ -126,4 +131,4 @@ def test_control_a_valid_token_reaches_the_claim(client: TestClient, register_ac
     )
 
     assert response.status_code == 418, response.text
-    assert claim_spy == ["create_tender"]
+    assert claim_spy == [("create_tender", uuid.UUID(user_id))]

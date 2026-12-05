@@ -6,12 +6,13 @@ from datetime import timedelta
 from uuid import UUID
 
 import anyio
-from fastapi import Request, Response
+from fastapi import Depends, Request, Response
 from sqlalchemy.exc import IntegrityError
 from tenderos_backend.db.models.idempotency import IdempotencyRecord
+from tenderos_backend.db.models.user import User
 from tenderos_backend.db.unit_of_work import UnitOfWork
 
-from tenderos_api.dependencies import _resolve_organization_id
+from tenderos_api.dependencies import _resolve_organization_id, get_current_user
 from tenderos_api.errors import (
     IdempotencyConflictError,
     IdempotencyInProgressError,
@@ -41,7 +42,7 @@ _RECORD_RETENTION = timedelta(hours=24)
 _RELEASE_TIMEOUT_SECONDS = 5
 
 
-def request_hash(method: str, path: str, query: str, body: bytes) -> str:
+def request_hash(method: str, path: str, query: str, body: bytes, *, user_id: UUID) -> str:
     """The fingerprint that decides whether a retry is "the same request".
 
     The lookup key is (organization_id, operation, idempotency_key), and
@@ -58,9 +59,32 @@ def request_hash(method: str, path: str, query: str, body: bytes) -> str:
     different body gets. The query string is folded in for the same reason:
     two requests differing only in a query parameter are different requests.
 
+    PR 53b: the caller's user id is folded in too, because the lookup key
+    has no user in it. Before this, a second member of the same
+    organization who was allowed the same route and sent the same key and
+    the same request was handed the first member's stored reply, and took
+    it for their own action (an approver "deciding" a gate that someone
+    else had decided). Now that member gets IDEMPOTENCY_CONFLICT, the
+    answer a different body gets, and nothing runs; the owner's own retry
+    still replays. The user is in the hash and not in the unique key, so a
+    key is still one record per organization and operation: a second user
+    cannot open a second record under it either. user_id must be the
+    authenticated caller's (get_idempotency_context takes it from
+    get_current_user), never a value the request carries.
+
+    What the user in the hash does not cover: a stored reply goes back to
+    the same user for as long as the record is kept, even when their role
+    changed in between. So a route whose reply differs by the caller's role
+    still must not take a key
+    (tests/route/test_need_to_know_text.py holds that).
+
+    Each part ends in a newline and none of them can hold one (a method, a
+    URL path and query as sent, a UUID), so two different requests cannot
+    make the same identity; the body, which can hold anything, comes last.
+
     Public so tests can build a matching record without re-deriving it.
     """
-    identity = f"{method}\n{path}\n{query}\n".encode()
+    identity = f"{user_id}\n{method}\n{path}\n{query}\n".encode()
     return hashlib.sha256(identity + body).hexdigest()
 
 
@@ -140,7 +164,7 @@ class IdempotencyContext:
 
 def get_idempotency_context(
     operation: str, required: bool = False
-) -> Callable[[Request, Response], AsyncIterator[IdempotencyContext]]:
+) -> Callable[[Request, Response, User], AsyncIterator[IdempotencyContext]]:
     """Idempotency-Key was optional-but-honored for every B2 operation: Part I1
     only requires it for six operations (starting a workflow run, deciding a
     gate, selecting a resource, changing a knowledge selection, generating a
@@ -174,12 +198,25 @@ def get_idempotency_context(
     dependencies. A status set there overrides the route's default
     (fastapi/routing.py, serialize_response's caller), so every route that
     returns the replayed body answers with the code first stored.
+
+    PR 53b: the record is the caller's own, so the dependency needs the
+    authenticated user. It asks for get_current_user, the same dependency
+    every permission check is built on, so FastAPI resolves it once per
+    request (a dependency is cached by its callable within one request) and
+    hands both the same User: the token is read once, and the user in the
+    hash is the one whose permission was checked. It also means no key is
+    claimed before the token is accepted, whatever order a route lists its
+    parameters in (tests/route/test_idempotency_after_auth.py). The
+    permission check still comes first only because every route lists it
+    before this dependency.
     """
 
     async def _dependency(
-        request: Request, response: Response
+        request: Request,
+        response: Response,
+        current_user: User = Depends(get_current_user),
     ) -> AsyncIterator[IdempotencyContext]:
-        context = await _claim_or_replay(request, operation, required)
+        context = await _claim_or_replay(request, operation, required, current_user.id)
         if context.replay_response is not None:
             response.status_code = context.replay_response[0]
         if context.claim_token is None:
@@ -193,9 +230,12 @@ def get_idempotency_context(
 
     # PR 53: the operation, readable from the route table (as rbac_action
     # is), so tests/route/test_need_to_know_text.py can tell which routes
-    # store their reply. The store is keyed by organization, operation and
-    # key, not by user, so a route whose reply differs by the caller's role
-    # must not take a key until PR 53b keys it per user.
+    # store their reply. PR 53b made a record its caller's own (the user id
+    # is in request_hash), so one member no longer gets another's reply.
+    # The guard stays for the case that leaves open: a stored reply goes
+    # back to the same user for 24 hours even after their role changes, so
+    # a route whose reply differs by the caller's role still must not take
+    # a key.
     _dependency.idempotency_operation = operation  # type: ignore[attr-defined]
     return _dependency
 
@@ -222,7 +262,12 @@ async def _release_after_failure(context: IdempotencyContext) -> None:
         )
 
 
-async def _claim_or_replay(request: Request, operation: str, required: bool) -> IdempotencyContext:
+async def _claim_or_replay(
+    request: Request, operation: str, required: bool, user_id: UUID
+) -> IdempotencyContext:
+    """user_id is the authenticated caller's id, passed in by the dependency
+    (PR 53b). It is not read from the request here: everything on a request
+    is the client's to write."""
     idempotency_key = request.headers.get("Idempotency-Key")
     if idempotency_key is None:
         if required:
@@ -231,7 +276,11 @@ async def _claim_or_replay(request: Request, operation: str, required: bool) -> 
 
     organization_id = await _resolve_organization_id(request)
     fingerprint = request_hash(
-        request.method, request.url.path, request.url.query, await request.body()
+        request.method,
+        request.url.path,
+        request.url.query,
+        await request.body(),
+        user_id=user_id,
     )
 
     async with UnitOfWork() as uow:
@@ -282,6 +331,9 @@ async def _context_for_existing_record(
     """A record already exists for this key.
 
     - Different request (hash mismatch): IDEMPOTENCY_CONFLICT, unchanged.
+      Since PR 53b that includes the same request from another user, and it
+      is checked first: another member never waits on, takes over or
+      replays this record, whatever state it is in.
     - Completed: replay its stored response.
     - In progress with a live lease: IDEMPOTENCY_IN_PROGRESS, Retry-After
       = seconds left on that lease.
