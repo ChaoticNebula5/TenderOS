@@ -36,13 +36,16 @@ class CommercialRepository:
         grand_total: Decimal | None,
         grand_total_source: str | None,
         currency: str | None,
+        rows_checked: int,
     ) -> None:
         """PR 50: the sheet's total and currency, rewritten at every
         validation from the parsed cells (commercial_service), so a
-        re-validation corrects what an earlier one stored."""
+        re-validation corrects what an earlier one stored. PR 54: and the
+        number of line rows the checks ran over."""
         pricing_document.grand_total = grand_total
         pricing_document.grand_total_source = grand_total_source
         pricing_document.currency = currency
+        pricing_document.rows_checked = rows_checked
         await self._session.flush()
 
     async def get_pricing_document(self, pricing_document_id: uuid.UUID) -> PricingDocument | None:
@@ -85,6 +88,8 @@ class CommercialRepository:
         numeric_value: float | None = None,
         formula: str | None = None,
         currency: str | None = None,
+        row_number: int | None = None,
+        role: str | None = None,
     ) -> PricingLineItem:
         item = PricingLineItem(
             pricing_document_id=pricing_document_id,
@@ -95,10 +100,49 @@ class CommercialRepository:
             formula=formula,
             currency=currency,
             content_fingerprint=content_fingerprint,
+            row_number=row_number,
+            role=role,
         )
         self._session.add(item)
         await self._session.flush()
         return item
+
+    def set_line_item_position(self, item: PricingLineItem, row_number: int, role: str) -> None:
+        """PR 54: a cell stored before migration 057 has no role (and a row
+        number only where its reference could be read). The next validation
+        finds it by its fingerprint and writes both here, from the parse.
+        No flush of its own: the caller's commit writes it with the rest."""
+        item.row_number = row_number
+        item.role = role
+
+    async def list_cells_for_row_page(
+        self, pricing_document_id: uuid.UUID, *, after_row: int | None, row_limit: int
+    ) -> list[PricingLineItem]:
+        """PR 54, the line-items read: the cells of the next `row_limit`
+        sheet rows after `after_row`, in row order, in ONE statement however
+        many rows the page holds. The inner query picks the page's row
+        numbers; the outer one fetches those rows' cells.
+
+        Only a cell with a role is a served cell: one without it was stored
+        before PR 54 and is not part of a row yet.
+
+        Paged by row number (a keyset), never by OFFSET: a row is on exactly
+        one page whatever is written between two requests."""
+        placed = (
+            PricingLineItem.pricing_document_id == pricing_document_id,
+            PricingLineItem.role.is_not(None),
+            PricingLineItem.row_number.is_not(None),
+        )
+        page_rows = select(PricingLineItem.row_number).where(*placed).distinct()
+        if after_row is not None:
+            page_rows = page_rows.where(PricingLineItem.row_number > after_row)
+        page_rows = page_rows.order_by(PricingLineItem.row_number).limit(row_limit)
+        result = await self._session.execute(
+            select(PricingLineItem)
+            .where(*placed, PricingLineItem.row_number.in_(page_rows))
+            .order_by(PricingLineItem.row_number, PricingLineItem.cell_ref)
+        )
+        return list(result.scalars().all())
 
     async def get_pricing_line_item_by_fingerprint(
         self, pricing_document_id: uuid.UUID, content_fingerprint: str

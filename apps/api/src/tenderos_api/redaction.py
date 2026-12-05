@@ -105,6 +105,19 @@ def may_read_document(kind: str, role: Role) -> bool:
     return action is not None and role in ACTION_ROLES[action]
 
 
+def document_restricted_to(kind: str) -> RestrictedTo | None:
+    """Who can open a document of this kind when not every member can: the
+    word a refusal carries (PR 54, DOCUMENT_RESTRICTED). None for a kind
+    every member opens. "nobody" for a kind the table does not name.
+
+    Also the file route's test for a need-to-know file, whose openings and
+    refusals are recorded: any kind this answers for."""
+    action = document_read_action(kind)
+    if action is None:
+        return "nobody"
+    return _RESTRICTED_TO.get(action)
+
+
 def text_access(role: Role) -> TextAccess:
     """What this role may read of documents' text: the only builder of a
     TextAccess, so every text-serving read gets the table's answer."""

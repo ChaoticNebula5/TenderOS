@@ -1,7 +1,9 @@
 import uuid
+from dataclasses import dataclass
 
 from sqlalchemy.exc import IntegrityError
 
+from tenderos_backend.core.document_kinds import ExtractionState, extraction_state
 from tenderos_backend.core.hashing import sha256_hex
 from tenderos_backend.db.models.document import CHUNK_ORIGIN_SYNTHETIC, Document, DocumentChunk
 from tenderos_backend.db.storage import storage
@@ -147,6 +149,9 @@ async def create_document(
                 sha256=sha256,
                 mime_type=mime_type,
                 file_size_bytes=len(content),
+                # PR 54: the uploader, once. A duplicate upload returned the
+                # existing row above and never reaches this.
+                uploaded_by=actor_user_id,
             )
             # B13: only for a real tender document - see KNOWN_LIMITATIONS.md.
             # DocumentUploaded's one consumer (outbox_dispatcher's own
@@ -220,6 +225,84 @@ async def get_document(document_id: uuid.UUID) -> Document | None:
 async def list_documents_for_tender(tender_id: uuid.UUID) -> list[Document]:
     async with UnitOfWork() as uow:
         return await uow.documents.list_for_tender(tender_id)
+
+
+@dataclass(frozen=True)
+class DocumentFacts:
+    """What a document read serves beside the row itself (PR 54, decision
+    0150): facts held in other tables, loaded for a whole list at once.
+
+    `extraction_state`, `parts_total` and `parts_unread` are None for a
+    library document: requirement extraction reads a bid's documents only.
+    `parts_*` are the file's own chunks and those no completed extraction
+    has read; both None for a kind extraction never reads, which has no
+    entry in the coverage. `failure_code` is set only while the document's
+    parse_status is failed."""
+
+    extraction_state: ExtractionState | None
+    parts_total: int | None
+    parts_unread: int | None
+    being_read: bool
+    failure_code: str | None
+
+
+async def _facts_for(uow: UnitOfWork, documents: list[Document]) -> dict[uuid.UUID, DocumentFacts]:
+    """The facts of documents that share one scope: one bid's list, or one
+    document. A fixed number of queries whatever the list's length: the
+    coverage and the running extraction's list (per bid, so once here), and
+    the failed runs (tests/route/test_document_query_counts.py)."""
+    if not documents:
+        return {}
+    coverage: dict[uuid.UUID, tuple[int, int]] = {}
+    being_read: set[uuid.UUID] = set()
+    for tender_id in {d.tender_id for d in documents if d.tender_id is not None}:
+        coverage |= await uow.documents.extraction_coverage_for_tender(tender_id)
+        being_read |= await uow.workflow.documents_being_read(tender_id)
+    failure_codes = await uow.documents.failure_codes_for([d.id for d in documents])
+
+    facts: dict[uuid.UUID, DocumentFacts] = {}
+    for document in documents:
+        on_bid = document.tender_id is not None
+        counts = coverage.get(document.id)
+        total, unread = counts if counts is not None else (0, 0)
+        facts[document.id] = DocumentFacts(
+            extraction_state=(
+                extraction_state(document.parse_status, document.doc_type, total, unread)
+                if on_bid
+                else None
+            ),
+            parts_total=counts[0] if counts is not None else None,
+            parts_unread=counts[1] if counts is not None else None,
+            being_read=document.id in being_read,
+            failure_code=(
+                failure_codes.get(document.id) if document.parse_status == "failed" else None
+            ),
+        )
+    return facts
+
+
+async def list_documents_with_facts(
+    tender_id: uuid.UUID,
+) -> list[tuple[Document, DocumentFacts]]:
+    """A bid's documents, oldest first, each with its facts: the read
+    behind GET /tenders/{id}/documents."""
+    async with UnitOfWork() as uow:
+        documents = await uow.documents.list_for_tender(tender_id)
+        facts = await _facts_for(uow, documents)
+    return [(document, facts[document.id]) for document in documents]
+
+
+async def get_document_with_facts(
+    document_id: uuid.UUID,
+) -> tuple[Document, DocumentFacts] | None:
+    """One document with its facts, from the same builder as the list, so a
+    document reads the same in both."""
+    async with UnitOfWork() as uow:
+        document = await uow.documents.get(document_id)
+        if document is None:
+            return None
+        facts = await _facts_for(uow, [document])
+    return document, facts[document.id]
 
 
 async def reprocess_document(

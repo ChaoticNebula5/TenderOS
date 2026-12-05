@@ -165,6 +165,13 @@ NOT_SHOWN: dict[str, str] = {
     "employee_resume_replace": "the organization's talent library",
     "employee_profile_edit": "the organization's talent library",
     "employee_verify": "the organization's talent library",
+    # PR 54 (decision 0150): who opened, or was refused, a need-to-know
+    # file (a pricing workbook, a resume, the employee master). A workbook's
+    # rows carry the bid's id, and are still not its history: the history
+    # is every member's, and "the commercial reviewer opened the workbook"
+    # is the organization's access record, kept for whoever audits it.
+    "document_file_open": "the organization's record of who opened a need-to-know file",
+    "document_file_refuse": "the organization's record of who opened a need-to-know file",
 }
 
 ACTION_KEYS: tuple[str, ...] = tuple(shown.key for shown in HISTORY_ACTIONS.values())

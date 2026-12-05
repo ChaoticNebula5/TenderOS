@@ -31,9 +31,12 @@ class APIError(Exception):
 
 
 class IdempotencyConflictError(APIError):
+    # PR 54: "a different request", not "a different request body". Since
+    # PR 53b the stored hash holds the caller as well as the method, path,
+    # query and body, so this also answers another member sending the key.
     def __init__(self) -> None:
         super().__init__(
-            409, "IDEMPOTENCY_CONFLICT", "Idempotency-Key reused with a different request body."
+            409, "IDEMPOTENCY_CONFLICT", "Idempotency-Key reused with a different request."
         )
 
 
@@ -55,6 +58,32 @@ class IdempotencyInProgressError(APIError):
 class OrgAccessDeniedError(APIError):
     def __init__(self) -> None:
         super().__init__(403, "ORG_ACCESS_DENIED", "Not a member of this organization.")
+
+
+# PR 54 (decision 0150): the sentence for each answer to "who can open this
+# file", keyed by core.document_kinds.RestrictedTo.
+_DOCUMENT_RESTRICTED_MESSAGES: dict[str, str] = {
+    "nobody": "This file cannot be opened: TenderOS does not know its kind.",
+    "personal_details": "Only roles that can see personal details can open this file.",
+    "pricing": "Only roles that can see pricing can open this file.",
+}
+
+
+class DocumentRestrictedError(APIError):
+    # A member of the organization asked for a file their role may not
+    # open (routes/document_files.py). Not ORG_ACCESS_DENIED: the caller is
+    # a member and already reads the document's record (its name, type and
+    # size are every member's), so saying who can open the file tells them
+    # nothing new, and the screen can show it on the lock.
+    # details.restricted_to is the same word a withheld citation carries
+    # (PR 53): "pricing", "personal_details" or "nobody".
+    def __init__(self, restricted_to: str) -> None:
+        super().__init__(
+            403,
+            "DOCUMENT_RESTRICTED",
+            _DOCUMENT_RESTRICTED_MESSAGES[restricted_to],
+            details={"restricted_to": restricted_to},
+        )
 
 
 class ReadinessNotWaivedError(APIError):

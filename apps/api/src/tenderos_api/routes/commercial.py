@@ -1,11 +1,16 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from tenderos_backend.db.models.user import User
 from tenderos_backend.domain.services import commercial_service, operation_service, tender_service
 
 from tenderos_api.dependencies import require_permission
-from tenderos_api.schemas.commercial import PricingDocumentResponse, PricingFindingResponse
+from tenderos_api.schemas.commercial import (
+    PricingDocumentResponse,
+    PricingFindingResponse,
+    PricingLineItemsResponse,
+    line_items_response,
+)
 from tenderos_api.schemas.operations import OperationResponse
 
 router = APIRouter(tags=["commercial"])
@@ -26,6 +31,31 @@ async def list_pricing_documents(
 ) -> list[PricingDocumentResponse]:
     documents = await commercial_service.list_pricing_documents_for_tender(tender_id)
     return [PricingDocumentResponse.model_validate(d, from_attributes=True) for d in documents]
+
+
+@router.get(
+    "/pricing-documents/{pricing_document_id}/line-items",
+    response_model=PricingLineItemsResponse,
+)
+async def list_pricing_line_items(
+    pricing_document_id: UUID,
+    # The last row number of the page before (a page's next_cursor); none
+    # for the first page.
+    cursor: int | None = Query(default=None, ge=0),
+    limit: int = Query(default=200, ge=1, le=500),
+    current_user: User = Depends(require_permission(_VIEW)),
+) -> PricingLineItemsResponse:
+    """PR 54 (decision 0150): one sheet's rows, built from its stored cells,
+    a page at a time in sheet order. The bid's own prices, so view_pricing
+    like every pricing read."""
+    page = await commercial_service.list_line_items(
+        pricing_document_id, after_row=cursor, limit=limit
+    )
+    if page is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Pricing document not found"
+        )
+    return line_items_response(page)
 
 
 @router.post(

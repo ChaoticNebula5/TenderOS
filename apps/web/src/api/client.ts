@@ -287,6 +287,19 @@ async function send<T>(
   body: BodyInit | undefined,
   auth: boolean,
 ): Promise<T> {
+  return handleResponse<T>(await sendRaw(path, method, headers, body, auth));
+}
+
+// PR 54: the request and its one refresh-and-retry, returning the Response
+// itself. send() reads it as JSON; fetchDocumentFile reads a file's bytes.
+// Both get the same session handling, because both go through here.
+async function sendRaw(
+  path: string,
+  method: string,
+  headers: Record<string, string>,
+  body: BodyInit | undefined,
+  auth: boolean,
+): Promise<Response> {
   const attempt = (token: string | null) => {
     const withAuth = { ...headers };
     if (auth && token) withAuth["Authorization"] = `Bearer ${token}`;
@@ -303,7 +316,7 @@ async function send<T>(
   const sentToken = auth ? getAccessToken() : null;
   const response = await attempt(sentToken);
   if (response.status !== 401 || !auth || NO_REFRESH_PATHS.has(path)) {
-    return handleResponse<T>(response);
+    return response;
   }
 
   let token: string;
@@ -311,7 +324,7 @@ async function send<T>(
     token = await freshAccessToken(sentToken);
   } catch (err) {
     if (refreshWasRejected(err)) expireSession();
-    return handleResponse<T>(response);
+    return response;
   }
 
   // Once only: a 401 with a token just issued means the session is over
@@ -319,7 +332,7 @@ async function send<T>(
   // would loop.
   const retried = await attempt(token);
   if (retried.status === 401) expireSession();
-  return handleResponse<T>(retried);
+  return retried;
 }
 
 // Not exported - every route gets its own named function below (or in a
@@ -856,6 +869,168 @@ export interface DocumentResponse {
   parse_status: string;
   version: number;
   created_at: string;
+  // PR 54 (decision 0150). Optional: an answer cached before PR 54 lacks
+  // them.
+  // A workbook's sheets; null for other types and for a workbook processed
+  // before PR 54 (not counted yet, which is not zero).
+  sheet_count?: number | null;
+  // Who uploaded the file; both null when that account is gone.
+  uploaded_by?: string | null;
+  uploaded_by_name?: string | null;
+  // Whether requirement extraction has read the document. Null for a
+  // library document. parts_unread of parts_total are not read yet; both
+  // null for a kind extraction never reads.
+  extraction_state?: ExtractionState | null;
+  parts_total?: number | null;
+  parts_unread?: number | null;
+  // A running extraction has this document on its list. Shown beside the
+  // state, never instead of it: nothing is read until the extraction ends.
+  being_read?: boolean;
+  // Why the parse failed, only while parse_status is "failed": a fixed code
+  // and its fixed sentence.
+  failure_code?: IngestionFailureCode | null;
+  failure_message?: string | null;
+}
+
+// PR 54: core/document_kinds.ExtractionState.
+// tests/unit/test_document_client_types.py holds the two equal.
+export type ExtractionState =
+  "no_text" | "not_a_requirement_source" | "not_parsed" | "not_read" | "partly_read" | "read";
+
+// PR 54: domain/ingestion_failures.py's six codes (the same test).
+export type IngestionFailureCode =
+  | "FILE_PROTECTED"
+  | "FILE_UNREADABLE"
+  | "INTERNAL_ERROR"
+  | "STORAGE_UNAVAILABLE"
+  | "TEXT_RECOGNITION_FAILED"
+  | "UNSUPPORTED_TYPE";
+
+// ----------------------------------------------------------------------
+// PR 54: a document's file (GET /documents/{id}/file, decision 0150)
+// ----------------------------------------------------------------------
+//
+// The file is fetched with the session's token and held as a Blob. A Blob
+// carries none of the response's headers (no nosniff, no sandbox, no
+// attachment), and a blob: URL has THIS page's origin: a web page opened
+// from one would run script as TenderOS. So this module decides what the
+// Blob is, and never lets the response decide:
+//
+// - The Blob's type is one of the two literals below. It is never the
+//   response's Content-Type.
+// - A file is "viewable" (opened in a tab) only when the server answered
+//   inline AND said PDF AND the bytes start with the PDF signature. The
+//   server answers inline only for a stored PDF that starts as one
+//   (file_headers.py), so the three agree for every real PDF; a response
+//   where they do not is saved, never opened.
+// - Everything else is application/octet-stream and is saved through a
+//   download link, never opened in a tab.
+// - The object URL is revoked once it has been used.
+const PDF_TYPE = "application/pdf";
+const SAVED_TYPE = "application/octet-stream";
+const PDF_SIGNATURE = [0x25, 0x50, 0x44, 0x46, 0x2d]; // %PDF-
+const FALLBACK_FILENAME = "document";
+// How long an object URL lives after it is handed to the browser: long
+// enough for a new tab to load it or a download to start. A tab that has
+// loaded the file keeps showing it afterwards; reloading that tab does not
+// (KNOWN_LIMITATIONS.md).
+export const OBJECT_URL_LIFETIME_MS = 60_000;
+
+export interface DocumentFile {
+  filename: string;
+  // True for a PDF the browser may show; false for a file to save.
+  viewable: boolean;
+  // Typed by this module: application/pdf when viewable, else
+  // application/octet-stream.
+  blob: Blob;
+}
+
+function dispositionIsInline(header: string | null): boolean {
+  return header !== null && /^\s*inline\s*(;|$)/i.test(header);
+}
+
+// The file's name from Content-Disposition: filename* (RFC 5987, the real
+// name) before filename (its ASCII fallback). Never a path: separators and
+// control characters become "_".
+export function filenameFromDisposition(header: string | null): string {
+  let name: string | null = null;
+  if (header !== null) {
+    const encoded = /filename\*\s*=\s*UTF-8''([^;]*)/i.exec(header);
+    if (encoded) {
+      try {
+        name = decodeURIComponent(encoded[1].trim());
+      } catch {
+        name = null; // a malformed escape: fall back to the plain name
+      }
+    }
+    if (name === null) {
+      const plain = /filename\s*=\s*"([^"]*)"/i.exec(header);
+      if (plain) name = plain[1];
+    }
+  }
+  // eslint-disable-next-line no-control-regex
+  const cleaned = (name ?? "").replace(/[\\/\u0000-\u001f\u007f]/g, "_").trim();
+  return cleaned === "" ? FALLBACK_FILENAME : cleaned;
+}
+
+function startsWithPdfSignature(bytes: Uint8Array): boolean {
+  return PDF_SIGNATURE.every((byte, index) => bytes[index] === byte);
+}
+
+// Fetches a document's file. Rejects with ApiError as every call here does:
+// 403 DOCUMENT_RESTRICTED when the caller's role may not open it (see
+// documentRestrictedTo), 404 when the document or its file is gone.
+export async function fetchDocumentFile(documentId: string): Promise<DocumentFile> {
+  const response = await sendRaw(`/documents/${documentId}/file`, "GET", {}, undefined, true);
+  if (!response.ok) return handleResponse<DocumentFile>(response);
+
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const saidPdf = (response.headers.get("Content-Type") ?? "").split(";")[0].trim() === PDF_TYPE;
+  const viewable =
+    dispositionIsInline(response.headers.get("Content-Disposition")) &&
+    saidPdf &&
+    startsWithPdfSignature(bytes);
+  return {
+    filename: filenameFromDisposition(response.headers.get("Content-Disposition")),
+    viewable,
+    blob: new Blob([bytes], { type: viewable ? PDF_TYPE : SAVED_TYPE }),
+  };
+}
+
+// Hands a fetched file to the browser: a viewable PDF opens in a new tab
+// (at `page` when given), anything else is saved under its name. A file
+// that is not viewable is never opened, whatever the caller asks.
+export function presentDocumentFile(file: DocumentFile, page?: number): void {
+  const url = URL.createObjectURL(file.blob);
+  const link = document.createElement("a");
+  if (file.viewable && file.blob.type === PDF_TYPE) {
+    link.href =
+      page !== undefined && Number.isInteger(page) && page > 0 ? `${url}#page=${page}` : url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+  } else {
+    link.href = url;
+    link.download = file.filename;
+  }
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), OBJECT_URL_LIFETIME_MS);
+}
+
+export type DocumentRestrictedTo = "pricing" | "personal_details" | "nobody";
+
+// Who can open a file this caller was refused: the word a 403
+// DOCUMENT_RESTRICTED carries (the same word a withheld citation carries).
+// Null for any other error.
+export function documentRestrictedTo(err: unknown): DocumentRestrictedTo | null {
+  if (!(err instanceof ApiError) || err.status !== 403) return null;
+  const error = (err.body as { error?: { code?: string; details?: { restricted_to?: unknown } } })
+    ?.error;
+  if (error?.code !== "DOCUMENT_RESTRICTED") return null;
+  const word = error.details?.restricted_to;
+  return word === "pricing" || word === "personal_details" || word === "nobody" ? word : "nobody";
 }
 
 export function listDocuments(tenderId: string): Promise<DocumentResponse[]> {
@@ -1808,6 +1983,59 @@ export interface PricingDocumentResponse {
   // total with the bid's estimate only when currency is "INR", amount_unit
   // is "rupees" and the bid has exactly one sheet with a total.
   amount_unit?: string | null;
+  // PR 54: the line rows the last validation's checks ran over, the Total
+  // row not counted; null until the sheet is validated.
+  rows_checked?: number | null;
+}
+
+// PR 54 (decision 0150): one cell of a pricing sheet. amount is the cell's
+// number as a decimal string, never rounded; null when it holds no number
+// (a formula with no cached value has its own text as raw_value).
+export interface PricingCell {
+  cell_ref: string;
+  raw_value: string | null;
+  amount: string | null;
+  formula: string | null;
+}
+
+// One sheet row. The Total row has is_total true and only line_total.
+export interface PricingRow {
+  row_number: number;
+  description: string | null;
+  is_total: boolean;
+  unit_cost: PricingCell | null;
+  quantity: PricingCell | null;
+  line_total: PricingCell | null;
+  currency: string | null;
+}
+
+export interface PricingLineItemsResponse {
+  pricing_document_id: string;
+  sheet_name: string;
+  currency: string | null;
+  rows_checked: number | null;
+  // "validate_again": the sheet was last validated before its cells kept
+  // their column, so rows is empty until it is validated again.
+  state: "ready" | "validate_again";
+  rows: PricingRow[];
+  // Pass as `cursor` for the next page; null on the last.
+  next_cursor: number | null;
+}
+
+// A page of a sheet's rows, in sheet order (200 rows unless `limit` says
+// otherwise, 500 at most).
+export function listPricingLineItems(
+  pricingDocumentId: string,
+  cursor?: number,
+  limit?: number,
+): Promise<PricingLineItemsResponse> {
+  const query = new URLSearchParams();
+  if (cursor !== undefined) query.set("cursor", String(cursor));
+  if (limit !== undefined) query.set("limit", String(limit));
+  const suffix = query.size > 0 ? `?${query.toString()}` : "";
+  return apiFetch<PricingLineItemsResponse>(
+    `/pricing-documents/${pricingDocumentId}/line-items${suffix}`,
+  );
 }
 
 export interface PricingFindingResponse {

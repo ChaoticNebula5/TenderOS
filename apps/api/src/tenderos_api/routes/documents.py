@@ -8,7 +8,8 @@ from tenderos_backend.db.models.user import User
 from tenderos_backend.domain.services import document_service, tender_service
 
 from tenderos_api.dependencies import require_permission
-from tenderos_api.schemas.documents import DocumentResponse
+from tenderos_api.schemas.documents import DocumentResponse, document_response
+from tenderos_api.user_names import add_names
 
 router = APIRouter(tags=["documents"])
 
@@ -227,6 +228,36 @@ async def _read_and_validate_upload(
     return content
 
 
+def validated_content_type(filename: str) -> str:
+    """The content type to store for an upload that passed
+    _read_and_validate_upload (PR 54, decision 0150): the one type its
+    extension allows, which the bytes were then checked against (the PDF
+    signature, the workbook's or the Word file's own zip member).
+
+    Stored in place of what the client sent, because the client may send
+    nothing or application/octet-stream for a valid file, and the file
+    route serves the stored type and opens a PDF inline only when the
+    stored type says PDF. Call it only after the validation: on its own the
+    extension is a name, not a check."""
+    extension = filename[filename.rfind(".") :].lower() if "." in filename else ""
+    (content_type,) = _ALLOWED_TYPES[extension]
+    return content_type
+
+
+# PR 54: the uploader, named beside the id (PR 49), one query per response.
+_UPLOADER_NAME = {"uploaded_by": "uploaded_by_name"}
+
+
+async def _one(document_id: UUID) -> DocumentResponse | None:
+    """One document as every route here answers it: the row, its facts and
+    the uploader's name, the same shape the list serves."""
+    found = await document_service.get_document_with_facts(document_id)
+    if found is None:
+        return None
+    (response,) = await add_names([document_response(*found)], _UPLOADER_NAME)
+    return response
+
+
 @router.post(
     "/tenders/{tender_id}/documents",
     response_model=DocumentResponse,
@@ -260,14 +291,18 @@ async def upload_document(
         actor_user_id=current_user.id,
         filename=filename,
         content=content,
-        mime_type=file.content_type,
+        # PR 54: the type the bytes were checked against, not the client's.
+        mime_type=validated_content_type(filename),
     )
     # A duplicate is not newly accepted work - 200 says "this already
     # exists, here it is" rather than implying a second ingestion run was
     # queued (it was not).
     if not is_new:
         response.status_code = status.HTTP_200_OK
-    return DocumentResponse.model_validate(document, from_attributes=True)
+    served = await _one(document.id)
+    if served is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    return served
 
 
 @router.get("/tenders/{tender_id}/documents", response_model=list[DocumentResponse])
@@ -277,8 +312,15 @@ async def list_documents(
 ) -> list[DocumentResponse]:
     # PR 47: reading the bid's documents is view_bid (talent reviewer and
     # approver could not); uploading and reprocessing stay upload_client_docs.
-    documents = await document_service.list_documents_for_tender(tender_id)
-    return [DocumentResponse.model_validate(d, from_attributes=True) for d in documents]
+    # PR 54: each record with its facts (read by extraction, failure reason,
+    # uploader). The records stay every member's, a workbook's and a
+    # resume's included (decision 10): they hold no content. The file is
+    # the control (routes/document_files.py).
+    documents = await document_service.list_documents_with_facts(tender_id)
+    return await add_names(
+        [document_response(document, facts) for document, facts in documents],
+        _UPLOADER_NAME,
+    )
 
 
 @router.get("/documents/{document_id}", response_model=DocumentResponse)
@@ -286,10 +328,10 @@ async def get_document(
     document_id: UUID,
     current_user: User = Depends(require_permission("view_bid")),
 ) -> DocumentResponse:
-    document = await document_service.get_document(document_id)
-    if document is None:
+    served = await _one(document_id)
+    if served is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
-    return DocumentResponse.model_validate(document, from_attributes=True)
+    return served
 
 
 @router.post(
@@ -311,6 +353,7 @@ async def reprocess_document(
     reprocessed = await document_service.reprocess_document(
         document_id, tender.organization_id, current_user.id
     )
-    if reprocessed is None:
+    served = await _one(document_id) if reprocessed is not None else None
+    if served is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
-    return DocumentResponse.model_validate(reprocessed, from_attributes=True)
+    return served

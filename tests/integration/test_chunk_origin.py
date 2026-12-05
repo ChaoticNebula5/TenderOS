@@ -385,12 +385,9 @@ async def test_a_workbook_the_bug_left_failed_parses_on_retry_and_the_bid_can_ru
     async with UnitOfWork() as uow:
         run = await uow.documents.get_ingestion_run(document_id, PARSER_VERSION)
         await uow.documents.update_parse_status(document_id, "failed")
-        await uow.documents.mark_ingestion_run_status(
-            run.id,
-            "failed",
-            error_code="IntegrityError",
-            error_message="ck_evidence_link_has_source",
-        )
+        # PR 54: a failed run holds one of the fixed codes and no message;
+        # the old reconcile's constraint failure is INTERNAL_ERROR.
+        await uow.documents.mark_ingestion_run_status(run.id, "failed", error_code="INTERNAL_ERROR")
         await uow.commit()
     async with UnitOfWork() as uow:
         assert await uow.documents.all_parsed_for_tender(tender_id) is False

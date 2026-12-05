@@ -334,7 +334,9 @@ async def test_corrupted_file_marks_document_failed():
 
     assert refreshed is not None and refreshed.parse_status == "failed"
     assert run is not None and run.status == "failed"
-    assert run.error_code, "the failure must be recorded for inspection"
+    # PR 54: the reason is one of the fixed codes, by the stage that failed
+    # (reading the file), never the exception's class name.
+    assert run.error_code == "FILE_UNREADABLE", "the failure must be recorded for inspection"
     assert chunks == [], "a failed parse must not leave partial chunks"
 
 

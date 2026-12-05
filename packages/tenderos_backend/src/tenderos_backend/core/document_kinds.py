@@ -52,6 +52,51 @@ DOCUMENT_KINDS: frozenset[str] = frozenset(
 # counts them instead (documents_skipped_by_kind), so the skip is never silent.
 NOT_REQUIREMENT_SOURCES: frozenset[str] = frozenset({DOC_TYPE_PRICING_WORKBOOK})
 
+# Whether requirement extraction has read a bid's document (PR 54, decision
+# 0150). One function, called by readiness (its "not read" blocker) and by
+# the document reads, so the Documents screen and sign-off cannot disagree.
+ExtractionState = Literal[
+    "not_parsed",
+    "not_a_requirement_source",
+    "no_text",
+    "read",
+    "not_read",
+    "partly_read",
+]
+
+# The states readiness's "not read by extraction" blocker holds a bid on.
+EXTRACTION_STATES_BLOCKING: frozenset[str] = frozenset({"no_text", "not_read", "partly_read"})
+
+
+def extraction_state(
+    parse_status: str, doc_type: str, parsed_chunks: int, unread_chunks: int
+) -> ExtractionState:
+    """What requirement extraction has done with one bid document.
+
+    `parsed_chunks` and `unread_chunks` are the document's entry in
+    DocumentRepository.extraction_coverage_for_tender: the file's own
+    chunks, and those no completed extraction has marked. The order of the
+    checks is the rule:
+
+    - not parsed comes first: nothing can be said about text that is not
+      there yet, whatever the kind (readiness's "not parsed" blocker alone);
+    - then the kind: a kind extraction never reads is never "not read";
+    - then the counts. No parsed chunks is its own state, not "read": a
+      scan whose OCR found nothing looks exactly like an empty file.
+    """
+    if parse_status != "parsed":
+        return "not_parsed"
+    if doc_type in NOT_REQUIREMENT_SOURCES:
+        return "not_a_requirement_source"
+    if parsed_chunks == 0:
+        return "no_text"
+    if unread_chunks == 0:
+        return "read"
+    if unread_chunks == parsed_chunks:
+        return "not_read"
+    return "partly_read"
+
+
 # Who can read text a caller may not: the screen's wording, never a rule the
 # screen works out from the kind.
 RestrictedTo = Literal["pricing", "personal_details", "nobody"]

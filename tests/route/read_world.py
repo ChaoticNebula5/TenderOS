@@ -18,6 +18,7 @@ import docx
 from fastapi.testclient import TestClient
 from readiness_facts import project_and_review
 from tenderos_backend.core.enums import Role
+from tenderos_backend.db.storage import storage
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import knowledge_service, readiness_service
 from tenderos_backend.orchestration.gates import build_gate_payload
@@ -52,6 +53,10 @@ class ReadWorld:
     capability_id: str
     resume_document_id: str
     batch_id: str
+    # PR 54: a pricing workbook on the bid with a file behind it, and the
+    # bid's pricing sheet.
+    workbook_document_id: str
+    pricing_document_id: str
 
 
 def _docx_bytes(text: str) -> bytes:
@@ -81,20 +86,41 @@ def _upload_tender_document(client: TestClient, headers: dict, tender_id: str) -
 
 async def _org_document(org_id: uuid.UUID, doc_type: str, filename: str) -> uuid.UUID:
     """An organization-scoped document of `doc_type` (a resume or a
-    capability statement), for a knowledge item to name as its source. No
-    file is stored: nothing here reads it."""
+    capability statement), for a knowledge item to name as its source. PR
+    54: a small file is stored behind it, so the file route has bytes to
+    send for the matrix's resume row."""
+    return await _stored_document(doc_type, filename, organization_id=org_id)
+
+
+_FILE_BYTES = b"%PDF-1.7\nread world file\n%%EOF\n"
+
+
+async def _stored_document(
+    doc_type: str,
+    filename: str,
+    *,
+    organization_id: uuid.UUID | None = None,
+    tender_id: uuid.UUID | None = None,
+    parse_status: str | None = None,
+) -> uuid.UUID:
+    """A document row with a real object behind it, on the bid or in the
+    library (exactly one of the two ids)."""
+    key = f"test/{uuid.uuid4().hex}/{filename}"
+    await storage.put(key, _FILE_BYTES)
     async with UnitOfWork() as uow:
         document = await uow.documents.create(
-            organization_id=org_id,
-            tender_id=None,
-            side="company",
+            organization_id=organization_id,
+            tender_id=tender_id,
+            side="client" if tender_id is not None else "company",
             doc_type=doc_type,
             filename=filename,
             mime_type="application/pdf",
-            file_size_bytes=1,
-            storage_key=f"test/{uuid.uuid4().hex}/{filename}",
+            file_size_bytes=len(_FILE_BYTES),
+            storage_key=key,
             sha256=uuid.uuid4().hex,
         )
+        if parse_status is not None:
+            await uow.documents.update_parse_status(document.id, parse_status)
         await uow.commit()
         return document.id
 
@@ -121,6 +147,12 @@ async def build_read_world(client: TestClient, register_actor, add_member_with_r
     tender_uuid = uuid.UUID(tender_id)
     resume_document_id = await _org_document(org, "resume", "dana-whitfield.pdf")
     capability_document_id = await _org_document(org, "capability_statement", "capability.pdf")
+    # PR 54: a pricing workbook's file on the bid, for the matrix's file
+    # row. Parsed, so it adds no "not parsed" blocker; extraction never
+    # reads its kind, so it adds no "not read" one either.
+    workbook_document_id = await _stored_document(
+        "pricing_workbook", "rates.xlsx", tender_id=tender_uuid, parse_status="parsed"
+    )
 
     async with UnitOfWork() as uow:
         chunk = await uow.documents.create_chunk(
@@ -201,7 +233,7 @@ async def build_read_world(client: TestClient, register_actor, add_member_with_r
             violated_condition="claim.grounding_status == 'unsupported'",
             content_fingerprint=uuid.uuid4().hex,
         )
-        await uow.commercial.create_pricing_document(
+        pricing_document = await uow.commercial.create_pricing_document(
             tender_id=tender_uuid, document_id=uuid.UUID(document_id), sheet_name="Schedule"
         )
         await uow.commercial.create_pricing_finding(
@@ -278,4 +310,6 @@ async def build_read_world(client: TestClient, register_actor, add_member_with_r
         capability_id=str(capability.id),
         resume_document_id=str(resume_document_id),
         batch_id=str(batch.id),
+        workbook_document_id=str(workbook_document_id),
+        pricing_document_id=str(pricing_document.id),
     )

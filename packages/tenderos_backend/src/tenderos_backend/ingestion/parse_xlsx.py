@@ -6,8 +6,12 @@ from openpyxl.utils import get_column_letter
 from tenderos_backend.ingestion.chunk import ExtractedBlock
 
 
-def parse_xlsx(content: bytes) -> list[ExtractedBlock]:
-    """One ExtractedBlock per non-empty sheet. Cells are read with
+def parse_xlsx(content: bytes) -> tuple[list[ExtractedBlock], int]:
+    """The blocks, and the workbook's sheet count (PR 54: every sheet the
+    file lists, empty ones included, which is why it is counted here and
+    not from the blocks or, later, from chunks).
+
+    One ExtractedBlock per non-empty sheet. Cells are read with
     data_only=True (computed results) first, falling back to the formula
     string itself when no cached value exists (e.g. a workbook never opened
     in Excel has nothing cached) - a chunk reading "Total: 50000" is far
@@ -44,4 +48,4 @@ def parse_xlsx(content: bytes) -> list[ExtractedBlock]:
             ExtractedBlock(text="\n".join(rows_text), sheet_name=sheet_name, cell_range=cell_range)
         )
 
-    return blocks
+    return blocks, len(workbook_values.sheetnames)

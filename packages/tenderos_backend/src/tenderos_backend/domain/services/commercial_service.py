@@ -8,7 +8,11 @@ from tenderos_backend.agents.commercial.parse_pricing_workbook import (
 )
 from tenderos_backend.agents.llm.client import LLMClient
 from tenderos_backend.core.hashing import sha256_hex
-from tenderos_backend.db.models.commercial import PricingDocument, PricingFinding
+from tenderos_backend.db.models.commercial import (
+    PricingDocument,
+    PricingFinding,
+    PricingLineItem,
+)
 from tenderos_backend.db.storage import storage
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services.document_service import create_synthetic_chunk
@@ -100,7 +104,15 @@ async def _persist_pricing_cells(
                         numeric_value=cell.numeric_value,
                         formula=cell.formula,
                         currency=cell.currency,
+                        row_number=cell.row_number,
+                        role=cell.role,
                     )
+                elif existing_item.role is None or existing_item.row_number is None:
+                    # PR 54: a cell stored before migration 057. Its role
+                    # was never stored and cannot be worked out from the
+                    # row alone, so this validation, which has just parsed
+                    # the header row, writes it.
+                    uow.commercial.set_line_item_position(existing_item, cell.row_number, cell.role)
             # PR 50 (decision 0146): the sheet's total and currency, from the
             # same parsed cells, here where both the workflow's commercial
             # step and G9's manual re-validation pass. pricing_line_items
@@ -113,6 +125,9 @@ async def _persist_pricing_cells(
                 grand_total=total.value,
                 grand_total_source=total.source,
                 currency=sheet_currency(rows),
+                # PR 54: the line rows the checks run over; the Total row is
+                # group_rows' second value and is not one of them.
+                rows_checked=len(rows),
             )
             persisted.append(pricing_document)
         await uow.commit()
@@ -441,3 +456,93 @@ async def list_pricing_findings_for_tender(tender_id: uuid.UUID) -> list[Pricing
 async def get_pricing_document(pricing_document_id: uuid.UUID) -> PricingDocument | None:
     async with UnitOfWork() as uow:
         return await uow.commercial.get_pricing_document(pricing_document_id)
+
+
+# ----------------------------------------------------------------------
+# The line-items read (PR 54, decision 0150)
+# ----------------------------------------------------------------------
+
+LINE_ITEMS_READY = "ready"
+LINE_ITEMS_VALIDATE_AGAIN = "validate_again"
+
+_TOTAL_ROLE = "grand_total"
+
+
+@dataclass(frozen=True)
+class SheetRow:
+    """One row of a pricing sheet, put back together from its stored cells.
+    `cells` is keyed by role; the Total row holds one cell, under
+    "line_total", and `is_total` says so."""
+
+    row_number: int
+    description: str | None
+    is_total: bool
+    cells: dict[str, PricingLineItem]
+    currency: str | None
+
+
+@dataclass(frozen=True)
+class LineItemsPage:
+    pricing_document: PricingDocument
+    state: str
+    rows: list[SheetRow]
+    next_row: int | None
+
+
+def _sheet_row(row_number: int, cells: list[PricingLineItem]) -> SheetRow:
+    by_role = {cell.role: cell for cell in cells if cell.role is not None}
+    total = by_role.get(_TOTAL_ROLE)
+    if total is not None:
+        return SheetRow(
+            row_number=row_number,
+            description=total.description,
+            is_total=True,
+            cells={"line_total": total},
+            currency=total.currency,
+        )
+    return SheetRow(
+        row_number=row_number,
+        description=cells[0].description,
+        is_total=False,
+        cells=by_role,
+        # Every cell of a row carries the row's currency (the parser reads
+        # it once per row), so the first cell that has one is the row's.
+        currency=next((cell.currency for cell in cells if cell.currency), None),
+    )
+
+
+async def list_line_items(
+    pricing_document_id: uuid.UUID, *, after_row: int | None, limit: int
+) -> LineItemsPage | None:
+    """A page of one sheet's rows, from its stored cells; None when the
+    sheet does not exist. Two statements whatever the page's size.
+
+    `state`: a sheet validated since PR 54 has `rows_checked` and a role on
+    every cell of its last parse, and is "ready". One never validated since
+    has cells with no role: no row can be built from them, so the answer is
+    "validate_again" and no rows, never a guess at which cell is the cost
+    and which the quantity."""
+    async with UnitOfWork() as uow:
+        pricing_document = await uow.commercial.get_pricing_document(pricing_document_id)
+        if pricing_document is None:
+            return None
+        if pricing_document.rows_checked is None:
+            return LineItemsPage(pricing_document, LINE_ITEMS_VALIDATE_AGAIN, [], None)
+        # One row past the page says whether another page follows.
+        cells = await uow.commercial.list_cells_for_row_page(
+            pricing_document_id, after_row=after_row, row_limit=limit + 1
+        )
+
+    cells_by_row: dict[int, list[PricingLineItem]] = {}
+    for cell in cells:
+        if cell.row_number is not None:
+            cells_by_row.setdefault(cell.row_number, []).append(cell)
+    rows = [_sheet_row(number, row_cells) for number, row_cells in sorted(cells_by_row.items())]
+    more = len(rows) > limit
+    rows = rows[:limit]
+    return LineItemsPage(
+        pricing_document=pricing_document,
+        state=LINE_ITEMS_READY,
+        rows=rows,
+        next_row=rows[-1].row_number if more else None,
+    )

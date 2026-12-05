@@ -7,6 +7,8 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     ForeignKey,
+    Index,
+    Integer,
     Numeric,
     UniqueConstraint,
     false,
@@ -29,6 +31,10 @@ class PricingDocument(UUIDPrimaryKeyMixin, Base):
             "AND grand_total_source IN ('cell','sum_of_lines'))",
             name="ck_pricing_grand_total_source",
         ),
+        CheckConstraint(
+            "rows_checked IS NULL OR rows_checked >= 0",
+            name="ck_pricing_document_rows_checked",
+        ),
     )
 
     tender_id: Mapped[uuid.UUID] = mapped_column(
@@ -48,6 +54,23 @@ class PricingDocument(UUIDPrimaryKeyMixin, Base):
     # (pricing_checks.workbook_total).
     grand_total: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
     grand_total_source: Mapped[str | None] = mapped_column(nullable=True)
+    # PR 54 (migration 057, decision 0150): the line rows the last
+    # validation's checks ran over, the Total row not counted. Written with
+    # the total, at each validation. Null until then: counting stored cells
+    # would say rows exist, not that a check ran.
+    rows_checked: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+# PR 54: which column of the sheet a stored cell is, as the parser read it
+# from the header row (parse_pricing_workbook.ParsedPricingCell.role).
+# Sorted, as in migration 057.
+PRICING_CELL_ROLES: tuple[str, ...] = (
+    "currency",
+    "grand_total",
+    "line_total",
+    "quantity",
+    "unit_cost",
+)
 
 
 class PricingLineItem(UUIDPrimaryKeyMixin, Base):
@@ -57,6 +80,11 @@ class PricingLineItem(UUIDPrimaryKeyMixin, Base):
         UniqueConstraint(
             "pricing_document_id", "content_fingerprint", name="uq_pricing_line_item_fingerprint"
         ),
+        CheckConstraint(
+            "role IS NULL OR role IN (" + ", ".join(f"'{r}'" for r in PRICING_CELL_ROLES) + ")",
+            name="ck_pricing_line_item_role",
+        ),
+        Index("idx_pricing_line_items_document_row", "pricing_document_id", "row_number"),
     )
 
     pricing_document_id: Mapped[uuid.UUID] = mapped_column(
@@ -69,6 +97,13 @@ class PricingLineItem(UUIDPrimaryKeyMixin, Base):
     formula: Mapped[str | None] = mapped_column(nullable=True)
     currency: Mapped[str | None] = mapped_column(nullable=True)
     content_fingerprint: Mapped[str] = mapped_column(nullable=False)
+    # PR 54 (migration 057): the sheet row the cell sits on and the column
+    # it is, so stored cells can be served as rows without parsing the
+    # workbook again. A cell stored before PR 54 has its row (from
+    # cell_ref) and no role until the sheet is validated again, when
+    # commercial_service._persist_pricing_cells fills both.
+    row_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    role: Mapped[str | None] = mapped_column(nullable=True)
 
 
 class PricingFinding(UUIDPrimaryKeyMixin, Base):
