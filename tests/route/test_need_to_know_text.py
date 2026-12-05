@@ -22,16 +22,16 @@ the tests search each response's whole body for it, as every role.
 - The OpenAPI check: a route whose response reaches a schema with
   `text_withheld` must be on the walk's list, so a route that embeds a
   citation later fails until it is walked.
-- The idempotency check: none of those routes takes an Idempotency-Key. The
-  store is keyed by organization, operation and key, not by user, so a
-  stored reply would be replayed to a caller of another role (PR 53b keys it
-  per user).
+- The idempotency check: none of those routes takes an Idempotency-Key. A
+  stored reply is replayed for 24 hours. PR 53b made it the sender's own, so
+  it no longer reaches another member; it would still reach the same user
+  after their role changed, which is why the check stays.
 """
 
 import pytest
-from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 from httpx import Response
+from keyed_routes import keyed_routes
 from need_to_know_world import (
     CITY,
     CONTACT_DETAILS,
@@ -47,7 +47,6 @@ from need_to_know_world import (
     build_need_to_know_world,
 )
 from read_world import ROLES
-from tenderos_api.main import app
 from test_read_access_matrix import READ_MATRIX, _routes_serving
 
 # Written by hand, never read from rbac.py.
@@ -381,30 +380,16 @@ def test_every_route_that_serves_cited_text_is_on_the_walk():
     assert WALKED - serving == set(), "WALKED names a route that serves no citation"
 
 
-def _keyed_routes() -> dict[tuple[str, str], str]:
-    """Each route that takes an Idempotency-Key, and the operation it is
-    stored under (idempotency.get_idempotency_context records it)."""
-    keyed: dict[tuple[str, str], str] = {}
-    for route in iter_route_contexts(app.routes):
-        if not isinstance(route.original_route, APIRoute):
-            continue
-        pending = list(route.dependant.dependencies)
-        while pending:
-            dependant = pending.pop()
-            operation = getattr(dependant.call, "idempotency_operation", None)
-            if operation is not None:
-                for method in route.methods or ():
-                    keyed[(method, route.path)] = operation
-            pending.extend(dependant.dependencies)
-    return keyed
-
-
 def test_no_route_that_serves_text_by_role_takes_an_idempotency_key():
-    """The idempotency store is keyed by organization, operation and key,
-    not by user. A stored reply is replayed to whoever sends the key, so a
-    reply that differs by the caller's role must never be stored. Fixed by
-    PR 53b (the key per user); until then this holds the line."""
-    keyed = _keyed_routes()
+    """A stored reply is replayed for 24 hours. Since PR 53b it goes back
+    only to the user who sent the request (their id is in the request hash),
+    so one member no longer gets another's reply. The guard stays for what
+    that leaves open: the same user, after their role changes inside those
+    24 hours, would be sent the reply stored under their old role, with text
+    their new role may not read. So a reply that differs by the caller's
+    role must still never be stored. The routes are read from the route
+    table (keyed_routes.py)."""
+    keyed = keyed_routes()
     assert set(keyed.values()) == KEYED_OPERATIONS, "the walk of keyed routes found a wrong set"
     by_role = set(_routes_serving(frozenset({"text_withheld"})))
     assert by_role & set(keyed) == set(), (

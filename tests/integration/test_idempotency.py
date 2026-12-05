@@ -14,6 +14,7 @@ from sqlalchemy import text
 from tenderos_api.errors import APIError
 from tenderos_api.idempotency import IdempotencyContext, request_hash
 from tenderos_api.main import app
+from tenderos_backend.core.security import decode_token
 from tenderos_backend.db.models.idempotency import IdempotencyRecord
 from tenderos_backend.db.repositories.idempotency import IdempotencyRepository
 from tenderos_backend.db.unit_of_work import UnitOfWork
@@ -355,15 +356,25 @@ def _tender_headers(token: str, key: str) -> dict[str, str]:
     }
 
 
+def _caller_id(token: str) -> UUID:
+    """The user an access token signs in: the id the dependency folds into
+    the hash (PR 53b)."""
+    return UUID(str(decode_token(token)["user_id"]))
+
+
 async def _seed_in_progress(
-    org_id: str, key: str, body: bytes, *, lease_seconds: float | None
+    token: str, org_id: str, key: str, body: bytes, *, lease_seconds: float | None
 ) -> IdempotencyRecord:
     """An in_progress create_tender record for (org, key, body), as if a
-    request had claimed it and then died. lease_seconds sets locked_until to
+    request by the token's user had claimed it and then died (PR 53b: a
+    record is its caller's own, so the seed says whose it is).
+    lease_seconds sets locked_until to
     now() + that many seconds (negative: already lapsed); None sets both
     locked_until and claim_token to NULL, the shape of a row created before
     migration 019."""
-    fingerprint = request_hash("POST", f"/organizations/{org_id}/tenders", "", body)
+    fingerprint = request_hash(
+        "POST", f"/organizations/{org_id}/tenders", "", body, user_id=_caller_id(token)
+    )
     async with UnitOfWork() as uow:
         record = await uow.idempotency.create_in_progress(
             organization_id=UUID(org_id),
@@ -425,8 +436,10 @@ async def test_new_record_lease_and_expiry_come_from_the_db_clock():
     differences are exact. A value computed from the API host's clock would
     not be."""
     async with await _client() as client:
-        _, org_id = await _register_admin(client, "idem-clock@example.com", "Idem Clock Org")
-    fingerprint = request_hash("POST", f"/organizations/{org_id}/tenders", "", b"{}")
+        token, org_id = await _register_admin(client, "idem-clock@example.com", "Idem Clock Org")
+    fingerprint = request_hash(
+        "POST", f"/organizations/{org_id}/tenders", "", b"{}", user_id=_caller_id(token)
+    )
     async with UnitOfWork() as uow:
         record = await uow.idempotency.create_in_progress(
             organization_id=UUID(org_id),
@@ -608,8 +621,12 @@ async def test_a_release_after_finalize_keeps_the_completed_record():
     """The six routes that still call finalize() in its own transaction: a
     failure after it runs the release, which must leave the record."""
     async with await _client() as client:
-        _, org_id = await _register_admin(client, "idem-fin-rel@example.com", "Idem Fin Rel Org")
-    seeded = await _seed_in_progress(org_id, "fin-rel-key", _tender_body("Fr"), lease_seconds=30)
+        token, org_id = await _register_admin(
+            client, "idem-fin-rel@example.com", "Idem Fin Rel Org"
+        )
+    seeded = await _seed_in_progress(
+        token, org_id, "fin-rel-key", _tender_body("Fr"), lease_seconds=30
+    )
     context = IdempotencyContext(
         active=True, operation=_OPERATION, record_id=seeded.id, claim_token=seeded.claim_token
     )
@@ -922,7 +939,7 @@ async def test_live_lease_returns_in_progress_with_retry_after():
     async with await _client() as client:
         token, org_id = await _register_admin(client, "idem-live@example.com", "Idem Live Org")
         body = _tender_body("Live Lease")
-        record = await _seed_in_progress(org_id, "live-key", body, lease_seconds=30)
+        record = await _seed_in_progress(token, org_id, "live-key", body, lease_seconds=30)
 
         response = await client.post(
             f"/organizations/{org_id}/tenders",
@@ -956,7 +973,9 @@ async def test_live_lease_returns_in_progress_with_retry_after():
 async def test_different_body_on_an_in_progress_key_is_still_a_conflict():
     async with await _client() as client:
         token, org_id = await _register_admin(client, "idem-diff@example.com", "Idem Diff Org")
-        await _seed_in_progress(org_id, "diff-key", _tender_body("Original"), lease_seconds=30)
+        await _seed_in_progress(
+            token, org_id, "diff-key", _tender_body("Original"), lease_seconds=30
+        )
 
         response = await client.post(
             f"/organizations/{org_id}/tenders",
@@ -974,7 +993,7 @@ async def test_expired_lease_is_taken_over():
     async with await _client() as client:
         token, org_id = await _register_admin(client, "idem-expired@example.com", "Idem Exp Org")
         body = _tender_body("Expired Lease")
-        seeded = await _seed_in_progress(org_id, "expired-key", body, lease_seconds=-1)
+        seeded = await _seed_in_progress(token, org_id, "expired-key", body, lease_seconds=-1)
 
         response = await client.post(
             f"/organizations/{org_id}/tenders",
@@ -996,7 +1015,7 @@ async def test_pre_migration_row_is_taken_over():
     async with await _client() as client:
         token, org_id = await _register_admin(client, "idem-null@example.com", "Idem Null Org")
         body = _tender_body("Pre Migration")
-        await _seed_in_progress(org_id, "null-key", body, lease_seconds=None)
+        await _seed_in_progress(token, org_id, "null-key", body, lease_seconds=None)
 
         response = await client.post(
             f"/organizations/{org_id}/tenders",
@@ -1035,7 +1054,7 @@ async def test_concurrent_takeover_has_exactly_one_winner(monkeypatch: pytest.Mo
         url = f"/organizations/{org_id}/tenders"
         body = _tender_body("Raced Takeover")
         headers = _tender_headers(token, "race-key")
-        await _seed_in_progress(org_id, "race-key", body, lease_seconds=-1)
+        await _seed_in_progress(token, org_id, "race-key", body, lease_seconds=-1)
 
         tasks = [
             asyncio.create_task(client.post(url, content=body, headers=headers)) for _ in range(2)
@@ -1061,8 +1080,10 @@ async def test_original_cannot_release_after_a_takeover():
     """The original request is still alive after losing its lease,
     and then fails. Its release must not delete the new holder's record."""
     async with await _client() as client:
-        _, org_id = await _register_admin(client, "idem-rel@example.com", "Idem Release Org")
-    seeded = await _seed_in_progress(org_id, "rel-key", _tender_body("Rel"), lease_seconds=-1)
+        token, org_id = await _register_admin(client, "idem-rel@example.com", "Idem Release Org")
+    seeded = await _seed_in_progress(
+        token, org_id, "rel-key", _tender_body("Rel"), lease_seconds=-1
+    )
     async with UnitOfWork() as uow:
         taken = await uow.idempotency.take_over_expired(seeded.id, _LEASE)
         assert taken is not None
@@ -1086,8 +1107,10 @@ async def test_original_cannot_finalize_after_a_takeover(caplog: pytest.LogCaptu
     WARNING instead; the new holder can still complete it."""
     caplog.set_level(logging.WARNING, logger="tenderos_api.idempotency")
     async with await _client() as client:
-        _, org_id = await _register_admin(client, "idem-fin@example.com", "Idem Finalize Org")
-    seeded = await _seed_in_progress(org_id, "fin-key", _tender_body("Fin"), lease_seconds=-1)
+        token, org_id = await _register_admin(client, "idem-fin@example.com", "Idem Finalize Org")
+    seeded = await _seed_in_progress(
+        token, org_id, "fin-key", _tender_body("Fin"), lease_seconds=-1
+    )
     async with UnitOfWork() as uow:
         taken = await uow.idempotency.take_over_expired(seeded.id, _LEASE)
         assert taken is not None
@@ -1120,10 +1143,10 @@ async def test_original_cannot_finalize_after_a_takeover(caplog: pytest.LogCaptu
 
 async def test_delete_expired_removes_only_expired_rows_in_bounded_batches():
     async with await _client() as client:
-        _, org_id = await _register_admin(client, "idem-gc@example.com", "Idem Cleanup Org")
+        token, org_id = await _register_admin(client, "idem-gc@example.com", "Idem Cleanup Org")
     for i in range(5):
         record = await _seed_in_progress(
-            org_id, f"old-{i}", _tender_body(f"Old {i}"), lease_seconds=-1
+            token, org_id, f"old-{i}", _tender_body(f"Old {i}"), lease_seconds=-1
         )
         async with UnitOfWork() as uow:
             await uow.session.execute(
@@ -1135,7 +1158,9 @@ async def test_delete_expired_removes_only_expired_rows_in_bounded_batches():
             )
             await uow.commit()
     for i in range(2):
-        await _seed_in_progress(org_id, f"kept-{i}", _tender_body(f"Kept {i}"), lease_seconds=30)
+        await _seed_in_progress(
+            token, org_id, f"kept-{i}", _tender_body(f"Kept {i}"), lease_seconds=30
+        )
 
     deleted_per_call = []
     for _ in range(4):
