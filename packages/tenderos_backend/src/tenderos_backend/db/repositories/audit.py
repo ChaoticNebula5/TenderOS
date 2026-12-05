@@ -1,6 +1,8 @@
 import uuid
+from collections.abc import Collection
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tenderos_backend.db.models.audit import AuditEvent
@@ -40,6 +42,62 @@ class AuditRepository:
         self._session.add(event)
         await self._session.flush()
         return event
+
+    async def latest_per_target(
+        self, tender_id: uuid.UUID, actions: Collection[str]
+    ) -> dict[tuple[str, uuid.UUID], AuditEvent]:
+        """PR 55: for each of `actions`, the newest row about each target on
+        this bid, keyed by (action, target id). Readiness reads who made the
+        decision behind a blocker here, since the rows it blocks on (a
+        compliance entry, a role match, a submission item) do not store the
+        person.
+
+        One statement for the bid (DISTINCT ON, newest first), through
+        idx_audit_tender_time. Whoever wrote the row: the caller reads
+        actor_type where it needs a person. id breaks a tie on time, so two
+        generates read the same row."""
+        if not actions:
+            return {}
+        result = await self._session.execute(
+            select(AuditEvent)
+            .where(
+                AuditEvent.tender_id == tender_id,
+                AuditEvent.action.in_(actions),
+                AuditEvent.target_id.is_not(None),
+            )
+            .ext(distinct_on(AuditEvent.action, AuditEvent.target_id))
+            .order_by(
+                AuditEvent.action,
+                AuditEvent.target_id,
+                AuditEvent.created_at.desc(),
+                AuditEvent.id.desc(),
+            )
+        )
+        return {
+            (row.action, row.target_id): row
+            for row in result.scalars().all()
+            if row.target_id is not None
+        }
+
+    async def list_for_targets(
+        self, tender_id: uuid.UUID, actions: Collection[str], target_ids: Collection[uuid.UUID]
+    ) -> list[AuditEvent]:
+        """PR 55: every row of `actions` about these targets on this bid.
+        Readiness finds the person who changed a requirement's wording by
+        matching one of these rows to the row that cleared the compliance
+        approval: the two are written in one transaction, so they carry the
+        same created_at. Asked only when a blocker needs it; empty inputs
+        query nothing."""
+        if not actions or not target_ids:
+            return []
+        result = await self._session.execute(
+            select(AuditEvent).where(
+                AuditEvent.tender_id == tender_id,
+                AuditEvent.action.in_(actions),
+                AuditEvent.target_id.in_(target_ids),
+            )
+        )
+        return list(result.scalars().all())
 
     async def list_for_workflow_run(self, workflow_run_id: uuid.UUID) -> list[AuditEvent]:
         result = await self._session.execute(

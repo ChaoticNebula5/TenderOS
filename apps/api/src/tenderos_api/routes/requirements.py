@@ -13,7 +13,11 @@ from tenderos_api.dependencies import (
     require_permission,
     require_permission_with_org,
 )
-from tenderos_api.errors import MergeComplianceConflictAPIError, RequirementRejectedAPIError
+from tenderos_api.errors import (
+    MergeComplianceConflictAPIError,
+    RequirementRejectedAPIError,
+    RequirementTextChangedAPIError,
+)
 from tenderos_api.redaction import text_access
 from tenderos_api.schemas.requirements import (
     MergeRequirementsRequest,
@@ -39,9 +43,12 @@ async def _locations(requirements: Sequence[Requirement], role: Role) -> list[Re
     """The list: each requirement with every chunk it was found in (plan
     item 125) and where each is (PR 53), with no source text. Two statements
     for the whole list, and no text loaded."""
+    ids = [r.id for r in requirements]
     cited = await requirement_service.cited_sources_for(
-        [r.id for r in requirements], access=text_access(role), with_text=False
+        ids, access=text_access(role), with_text=False
     )
+    # PR 55: one more statement for the whole list.
+    checked = await requirement_service.compliance_checked_for(ids)
     return [
         RequirementResponse.model_validate(r, from_attributes=True).model_copy(
             update={
@@ -50,6 +57,7 @@ async def _locations(requirements: Sequence[Requirement], role: Role) -> list[Re
                     SourceLocation.model_validate(c, from_attributes=True)
                     for c in cited.get(r.id, [])
                 ],
+                "compliance_checked": r.id in checked,
             }
         )
         for r in requirements
@@ -61,9 +69,11 @@ async def _details(
 ) -> list[RequirementDetailResponse]:
     """One requirement, or the few a write answers with: each citation with
     its text as this role may read it."""
+    ids = [r.id for r in requirements]
     cited = await requirement_service.cited_sources_for(
-        [r.id for r in requirements], access=text_access(role), with_text=True
+        ids, access=text_access(role), with_text=True
     )
+    checked = await requirement_service.compliance_checked_for(ids)
     return [
         RequirementDetailResponse.model_validate(r, from_attributes=True).model_copy(
             update={
@@ -72,6 +82,7 @@ async def _details(
                     SourceCitation.model_validate(c, from_attributes=True)
                     for c in cited.get(r.id, [])
                 ],
+                "compliance_checked": r.id in checked,
             }
         )
         for r in requirements
@@ -220,7 +231,11 @@ async def split_requirement(
     new_items = [item.model_dump(exclude_none=True) for item in body.new_items]
     try:
         created = await requirement_service.split_requirement(
-            requirement_id, new_items, tender.organization_id, actor.user.id
+            requirement_id,
+            new_items,
+            tender.organization_id,
+            actor.user.id,
+            expected_text=body.expected_text,
         )
     except requirement_service.RequirementNotFoundError as exc:
         raise HTTPException(
@@ -228,6 +243,8 @@ async def split_requirement(
         ) from exc
     except requirement_service.RequirementRejectedError as exc:
         raise RequirementRejectedAPIError(exc.display_codes) from exc
+    except requirement_service.RequirementTextChangedError as exc:
+        raise RequirementTextChangedAPIError() from exc
     return await _details(created, actor.role)
 
 

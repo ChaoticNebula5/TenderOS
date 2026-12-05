@@ -58,6 +58,21 @@ class RedteamRepository:
     async def get(self, finding_id: uuid.UUID) -> RedteamFinding | None:
         return await self._session.get(RedteamFinding, finding_id)
 
+    async def get_for_update(self, finding_id: uuid.UUID) -> RedteamFinding | None:
+        """PR 55: the finding, its row locked until this transaction ends,
+        for a person's resolve that takes its "before" from it and writes
+        only for a change. A second resolve waits here and reads the first
+        one's committed values; so does a resolve meeting a pass that is
+        retiring or reopening the finding. FOR NO KEY UPDATE, the lock the
+        resolve's own UPDATE takes; populate_existing, so a row this session
+        already holds is read again."""
+        return await self._session.get(
+            RedteamFinding,
+            finding_id,
+            with_for_update={"key_share": True},
+            populate_existing=True,
+        )
+
     async def list_for_tender(self, tender_id: uuid.UUID) -> list[RedteamFinding]:
         result = await self._session.execute(
             select(RedteamFinding).where(RedteamFinding.tender_id == tender_id)

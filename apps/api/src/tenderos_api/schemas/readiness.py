@@ -1,8 +1,8 @@
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # The 15 blocker categories readiness_service.py actually produces
 # (the constants atop readiness_service.py - the Build Guide's 7 required
@@ -44,10 +44,49 @@ _BlockerCategory = Literal[
 
 
 class ReadinessBlocker(BaseModel):
+    """One blocker as served (PR 55, decision 0151). A report stores its
+    facts; tenderos_api.readiness_view renders the rest on every answer.
+
+    - category and reason are the code. title and message are the server's
+      words for it, with no raw id, code or status name; a screen shows
+      them as they are and builds no sentence from facts.
+    - facts are the machine values (codes, flags, numbers, dates, ids) and
+      labels the display values (a requirement's code, a file's name), for
+      links and filters.
+    - decision_kind, decided_by, decided_by_name, decided_at, decided_line:
+      the decision behind the blocker. decision_kind says what was done
+      ("decided", "approved", "changed_wording", "selected", "deselected",
+      "marked_missing") or "analysed" when the answer is TenderOS's own
+      (then nobody decided and decided_at is when it last answered).
+      decided_line is the whole line as a screen shows it, in IST.
+    - added_by, added_by_name, added_at, added_line: who added the file a
+      document blocker is about. Not a decision.
+    - stored_wording: the blocker was stored before PR 55 with its sentence
+      and no facts. message is that stored sentence; generating readiness
+      again replaces it.
+
+    Every field added in PR 55 has a default: a final gate's stored summary
+    and a decision's stored replay hold blockers written before it.
+    """
+
     category: _BlockerCategory
     target_type: str
     target_id: str | None
-    message: str
+    message: str = ""
+    reason: str | None = None
+    title: str = ""
+    facts: dict[str, Any] = Field(default_factory=dict)
+    labels: dict[str, Any] = Field(default_factory=dict)
+    decision_kind: str | None = None
+    decided_by: UUID | None = None
+    decided_by_name: str | None = None
+    decided_at: datetime | None = None
+    decided_line: str | None = None
+    added_by: UUID | None = None
+    added_by_name: str | None = None
+    added_at: datetime | None = None
+    added_line: str | None = None
+    stored_wording: bool = False
 
 
 class ReadinessCounts(BaseModel):
@@ -90,6 +129,11 @@ class ReadinessCounts(BaseModel):
     # Plan item 131: mandatory requirements decided non_compliant. None on a
     # report stored before this count existed.
     mandatory_requirements_not_met: int | None = None
+    # PR 55: live requirements with no compliance entry, mandatory or not
+    # (a requirement set aside before compliance ran and then restored has
+    # none), so one that blocks nothing is still never silent. None on a
+    # report stored before this count existed.
+    requirements_not_checked: int | None = None
 
 
 class ReadinessReportResponse(BaseModel):

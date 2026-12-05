@@ -28,8 +28,10 @@ from tenderos_api.errors import (
     OrgAccessDeniedError,
     ReadinessChangedError,
     ReadinessNotWaivedError,
+    WaiverReasonRequiredError,
 )
 from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
+from tenderos_api.readiness_view import blocker_view, blocker_views, people_in
 from tenderos_api.schemas.gates import (
     CommercialApprovalGateResponse,
     ComplianceReviewGateResponse,
@@ -42,6 +44,7 @@ from tenderos_api.schemas.gates import (
     RequirementReviewGateResponse,
     ResourceSelectionGateResponse,
 )
+from tenderos_api.schemas.readiness import ReadinessBlocker
 from tenderos_api.user_names import display_names, unit_of_work
 
 router = APIRouter(tags=["gates"])
@@ -166,9 +169,17 @@ def _gate_to_response(
     decided_by_name: str | None = None,
     deciders: Sequence[tuple[User, Role]] = (),
     can_decide: bool = False,
+    blockers: Sequence[ReadinessBlocker] | None = None,
 ) -> GateResponse:
     response_class = _GATE_TYPE_TO_RESPONSE_CLASS[gate.gate_type]
     extra = {} if live_summary is None else {"live_summary": live_summary}
+    summary = gate.request_payload.get("summary", {})
+    if blockers is not None:
+        # PR 55: a final gate's stored summary holds each blocker's facts
+        # (or, written before PR 55, its sentence); the words and names are
+        # rendered by the caller (readiness_view), as the readiness report's
+        # own are.
+        summary = {**summary, "blockers": list(blockers)}
     # cast, not a plain return: the dict lookup above guarantees
     # response_class matches gate.gate_type at runtime (Part C's CHECK
     # constraint backs that), but mypy has no way to narrow a dict's value
@@ -183,7 +194,7 @@ def _gate_to_response(
             workflow_run_id=gate.workflow_run_id,
             status=gate.status,
             targets=gate.request_payload.get("targets", []),
-            summary=gate.request_payload.get("summary", {}),
+            summary=summary,
             allowed_decisions=gate.request_payload.get("allowed_decisions", []),
             decision_payload=gate.decision_payload,
             decided_by=gate.decided_by,
@@ -218,8 +229,16 @@ async def _gate_responses(
     live_counts (plan item 73): a pending gate's response also carries its
     counts as they are now (gate_summary_service.live_summary), so the panel
     can show them above the snapshot taken when the gate opened."""
+    # PR 55: a final gate's summary holds readiness blockers, which name
+    # the people behind them; their names join the one names query.
+    stored_blockers = {
+        gate.id: (gate.request_payload.get("summary") or {}).get("blockers") or []
+        for gate in gates
+        if gate.gate_type == "final_readiness"
+    }
+    blocker_people = {person for stored in stored_blockers.values() for person in people_in(stored)}
     async with unit_of_work(uow) as session_uow:
-        names = await display_names((g.decided_by for g in gates), session_uow)
+        names = await display_names([*(g.decided_by for g in gates), *blocker_people], session_uow)
         deciders = await gate_service.deciders_by_gate_type(session_uow, organization_id)
     responses = []
     for gate in gates:
@@ -231,6 +250,11 @@ async def _gate_responses(
                 decided_by_name=names.get(gate.decided_by) if gate.decided_by else None,
                 deciders=deciders[gate.gate_type],
                 can_decide=gate_service.can_decide(caller_role, gate),
+                blockers=(
+                    [blocker_view(stored, names) for stored in stored_blockers[gate.id]]
+                    if gate.id in stored_blockers
+                    else None
+                ),
             )
         )
     return responses
@@ -328,9 +352,14 @@ async def decide_gate(
     waived = False
     waived_blockers: list[dict] | None = None
     required_version: int | None = None
+    readiness_record: dict[str, Any] | None = None
     latest: readiness_service.ReadinessResult | None = None
     fresh: readiness_service.ReadinessResult | None = None
     if gate.gate_type == "final_readiness" and body.decision == "approve":
+        # PR 55: a waiver needs a reason. Checked here, before readiness is
+        # read or generated, so a refused request stores no report.
+        if body.waive and not (body.notes or "").strip():
+            raise WaiverReasonRequiredError()
         latest = await readiness_service.get_latest_readiness(gate.tender_id)
         fresh = await readiness_service.evaluate_readiness(gate.tender_id)
         if latest is None or fresh.report_id != latest.report_id:
@@ -339,9 +368,22 @@ async def decide_gate(
         required_version = fresh.tender_state_version
         if not fresh.ready and not body.waive:
             raise ReadinessNotWaivedError()
+        # PR 55: the decision records which report was approved. Before, the
+        # record held the waived blockers and nothing that said which report
+        # they came from.
+        readiness_record = {
+            "readiness_report_id": str(fresh.report_id),
+            "readiness_generation": fresh.generation,
+        }
         if not fresh.ready and body.waive:
             waived = True
-            waived_blockers = fresh.blockers
+            # PR 55: each waived blocker as the approver was shown it: its
+            # facts with the title, sentence, names and lines rendered now.
+            # A report stores no sentence and wording can change later, so
+            # this copy is the record of the words that were waived.
+            waived_blockers = [
+                view.model_dump(mode="json") for view in await blocker_views(fresh.blockers)
+            ]
 
     # Plan item 21, limits 1 and 2, for this route (PR 16): the idempotency
     # record completes in the decision's own transaction, so the decision and
@@ -369,6 +411,7 @@ async def decide_gate(
             notes=body.notes,
             waived=waived,
             waived_blockers=waived_blockers,
+            readiness_record=readiness_record,
             require_tender_state_version=required_version,
             before_commit=store_response,
         )

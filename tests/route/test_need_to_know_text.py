@@ -47,6 +47,7 @@ from need_to_know_world import (
     build_need_to_know_world,
 )
 from read_world import ROLES
+from requirement_text import wording
 from test_read_access_matrix import READ_MATRIX, _routes_serving
 
 # Written by hand, never read from rbac.py.
@@ -205,10 +206,16 @@ def _check_trace_evidence(
 
 
 def _the_four_writes(
-    client: TestClient, world: NeedToKnowWorld, role: str, merge_ids: list[str], split_id: str
+    client: TestClient,
+    world: NeedToKnowWorld,
+    role: str,
+    merge_ids: list[str],
+    split_id: str,
+    split_text: str,
 ) -> dict[tuple[str, str], Response]:
     """PATCH (a bare confirm), verify, merge and split, as this role, on
-    requirements that cite the workbook: each route's answer."""
+    requirements that cite the workbook: each route's answer. PR 55: the
+    split names the wording it splits (split_text)."""
     headers = world.headers[role]
     return {
         ("PATCH", "/requirements/{requirement_id}"): client.patch(
@@ -230,10 +237,11 @@ def _the_four_writes(
         ("POST", "/requirements/{requirement_id}/split"): client.post(
             f"/requirements/{split_id}/split",
             json={
+                "expected_text": split_text,
                 "new_items": [
                     {"requirement_text": f"Price supervision, part one ({role})."},
                     {"requirement_text": f"Price supervision, part two ({role})."},
-                ]
+                ],
             },
             headers=headers,
         ),
@@ -278,7 +286,7 @@ async def test_every_b5a_response_serves_text_by_the_callers_role(
         # that reason read the workbook it cites.
         merge_ids = [await add_workbook_requirement(world, f"M-{role}-{n}") for n in (1, 2)]
         split_id = await add_workbook_requirement(world, f"S-{role}")
-        writes = _the_four_writes(client, world, role, merge_ids, split_id)
+        writes = _the_four_writes(client, world, role, merge_ids, split_id, await wording(split_id))
         for key, response in writes.items():
             called.add(key)
             label = f"{key[0]} {key[1]}"

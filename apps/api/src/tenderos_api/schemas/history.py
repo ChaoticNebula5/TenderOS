@@ -48,6 +48,7 @@ HistoryActionKey = Literal[
     "work_finished",
     "requirement_confirmed",
     "requirement_set_aside",
+    "requirement_restored",
     "requirement_edited",
     "requirements_merged",
     "requirement_split",

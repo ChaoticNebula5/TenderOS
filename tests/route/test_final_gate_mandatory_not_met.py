@@ -167,11 +167,16 @@ async def test_the_final_gate_goes_ahead_without_a_mandatory_requirement_only_on
     assert refused.json()["error"]["code"] == "READINESS_NOT_WAIVED"
     assert (await _gate(gate_id)).status == "pending"
 
-    response = _decide(client, headers, gate_id, waive=True)
+    # PR 55: a waiver needs a reason (blank notes are refused, covered in
+    # test_final_gate_readiness.py).
+    response = _decide(
+        client, headers, gate_id, waive=True, notes="The client dropped this requirement."
+    )
 
     assert response.status_code == 200, response.text
     gate = await _gate(gate_id)
     assert (gate.status, gate.decision_payload["waived"]) == ("approved", True)
+    assert gate.decision_payload["notes"] == "The client dropped this requirement."
     waived = [(b["category"], b["target_id"]) for b in gate.decision_payload["waived_blockers"]]
     assert waived == [(NOT_MET, str(requirement_id))]
     audit = await _decision_audit(gate_id)

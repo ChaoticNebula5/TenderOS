@@ -1666,12 +1666,17 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
 
   // B17 Phase 0: B14 scenario :3564 ("readiness blocker appears"), checked
   // against what D6/D7 actually decided for step 14's deselection, not
-  // assumed. Blocker text is readiness_service.py:245's own f-string.
+  // assumed. Blocker text is the server's sentence for this finding
+  // (domain/readiness_wording.py: "Open problem: {finding}. Resolve it on the
+  // Final check page.", with FINDING_WORDS' words for deselected_fact_in_use).
   // Critical (no valid path left): the finding must block readiness.
   // Not critical (valid_path_count > 0 - D7 review_optional): it must NOT
   // appear as a blocker; readiness blocks only on open critical findings.
   const d6Blocker = blockers.some((b) =>
-    b.includes("Unresolved critical red-team finding: deselected_fact_in_use"),
+    b.includes(
+      "Open problem: a deselected knowledge item that is still used. " +
+        "Resolve it on the Final check page.",
+    ),
   );
   if (d6AnyCritical) {
     expect(

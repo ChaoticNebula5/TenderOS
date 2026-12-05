@@ -8,6 +8,7 @@ import { formatDate } from "../format/date";
 import { formatUsd } from "../format/usd";
 import { describeReadiness, describeStatus } from "../status/statusMap";
 import type { StatusDescriptor } from "../status/statusMap";
+import { BlockerText } from "./BlockerText";
 import { Button } from "./ui/Button";
 import type { ButtonVariant } from "./ui/buttonClassName";
 import { Field } from "./ui/Field";
@@ -74,6 +75,14 @@ function alreadyDecidedMessage(err: ApiError): string {
     : `This gate was already closed${when}.`;
 }
 
+// PR 55 (decision 0151): the final gate's approval refuses a waiver with no
+// reason (422 WAIVER_REASON_REQUIRED, routes/gates.py). The panel does not
+// send one: it says this, the server's own sentence, and waits for the
+// reason. If a waiver is refused anyway, the server's message is shown.
+const WAIVER_REASON_REQUIRED = "WAIVER_REASON_REQUIRED";
+const WAIVER_NEEDS_A_REASON =
+  "A waiver needs a reason. Say in the notes why this bid goes ahead with open blockers.";
+
 // Restyle batch 3 (DESIGN.md Components, "Gate panel"): one action
 // vocabulary for every gate. Approve is the region's primary action,
 // Request changes secondary, Reject danger (a rejected gate fails the run).
@@ -124,8 +133,17 @@ function GateDecisionPanelForGate({
   const [error, setError] = useState<string | null>(null);
   const submitting = pendingDecision !== null;
 
+  // The waive box only shows on a final gate that is not ready, and only an
+  // approval waives; the server ignores it on anything else.
+  const waiving = gate.gate_type === "final_readiness" && waive;
+
   async function handleDecide(decision: Decision) {
     setError(null);
+    if (decision === "approve" && waiving && notes.trim() === "") {
+      // Not sent: the server would refuse it (WAIVER_REASON_REQUIRED).
+      setError(WAIVER_NEEDS_A_REASON);
+      return;
+    }
     setPendingDecision(decision);
     // Generated once, outside retryTransient's own loop, and reused across
     // every retry of THIS decision - the backend's idempotency middleware
@@ -143,7 +161,7 @@ function GateDecisionPanelForGate({
           {
             decision,
             notes: notes.trim() === "" ? null : notes,
-            waive: gate.gate_type === "final_readiness" ? waive : false,
+            waive: waiving,
           },
           idempotencyKey,
         ),
@@ -177,6 +195,10 @@ function GateDecisionPanelForGate({
             ? "This gate's readiness is stale or unresolved blockers block approval."
             : formatErrorDetail(err),
         );
+      } else if (err instanceof ApiError && errorCode(err) === WAIVER_REASON_REQUIRED) {
+        // PR 55: refused although the check above passed (the server's rule
+        // is the one that counts). Its message says what is missing.
+        setError(formatErrorDetail(err));
       } else {
         setError("Failed to record the decision.");
       }
@@ -281,7 +303,9 @@ function GateDecisionPanelForGate({
           Waive outstanding blockers
         </label>
       )}
-      <Field label="Notes (optional)">
+      {/* PR 55: with the waive box ticked the notes are the waiver's reason,
+          and an approval is not sent without one. */}
+      <Field label={waiving ? "Reason for the waiver (required to approve)" : "Notes (optional)"}>
         <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} />
       </Field>
       <div className="action-row">
@@ -435,6 +459,9 @@ function GateSummary({ gate }: { gate: GateResponse }) {
     // icon. This <ul> sits inside the panel's <section>, so it is never
     // the "Blockers" <h2>'s following sibling that full-flow.spec.ts (step 13, readiness)
     // reads on the readiness page (that <ul> is Readiness.tsx's own).
+    //
+    // PR 55: each blocker in the server's words (title, sentence, who and
+    // when), as the Readiness page shows it (BlockerText).
     return (
       <div className="gate-summary__readiness">
         <StatusBadge {...describeReadiness(gate.summary.ready)} />
@@ -443,7 +470,7 @@ function GateSummary({ gate }: { gate: GateResponse }) {
             {gate.summary.blockers.map((blocker, i) => (
               <li key={i}>
                 <StatusIcon tone="blocked" className="gate-blockers__icon" />
-                {blocker.message}
+                <BlockerText blocker={blocker} />
               </li>
             ))}
           </ul>

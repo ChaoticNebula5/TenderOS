@@ -19,12 +19,14 @@ repeating the rows in each file:
 """
 
 import uuid
+from typing import Any
 
 from sqlalchemy import select, update
 from tenderos_backend.db.models.document import CHUNK_ORIGIN_PARSED, Document, DocumentChunk
 from tenderos_backend.db.models.workflow import WorkflowRun, WorkflowTask
 from tenderos_backend.db.session import get_session
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain import readiness_wording
 from tenderos_backend.domain.services import graph_service
 
 
@@ -112,3 +114,29 @@ async def record_complete_pass(tender_id: uuid.UUID) -> int:
 async def project_and_review(tender_id: uuid.UUID) -> int:
     await graph_service.project_tender(tender_id)
     return await record_complete_pass(tender_id)
+
+
+# PR 55: a report stores facts, never a sentence. A test that asks "which
+# blocker is this" reads the reason; one that asks "what does a person read"
+# renders the stored blocker the way the API does when it answers.
+
+
+def blockers_of(result: Any, category: str) -> list[dict]:
+    return [b for b in result.blockers if b["category"] == category]
+
+
+def reasons(result: Any, category: str) -> list[str | None]:
+    """Each blocker's reason in one category, in the report's order."""
+    return [b["reason"] for b in blockers_of(result, category)]
+
+
+def sentences(result: Any, category: str) -> list[str]:
+    """Each blocker's sentence in one category, as readiness_wording says it
+    now (no name is needed for a sentence: names are on their own line)."""
+    return [readiness_wording.render(b).message for b in blockers_of(result, category)]
+
+
+def facts_only(stored: dict) -> dict:
+    """A stored blocker without the times a test cannot know in advance
+    (when the file was added, when TenderOS last answered)."""
+    return {k: v for k, v in stored.items() if k not in ("added_at", "analysed_at")}

@@ -197,7 +197,10 @@ async def test_the_final_gate_goes_ahead_on_a_waiver_that_records_the_blocker(
     await project_and_review(tender_id)
     _generate(client, headers, tender_id)
 
-    response = _decide(client, headers, gate_id, waive=True)
+    # PR 55: a waiver needs a reason.
+    response = _decide(
+        client, headers, gate_id, waive=True, notes="The answer still holds for the new wording."
+    )
 
     assert response.status_code == 200, response.text
     gate = await _gate_status(gate_id)

@@ -31,6 +31,7 @@ from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.session import get_session
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain import readiness_wording
 from tenderos_backend.domain.services import (
     compliance_service,
     proposal_service,
@@ -159,14 +160,27 @@ async def _link(
         return link
 
 
-async def _step2_messages(tender_id: uuid.UUID, entry_id: uuid.UUID) -> list[str]:
+async def _step2_blockers(tender_id: uuid.UUID, entry_id: uuid.UUID) -> list[dict]:
     result = await readiness_service.evaluate_readiness(tender_id)
     return [
-        b["message"]
+        b
         for b in result.blockers
         if b["category"] == readiness_service.COMPLIANT_DECISION_WITHOUT_VALID_EVIDENCE
         and b["target_id"] == str(entry_id)
     ]
+
+
+async def _step2_messages(tender_id: uuid.UUID, entry_id: uuid.UUID) -> list[str]:
+    """The sentence a person reads for the entry's blocker 2. PR 55: the
+    report stores the reason, the items' ids and expiry days, and the items'
+    titles as labels; the sentence is built from them when the API
+    answers."""
+    return [readiness_wording.render(b).message for b in await _step2_blockers(tender_id, entry_id)]
+
+
+def _day(value) -> str:
+    """A day as the sentence says it: 3 Dec 2026."""
+    return f"{value.day} {value:%b} {value.year}"
 
 
 async def _filter_offers(link) -> bool:
@@ -216,7 +230,11 @@ async def _fresh_signals(item_id: uuid.UUID, item_type: str) -> tuple[str, bool]
 @pytest.mark.parametrize(
     ("status", "valid_until", "expected_message_tail"),
     [
-        ("active", YESTERDAY, f"its evidence 'ISO 27001 Lead Implementer' expired on {YESTERDAY}."),
+        (
+            "active",
+            YESTERDAY,
+            f"its evidence 'ISO 27001 Lead Implementer' expired on {_day(YESTERDAY)}.",
+        ),
         ("expired", None, "its evidence 'ISO 27001 Lead Implementer' expired."),
     ],
     ids=["date passed", "expired status"],
@@ -269,7 +287,7 @@ async def test_an_unverified_certificate_is_valid_but_not_verified():
     link = await _link(tender_id, entry_id, cert_id)
 
     messages = await _step2_messages(tender_id, entry_id)
-    assert len(messages) == 1 and messages[0].endswith("its evidence 'CISSP' is unverified.")
+    assert len(messages) == 1 and messages[0].endswith("its evidence 'CISSP' is not verified.")
     assert not await _filter_offers(link)
     assert await _claim_trace(link.id) == ("valid", False)
     assert await _fresh_signals(cert_id, "certification") == ("valid", False)
@@ -291,11 +309,17 @@ async def test_mixed_reasons_give_the_generic_message():
     await _link(tender_id, entry_id, await _cert(org_id, "A", "active", YESTERDAY))
     await _link(tender_id, entry_id, await _cert(org_id, "B", "archived", None))
 
-    (message,) = await _step2_messages(tender_id, entry_id)
+    (stored,) = await _step2_blockers(tender_id, entry_id)
+    message = readiness_wording.render(stored).message
+    assert stored["reason"] == "none_valid"
+    assert stored["labels"]["evidence"] == [], "no item is named when the reasons differ"
+    # PR 55: the requirement's code, never the entry's id (the old sentence
+    # printed the id), and the status in the redesign's word.
     assert message == (
-        f"Compliance entry {entry_id} is marked fully_compliant "
-        "with no verified, currently-valid evidence."
+        f"{stored['labels']['requirement_code']} is marked Met but has no verified, "
+        "currently valid evidence."
     )
+    assert str(entry_id) not in message
 
 
 async def test_two_lapsed_certificates_are_named_in_title_order():
@@ -305,7 +329,8 @@ async def test_two_lapsed_certificates_are_named_in_title_order():
 
     (message,) = await _step2_messages(tender_id, entry_id)
     assert message.endswith(
-        f"its evidence 'Alpha' expired on {YESTERDAY} and 'Zeta' expired on {YESTERDAY}."
+        f"its evidence 'Alpha' expired on {_day(YESTERDAY)} and 'Zeta' expired on "
+        f"{_day(YESTERDAY)}."
     )
 
 
@@ -372,6 +397,6 @@ async def test_a_date_passing_changes_readiness_at_the_same_state_version(monkey
     async with UnitOfWork() as uow:
         version_after = (await uow.tenders.get(tender_id)).state_version
 
-    assert len(messages) == 1 and messages[0].endswith(f"expired on {TODAY}.")
+    assert len(messages) == 1 and messages[0].endswith(f"expired on {_day(TODAY)}.")
     assert version_after == version_before
     assert first is not None and second is not None and first.report_id != second.report_id

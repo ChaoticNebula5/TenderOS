@@ -370,6 +370,20 @@ class RequirementRepository:
     async def get_submission_item(self, item_id: uuid.UUID) -> SubmissionItem | None:
         return await self._session.get(SubmissionItem, item_id)
 
+    async def get_submission_item_for_update(self, item_id: uuid.UUID) -> SubmissionItem | None:
+        """PR 55: the item, its row locked until this transaction ends, for
+        the status write that takes its "before" from it and writes only for
+        a change. A second request waits here and reads the first one's
+        committed values. FOR NO KEY UPDATE, the lock the write's own UPDATE
+        takes; populate_existing, so a row this session already holds is
+        read again."""
+        return await self._session.get(
+            SubmissionItem,
+            item_id,
+            with_for_update={"key_share": True},
+            populate_existing=True,
+        )
+
     async def create_submission_item(
         self,
         tender_id: uuid.UUID,

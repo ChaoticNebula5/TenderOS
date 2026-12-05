@@ -32,6 +32,12 @@ class RequirementBase(BaseModel):
     verification_checked_at: datetime | None
     human_reviewed: bool
     rejected_at: datetime | None
+    # PR 55: whether the requirement has a compliance entry. False is "not
+    # checked for compliance yet": compliance analysis reads live
+    # requirements only, so one set aside before it ran and then restored
+    # has none until a new run. Filled by the routes (one query for the
+    # whole list), never read off the ORM row.
+    compliance_checked: bool = False
     created_at: datetime
     updated_at: datetime
 
@@ -59,13 +65,19 @@ class RequirementDetailResponse(RequirementBase):
 
 class PatchRequirementRequest(BaseModel):
     """G5's PATCH /requirements/{id} - covers confirm/edit/reject (PRD 10.3)
-    in one body shape. `action=None` with no field edits is a bare confirm;
-    `action="reject"` ignores any field edits and soft-deletes instead."""
+    in one body shape, and since PR 55 restore. `action=None` with no field
+    edits is a bare confirm; `action="reject"` sets the requirement aside
+    and `action="restore"` brings a set-aside one back. Both ignore any
+    field edits sent with them.
+
+    PR 55: a request that changes nothing and has no `notes` writes nothing
+    and answers with the requirement as it is; with `notes`, the note is
+    recorded."""
 
     requirement_text: str | None = None
     category: RequirementCategory | None = None
     mandatory: bool | None = None
-    action: str | None = Field(default=None, pattern="^(confirm|reject)$")
+    action: str | None = Field(default=None, pattern="^(confirm|reject|restore)$")
     notes: str | None = None
 
 
@@ -83,6 +95,15 @@ class SplitItemRequest(BaseModel):
 
 
 class SplitRequirementRequest(BaseModel):
+    """POST /requirements/{id}/split.
+
+    PR 55: `expected_text` is required: the requirement's wording as the
+    person saw it, sent back unchanged. The server compares it with the
+    stored wording, exactly, and answers 409 REQUIREMENT_TEXT_CHANGED when
+    they differ (a second click of the same split, or an edit in between),
+    writing nothing."""
+
+    expected_text: str
     new_items: list[SplitItemRequest] = Field(min_length=2)
 
 

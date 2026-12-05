@@ -425,9 +425,17 @@ async def patch_submission_item(
     tick landing between the final gate approval's recompute and its
     version-conditional write is not caught by that write, as red-team
     findings already are not (decision 0102).
+
+    PR 55 (decision 0151), PR 52's rule: the item is read under its row
+    lock, and a request that would change neither the status nor the
+    matched document writes nothing (no update, no audit row). The lock is
+    what makes the comparison safe: without it, a request equal to a stale
+    read would write nothing while its update overwrote a change committed
+    in between (decision 0148's reason for leaving this writer alone then).
+    A null matched_document_id in the request means "leave it", as before.
     """
     async with UnitOfWork() as uow:
-        item = await uow.requirements.get_submission_item(item_id)
+        item = await uow.requirements.get_submission_item_for_update(item_id)
         if item is None:
             raise SubmissionItemNotFoundError()
 
@@ -440,6 +448,9 @@ async def patch_submission_item(
         fields: dict[str, object] = {"status": status}
         if matched_document_id is not None:
             fields["matched_document_id"] = matched_document_id
+        if all(getattr(item, key) == value for key, value in fields.items()):
+            # A repeat: the item already says this.
+            return item
         updated = await uow.requirements.update_submission_item(item_id, **fields)
 
         after = {
@@ -499,6 +510,15 @@ async def citations_for(requirement_ids: list[uuid.UUID]) -> dict[uuid.UUID, lis
         return await uow.requirements.list_citations(requirement_ids)
 
 
+async def compliance_checked_for(requirement_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+    """PR 55: which of these requirements have a compliance entry (one
+    query). The requirement responses say so, so a requirement restored
+    after being set aside before compliance ran is not silently missing
+    from the Compliance page with nothing saying why."""
+    async with UnitOfWork() as uow:
+        return await uow.compliance.requirement_ids_with_entries(requirement_ids)
+
+
 async def cited_sources_for(
     requirement_ids: list[uuid.UUID], *, access: TextAccess, with_text: bool
 ) -> dict[uuid.UUID, list[CitedSource]]:
@@ -539,7 +559,26 @@ REQUIREMENT_REVIEW_ACTIONS: dict[str | None, str] = {
     None: "requirement_edit",
     "confirm": "requirement_confirm",
     "reject": "requirement_reject",
+    # PR 55: a set-aside requirement brought back.
+    "restore": "requirement_restore",
 }
+
+# PR 55 (D7): the two reviews that change which requirements are live. They
+# take the bid's requirement-set lock, as extraction's persist, merge and
+# split do, so whatever changes the live set runs one at a time per bid.
+_LIVE_SET_ACTIONS = ("reject", "restore")
+
+
+def _review_snapshot(requirement: Requirement) -> dict[str, object]:
+    """What a review's audit row records of a requirement, before and after."""
+    return {
+        "requirement_text": requirement.requirement_text,
+        "category": requirement.category,
+        "mandatory": requirement.mandatory,
+        "human_reviewed": requirement.human_reviewed,
+        "rejected_at": requirement.rejected_at.isoformat() if requirement.rejected_at else None,
+        "verified": requirement.verified,
+    }
 
 
 async def patch_requirement(
@@ -554,47 +593,70 @@ async def patch_requirement(
     notes: str | None = None,
 ) -> Requirement:
     """G5's PATCH /requirements/{id} - covers PRD 10.3's confirm/edit/reject
-    in one route, dispatched by `action`. Any field edit or a bare confirm
-    (action=None or 'confirm', no field changes) sets human_reviewed=true;
-    action='reject' soft-deletes per the plan's reject-semantics decision.
-    Every call writes one audit_events row with a before/after snapshot -
-    G5's 'all human edits write audit events' rule.
+    in one route, dispatched by `action`, and since PR 55 restore. Any field
+    edit or a bare confirm (action=None or 'confirm', no field changes) sets
+    human_reviewed=true; action='reject' sets the requirement aside
+    (rejected_at) and action='restore' brings it back (rejected_at null,
+    nothing else touched). Both ignore field edits sent with them.
+
+    PR 55 (decision 0151), PR 52's rule for this writer: a request that
+    changes something writes one audit_events row with a before/after
+    snapshot, and so does one that changes nothing but carries a note (the
+    note is the thing recorded). A request that changes nothing and has no
+    note writes nothing: no update, no row, no version, and the requirement
+    as it is is the answer. Before, every call wrote a row, so a double
+    click showed a review twice, and a second set aside moved rejected_at.
+    The first rejected_at is kept.
 
     Plan item 127: an edit that changes what the requirement says
     (_text_changed) reopens its compliance decision, which was made for the
     old text (_mark_decision_predates_edit).
     """
     async with UnitOfWork() as uow:
+        # PR 55 (D7): set aside and restore change which requirements are
+        # live, so they take the bid's requirement-set lock first. Extraction
+        # finds a set-aside row by its key, so a restore during an extraction
+        # brings back that same row, and no extraction makes a second one.
+        # The bid's id is read unlocked: it never changes.
+        if action in _LIVE_SET_ACTIONS:
+            found = await uow.requirements.get(requirement_id)
+            if found is None:
+                raise RequirementNotFoundError()
+            await uow.requirements.lock_tender_requirements(found.tender_id)
         # Plan item 127: a text edit locks the requirement's compliance entry
         # first, the order approve, override, a re-evaluation and a merge keep
         # (the entry, then the requirement), so an approval or a re-evaluation
         # committing meanwhile is waited for and judged as it is now.
         entries = (
             await uow.compliance.lock_compliance_entries_by_requirements([requirement_id])
-            if requirement_text is not None and action != "reject"
+            if requirement_text is not None and action not in _LIVE_SET_ACTIONS
             else {}
         )
         # Plan item 59, D4: locked before "before" is taken, so an edit
         # committing meanwhile is waited for and read, not lost. Lock order:
-        # the entry (above), the requirement, then its bid's tender (the bump).
+        # the requirement-set lock, the entry (above), the requirement, then
+        # its bid's tender (the bump).
         requirement = await uow.requirements.get_for_update(requirement_id)
         if requirement is None:
             raise RequirementNotFoundError()
 
-        before = {
-            "requirement_text": requirement.requirement_text,
-            "category": requirement.category,
-            "mandatory": requirement.mandatory,
-            "human_reviewed": requirement.human_reviewed,
-            "rejected_at": requirement.rejected_at.isoformat() if requirement.rejected_at else None,
-            "verified": requirement.verified,
-        }
+        before = _review_snapshot(requirement)
 
         text_changed = False
+        fields: dict[str, object] = {}
         if action == "reject":
-            updated = await uow.requirements.reject(requirement_id)
+            # The first time it was set aside is kept: a repeat sets no time.
+            if requirement.rejected_at is None:
+                fields["rejected_at"] = datetime.now(UTC)
+            fields["human_reviewed"] = True
+        elif action == "restore":
+            # Only a set-aside requirement is restored; one that is live is
+            # left exactly as it is, its reviewed flag included.
+            if requirement.rejected_at is not None:
+                fields["rejected_at"] = None
+                fields["human_reviewed"] = True
         else:
-            fields: dict[str, object] = {"human_reviewed": True}
+            fields["human_reviewed"] = True
             if requirement_text is not None:
                 fields["requirement_text"] = requirement_text
                 fields["normalized_text"] = normalize_text(requirement_text)
@@ -612,7 +674,19 @@ async def patch_requirement(
                 fields["category"] = category
             if mandatory is not None:
                 fields["mandatory"] = mandatory
-            updated = await uow.requirements.update_fields(requirement_id, **fields)
+
+        # Compared under the row lock taken above, so "nothing changed" is
+        # judged against what is stored now, not against a stale read.
+        changed = any(getattr(requirement, key) != value for key, value in fields.items())
+        has_note = bool(notes and notes.strip())
+        if not changed and not has_note:
+            # A repeat: nothing to store and nothing to record.
+            return requirement
+        updated = (
+            await uow.requirements.update_fields(requirement_id, **fields)
+            if changed
+            else requirement
+        )
 
         approval_cleared = False
         entry = entries.get(requirement_id)
@@ -625,14 +699,7 @@ async def patch_requirement(
                 cause="requirement_edit",
             )
 
-        after = {
-            "requirement_text": updated.requirement_text,
-            "category": updated.category,
-            "mandatory": updated.mandatory,
-            "human_reviewed": updated.human_reviewed,
-            "rejected_at": updated.rejected_at.isoformat() if updated.rejected_at else None,
-            "verified": updated.verified,
-        }
+        after = _review_snapshot(updated)
         # The graph's Requirement node carries the category, the mandatory
         # flag and verified; the text, the reviewed flag and the check time are
         # not projected, so a confirm changes no graph (plan item 95), and a
@@ -640,7 +707,8 @@ async def patch_requirement(
         # Compliance node carries it, plan item 127). Whether it is rejected
         # decides whether the requirement, its compliance entry and a role
         # whose every source is rejected are in the graph at all (plan item
-        # 97), so a reject bumps; a second reject of a rejected one does not.
+        # 97), so a reject bumps and so does a restore (PR 55); a second
+        # reject of a rejected one, or a restore of a live one, does not.
         rejected_changed = (before["rejected_at"] is None) != (after["rejected_at"] is None)
         if (
             rejected_changed
@@ -911,11 +979,18 @@ async def merge_requirements(
         return merged
 
 
+class RequirementTextChangedError(Exception):
+    """PR 55: a split was asked for with wording the requirement no longer
+    has (routes/requirements.py answers 409 REQUIREMENT_TEXT_CHANGED)."""
+
+
 async def split_requirement(
     requirement_id: uuid.UUID,
     new_items: list[dict],
     organization_id: uuid.UUID,
     actor_user_id: uuid.UUID,
+    *,
+    expected_text: str,
 ) -> list[Requirement]:
     """G5's POST /requirements/{id}/split (plan item 126, by merge's logic).
     The first part is the original, updated in place as an edit with the
@@ -940,7 +1015,19 @@ async def split_requirement(
     A rejected requirement is refused: split in place, its first part would
     stay rejected and the others live. Lock order: the tender's
     requirement-set lock, then the original's compliance entry (plan item
-    127), then the original, then the tender (the bump), as merge's."""
+    127), then the original, then the tender (the bump), as merge's.
+
+    PR 55 (decision 0151): `expected_text` is the requirement's wording as
+    the person saw it. It is compared with the stored wording, exactly,
+    under those locks, and a difference is refused with nothing written
+    (RequirementTextChangedError). A split rewrites the original's wording
+    to its first part's, so a second click of the same split no longer
+    matches, and neither does a split after an edit, a merge or another
+    split landed. Exact, not normalised: the person is splitting the words
+    they read, and a requirement has no version number to compare instead.
+    One case this cannot see: a split whose first part keeps the original's
+    words exactly leaves the stored wording unchanged, so its repeat
+    matches (KNOWN_LIMITATIONS.md)."""
     async with UnitOfWork() as uow:
         found = await uow.requirements.get(requirement_id)
         if found is None:
@@ -953,6 +1040,10 @@ async def split_requirement(
             raise RequirementNotFoundError()
         if original.rejected_at is not None:
             raise RequirementRejectedError([original.display_code])
+        # After the row lock: a concurrent split or edit has committed and
+        # its wording is what is read here.
+        if original.requirement_text != expected_text:
+            raise RequirementTextChangedError()
 
         before = {
             "split_from": {

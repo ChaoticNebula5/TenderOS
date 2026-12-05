@@ -158,6 +158,7 @@ async def record_decision(
     notes: str | None,
     waived: bool = False,
     waived_blockers: list | None = None,
+    readiness_record: dict | None = None,
     require_tender_state_version: int | None = None,
     before_commit: Callable[[UnitOfWork, ApprovalGate], Awaitable[None]] | None = None,
 ) -> tuple[ApprovalGate, bool]:
@@ -189,6 +190,11 @@ async def record_decision(
     a waiver enforced but not recorded is an auditable bypass with no
     audit trail, which defeats the entire reason this was built as a
     distinct act instead of letting a bare "approve" through.
+
+    readiness_record (PR 55): for a final gate's approval, which readiness
+    report was approved (its id and generation), stored in the decision
+    payload and the audit event beside the waiver. Before PR 55 the record
+    held the waived blockers and nothing that said which report they were.
 
     require_tender_state_version (plan item 93): the decision is recorded
     only if the gate's tender is still at that version, in the same
@@ -242,6 +248,8 @@ async def record_decision(
         decision_payload: dict = {"decision": decision, "notes": notes, "waived": waived}
         if waived:
             decision_payload["waived_blockers"] = waived_blockers or []
+        if readiness_record:
+            decision_payload.update(readiness_record)
 
         updated = await uow.gates.record_decision(
             gate_id=gate_id,
@@ -280,6 +288,8 @@ async def record_decision(
         audit_after: dict = {"decision": decision, "waived": waived, "role": decided_by_role}
         if waived:
             audit_after["waived_blockers"] = waived_blockers or []
+        if readiness_record:
+            audit_after.update(readiness_record)
         await uow.audit.create(
             organization_id=organization_id,
             actor_type="user",

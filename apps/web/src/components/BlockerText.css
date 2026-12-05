@@ -1,0 +1,15 @@
+/* One readiness blocker's words (BlockerText.tsx): the title reads as a
+   label before the sentence, and each "who and when" line sits under it.
+   Tokens only; the hues are the ones the Readiness page's category label
+   used before the title came from the server. */
+
+.blocker-text__title {
+  color: var(--ink-2);
+  font-size: var(--text-label);
+}
+
+.blocker-text__line {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--text-label);
+}

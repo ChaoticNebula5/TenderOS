@@ -290,6 +290,7 @@ async def test_merge_and_split_each_bump_once():
         [{"requirement_text": "Part A again."}, {"requirement_text": "Part B again."}],
         bid["org"],
         bid["actor"],
+        expected_text="Parts A and B.",
     )
     assert await _version(bid["tender"]) == start + 2
 

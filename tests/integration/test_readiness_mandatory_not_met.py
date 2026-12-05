@@ -16,6 +16,7 @@ import uuid
 from datetime import date
 
 import pytest
+from readiness_facts import facts_only, sentences
 from tenderos_backend.agents.schemas.compliance import ComplianceProposal
 from tenderos_backend.core.ist import end_of_day_ist
 from tenderos_backend.db.models.organization import Organization
@@ -42,10 +43,12 @@ COUNT = "mandatory_requirements_not_met"
 
 
 def _message(code: str) -> str:
+    """The sentence a person reads (PR 55: built from the stored facts when
+    the API answers; the status is said as Not met, the redesign's word)."""
     return (
-        f"Mandatory requirement {code} is decided non_compliant: the bid does not meet it. "
-        "If the decision is wrong, change it on the Compliance page; to submit without "
-        "meeting it, approve the final gate with Waive outstanding blockers ticked."
+        f"{code} is mandatory and marked Not met. If that is wrong, change it on the "
+        "Compliance page. To submit without meeting it, sign off with a waiver and give "
+        "the reason."
     )
 
 
@@ -141,14 +144,25 @@ async def test_an_unapproved_non_compliant_decision_on_a_mandatory_requirement_b
 
     result = await _readiness(bid)
 
-    assert _of(result, NOT_MET) == [
+    # PR 55: the report stores the facts. The answer is TenderOS's own and
+    # nobody approved it, so no person is named; when TenderOS last answered
+    # is kept beside the facts (facts_only drops that time).
+    assert [facts_only(b) for b in _of(result, NOT_MET)] == [
         {
             "category": NOT_MET,
+            "reason": None,
             "target_type": "requirement",
             "target_id": str(requirement_id),
-            "message": _message("ELIG-001"),
+            "facts": {"answered_by": "analysis", "approved": False},
+            "decision_kind": "analysed",
+            "decided_by": None,
+            "decided_at": None,
+            "added_by": None,
+            "labels": {"requirement_code": "ELIG-001"},
         }
     ]
+    assert _of(result, NOT_MET)[0]["analysed_at"] is not None
+    assert sentences(result, NOT_MET) == [_message("ELIG-001")]
     assert result.counts[COUNT] == 1
     assert _of(result, UNRESOLVED) == []
     assert result.ready is False
@@ -285,7 +299,7 @@ async def test_each_mandatory_requirement_not_met_is_its_own_blocker():
 
     result = await _readiness(bid)
 
-    assert sorted(b["message"] for b in _of(result, NOT_MET)) == [
+    assert sorted(sentences(result, NOT_MET)) == [
         _message("ELIG-001"),
         _message("ELIG-002"),
     ]

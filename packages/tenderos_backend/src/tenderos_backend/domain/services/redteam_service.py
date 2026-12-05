@@ -354,8 +354,19 @@ async def list_findings_for_tender(tender_id: uuid.UUID) -> list[RedteamFinding]
 async def resolve_finding(
     finding_id: uuid.UUID, actor_user_id: uuid.UUID, resolution_note: str | None
 ) -> RedteamFinding:
+    """A person resolves a finding.
+
+    PR 55 (decision 0151), PR 52's rule: the finding is read under its row
+    lock and a row is written only for a change. What is compared is
+    resolved, the note and who resolved it (resolution_source). A person
+    resolving a finding the system had retired changes the source from
+    "system" to "human" with resolved already true, so it is a change and
+    is recorded; the same person resolving their own resolved finding again
+    with the same note is not, and writes nothing. Before, every call wrote
+    a row, and the snapshot could not tell the first case from the
+    second."""
     async with UnitOfWork() as uow:
-        finding = await uow.redteam.get(finding_id)
+        finding = await uow.redteam.get_for_update(finding_id)
         if finding is None:
             raise FindingNotFoundError()
         # Looked up before any write (it used to be read inline, after the
@@ -363,7 +374,19 @@ async def resolve_finding(
         tender = await uow.tenders.get(finding.tender_id)
         if tender is None:
             raise FindingTenderMissingError(finding_id, finding.tender_id)
-        before = {"resolved": finding.resolved, "resolution_note": finding.resolution_note}
+        before = {
+            "resolved": finding.resolved,
+            "resolution_note": finding.resolution_note,
+            "resolution_source": finding.resolution_source,
+        }
+        after = {
+            "resolved": True,
+            "resolution_note": resolution_note,
+            "resolution_source": "human",
+        }
+        if before == after:
+            # A repeat: the finding already says this.
+            return finding
         updated = await uow.redteam.resolve_finding(finding_id, resolution_note)
         await uow.audit.create(
             organization_id=tender.organization_id,
@@ -374,7 +397,7 @@ async def resolve_finding(
             target_type="redteam_finding",
             target_id=finding_id,
             before=before,
-            after={"resolved": True, "resolution_note": resolution_note},
+            after=after,
         )
         await uow.commit()
         return updated

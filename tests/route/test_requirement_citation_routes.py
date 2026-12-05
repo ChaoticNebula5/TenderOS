@@ -17,6 +17,7 @@ import uuid
 import pytest
 from citation_seed import chunk_on_new_document, new_bid
 from fastapi.testclient import TestClient
+from requirement_text import wording
 from sqlalchemy import update
 from tenderos_backend.db.models.requirement import Requirement
 from tenderos_backend.db.unit_of_work import UnitOfWork
@@ -169,10 +170,12 @@ async def test_each_write_answers_with_the_full_citations(client: TestClient, re
     split = client.post(
         f"/requirements/{bid['other_id']}/split",
         json={
+            # PR 55: the wording as the person saw it.
+            "expected_text": await wording(bid["other_id"]),
             "new_items": [
                 {"requirement_text": "The engineer shall hold a degree."},
                 {"requirement_text": "The degree shall be in civil engineering."},
-            ]
+            ],
         },
         headers=headers,
     )

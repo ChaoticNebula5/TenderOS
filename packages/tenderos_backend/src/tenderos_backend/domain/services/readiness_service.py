@@ -1,4 +1,3 @@
-import json
 import logging
 import uuid
 from dataclasses import dataclass, field
@@ -13,8 +12,32 @@ from tenderos_backend.core.evidence_validity import (
     ItemValidity,
     today_utc,
 )
-from tenderos_backend.core.hashing import sha256_hex
 from tenderos_backend.db.unit_of_work import UnitOfWork
+
+# PR 55: what a blocker is made of and the report's hash are
+# domain/readiness_blockers.py; the words are domain/readiness_wording.py.
+# The category names and report_content_hash are imported here by name
+# because callers and tests have always read them from this module.
+from tenderos_backend.domain.readiness_blockers import (
+    ANALYSED,
+    COMPLIANCE_DECISION_PREDATES_EDIT,
+    COMPLIANT_DECISION_WITHOUT_VALID_EVIDENCE,
+    CRITICAL_REDTEAM_FINDING,
+    DOCUMENT_NOT_EXTRACTED,
+    DOCUMENT_NOT_PARSED,
+    MANDATORY_REQUIREMENT_NOT_MET,
+    MISSING_MANDATORY_SUBMISSION_ITEM,
+    REANALYSIS_NOT_APPLIED,
+    RED_TEAM_REVIEW_INCOMPLETE,
+    REOPENED_COMPLIANCE_DECISION,
+    ROLE_WITH_NO_SELECTED_CANDIDATE,
+    SELECTED_EMPLOYEE_REMOVED,
+    STALE_GRAPH_PROJECTION,
+    UNAPPROVED_REQUIRED_COMMERCIAL_ITEM,
+    UNRESOLVED_MANDATORY_REQUIREMENT,
+    report_content_hash,
+)
+from tenderos_backend.domain.readiness_blockers import blocker as _blocker
 from tenderos_backend.domain.services.graph_service import (
     GraphStaleError,
     check_freshness_with_retry,
@@ -35,79 +58,78 @@ class TenderNotFoundError(Exception):
     pass
 
 
-# The Build Guide's 7 required blockers (B12's own build list, verbatim
-# categories) plus one addition this block's own Q5 answer motivates -
-# "at minimum" in that list's own wording explicitly leaves room for more,
-# and silently treating a FAILED red_team pass as "nothing open" would be
-# the same "guard that looks complete" shape this project has hit three
-# times already (see KNOWN_LIMITATIONS.md).
-UNRESOLVED_MANDATORY_REQUIREMENT = "unresolved_mandatory_requirement"
-COMPLIANT_DECISION_WITHOUT_VALID_EVIDENCE = "compliant_decision_without_valid_evidence"
-CRITICAL_REDTEAM_FINDING = "critical_redteam_finding"
-MISSING_MANDATORY_SUBMISSION_ITEM = "missing_mandatory_submission_item"
-UNAPPROVED_REQUIRED_COMMERCIAL_ITEM = "unapproved_required_commercial_item"
-ROLE_WITH_NO_SELECTED_CANDIDATE = "role_with_no_selected_candidate"
-SELECTED_EMPLOYEE_REMOVED = "selected_employee_removed"
-STALE_GRAPH_PROJECTION = "stale_graph_projection"
-RED_TEAM_REVIEW_INCOMPLETE = "red_team_review_incomplete"
-# Plan item 99: a tender document that is not parsed has had no requirements
-# extracted, and a new run is refused until it is (DOCUMENTS_NOT_READY).
-DOCUMENT_NOT_PARSED = "document_not_parsed"
-# Plan item 104: a parsed tender document whose text no completed
-# requirement extraction has read (added after the run's extraction, or
-# changed by a re-parse), or that has no readable text at all.
-DOCUMENT_NOT_EXTRACTED = "document_not_extracted"
-# Plan item 121: a reviewer's compliance decision reopened because the
-# analysis's own answer changed after it was made.
-REOPENED_COMPLIANCE_DECISION = "reopened_compliance_decision"
-# Plan item 124: a knowledge selection change whose reanalysis failed, with
-# no later completed reanalysis of the same item.
-REANALYSIS_NOT_APPLIED = "reanalysis_not_applied"
-# Plan item 127: a compliance decision made before an edit, merge or split
-# changed its requirement's words, not yet approved or overridden since.
-COMPLIANCE_DECISION_PREDATES_EDIT = "compliance_decision_predates_edit"
-# Plan item 131: a mandatory requirement decided non_compliant, approved or
-# not. Only a change of the decision or of the mandatory flag clears it;
-# otherwise the final gate's waiver is the recorded choice to go ahead.
-MANDATORY_REQUIREMENT_NOT_MET = "mandatory_requirement_not_met"
-
-# Every blocker-10 message ends on how to get a new run. A run still open
-# (one waiting at the final gate, say) refuses a new one (WORKFLOW_RUN_ACTIVE)
-# and the Upload page then shows that run's tasks and Cancel instead of
-# Start processing, so the message says how to close it first.
-_NEW_RUN_STEPS = (
-    "Start a new run on the Upload page to extract its requirements. If a run is still open, "
-    "first cancel it there or request changes at its gate."
-)
-_AMENDMENT_STEP = " Then review the requirements it changes."
-
-
-def _not_applied_message(title: str | None, knowledge_item_id: uuid.UUID, selected: bool) -> str:
-    """Blocker 12's message (plan item 124, PR 40's review). A re-run is two
-    selection changes, in the order that leaves the item as the person has
-    it now; an item that no longer exists cannot be selected, so the final
-    gate's waiver is the only way on."""
-    name = f"'{title}'" if title is not None else f"knowledge item {knowledge_item_id}"
-    failed = (
-        f"A selection change of {name} was not applied to this bid: its reanalysis failed, so "
-        "compliance decisions, approvals and claim grounding may not reflect it. "
-    )
-    if title is None:
-        return failed + (
-            "The item no longer exists, so its reanalysis cannot be re-run. To proceed, approve "
-            "the final gate with Waive outstanding blockers ticked."
-        )
-    if selected:
-        now, steps = "selected", "deselect it and then select it again"
-    else:
-        now, steps = "deselected", "select it and then deselect it again"
-    return failed + (
-        f"{name} is {now} for this bid. To re-run it, {steps} on the Knowledge selections page."
-    )
-
+# The fifteen blocker categories are named in domain/readiness_blockers.py:
+# the seven required ones plus red_team_review_incomplete (a failed final
+# check must never read as "nothing open"), selected_employee_removed (plan
+# item 86), document_not_parsed (99: a document that is not parsed has had no
+# requirements taken, and a new run is refused until it is),
+# document_not_extracted (104: a parsed document no completed extraction has
+# read in full, or with no readable text), reopened_compliance_decision
+# (121), reanalysis_not_applied (124: a knowledge selection change whose
+# reanalysis failed, with no later completed one for the item),
+# compliance_decision_predates_edit (127) and mandatory_requirement_not_met
+# (131: decided Not met, approved or not; only a change of the decision or of
+# the mandatory flag clears it, otherwise the final gate's waiver is the
+# recorded choice to go ahead).
 
 _COMPLIANT_STATUSES = ("fully_compliant", "partially_compliant")
 _UNRESOLVED_COMPLIANCE_STATUSES = ("not_reviewed", "clarification_required", "evidence_unavailable")
+# Blocker 1's reason for each unresolved status (no entry is "not_checked").
+_UNRESOLVED_REASONS = {
+    "not_reviewed": "not_reviewed",
+    "clarification_required": "needs_clarification",
+    "evidence_unavailable": "no_evidence",
+}
+
+# PR 55: the audit rows that say which person made the decision behind a
+# blocker. The rows readiness blocks on do not store the person.
+_OVERRIDE = "compliance_override"
+_APPROVE = "compliance_approve"
+_ROLE_SELECT = "role_select"
+_SUBMISSION_STATUS = "submission_item_status_change"
+_APPROVAL_CLEARED = "compliance_approval_cleared_on_requirement_edit"
+_WORDING_ACTIONS = ("requirement_edit", "requirement_merge", "requirement_split")
+_DECISION_ACTIONS = (_OVERRIDE, _APPROVE, _ROLE_SELECT, _SUBMISSION_STATUS, _APPROVAL_CLEARED)
+
+
+def _person(row: Any) -> uuid.UUID | None:
+    """The user an audit row names, or None for a row no person wrote."""
+    if row is None or row.actor_type != "user":
+        return None
+    try:
+        return uuid.UUID(row.actor_id)
+    except ValueError:
+        return None
+
+
+def _decided(kind: str, row: Any) -> dict[str, Any]:
+    """blocker()'s decision arguments for a person's audit row; none when
+    the row is missing (data older than the row's writer) or names no
+    person."""
+    person = _person(row)
+    if person is None:
+        return {}
+    return {"decision_kind": kind, "decided_by": person, "decided_at": row.created_at}
+
+
+def _compliance_decision(entry: Any, people: dict[tuple[str, uuid.UUID], Any]) -> dict[str, Any]:
+    """Who gave the compliance answer in effect. A reviewer's own answer is
+    their newest override; an approved analysis answer is its newest
+    approval; otherwise the answer is TenderOS's, at its last evaluation.
+    That time is kept outside the report's hash (analysed_at): a
+    re-evaluation that reaches the same answer changes nothing a person
+    decided."""
+    if entry.decided_by == "reviewer":
+        return _decided("decided", people.get((_OVERRIDE, entry.id)))
+    if entry.human_approved:
+        return _decided("approved", people.get((_APPROVE, entry.id)))
+    if entry.status == "not_reviewed":
+        # An entry nobody has answered, TenderOS included: no decision is
+        # behind it, so its blocker says none.
+        return {}
+    return {"decision_kind": ANALYSED, "analysed_at": entry.last_evaluated_at}
+
+
 _OPEN_COMMERCIAL_SEVERITIES = ("critical", "major")
 _OPEN_REDTEAM_SEVERITIES = ("critical", "major")
 
@@ -145,41 +167,6 @@ def _result_from_report(report: Any) -> ReadinessResult:
     )
 
 
-def report_content_hash(ready: bool, blockers: list[dict[str, Any]], counts: dict[str, int]) -> str:
-    """Plan item 93: what makes two reports at one version the same report.
-    Canonical JSON over ready, the blockers sorted on a fixed key and the
-    counts, with sorted keys and no whitespace, then SHA-256. Every field is
-    content: a blocker carries only its category, target and a message built
-    from ids, codes and names, and counts are integers, so no timestamp or
-    per-generate id enters the hash. Blocker order is not content, so the
-    same blockers in another order hash the same."""
-    ordered = sorted(
-        blockers,
-        key=lambda b: (
-            b["category"],
-            b["target_type"],
-            b["target_id"] or "",
-            b["message"],
-        ),
-    )
-    canonical = json.dumps(
-        {"ready": ready, "blockers": ordered, "counts": counts},
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    )
-    return sha256_hex(canonical.encode("utf-8"))
-
-
-def _blocker(category: str, target_type: str, target_id: uuid.UUID | None, message: str) -> dict:
-    return {
-        "category": category,
-        "target_type": target_type,
-        "target_id": str(target_id) if target_id else None,
-        "message": message,
-    }
-
-
 def _evidence_counts(link: Any, live: dict[uuid.UUID, ItemValidity]) -> bool:
     """Whether one evidence link counts now (plan items 89 and 91): a link
     with a knowledge item counts when that item does, judged now; a document
@@ -189,40 +176,48 @@ def _evidence_counts(link: Any, live: dict[uuid.UUID, ItemValidity]) -> bool:
     return bool(link.verified and link.validity_status == "valid")
 
 
-_REASON_WORDING = {
+# Blocker 2's reason for each way a knowledge item stops counting.
+_EVIDENCE_REASONS = {
     REASON_EXPIRED: "expired",
-    REASON_UNVERIFIED: "is unverified",
-    REASON_WITHDRAWN: "was withdrawn",
+    REASON_UNVERIFIED: "unverified",
+    REASON_WITHDRAWN: "withdrawn",
 }
 
 
-def _no_valid_evidence_message(entry: Any, links: list, live: dict[uuid.UUID, ItemValidity]) -> str:
-    """Blocker 2's message. When every link of the entry has a knowledge item
-    and all fail for the same reason, it says which and why (each item once,
-    sorted by title, so the text, and the report's content hash, depend only
-    on the facts); otherwise the generic message."""
-    generic = (
-        f"Compliance entry {entry.id} is marked {entry.status} "
-        "with no verified, currently-valid evidence."
-    )
+def _no_valid_evidence(
+    links: list, live: dict[uuid.UUID, ItemValidity]
+) -> tuple[str, dict[str, Any], list[dict[str, Any]]]:
+    """Blocker 2's reason, its evidence facts and the evidence labels.
+
+    When every link of the entry has a knowledge item and all fail for the
+    same reason, the reason is that one and the labels name each item once,
+    sorted by title, with the day it expired. Otherwise the reason is
+    "none_valid" and no item is named, as the message this replaced did.
+    The facts are the items' ids and expiry days, so which items they are
+    and a changed date are part of the report's identity, and a renamed
+    item is not."""
+    item_ids = sorted({link.knowledge_item_id for link in links if link.knowledge_item_id})
+    facts: dict[str, Any] = {"evidence_item_ids": item_ids}
     if not links or any(link.knowledge_item_id is None for link in links):
-        return generic
-    judged = [live[link.knowledge_item_id] for link in links]
+        return "none_valid", facts, []
+    judged = [live[item_id] for item_id in item_ids]
     reasons = {v.reason for v in judged}
     if len(reasons) != 1:
-        return generic
+        return "none_valid", facts, []
     (reason,) = reasons
-    if reason not in _REASON_WORDING:
-        return generic
-    parts = []
-    items = sorted({(v.title or "untitled", v.expired_on) for v in judged}, key=str)
-    for title, expired_on in items:
-        if reason == REASON_EXPIRED:
-            when = f" on {expired_on.isoformat()}" if expired_on is not None else ""
-            parts.append(f"'{title}' expired{when}")
-        else:
-            parts.append(f"'{title}' {_REASON_WORDING[reason]}")
-    return generic[:-1] + ": its evidence " + " and ".join(parts) + "."
+    if reason not in _EVIDENCE_REASONS:
+        return "none_valid", facts, []
+    named = sorted({(v.title or "untitled", v.expired_on) for v in judged}, key=str)
+    if reason == REASON_EXPIRED:
+        facts["expired_on"] = [v.expired_on for v in judged if v.expired_on is not None]
+    labels = [
+        {
+            "title": title,
+            "expired_on": expired_on.isoformat() if expired_on is not None else None,
+        }
+        for title, expired_on in named
+    ]
+    return _EVIDENCE_REASONS[reason], facts, labels
 
 
 async def _log_stale_projection_blocker(stale: GraphStaleError) -> None:
@@ -338,29 +333,54 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         # requirement_ids), then the loop below reads from the resulting
         # dict in memory instead of awaiting per item.
         # ------------------------------------------------------------
+        # PR 55: who made the decision behind a blocker, read once for the
+        # bid: the newest row per action and target (AuditRepository.
+        # latest_per_target), through idx_audit_tender_time.
+        people = await uow.audit.latest_per_target(tender_id, _DECISION_ACTIONS)
+
         requirements = await uow.requirements.list_for_tender(tender_id)
-        mandatory_requirement_ids = [r.id for r in requirements if r.mandatory]
+        # PR 55: every live requirement's entry, not only the mandatory
+        # ones', so a requirement with no entry is counted whether or not it
+        # is mandatory (requirements_not_checked). A requirement set aside
+        # before compliance ran and then restored has none: compliance
+        # analysis reads live requirements only.
         entries_by_requirement = await uow.compliance.list_compliance_entries_by_requirement_ids(
-            mandatory_requirement_ids
+            [r.id for r in requirements]
         )
         mandatory_unresolved = 0
         mandatory_not_met = 0
         requirements_completed = 0
+        requirements_not_checked = 0
         for requirement in requirements:
             if requirement.human_reviewed:
                 requirements_completed += 1
+            entry = entries_by_requirement.get(requirement.id)
+            if entry is None:
+                requirements_not_checked += 1
             if not requirement.mandatory:
                 continue
-            entry = entries_by_requirement.get(requirement.id)
-            if entry is None or entry.status in _UNRESOLVED_COMPLIANCE_STATUSES:
+            labels: dict[str, Any] = {"requirement_code": requirement.display_code}
+            if entry is None:
                 mandatory_unresolved += 1
                 blockers.append(
                     _blocker(
                         UNRESOLVED_MANDATORY_REQUIREMENT,
                         "requirement",
                         requirement.id,
-                        f"Mandatory requirement {requirement.display_code} has no "
-                        "resolved compliance decision.",
+                        reason="not_checked",
+                        labels=labels,
+                    )
+                )
+            elif entry.status in _UNRESOLVED_COMPLIANCE_STATUSES:
+                mandatory_unresolved += 1
+                blockers.append(
+                    _blocker(
+                        UNRESOLVED_MANDATORY_REQUIREMENT,
+                        "requirement",
+                        requirement.id,
+                        reason=_UNRESOLVED_REASONS[entry.status],
+                        labels=labels,
+                        **_compliance_decision(entry, people),
                     )
                 )
             # Blocker 14 (plan item 131, Q1 a): a decision was made, and it
@@ -378,14 +398,17 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
                         MANDATORY_REQUIREMENT_NOT_MET,
                         "requirement",
                         requirement.id,
-                        f"Mandatory requirement {requirement.display_code} is decided "
-                        "non_compliant: the bid does not meet it. If the decision is wrong, "
-                        "change it on the Compliance page; to submit without meeting it, "
-                        "approve the final gate with Waive outstanding blockers ticked.",
+                        facts={
+                            "answered_by": entry.decided_by,
+                            "approved": bool(entry.human_approved),
+                        },
+                        labels=labels,
+                        **_compliance_decision(entry, people),
                     )
                 )
         counts["requirements_total"] = len(requirements)
         counts["requirements_completed"] = requirements_completed
+        counts["requirements_not_checked"] = requirements_not_checked
         counts["mandatory_requirements_unresolved"] = mandatory_unresolved
         counts["mandatory_requirements_not_met"] = mandatory_not_met
 
@@ -433,10 +456,20 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         reopened = 0
         predates_edit = 0
         display_codes = {r.id: r.display_code for r in requirements}
+        # PR 55: who changed the wording, for blocker 13. The row that
+        # cleared the approval is the system's; the person's own row (the
+        # edit, merge or split) was written in the same transaction, so it
+        # has the same created_at. Read only when an entry is marked.
+        marked = [e for e in compliance_entries if e.requirement_changed_at is not None]
+        wording_rows = await uow.audit.list_for_targets(
+            tender_id, _WORDING_ACTIONS, {e.requirement_id for e in marked}
+        )
         for entry in compliance_entries:
             if not entry.human_approved:
                 awaiting_approval += 1
-            code = display_codes.get(entry.requirement_id, str(entry.requirement_id))
+            # No label when the requirement is not in the live list: the
+            # sentence then says "a requirement" and never shows an id.
+            labels = {"requirement_code": display_codes.get(entry.requirement_id)}
             # Blocker 13 (plan item 127, Q1 a): the decision was made for
             # words the requirement no longer has. It blocks whoever decided
             # it: an analysis decision that is not approved blocks nothing
@@ -446,14 +479,28 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
             # the entry has one blocker with the reason that applies.
             if entry.requirement_changed_at is not None:
                 predates_edit += 1
+                cleared = people.get((_APPROVAL_CLEARED, entry.id))
+                changed_by = next(
+                    (
+                        row
+                        for row in wording_rows
+                        if cleared is not None
+                        and row.target_id == entry.requirement_id
+                        and row.created_at == cleared.created_at
+                    ),
+                    None,
+                )
                 blockers.append(
                     _blocker(
                         COMPLIANCE_DECISION_PREDATES_EDIT,
                         "compliance_entry",
                         entry.id,
-                        f"The requirement {code}'s text changed after its compliance decision "
-                        "was made. Check the decision against the new text on the Compliance "
-                        "page, then approve it again or change it.",
+                        facts={
+                            "status": entry.status,
+                            "requirement_changed_at": entry.requirement_changed_at,
+                        },
+                        labels=labels,
+                        **_decided("changed_wording", changed_by),
                     )
                 )
             # Blocker 11 (plan item 121, Q2 a): a reviewer's decision that a
@@ -470,9 +517,12 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
                         REOPENED_COMPLIANCE_DECISION,
                         "compliance_entry",
                         entry.id,
-                        f"The compliance decision for requirement {code} was reopened: the "
-                        f"analysis now says {entry.automated_status}, the reviewer decided "
-                        f"{entry.status}. Approve it again or change it on the Compliance page.",
+                        facts={
+                            "status": entry.status,
+                            "automated_status": entry.automated_status,
+                        },
+                        labels=labels,
+                        **_decided("decided", people.get((_OVERRIDE, entry.id))),
                     )
                 )
             if entry.status not in _COMPLIANT_STATUSES:
@@ -481,12 +531,16 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
             has_valid = any(_evidence_counts(e, live) for e in evidence)
             if not has_valid:
                 without_valid_evidence += 1
+                reason, evidence_facts, evidence_labels = _no_valid_evidence(evidence, live)
                 blockers.append(
                     _blocker(
                         COMPLIANT_DECISION_WITHOUT_VALID_EVIDENCE,
                         "compliance_entry",
                         entry.id,
-                        _no_valid_evidence_message(entry, evidence, live),
+                        reason=reason,
+                        facts={"status": entry.status, **evidence_facts},
+                        labels={**labels, "evidence": evidence_labels},
+                        **_compliance_decision(entry, people),
                     )
                 )
         counts["compliance_decisions_awaiting_approval"] = awaiting_approval
@@ -505,7 +559,10 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
                         CRITICAL_REDTEAM_FINDING,
                         "redteam_finding",
                         finding.id,
-                        f"Unresolved critical red-team finding: {finding.finding_category}.",
+                        # A label, not a fact: the model writes its own
+                        # categories, so the value is free text, and the
+                        # finding's id already says which finding it is.
+                        labels={"finding_category": finding.finding_category},
                     )
                 )
         counts["critical_major_redteam_findings"] = len(open_redteam)
@@ -518,12 +575,19 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         for item in submission_items:
             if item.mandatory and item.status == "missing":
                 missing_items += 1
+                # A decision is behind it only when a person marked the item
+                # missing; an item never touched has none.
+                status_row = people.get((_SUBMISSION_STATUS, item.id))
+                marked_missing = (
+                    status_row is not None and (status_row.after or {}).get("status") == "missing"
+                )
                 blockers.append(
                     _blocker(
                         MISSING_MANDATORY_SUBMISSION_ITEM,
                         "submission_item",
                         item.id,
-                        f"Mandatory submission item '{item.name}' is missing.",
+                        labels={"item_name": item.name},
+                        **(_decided("marked_missing", status_row) if marked_missing else {}),
                     )
                 )
         counts["missing_submission_artefacts"] = missing_items
@@ -543,7 +607,7 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
                         UNAPPROVED_REQUIRED_COMMERCIAL_ITEM,
                         "pricing_finding",
                         pf.id,
-                        f"Unresolved {pf.severity} commercial finding: {pf.finding_type}.",
+                        facts={"finding_type": pf.finding_type, "severity": pf.severity},
                     )
                 )
         counts["commercial_findings_open"] = open_commercial
@@ -564,7 +628,7 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
                         ROLE_WITH_NO_SELECTED_CANDIDATE,
                         "role_requirement",
                         role.id,
-                        f"Role '{role.role_name}' has no human-selected candidate.",
+                        labels={"role_name": role.role_name},
                     )
                 )
         counts["resource_gaps"] = resource_gaps
@@ -584,6 +648,10 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         archived = await uow.knowledge.archived_item_ids(
             match.employee_knowledge_item_id for _, match in selected
         )
+        # PR 55: the person's name, asked for only when someone selected has
+        # left (archived is empty on most bids, and then this queries
+        # nothing).
+        removed_names = await uow.knowledge.employee_names(archived)
         removed_selected = 0
         for role, match in selected:
             if match.employee_knowledge_item_id not in archived:
@@ -594,7 +662,12 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
                     SELECTED_EMPLOYEE_REMOVED,
                     "role_match",
                     match.id,
-                    f"Role '{role.role_name}' is filled by an employee removed from the roster.",
+                    facts={"employee_item_id": match.employee_knowledge_item_id},
+                    labels={
+                        "role_name": role.role_name,
+                        "person_name": removed_names.get(match.employee_knowledge_item_id),
+                    },
+                    **_decided("selected", people.get((_ROLE_SELECT, match.id))),
                 )
             )
         counts["selected_employees_removed"] = removed_selected
@@ -623,25 +696,31 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         # checks included, seen this state version? A later failed attempt
         # does not undo a complete pass at this version (user decision, Q1):
         # it wrote no findings, so that pass's findings are still current.
-        # Otherwise the message says why, from the newest pass.
+        # Otherwise the reason says why, from the newest pass.
         # ------------------------------------------------------------
         if not await uow.redteam.has_complete_pass_at(tender_id, state_version):
             latest_pass = await uow.redteam.latest_pass(tender_id)
+            checked_version: int | None = None
             if latest_pass is None:
-                message = "No red-team pass has been recorded for this bid. Run the red team."
+                reason = "never_run"
             elif latest_pass.outcome == "failed":
-                message = "The most recent red-team pass failed. Run the red team again."
+                reason = "last_pass_failed"
             elif latest_pass.graph_checks == "skipped":
-                message = (
-                    "The most recent red-team pass could not check the graph (it was stale). "
-                    "Run the red team again."
-                )
+                reason = "graph_not_checked"
             else:
-                message = (
-                    f"The red-team review checked graph version {latest_pass.graph_state_version}; "
-                    f"the bid is now at version {state_version}. Run the red team again."
+                # The bid's own version is the report's; the version the
+                # pass checked is the fact that differs.
+                reason = "older_version"
+                checked_version = latest_pass.graph_state_version
+            blockers.append(
+                _blocker(
+                    RED_TEAM_REVIEW_INCOMPLETE,
+                    "tender",
+                    tender_id,
+                    reason=reason,
+                    facts={"checked_version": checked_version},
                 )
-            blockers.append(_blocker(RED_TEAM_REVIEW_INCOMPLETE, "tender", tender_id, message))
+            )
 
         # ------------------------------------------------------------
         # 9. Documents not parsed (plan item 99). Every tender document
@@ -655,19 +734,33 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         documents = await uow.documents.list_for_tender(tender_id)
         if not documents:
             blockers.append(
-                _blocker(DOCUMENT_NOT_PARSED, "tender", tender_id, "The bid has no documents.")
+                _blocker(DOCUMENT_NOT_PARSED, "tender", tender_id, reason="no_documents")
             )
         not_parsed = [doc for doc in documents if doc.parse_status != "parsed"]
+        # PR 55: a failed document's sentence is its failure code's own (PR
+        # 54's six codes), read for the failed ones in one query.
+        failure_codes = await uow.documents.failure_codes_for(
+            [doc.id for doc in not_parsed if doc.parse_status == "failed"]
+        )
         for doc in not_parsed:
+            failed = doc.parse_status == "failed"
             blockers.append(
                 _blocker(
                     DOCUMENT_NOT_PARSED,
                     "document",
                     doc.id,
-                    f"Document '{doc.filename}' failed to parse. Retry it on the Upload page."
-                    if doc.parse_status == "failed"
-                    else f"Document '{doc.filename}' has not finished processing "
-                    f"(status: {doc.parse_status}).",
+                    reason="failed" if failed else "not_finished",
+                    facts={
+                        "parse_status": doc.parse_status,
+                        "failure_code": failure_codes.get(doc.id) if failed else None,
+                    },
+                    labels={"file_name": doc.filename},
+                    # Who added the file is not a decision and is outside
+                    # the report's hash: documents.uploaded_by is set null
+                    # when the account is deleted, and that must not change
+                    # a report's identity.
+                    added_by=doc.uploaded_by,
+                    added_at=doc.created_at,
                 )
             )
         counts["documents_not_parsed"] = len(not_parsed)
@@ -699,9 +792,8 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         skipped_by_kind = 0
         # PR 54: the if-chain that stood here is extraction_state(), which
         # the document reads serve too, so the Documents screen and this
-        # blocker cannot disagree. Messages, counts and so the report's hash
-        # are unchanged (tests/integration/test_readiness_unchanged.py was
-        # written and passed before the switch).
+        # blocker cannot disagree (tests/integration/
+        # test_readiness_unchanged.py pins which documents block and why).
         for doc in documents:
             total, unread = coverage.get(doc.id, (0, 0))
             state = extraction_state(doc.parse_status, doc.doc_type, total, unread)
@@ -710,25 +802,29 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
                 continue
             if state not in EXTRACTION_STATES_BLOCKING:
                 continue
-            if state == "no_text":
-                message = (
-                    f"Document '{doc.filename}' has no readable text, so no requirements could "
-                    "be extracted from it. Check the file; a scan may not have been read."
-                )
-            elif state == "not_read":
-                message = (
-                    f"Document '{doc.filename}' has not been read by requirement extraction. "
-                    + _NEW_RUN_STEPS
-                )
-            else:
-                message = (
-                    f"Document '{doc.filename}' changed after the last requirement extraction "
-                    f"({unread} of {total} parts not read). " + _NEW_RUN_STEPS
-                )
-            if state != "no_text" and doc.doc_type == "amendment":
-                message += _AMENDMENT_STEP
+            # The blocking states are the blocker's reasons, by the same
+            # names (no_text, not_read, partly_read). The parts counted are
+            # facts for partly_read only, the one sentence that says them.
+            # An amendment's sentence ends on reviewing what it changes;
+            # never for no_text, which has no requirements to review.
+            partly = state == "partly_read"
             not_extracted += 1
-            blockers.append(_blocker(DOCUMENT_NOT_EXTRACTED, "document", doc.id, message))
+            blockers.append(
+                _blocker(
+                    DOCUMENT_NOT_EXTRACTED,
+                    "document",
+                    doc.id,
+                    reason=state,
+                    facts={
+                        "parts_unread": unread if partly else None,
+                        "parts_total": total if partly else None,
+                        "amendment": state != "no_text" and doc.doc_type == "amendment",
+                    },
+                    labels={"file_name": doc.filename},
+                    added_by=doc.uploaded_by,
+                    added_at=doc.created_at,
+                )
+            )
         counts["documents_not_extracted"] = not_extracted
         counts["documents_skipped_by_kind"] = skipped_by_kind
 
@@ -744,7 +840,7 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         # approval recomputes readiness (plan item 93, W2), so a blocker
         # that appears after the last report reaches the gate.
         #
-        # The message says the item's selection now and both steps of a
+        # The sentence (readiness_wording) says the item's selection now and both steps of a
         # re-run in order (PR 40's review): "change it again" would leave a
         # person who deselected the item with it selected. The selection is
         # read as the Knowledge selections page reads it: selected only
@@ -752,22 +848,46 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         # ------------------------------------------------------------
         not_applied = await uow.reanalysis_claims.items_not_applied(tender_id)
         not_applied_items = await uow.knowledge.get_knowledge_items(not_applied)
-        selected_now = {
-            s.knowledge_item_id
-            for s in await uow.knowledge.list_selections_for_tender(tender_id, selected_only=True)
-        }
+        # PR 55: every selection row of the bid, not only the selected ones,
+        # so the blocker can say who made the change and when. "Selected
+        # now" is still only where the row says so, no row being not
+        # selected. selected_by and deselected_by are plain foreign keys
+        # (no ON DELETE), so they never change under a report.
+        selection_rows = (
+            await uow.knowledge.list_selections_for_tender(tender_id) if not_applied else []
+        )
+        selections = {s.knowledge_item_id: s for s in selection_rows}
         for knowledge_item_id in not_applied:
             known = not_applied_items.get(knowledge_item_id)
+            selection = selections.get(knowledge_item_id)
+            selected_now = selection is not None and selection.selected
+            decision: dict[str, Any] = {}
+            if selection is not None and selected_now and selection.selected_by is not None:
+                decision = {
+                    "decision_kind": "selected",
+                    "decided_by": selection.selected_by,
+                    "decided_at": selection.selected_at,
+                }
+            elif selection is not None and not selected_now and selection.deselected_by is not None:
+                decision = {
+                    "decision_kind": "deselected",
+                    "decided_by": selection.deselected_by,
+                    "decided_at": selection.deselected_at,
+                }
+            if known is None:
+                # The item no longer exists: it cannot be selected again, so
+                # the sentence offers only the waiver and names nothing.
+                reason = "item_gone"
+            else:
+                reason = "item_selected" if selected_now else "item_deselected"
             blockers.append(
                 _blocker(
                     REANALYSIS_NOT_APPLIED,
                     "knowledge_item",
                     knowledge_item_id,
-                    _not_applied_message(
-                        known.title if known is not None else None,
-                        knowledge_item_id,
-                        knowledge_item_id in selected_now,
-                    ),
+                    reason=reason,
+                    labels={"item_title": known.title if known is not None else None},
+                    **decision,
                 )
             )
 
@@ -785,9 +905,7 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
     try:
         await check_freshness_with_retry(tender_id)
     except GraphStaleError as stale:
-        blockers.append(
-            _blocker(STALE_GRAPH_PROJECTION, "tender", tender_id, "Graph projection is stale.")
-        )
+        blockers.append(_blocker(STALE_GRAPH_PROJECTION, "tender", tender_id, reason="behind"))
         await _log_stale_projection_blocker(stale)
     except Exception:
         # check_freshness reaches Neo4j - a driver error, connection
@@ -806,14 +924,7 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         # getting a connection from the pool or opening a new one, so an
         # outage surfaces here in about 10 s (read in code, not measured).
         logger.exception("graph freshness check failed for tender %s", tender_id)
-        blockers.append(
-            _blocker(
-                STALE_GRAPH_PROJECTION,
-                "tender",
-                tender_id,
-                "Graph freshness could not be verified (the graph store was unreachable).",
-            )
-        )
+        blockers.append(_blocker(STALE_GRAPH_PROJECTION, "tender", tender_id, reason="unreachable"))
 
     ready = not blockers
 

@@ -33,25 +33,32 @@ class ReadinessRepository:
         from the sequence on insert (the column's default) and again on a
         reuse, never the time. The caller holds the tender's row lock
         (readiness_service), so one tender's generations follow commit
-        order."""
+        order.
+
+        PR 55: a reuse also stores the blockers just computed. The hash is
+        over each blocker's facts only (domain/readiness_blockers.py), so
+        the row found has the same facts; what can differ is what the hash
+        does not read: a label (a file or role renamed since), who added a
+        file (an account deleted since) and when TenderOS last answered.
+        Without this a reused report would go on showing the old name."""
         stamp = func.clock_timestamp()
-        statement = (
-            pg_insert(ReadinessReport)
-            .values(
-                tender_id=tender_id,
-                tender_state_version=tender_state_version,
-                content_hash=content_hash,
-                counts=counts,
-                blockers=blockers,
-                ready=ready,
-                last_generated_at=stamp,
-            )
-            .on_conflict_do_update(
-                constraint="uq_readiness_report_content",
-                set_={"last_generated_at": stamp, "generation": GENERATION_SEQUENCE.next_value()},
-            )
-            .returning(ReadinessReport.id)
+        insert = pg_insert(ReadinessReport).values(
+            tender_id=tender_id,
+            tender_state_version=tender_state_version,
+            content_hash=content_hash,
+            counts=counts,
+            blockers=blockers,
+            ready=ready,
+            last_generated_at=stamp,
         )
+        statement = insert.on_conflict_do_update(
+            constraint="uq_readiness_report_content",
+            set_={
+                "last_generated_at": stamp,
+                "generation": GENERATION_SEQUENCE.next_value(),
+                "blockers": insert.excluded.blockers,
+            },
+        ).returning(ReadinessReport.id)
         report_id = (await self._session.execute(statement)).scalar_one()
         report = await self._session.get(ReadinessReport, report_id, populate_existing=True)
         assert report is not None
