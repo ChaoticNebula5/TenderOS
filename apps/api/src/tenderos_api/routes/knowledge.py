@@ -14,7 +14,7 @@ from tenderos_api.dependencies import (
 from tenderos_api.errors import ImportItemDecisionError
 from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
 from tenderos_api.redaction import hide_employee_personal_details, hide_resume_sources
-from tenderos_api.routes.documents import _read_and_validate_upload
+from tenderos_api.routes.documents import _read_and_validate_upload, validated_content_type
 from tenderos_api.schemas.knowledge import (
     ApproveImportItemRequest,
     CertificateHolderResponse,
@@ -80,7 +80,7 @@ async def upload_employee_master(
         actor_user_id=current_user.id,
         filename=filename,
         content=content,
-        mime_type=file.content_type,
+        mime_type=validated_content_type(filename),
         side="company",
         doc_type="employee_master",
     )
@@ -134,7 +134,7 @@ async def upload_certifications(
         actor_user_id=current_user.id,
         filename=filename,
         content=content,
-        mime_type=file.content_type,
+        mime_type=validated_content_type(filename),
         side="company",
         doc_type="certification_documents",
     )
@@ -188,7 +188,7 @@ async def upload_resumes(
             actor_user_id=current_user.id,
             filename=filename,
             content=content,
-            mime_type=file.content_type,
+            mime_type=validated_content_type(filename),
             side="company",
             doc_type="resume",
         )
@@ -229,7 +229,7 @@ async def upload_knowledge_document(
         actor_user_id=current_user.id,
         filename=filename,
         content=content,
-        mime_type=file.content_type,
+        mime_type=validated_content_type(filename),
         side="company",
         doc_type="capability_statement",
     )
@@ -651,7 +651,8 @@ async def replace_employee_resume(
         current_user.id,
         filename,
         content,
-        file.content_type,
+        # PR 54: the type the bytes were checked against, not the client's.
+        validated_content_type(filename),
     )
     return await _employee_response(updated)
 

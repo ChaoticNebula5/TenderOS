@@ -53,6 +53,7 @@ from tenderos_api.routes import (
     auth,
     commercial,
     compliance,
+    document_files,
     documents,
     gates,
     graph,
@@ -135,7 +136,14 @@ async def _security_headers(
     # traffic.
     response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
     if request.url.path not in _CSP_EXEMPT_PATHS:
-        response.headers["Content-Security-Policy"] = "default-src 'none'"
+        # PR 54: appended, never assigned. A route may send a policy of its
+        # own (the file route sandboxes its response), and this one is then
+        # a second Content-Security-Policy header beside it. A browser
+        # enforces every policy it is sent, so a route can only tighten the
+        # default, never loosen it. Assigning would replace the route's
+        # policy; keeping "whatever the route set" would let a later route
+        # send a weaker one alone.
+        response.headers.append("Content-Security-Policy", "default-src 'none'")
     return response
 
 
@@ -384,9 +392,10 @@ async def _catch_unhandled_exceptions(
 #   429, a 413 and a 500 from the catch-all, carries
 #   Access-Control-Allow-Origin. Otherwise the browser hides the response
 #   and the web app cannot tell a rate limit from an outage.
-# - expose_headers=["Retry-After"]: Retry-After is not a CORS-safelisted
-#   response header, so without this page JS cannot read it, even on a 429
-#   that does carry Access-Control-Allow-Origin.
+# - expose_headers: Retry-After is not a CORS-safelisted response header,
+#   so without this page JS cannot read it, even on a 429 that does carry
+#   Access-Control-Allow-Origin. Content-Disposition (PR 54) is not one
+#   either: a file's name and whether it may be shown travel in it.
 # - _security_headers next, so those responses get the security headers too.
 # - The catch-all inside both, so its 500 gets both header sets, and
 #   outside the limiter and the size check, so an exception raised by
@@ -410,7 +419,10 @@ app.add_middleware(
     allow_origins=[settings.web_base_url],
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Retry-After"],
+    # PR 54: Content-Disposition, so the web app reads a file's name and
+    # whether it may be shown when the API is on another origin (the dev
+    # server; behind nginx it is same-origin and needs no exposing).
+    expose_headers=["Content-Disposition", "Retry-After"],
 )
 app.add_middleware(MetricsMiddleware)
 app.add_middleware(RequestIdMiddleware)
@@ -421,6 +433,7 @@ app.include_router(auth.router)
 app.include_router(organizations.router)
 app.include_router(tenders.router)
 app.include_router(documents.router)
+app.include_router(document_files.router)
 app.include_router(workflow.router)
 app.include_router(gates.router)
 app.include_router(requirements.router)

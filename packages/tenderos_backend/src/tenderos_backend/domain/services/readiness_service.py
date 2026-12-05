@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from tenderos_backend.core.document_kinds import NOT_REQUIREMENT_SOURCES
+from tenderos_backend.core.document_kinds import EXTRACTION_STATES_BLOCKING, extraction_state
 from tenderos_backend.core.evidence_validity import (
     REASON_EXPIRED,
     REASON_UNVERIFIED,
@@ -697,21 +697,25 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         coverage = await uow.documents.extraction_coverage_for_tender(tender_id)
         not_extracted = 0
         skipped_by_kind = 0
+        # PR 54: the if-chain that stood here is extraction_state(), which
+        # the document reads serve too, so the Documents screen and this
+        # blocker cannot disagree. Messages, counts and so the report's hash
+        # are unchanged (tests/integration/test_readiness_unchanged.py was
+        # written and passed before the switch).
         for doc in documents:
-            if doc.parse_status != "parsed":
-                continue
-            if doc.doc_type in NOT_REQUIREMENT_SOURCES:
+            total, unread = coverage.get(doc.id, (0, 0))
+            state = extraction_state(doc.parse_status, doc.doc_type, total, unread)
+            if state == "not_a_requirement_source":
                 skipped_by_kind += 1
                 continue
-            total, unread = coverage.get(doc.id, (0, 0))
-            if total == 0:
+            if state not in EXTRACTION_STATES_BLOCKING:
+                continue
+            if state == "no_text":
                 message = (
                     f"Document '{doc.filename}' has no readable text, so no requirements could "
                     "be extracted from it. Check the file; a scan may not have been read."
                 )
-            elif unread == 0:
-                continue
-            elif unread == total:
+            elif state == "not_read":
                 message = (
                     f"Document '{doc.filename}' has not been read by requirement extraction. "
                     + _NEW_RUN_STEPS
@@ -721,7 +725,7 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
                     f"Document '{doc.filename}' changed after the last requirement extraction "
                     f"({unread} of {total} parts not read). " + _NEW_RUN_STEPS
                 )
-            if total > 0 and doc.doc_type == "amendment":
+            if state != "no_text" and doc.doc_type == "amendment":
                 message += _AMENDMENT_STEP
             not_extracted += 1
             blockers.append(_blocker(DOCUMENT_NOT_EXTRACTED, "document", doc.id, message))

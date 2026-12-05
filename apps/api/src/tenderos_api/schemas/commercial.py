@@ -1,7 +1,11 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel
+from tenderos_backend.db.models.commercial import PricingLineItem
+from tenderos_backend.domain.services.commercial_service import LINE_ITEMS_READY, LineItemsPage
+from tenderos_backend.domain.services.pricing_checks import cell_decimal
 
 from tenderos_api.schemas.money import Money
 
@@ -25,8 +29,93 @@ class PricingDocumentResponse(BaseModel):
     # compares the total with the bid's estimate only when currency is INR
     # and amount_unit is rupees.
     amount_unit: str | None = None
+    # PR 54 (decision 0150): the line rows the last validation's checks ran
+    # over, the Total row not counted. Null until the sheet is validated.
+    rows_checked: int | None = None
 
     model_config = {"from_attributes": True}
+
+
+class PricingCellResponse(BaseModel):
+    """One cell of a pricing sheet, as the workbook holds it."""
+
+    cell_ref: str
+    # The cell's text as read: its cached value, or the formula's own text
+    # when the workbook holds no cached value behind it.
+    raw_value: str | None
+    # The cell's number as a decimal string (Money: never a float, never
+    # rounded), null when the cell holds no number.
+    amount: Money | None
+    formula: str | None
+
+
+class PricingRowResponse(BaseModel):
+    """One sheet row. The Total row has is_total true and only line_total."""
+
+    row_number: int
+    description: str | None
+    is_total: bool
+    unit_cost: PricingCellResponse | None
+    quantity: PricingCellResponse | None
+    line_total: PricingCellResponse | None
+    currency: str | None
+
+
+class PricingLineItemsResponse(BaseModel):
+    """GET /pricing-documents/{id}/line-items (PR 54): a page of a sheet's
+    rows, in sheet order.
+
+    state "ready": `rows` are the sheet's rows. state "validate_again": the
+    sheet was last validated before its cells kept their column, so no row
+    can be shown until it is validated again; `rows` is empty.
+
+    next_cursor: the value to send as `cursor` for the next page, null on
+    the last one."""
+
+    pricing_document_id: UUID
+    sheet_name: str
+    currency: str | None
+    rows_checked: int | None
+    state: Literal["ready", "validate_again"]
+    rows: list[PricingRowResponse]
+    next_cursor: int | None
+
+
+def _cell_response(cell: PricingLineItem | None) -> PricingCellResponse | None:
+    if cell is None:
+        return None
+    return PricingCellResponse(
+        cell_ref=cell.cell_ref,
+        raw_value=cell.raw_value,
+        # The same reading of a cell's number as the sheet's total uses
+        # (pricing_checks.cell_decimal): 0.1 is "0.1" and 5.0 is "5".
+        amount=None if cell.numeric_value is None else cell_decimal(float(cell.numeric_value)),
+        formula=cell.formula,
+    )
+
+
+def line_items_response(page: LineItemsPage) -> PricingLineItemsResponse:
+    sheet = page.pricing_document
+    return PricingLineItemsResponse(
+        pricing_document_id=sheet.id,
+        sheet_name=sheet.sheet_name,
+        currency=sheet.currency,
+        rows_checked=sheet.rows_checked,
+        state="ready" if page.state == LINE_ITEMS_READY else "validate_again",
+        rows=[
+            PricingRowResponse(
+                row_number=row.row_number,
+                description=row.description,
+                is_total=row.is_total,
+                unit_cost=_cell_response(row.cells.get("unit_cost")),
+                quantity=_cell_response(row.cells.get("quantity")),
+                line_total=_cell_response(row.cells.get("line_total")),
+                currency=row.currency,
+            )
+            for row in page.rows
+        ],
+        next_cursor=page.next_row,
+    )
 
 
 class PricingFindingResponse(BaseModel):

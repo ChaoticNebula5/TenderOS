@@ -123,7 +123,7 @@ def _fixture_texts() -> tuple[str, ...]:
     # before the tests), so missing files fail rather than skip.
     parsers = {
         ".docx": parse_docx,
-        ".xlsx": parse_xlsx,
+        ".xlsx": lambda content: parse_xlsx(content)[0],
         ".pdf": lambda content: parse_pdf(content)[0],
     }
     texts = _edge_cases()

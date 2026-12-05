@@ -1,8 +1,10 @@
 import asyncio
+from dataclasses import dataclass
 
 import boto3
 from botocore.config import Config as BotoConfig
 from botocore.exceptions import ClientError
+from botocore.response import StreamingBody
 
 from tenderos_backend.core.config import settings
 
@@ -57,6 +59,36 @@ class ObjectStorage:
         await self._ensure_bucket()
         response = await asyncio.to_thread(self._client.get_object, Bucket=self._bucket, Key=key)
         return await asyncio.to_thread(response["Body"].read)
+
+    async def open(self, key: str) -> "StoredObject":
+        """The object as a stream (PR 54, the file route): its length, and
+        its bytes a piece at a time, so serving a 50 MB file holds one piece
+        in memory and not the file. `get` stays for the parse job, which
+        needs the whole file anyway."""
+        await self._ensure_bucket()
+        response = await asyncio.to_thread(self._client.get_object, Bucket=self._bucket, Key=key)
+        return StoredObject(length=int(response["ContentLength"]), _body=response["Body"])
+
+
+# One piece of a streamed object. 64 KiB: large enough that a 50 MB file is
+# under a thousand reads, small enough to be nothing in memory.
+STREAM_PIECE_BYTES = 64 * 1024
+
+
+@dataclass
+class StoredObject:
+    """An object opened for streaming. Read it with `read_piece` until it
+    returns b"", then `close` (also on any early exit: the connection goes
+    back to the client's pool)."""
+
+    length: int
+    _body: StreamingBody
+
+    async def read_piece(self) -> bytes:
+        return await asyncio.to_thread(self._body.read, STREAM_PIECE_BYTES)
+
+    async def close(self) -> None:
+        await asyncio.to_thread(self._body.close)
 
 
 storage = ObjectStorage()

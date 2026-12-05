@@ -39,6 +39,8 @@ from tenderos_backend.domain.policies.rbac import READ_ACTIONS
 ALL_ROLES = frozenset(ROLES)
 PRICING = frozenset({"bid_manager", "commercial_reviewer", "approver", "admin"})
 TALENT_LIBRARY = frozenset({"bid_manager", "solution_architect", "talent_reviewer", "admin"})
+# PR 54: the roles that open a resume's file (view_personal_details).
+PERSONAL_DETAILS = frozenset({"bid_manager", "solution_architect", "talent_reviewer", "admin"})
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,10 @@ class Read:
     params: Callable[[ReadWorld], dict] | None = None
     body: Callable[[ReadWorld], dict] | None = None
     note: str = field(default="")
+    # PR 54: the code a role outside `allowed` is refused with. Every read
+    # refuses with ORG_ACCESS_DENIED except a need-to-know file, which a
+    # member is refused with DOCUMENT_RESTRICTED (they read its record).
+    refused_with: str = field(default="ORG_ACCESS_DENIED")
 
 
 READ_MATRIX: tuple[Read, ...] = (
@@ -75,6 +81,32 @@ READ_MATRIX: tuple[Read, ...] = (
         ALL_ROLES,
     ),
     Read("GET", "/documents/{document_id}", lambda w: f"/documents/{w.document_id}", ALL_ROLES),
+    # PR 54: a document's file, by the document's kind. One route, one row
+    # per rule (a test below holds the three). Every kind against every
+    # role is test_document_file_access.py.
+    Read(
+        "GET",
+        "/documents/{document_id}/file",
+        lambda w: f"/documents/{w.document_id}/file",
+        ALL_ROLES,
+        note="a bid document every member opens (the RFP)",
+    ),
+    Read(
+        "GET",
+        "/documents/{document_id}/file",
+        lambda w: f"/documents/{w.workbook_document_id}/file",
+        PRICING,
+        note="a pricing workbook",
+        refused_with="DOCUMENT_RESTRICTED",
+    ),
+    Read(
+        "GET",
+        "/documents/{document_id}/file",
+        lambda w: f"/documents/{w.resume_document_id}/file",
+        PERSONAL_DETAILS,
+        note="a resume",
+        refused_with="DOCUMENT_RESTRICTED",
+    ),
     # Requirements
     Read(
         "GET",
@@ -149,6 +181,13 @@ READ_MATRIX: tuple[Read, ...] = (
         "GET",
         "/tenders/{tender_id}/pricing-findings",
         lambda w: f"/tenders/{w.tender_id}/pricing-findings",
+        PRICING,
+    ),
+    # PR 54: a sheet's rows, the bid's own prices.
+    Read(
+        "GET",
+        "/pricing-documents/{pricing_document_id}/line-items",
+        lambda w: f"/pricing-documents/{w.pricing_document_id}/line-items",
         PRICING,
     ),
     # Readiness and the graph
@@ -430,6 +469,22 @@ def test_every_read_route_is_in_the_matrix():
     assert in_matrix & set(EXEMPT) == set(), "a route is both in the matrix and exempt"
 
 
+def test_the_file_route_has_a_row_per_rule():
+    """PR 54: the file route's answer depends on the document's kind, so it
+    has a row for each of the three rules (as the operation reads have a
+    row per kind of operation), and each says which with a note. Only it
+    refuses a member with DOCUMENT_RESTRICTED."""
+    file_rows = [read for read in READ_MATRIX if read.template == "/documents/{document_id}/file"]
+    assert [(read.note, read.allowed, read.refused_with) for read in file_rows] == [
+        ("a bid document every member opens (the RFP)", ALL_ROLES, "ORG_ACCESS_DENIED"),
+        ("a pricing workbook", PRICING, "DOCUMENT_RESTRICTED"),
+        ("a resume", PERSONAL_DETAILS, "DOCUMENT_RESTRICTED"),
+    ]
+    assert {read.template for read in READ_MATRIX if read.refused_with != "ORG_ACCESS_DENIED"} == {
+        "/documents/{document_id}/file"
+    }
+
+
 def test_no_read_route_depends_on_an_authoring_action():
     offenders: list[str] = []
     for key, route in sorted(_read_routes().items()):
@@ -479,9 +534,9 @@ async def test_every_read_answers_each_role_as_the_matrix_says(
                     if response.status_code == 403
                     else None
                 )
-                if response.status_code != 403 or code != "ORG_ACCESS_DENIED":
+                if response.status_code != 403 or code != read.refused_with:
                     mismatches.append(
-                        f"{label}: expected 403 ORG_ACCESS_DENIED, got {response.status_code} {response.text[:200]}"
+                        f"{label}: expected 403 {read.refused_with}, got {response.status_code} {response.text[:200]}"
                     )
 
     assert mismatches == [], f"{len(mismatches)} route and role pairs differ:\n" + "\n".join(
@@ -495,7 +550,23 @@ async def test_every_read_answers_each_role_as_the_matrix_says(
 # pricing document (a gate payload, history, the submission pack) fails here
 # until someone decides who reads it. The estimated value is the opposite: a
 # published bid fact on TenderResponse, for every member.
-PRICING_FIELDS = frozenset({"grand_total", "grand_total_source", "amount_unit"})
+# PR 54 adds the fields of a sheet's rows: a rate, a quantity and a line
+# total are pricing as much as the grand total is.
+PRICING_FIELDS = frozenset(
+    {
+        "amount",
+        "amount_unit",
+        "formula",
+        "grand_total",
+        "grand_total_source",
+        "line_total",
+        "quantity",
+        "raw_value",
+        "rows",
+        "rows_checked",
+        "unit_cost",
+    }
+)
 
 
 def _schema_refs(node):

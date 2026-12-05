@@ -4,6 +4,11 @@ import uuid
 from tenderos_backend.db.models.document import CHUNK_ORIGIN_PARSED
 from tenderos_backend.db.storage import storage
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain.ingestion_failures import (
+    Stage,
+    UnsupportedDocumentTypeError,
+    failure_code,
+)
 from tenderos_backend.ingestion.chunk import ChunkDraft, ExtractedBlock, build_chunks
 from tenderos_backend.ingestion.embed import embed_texts
 from tenderos_backend.ingestion.parse_docx import parse_docx
@@ -19,16 +24,21 @@ logger = logging.getLogger(__name__)
 PARSER_VERSION = "b4-v1"
 
 
-def _extract_blocks(filename: str, content: bytes) -> tuple[list[ExtractedBlock], int | None]:
+def _extract_blocks(
+    filename: str, content: bytes
+) -> tuple[list[ExtractedBlock], int | None, int | None]:
+    """The file's blocks, its page count (a PDF) and its sheet count (a
+    workbook, PR 54); each count is None for the other types."""
     extension = filename[filename.rfind(".") :].lower() if "." in filename else ""
     if extension == ".pdf":
         blocks, page_count = parse_pdf(content)
-        return blocks, page_count
+        return blocks, page_count, None
     if extension == ".docx":
-        return parse_docx(content), None
+        return parse_docx(content), None, None
     if extension == ".xlsx":
-        return parse_xlsx(content), None
-    raise ValueError(f"Unsupported document extension: {extension!r}")
+        blocks, sheet_count = parse_xlsx(content)
+        return blocks, None, sheet_count
+    raise UnsupportedDocumentTypeError(f"Unsupported document extension: {extension!r}")
 
 
 async def _persist_chunks(
@@ -161,15 +171,23 @@ async def parse_and_embed_document(document_id: str) -> None:
         await uow.documents.update_parse_status(doc_id, "parsing")
         await uow.commit()
 
+    # PR 54: the stage the job is in decides the failure's code together
+    # with the exception (domain/ingestion_failures.py), so it is tracked
+    # here and read in the handler below.
+    stage: Stage = "fetch"
     try:
         content = await storage.get(document.storage_key)
-        blocks, page_count = _extract_blocks(document.filename, content)
+        stage = "read"
+        blocks, page_count, sheet_count = _extract_blocks(document.filename, content)
+        stage = "process"
         drafts = build_chunks(blocks)
         embeddings = await embed_texts([draft.normalized_text for draft in drafts])
 
         async with UnitOfWork() as uow:
             await _persist_chunks(uow, doc_id, drafts, embeddings)
-            await uow.documents.update_parse_status(doc_id, "parsed", page_count=page_count)
+            await uow.documents.update_parse_status(
+                doc_id, "parsed", page_count=page_count, sheet_count=sheet_count
+            )
             await uow.documents.mark_ingestion_run_status(run.id, "completed")
             await uow.commit()
 
@@ -178,11 +196,13 @@ async def parse_and_embed_document(document_id: str) -> None:
     except Exception as exc:
         # A5.1: never log document text/content, only IDs and the error's
         # own message (which describes the failure, not the document).
-        logger.exception("ingestion failed for document %s", doc_id)
+        # PR 54: the traceback and the exception's class stay in this log
+        # line. The row keeps only a fixed code: the exception's own text
+        # can quote a statement and its parameters, so it is not stored.
+        code = failure_code(stage, exc)
+        logger.exception("ingestion failed for document %s (%s)", doc_id, code)
         async with UnitOfWork() as uow:
             await uow.documents.update_parse_status(doc_id, "failed")
-            await uow.documents.mark_ingestion_run_status(
-                run.id, "failed", error_code=type(exc).__name__, error_message=str(exc)
-            )
+            await uow.documents.mark_ingestion_run_status(run.id, "failed", error_code=code)
             await uow.commit()
         raise

@@ -2,6 +2,10 @@ from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel
+from tenderos_backend.core.document_kinds import ExtractionState
+from tenderos_backend.db.models.document import Document
+from tenderos_backend.domain import ingestion_failures
+from tenderos_backend.domain.services.document_service import DocumentFacts
 
 
 class DocumentResponse(BaseModel):
@@ -15,11 +19,52 @@ class DocumentResponse(BaseModel):
     mime_type: str | None
     file_size_bytes: int | None
     page_count: int | None
+    # PR 54 (decision 0150): a workbook's sheets, null for other types and
+    # for a workbook parsed before PR 54 until it is processed again.
+    sheet_count: int | None = None
     parse_status: str
     version: int
     created_at: datetime
+    # PR 54: who uploaded the file, named beside the id (PR 49's rule). Both
+    # null when that person's account was deleted.
+    uploaded_by: UUID | None = None
+    uploaded_by_name: str | None = None
+    # PR 54: whether requirement extraction has read the document, from the
+    # function readiness itself blocks on (core.document_kinds.
+    # extraction_state), so this and sign-off cannot disagree. Null for a
+    # library document, which extraction never reads. parts_total and
+    # parts_unread are the "x of y parts not read" of readiness's message;
+    # null for a library document and for a kind extraction never reads.
+    extraction_state: ExtractionState | None = None
+    parts_total: int | None = None
+    parts_unread: int | None = None
+    # True while the bid's running requirement extraction holds this
+    # document in its list. A fact about the run: the state above still
+    # says "not_read" until that extraction completes.
+    being_read: bool = False
+    # PR 54: why the parse failed, only while parse_status is "failed": one
+    # of six fixed codes and its fixed sentence, never the exception's text.
+    failure_code: str | None = None
+    failure_message: str | None = None
 
     # storage_key is deliberately absent: it is an internal object-storage
     # path, and A5.1 keeps infrastructure detail out of API responses.
-    # Clients address documents by id and never touch the bucket directly.
+    # Clients address documents by id and never touch the bucket directly;
+    # the file is read through GET /documents/{id}/file.
     model_config = {"from_attributes": True}
+
+
+def document_response(document: Document, facts: DocumentFacts) -> DocumentResponse:
+    """A document row and its facts as one response. The uploader's name is
+    not set here: the route fills it for the whole list in one query
+    (user_names.add_names)."""
+    return DocumentResponse.model_validate(document, from_attributes=True).model_copy(
+        update={
+            "extraction_state": facts.extraction_state,
+            "parts_total": facts.parts_total,
+            "parts_unread": facts.parts_unread,
+            "being_read": facts.being_read,
+            "failure_code": facts.failure_code,
+            "failure_message": ingestion_failures.message_for(facts.failure_code),
+        }
+    )

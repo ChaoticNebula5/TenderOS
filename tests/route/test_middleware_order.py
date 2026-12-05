@@ -66,7 +66,8 @@ async def test_middleware_order_is_pinned():
 
 async def test_cors_exposes_retry_after():
     cors = next(m for m in app.user_middleware if m.cls is CORSMiddleware)
-    assert cors.kwargs["expose_headers"] == ["Retry-After"]
+    # PR 54: and the file route's name header, which client.ts reads.
+    assert cors.kwargs["expose_headers"] == ["Content-Disposition", "Retry-After"]
 
 
 async def test_429_carries_cors_and_exposes_retry_after(

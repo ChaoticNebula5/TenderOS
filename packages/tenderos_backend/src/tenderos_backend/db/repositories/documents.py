@@ -17,6 +17,7 @@ from tenderos_backend.db.models.document import (
     DocumentChunk,
     DocumentIngestionRun,
 )
+from tenderos_backend.db.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +97,16 @@ class DocumentRepository:
         organization_id: uuid.UUID | None = None,
         version: int = 1,
         supersedes_document_id: uuid.UUID | None = None,
+        uploaded_by: uuid.UUID | None = None,
     ) -> Document:
+        """PR 54: `uploaded_by` names the uploader while that user exists,
+        the rule migration 057's backfill applies to the documents already
+        stored. It is looked up here so an id with no user row (a user
+        removed while their upload was in flight, or a caller that is not a
+        person) stores a document with no uploader, where the foreign key
+        would otherwise refuse the whole upload."""
+        if uploaded_by is not None:
+            uploaded_by = await self._session.scalar(select(User.id).where(User.id == uploaded_by))
         document = Document(
             tender_id=tender_id,
             organization_id=organization_id,
@@ -109,6 +119,7 @@ class DocumentRepository:
             file_size_bytes=file_size_bytes,
             version=version,
             supersedes_document_id=supersedes_document_id,
+            uploaded_by=uploaded_by,
         )
         self._session.add(document)
         await self._session.flush()
@@ -189,7 +200,11 @@ class DocumentRepository:
         return list(result.scalars().all())
 
     async def update_parse_status(
-        self, document_id: uuid.UUID, status: str, page_count: int | None = None
+        self,
+        document_id: uuid.UUID,
+        status: str,
+        page_count: int | None = None,
+        sheet_count: int | None = None,
     ) -> None:
         document = await self._session.get(Document, document_id)
         if document is None:
@@ -197,7 +212,32 @@ class DocumentRepository:
         document.parse_status = status
         if page_count is not None:
             document.page_count = page_count
+        if sheet_count is not None:
+            document.sheet_count = sheet_count
         await self._session.flush()
+
+    async def failure_codes_for(self, document_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, str]:
+        """PR 54: why each listed document's parse failed, as the fixed code
+        its failed ingestion run holds, in one query. A document with no
+        failed run has no entry. A document has one run per parser version;
+        if several failed, the one that ended last speaks for it."""
+        if not document_ids:
+            return {}
+        result = await self._session.execute(
+            select(DocumentIngestionRun.document_id, DocumentIngestionRun.error_code)
+            .where(
+                DocumentIngestionRun.document_id.in_(set(document_ids)),
+                DocumentIngestionRun.status == "failed",
+                DocumentIngestionRun.error_code.is_not(None),
+            )
+            .order_by(
+                DocumentIngestionRun.document_id,
+                DocumentIngestionRun.completed_at.asc().nulls_first(),
+                DocumentIngestionRun.id,
+            )
+        )
+        # Ascending, so the last write per document is its newest run.
+        return {row.document_id: row.error_code for row in result}
 
     async def get_ingestion_run(
         self, document_id: uuid.UUID, parser_version: str
@@ -243,8 +283,12 @@ class DocumentRepository:
         run_id: uuid.UUID,
         status: str,
         error_code: str | None = None,
-        error_message: str | None = None,
     ) -> None:
+        """PR 54: `error_code` is one of INGESTION_FAILURE_CODES, given with
+        "failed" and with nothing else (two check constraints hold both).
+        Every other status clears it, so a run that failed and then
+        succeeded keeps no reason. There is no message: the exception's own
+        text can quote a statement and its parameters."""
         run = await self._session.get(DocumentIngestionRun, run_id)
         if run is None:
             raise ValueError(f"DocumentIngestionRun {run_id} not found")
@@ -254,7 +298,6 @@ class DocumentRepository:
         if status in ("completed", "failed"):
             run.completed_at = datetime.now(UTC)
         run.error_code = error_code
-        run.error_message = error_message
         await self._session.flush()
 
     async def list_chunks_for_document(

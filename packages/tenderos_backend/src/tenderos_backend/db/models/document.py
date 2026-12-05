@@ -31,6 +31,7 @@ class Document(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
             "OR (tender_id IS NULL AND organization_id IS NOT NULL)",
             name="ck_document_scope",
         ),
+        CheckConstraint("sheet_count IS NULL OR sheet_count >= 0", name="ck_document_sheet_count"),
         # Partial unique indexes, not UniqueConstraint - Postgres unique
         # constraints can't carry a WHERE clause, and these only apply to
         # one side of ck_document_scope's own XOR at a time (a tender-scoped
@@ -83,6 +84,35 @@ class Document(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     supersedes_document_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("documents.id"), nullable=True
     )
+    # PR 54 (migration 057, decision 0150): the person who uploaded the
+    # file. Written once, when the row is created; a duplicate upload
+    # returns the existing row and keeps its first uploader, and processing
+    # the document again does not change it. Null when that user's row was
+    # deleted, or for a row whose upload was never audited.
+    uploaded_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL", name="fk_documents_uploaded_by"),
+        nullable=True,
+    )
+    # PR 54: a workbook's sheets as the file lists them, written by the
+    # parse job (parse_xlsx). Not derived from chunks: a sheet with no text
+    # has no chunk. Null for other file types, and for a workbook parsed
+    # before PR 54 until it is processed again.
+    sheet_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+# PR 54 (migration 057): why a parse failed, as a closed set. The sentence a
+# person reads for each is in domain/ingestion_failures.py; only the code is
+# stored, and only on a failed run (both held by check constraints below).
+# Sorted, as in migration 057.
+INGESTION_FAILURE_CODES: tuple[str, ...] = (
+    "FILE_PROTECTED",
+    "FILE_UNREADABLE",
+    "INTERNAL_ERROR",
+    "STORAGE_UNAVAILABLE",
+    "TEXT_RECOGNITION_FAILED",
+    "UNSUPPORTED_TYPE",
+)
 
 
 class DocumentIngestionRun(UUIDPrimaryKeyMixin, Base):
@@ -91,6 +121,16 @@ class DocumentIngestionRun(UUIDPrimaryKeyMixin, Base):
         CheckConstraint(
             "status IN ('queued','running','completed','failed')",
             name="ck_document_ingestion_run_status",
+        ),
+        CheckConstraint(
+            "error_code IS NULL OR error_code IN ("
+            + ", ".join(f"'{code}'" for code in INGESTION_FAILURE_CODES)
+            + ")",
+            name="ck_document_ingestion_run_error_code",
+        ),
+        CheckConstraint(
+            "(status = 'failed') = (error_code IS NOT NULL)",
+            name="ck_document_ingestion_run_code_when_failed",
         ),
         UniqueConstraint("document_id", "parser_version", name="uq_document_ingestion_run"),
     )
@@ -102,8 +142,10 @@ class DocumentIngestionRun(UUIDPrimaryKeyMixin, Base):
     parser_version: Mapped[str] = mapped_column(nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    # One of INGESTION_FAILURE_CODES, on a failed run only. There is no
+    # message column since migration 057: the exception's own text can quote
+    # the statement and its parameters, so it stays in the worker's log.
     error_code: Mapped[str | None] = mapped_column(nullable=True)
-    error_message: Mapped[str | None] = mapped_column(nullable=True)
 
 
 # Who made a chunk (plan item 83, migration 031). The ingestion job's parser

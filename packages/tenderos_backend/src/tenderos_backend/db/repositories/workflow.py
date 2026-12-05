@@ -820,6 +820,32 @@ class WorkflowRepository:
             raise ValueError(f"WorkflowTask {task_id} not found")
         task.input_refs = {**task.input_refs, "document_ids": [str(d) for d in document_ids]}
 
+    async def documents_being_read(self, tender_id: uuid.UUID) -> set[uuid.UUID]:
+        """PR 54: the documents a requirement extraction is reading on this
+        bid right now: the frozen list (record_task_documents) of the
+        running extraction task of the bid's active run. Empty when no such
+        task is running, or before its first attempt has recorded its list.
+
+        A fact about the run, served beside a document's extraction state
+        and never instead of it: nothing is marked read until the task
+        completes, so these documents still read "not read" meanwhile. A
+        document added after the list was frozen is not in it. One query."""
+        result = await self._session.execute(
+            select(WorkflowTask.input_refs)
+            .join(WorkflowRun, WorkflowRun.id == WorkflowTask.workflow_run_id)
+            .where(
+                WorkflowRun.tender_id == tender_id,
+                WorkflowRun.status.in_(ACTIVE_RUN_STATUSES),
+                WorkflowTask.task_type == "requirement_extraction",
+                WorkflowTask.status == "running",
+            )
+        )
+        being_read: set[uuid.UUID] = set()
+        for input_refs in result.scalars():
+            for document_id in (input_refs or {}).get("document_ids", []):
+                being_read.add(uuid.UUID(document_id))
+        return being_read
+
     async def plan_task_progress(self, task_id: uuid.UUID, total: int) -> None:
         """PR 51: the number of parts this task will work through, written
         before it counts any. Neither number goes down: a retry that plans

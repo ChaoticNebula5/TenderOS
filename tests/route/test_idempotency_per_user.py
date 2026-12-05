@@ -390,6 +390,10 @@ async def test_another_members_request_under_the_same_key_is_a_conflict_and_runs
         f"another member was answered {second.status_code}: {second.text[:300]}"
     )
     assert second.json()["error"]["code"] == "IDEMPOTENCY_CONFLICT"
+    # PR 54: the sentence no longer says "payload". Here the two requests'
+    # bodies are byte for byte the same and only the sender differs, so
+    # "a different request" is the true description.
+    assert second.json()["error"]["message"] == "Idempotency-Key reused with a different request."
     assert second_writes == [], "the refused request wrote"
     after = await _row_counts()
     assert after == before, _changed(before, after)

@@ -3681,6 +3681,9 @@ async def replace_employee_resume(
                 organization_id=organization_id,
                 version=previous_version + 1,
                 supersedes_document_id=previous_document_id,
+                # PR 54: the person who replaced the resume uploaded this
+                # file. A reused document (same bytes) keeps its uploader.
+                uploaded_by=actor_user_id,
             )
 
         updated = await uow.knowledge.update_employee(
