@@ -31,7 +31,12 @@ from readiness_facts import (
 )
 from sqlalchemy import text
 from tenderos_backend.db.unit_of_work import UnitOfWork
-from tenderos_backend.domain.services import graph_service, readiness_service, reanalysis_service
+from tenderos_backend.domain.services import (
+    gate_summary_service,
+    graph_service,
+    readiness_service,
+    reanalysis_service,
+)
 from tenderos_backend.graph_projection.driver import get_session as get_neo4j_session
 from tenderos_backend.orchestration.gates import build_gate_payload
 
@@ -107,10 +112,21 @@ def _generate(client: TestClient, headers: dict, tender_id: uuid.UUID) -> dict:
     return response.json()
 
 
+# PR 55: a waiver needs a reason. A test that waives and is not about the
+# reason sends this one; a test about the reason sends its own notes.
+WAIVER_REASON = "The client accepted the open item in writing."
+
+
+def _with_reason(body: dict) -> dict:
+    if body.get("waive") and "notes" not in body:
+        return {**body, "notes": WAIVER_REASON}
+    return body
+
+
 def _decide(client: TestClient, headers: dict, gate_id: uuid.UUID, **body: object):
     return client.post(
         f"/gates/{gate_id}/decision",
-        json={"decision": "approve", **body},
+        json={"decision": "approve", **_with_reason(body)},
         headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
     )
 
@@ -236,7 +252,7 @@ async def test_a_report_changed_since_it_was_shown_is_refused_then_approved(
 def _decide_with_key(client: TestClient, headers: dict, gate_id: uuid.UUID, key: str, **body):
     return client.post(
         f"/gates/{gate_id}/decision",
-        json={"decision": "approve", **body},
+        json={"decision": "approve", **_with_reason(body)},
         headers={**headers, "Idempotency-Key": key},
     )
 
@@ -740,3 +756,265 @@ async def test_a_reanalysis_failing_after_the_page_reaches_the_final_gate(
     # The Readiness page reads it through the API's category list.
     after = _generate(client, headers, tender_id)
     assert [b["category"] for b in after["blockers"]] == ["reanalysis_not_applied"]
+
+
+# ----------------------------------------------------------------------
+# PR 55 (decision 0151): a waiver needs a reason, the decision records which
+# report was approved and the words that were waived, and a report hashed
+# before PR 55 refuses the first approval once.
+# ----------------------------------------------------------------------
+
+
+async def _written(tender_id: uuid.UUID, gate_id: uuid.UUID) -> tuple[int, int]:
+    """(readiness reports of the bid, audit rows of the gate's decision)."""
+    async with UnitOfWork() as uow:
+        reports = (
+            await uow.session.execute(
+                text("SELECT count(*) FROM readiness_reports WHERE tender_id = :t"),
+                {"t": tender_id},
+            )
+        ).scalar_one()
+        decisions = (
+            await uow.session.execute(
+                text(
+                    "SELECT count(*) FROM audit_events "
+                    "WHERE action = 'record_gate_decision' AND target_id = :g"
+                ),
+                {"g": gate_id},
+            )
+        ).scalar_one()
+    return reports, decisions
+
+
+_NO_NOTES = object()
+
+
+@pytest.mark.parametrize(
+    "notes",
+    [_NO_NOTES, None, "", "   ", "\t\n "],
+    ids=["no notes sent", "null", "empty", "spaces", "tab and newline"],
+)
+async def test_a_waiver_with_no_reason_is_refused_and_writes_nothing(
+    client: TestClient, register_actor, notes
+):
+    """Refused 422 before readiness is read. The finding is raised after the
+    page's report, so a recompute would store a new report (and answer
+    READINESS_CHANGED): the report count staying put shows the refusal came
+    first. The key is released, so the same key with a reason is a new
+    request."""
+    headers, _, org_id = register_actor()
+    tender_id = _tender(client, headers, org_id)
+    await add_parsed_document(tender_id)
+    await project_and_review(tender_id)
+    gate_id = await _final_gate(tender_id)
+    _generate(client, headers, tender_id)
+    await _critical_finding(tender_id)
+    before = await _written(tender_id, gate_id)
+    key = str(uuid.uuid4())
+    body = {"waive": True} if notes is _NO_NOTES else {"waive": True, "notes": notes}
+
+    refused = client.post(
+        f"/gates/{gate_id}/decision",
+        json={"decision": "approve", **body},
+        headers={**headers, "Idempotency-Key": key},
+    )
+
+    assert refused.status_code == 422, refused.text
+    error = refused.json()["error"]
+    assert error["code"] == "WAIVER_REASON_REQUIRED"
+    assert error["message"] == (
+        "A waiver needs a reason. Say in the notes why this bid goes ahead with open blockers."
+    )
+    assert await _written(tender_id, gate_id) == before, "no report stored, no decision written"
+    gate = await _gate(gate_id)
+    assert gate is not None and (gate.status, gate.decision_payload) == ("pending", None)
+
+    # The same key again, now with a reason: it runs (the first answer is
+    # READINESS_CHANGED, since the finding is newer than the page's report).
+    with_reason = _decide_with_key(client, headers, gate_id, key, waive=True)
+    assert with_reason.status_code == 409, with_reason.text
+    assert with_reason.json()["error"]["code"] == "READINESS_CHANGED"
+
+
+async def test_a_waiver_with_a_reason_records_the_reason_the_report_and_the_words(
+    client: TestClient, register_actor
+):
+    headers, _, org_id = register_actor()
+    tender_id = _tender(client, headers, org_id)
+    finding_id = await _critical_finding(tender_id)
+    await add_parsed_document(tender_id)
+    await project_and_review(tender_id)
+    gate_id = await _final_gate(tender_id)
+    shown = _generate(client, headers, tender_id)
+    reason = "  The client accepted this in writing on 2 December.  "
+
+    response = _decide(client, headers, gate_id, waive=True, notes=reason)
+
+    assert response.status_code == 200, response.text
+    gate = await _gate(gate_id)
+    assert gate is not None
+    payload = gate.decision_payload
+    assert (payload["waived"], payload["notes"]) == (True, reason), "notes are stored as sent"
+    # Which report was approved: the one the page showed.
+    assert payload["readiness_report_id"] == shown["id"]
+    assert isinstance(payload["readiness_generation"], int)
+    # The waived blocker with the words the approver was shown. A report
+    # stores no sentence, so this copy is the record of them.
+    (waived,) = payload["waived_blockers"]
+    assert (waived["category"], waived["target_id"]) == (
+        readiness_service.CRITICAL_REDTEAM_FINDING,
+        str(finding_id),
+    )
+    assert waived["title"] == "Critical problem open in the proposal"
+    assert waived["message"] == (
+        "Open problem: a mandatory requirement the proposal does not answer. Resolve it on "
+        "the Final check page."
+    )
+    assert waived == shown["blockers"][0], "the same blocker the page served"
+    async with UnitOfWork() as uow:
+        after = (
+            await uow.session.execute(
+                text(
+                    "SELECT after FROM audit_events "
+                    "WHERE action = 'record_gate_decision' AND target_id = :g"
+                ),
+                {"g": gate_id},
+            )
+        ).scalar_one()
+    assert after["readiness_report_id"] == shown["id"]
+    assert after["readiness_generation"] == payload["readiness_generation"]
+    assert after["waived_blockers"] == payload["waived_blockers"]
+    # The answer serves the decision as it was recorded.
+    assert response.json()["decision_payload"]["readiness_report_id"] == shown["id"]
+
+
+async def test_an_approval_with_nothing_to_waive_records_the_report_too(
+    client: TestClient, register_actor
+):
+    headers, _, org_id = register_actor()
+    tender_id = _tender(client, headers, org_id)
+    await add_parsed_document(tender_id)
+    await project_and_review(tender_id)
+    gate_id = await _final_gate(tender_id)
+    shown = _generate(client, headers, tender_id)
+
+    response = _decide(client, headers, gate_id)
+
+    assert response.status_code == 200, response.text
+    gate = await _gate(gate_id)
+    assert gate is not None
+    assert gate.decision_payload["readiness_report_id"] == shown["id"]
+    assert gate.decision_payload["waived"] is False
+    assert "waived_blockers" not in gate.decision_payload
+
+
+async def test_a_waiver_with_no_reason_is_refused_on_a_ready_bid_too(
+    client: TestClient, register_actor
+):
+    """The caller asked to waive. Whether there is anything to waive is only
+    known after the recompute, and the rule does not depend on it."""
+    headers, _, org_id = register_actor()
+    tender_id = _tender(client, headers, org_id)
+    await add_parsed_document(tender_id)
+    await project_and_review(tender_id)
+    gate_id = await _final_gate(tender_id)
+    assert _generate(client, headers, tender_id)["ready"] is True
+
+    refused = _decide(client, headers, gate_id, waive=True, notes=" ")
+
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["error"]["code"] == "WAIVER_REASON_REQUIRED"
+    gate = await _gate(gate_id)
+    assert gate is not None and gate.status == "pending"
+
+
+async def test_waive_is_ignored_where_there_is_no_waiver(client: TestClient, register_actor):
+    """The rule is the final gate's approval's. A final gate's rejection and
+    another gate's approval ignore `waive`, as they always have, with or
+    without notes."""
+    headers, _, org_id = register_actor()
+    final_tender = _tender(client, headers, org_id)
+    final_gate = await _final_gate(final_tender)
+    other_tender = _tender(client, headers, org_id)
+    async with UnitOfWork() as uow:
+        run = await uow.workflow.create_run(
+            tender_id=other_tender, prompt_bundle_version="test", model_config={}
+        )
+        review_gate = uuid.uuid4()
+        await uow.gates.create(
+            gate_id=review_gate,
+            tender_id=other_tender,
+            workflow_run_id=run.id,
+            gate_key="requirement_review:plan-0",
+            gate_type="requirement_review",
+            request_payload=build_gate_payload(
+                review_gate,
+                "requirement_review",
+                run.id,
+                targets=[],
+                summary=await gate_summary_service.requirement_review_summary(uow, other_tender),
+            ),
+        )
+        await uow.commit()
+
+    rejected = client.post(
+        f"/gates/{final_gate}/decision",
+        json={"decision": "reject", "waive": True},
+        headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    approved = client.post(
+        f"/gates/{review_gate}/decision",
+        json={"decision": "approve", "waive": True},
+        headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+
+    assert rejected.status_code == 200, rejected.text
+    assert approved.status_code == 200, approved.text
+    for gate_id in (final_gate, review_gate):
+        gate = await _gate(gate_id)
+        assert gate is not None and gate.decision_payload["waived"] is False
+        assert "readiness_report_id" not in gate.decision_payload
+
+
+async def test_a_report_hashed_before_this_change_refuses_the_first_approval_once(
+    client: TestClient, register_actor
+):
+    """A final gate that was pending when the hash's definition changed. Its
+    bid's latest report holds a hash with no "v2:" prefix, which no report
+    computed now can equal, so the approval's recompute stores a new row and
+    is refused READINESS_CHANGED; that row is then current and the next
+    approval goes through. Nothing about the bid changed in between."""
+    headers, _, org_id = register_actor()
+    tender_id = _tender(client, headers, org_id)
+    await add_parsed_document(tender_id)
+    await project_and_review(tender_id)
+    gate_id = await _final_gate(tender_id)
+    today = _generate(client, headers, tender_id)
+    assert today["ready"] is True
+    async with UnitOfWork() as uow:
+        tender = await uow.tenders.get_for_update(tender_id)
+        assert tender is not None
+        # The same content under the old definition's hash (64 hex
+        # characters), stored last so it is the current report.
+        old = await uow.readiness.upsert_report(
+            tender_id,
+            tender.state_version,
+            uuid.uuid4().hex + uuid.uuid4().hex,
+            today["counts"],
+            [],
+            True,
+        )
+        await uow.commit()
+    assert client.get(f"/tenders/{tender_id}/readiness", headers=headers).json()["id"] == str(
+        old.id
+    )
+
+    first = _decide(client, headers, gate_id)
+    second = _decide(client, headers, gate_id)
+
+    assert first.status_code == 409, first.text
+    assert first.json()["error"]["code"] == "READINESS_CHANGED"
+    assert second.status_code == 200, second.text
+    gate = await _gate(gate_id)
+    assert gate is not None and gate.status == "approved"
+    assert gate.decision_payload["readiness_report_id"] == today["id"]

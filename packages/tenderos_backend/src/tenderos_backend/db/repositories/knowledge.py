@@ -555,6 +555,22 @@ class KnowledgeRepository:
         )
         return set(result.scalars().all())
 
+    async def employee_names(self, knowledge_item_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, str]:
+        """PR 55: each of these employee items' person's name, by item id.
+        Readiness names a selected person who has left the roster; it asks
+        only when there is one, so most generates never run this. One query
+        for the set; an empty set queries nothing; an id with no employee
+        row is absent."""
+        ids = set(knowledge_item_ids)
+        if not ids:
+            return {}
+        result = await self._session.execute(
+            select(Employee.knowledge_item_id, Employee.name).where(
+                Employee.knowledge_item_id.in_(ids)
+            )
+        )
+        return {row.knowledge_item_id: row.name for row in result}
+
     async def item_validity(
         self, knowledge_item_ids: Iterable[uuid.UUID], today: date
     ) -> dict[uuid.UUID, ItemValidity]:

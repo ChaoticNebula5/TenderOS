@@ -94,8 +94,18 @@ async def _finding_count(tender_id: uuid.UUID) -> int:
         )
 
 
-def _messages(result: readiness_service.ReadinessResult, category: str) -> list[str]:
-    return [b["message"] for b in result.blockers if b["category"] == category]
+def _messages(result: readiness_service.ReadinessResult, category: str) -> list[tuple]:
+    """PR 55: what the report stores for each blocker of one category, in
+    place of the sentence it used to store. The final check's blocker: its
+    reason and the version the last pass checked. A document's: its file,
+    reason and parse status. (The name is kept so each test reads as it
+    did; the sentences are pinned in tests/unit/test_readiness_wording.py.)"""
+    stored = [b for b in result.blockers if b["category"] == category]
+    if category == INCOMPLETE:
+        return [(b["reason"], b["facts"]["checked_version"]) for b in stored]
+    return [
+        (b["labels"].get("file_name"), b["reason"], b["facts"].get("parse_status")) for b in stored
+    ]
 
 
 def _client() -> FakeLLMClient:
@@ -120,9 +130,7 @@ async def test_no_pass_recorded_blocks():
 
     result = await readiness_service.evaluate_readiness(tender_id)
 
-    assert _messages(result, INCOMPLETE) == [
-        "No red-team pass has been recorded for this bid. Run the red team."
-    ]
+    assert _messages(result, INCOMPLETE) == [("never_run", None)]
 
 
 async def test_a_failed_pass_with_no_complete_pass_at_this_version_blocks():
@@ -133,9 +141,7 @@ async def test_a_failed_pass_with_no_complete_pass_at_this_version_blocks():
 
     result = await readiness_service.evaluate_readiness(tender_id)
 
-    assert _messages(result, INCOMPLETE) == [
-        "The most recent red-team pass failed. Run the red team again."
-    ]
+    assert _messages(result, INCOMPLETE) == [("last_pass_failed", None)]
 
 
 async def test_a_complete_pass_that_skipped_the_graph_checks_blocks():
@@ -146,10 +152,7 @@ async def test_a_complete_pass_that_skipped_the_graph_checks_blocks():
 
     result = await readiness_service.evaluate_readiness(tender_id)
 
-    assert _messages(result, INCOMPLETE) == [
-        "The most recent red-team pass could not check the graph (it was stale). "
-        "Run the red team again."
-    ]
+    assert _messages(result, INCOMPLETE) == [("graph_not_checked", None)]
 
 
 async def test_a_reprojection_with_no_new_pass_blocks_with_both_versions():
@@ -163,10 +166,10 @@ async def test_a_reprojection_with_no_new_pass_blocks_with_both_versions():
     result = await readiness_service.evaluate_readiness(tender_id)
 
     assert readiness_service.STALE_GRAPH_PROJECTION not in {b["category"] for b in result.blockers}
-    assert _messages(result, INCOMPLETE) == [
-        f"The red-team review checked graph version {reviewed}; the bid is now at version "
-        f"{reviewed + 1}. Run the red team again."
-    ]
+    # The version the pass checked is the fact; the bid's own version is the
+    # report's (the old sentence printed both).
+    assert _messages(result, INCOMPLETE) == [("older_version", reviewed)]
+    assert result.tender_state_version == reviewed + 1
 
 
 async def test_a_complete_pass_at_the_current_version_does_not_block():
@@ -362,10 +365,8 @@ async def test_an_edit_and_projection_landing_mid_pass_record_the_older_version(
     [recorded] = await _passes(tender_id)
     assert (recorded.graph_checks, recorded.graph_state_version) == ("ran", before)
     result = await readiness_service.evaluate_readiness(tender_id)
-    assert _messages(result, INCOMPLETE) == [
-        f"The red-team review checked graph version {before}; the bid is now at version "
-        f"{before + 1}. Run the red team again."
-    ]
+    assert _messages(result, INCOMPLETE) == [("older_version", before)]
+    assert result.tender_state_version == before + 1
 
 
 async def _record_missing_mandatory_requirement(tender_id: uuid.UUID) -> None:
@@ -437,10 +438,10 @@ async def test_every_document_not_parsed_blocks_with_its_status_and_retry_clears
     result = await readiness_service.evaluate_readiness(tender_id)
 
     assert sorted(_messages(result, NOT_PARSED)) == [
-        "Document 'amendment.pdf' has not finished processing (status: queued).",
-        "Document 'annex.docx' has not finished processing (status: uploaded).",
-        "Document 'notes.pdf' has not finished processing (status: parsing).",
-        "Document 'pricing.xlsx' failed to parse. Retry it on the Upload page.",
+        ("amendment.pdf", "not_finished", "queued"),
+        ("annex.docx", "not_finished", "uploaded"),
+        ("notes.pdf", "not_finished", "parsing"),
+        ("pricing.xlsx", "failed", "failed"),
     ]
     assert result.counts["documents_not_parsed"] == 4
     assert {b["target_id"] for b in result.blockers if b["category"] == NOT_PARSED} >= {str(failed)}
@@ -449,9 +450,7 @@ async def test_every_document_not_parsed_blocks_with_its_status_and_retry_clears
         await uow.documents.update_parse_status(failed, "parsed")
         await uow.commit()
     after = await readiness_service.evaluate_readiness(tender_id)
-    assert "Document 'pricing.xlsx' failed to parse. Retry it on the Upload page." not in (
-        _messages(after, NOT_PARSED)
-    )
+    assert ("pricing.xlsx", "failed", "failed") not in _messages(after, NOT_PARSED)
     assert after.counts["documents_not_parsed"] == 3
 
 
@@ -461,7 +460,7 @@ async def test_a_bid_with_no_documents_is_blocked():
 
     result = await readiness_service.evaluate_readiness(tender_id)
 
-    assert _messages(result, NOT_PARSED) == ["The bid has no documents."]
+    assert _messages(result, NOT_PARSED) == [(None, "no_documents", None)]
     assert result.counts["documents_not_parsed"] == 0
     assert result.ready is False
 

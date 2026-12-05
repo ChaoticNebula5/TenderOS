@@ -34,6 +34,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 from _lock_waits import first_then_second, pause_once
+from requirement_text import wording
 from sqlalchemy import select, text
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
 from tenderos_backend.agents.schemas.compliance import ComplianceProposal
@@ -244,7 +245,13 @@ async def test_an_edit_of_an_approved_analysis_decisions_words_reopens_it_until_
     }
     mine, reopened, counts = await _readiness(bid["tender"])
     assert [b["target_id"] for b in mine] == [str(entry_id)]
-    assert "ELIG-001" in mine[0]["message"]
+    # PR 55: the code is a label; the facts are the answer's status and when
+    # the wording changed.
+    assert mine[0]["labels"] == {"requirement_code": "ELIG-001"}
+    assert mine[0]["facts"] == {
+        "requirement_changed_at": row.requirement_changed_at.isoformat(),
+        "status": "non_compliant",
+    }
     assert reopened == []
     assert counts["compliance_decisions_predating_edit"] == 1
 
@@ -479,6 +486,7 @@ async def _split(bid: dict, requirement_id: uuid.UUID, first: str):
         [{"requirement_text": first}, {"requirement_text": OTHER}],
         bid["org"],
         uuid.uuid4(),
+        expected_text=await wording(requirement_id),
     )
 
 

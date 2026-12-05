@@ -8,24 +8,16 @@ never the exception's own text: a database error's message quotes its
 statement and parameters, and a parser's can quote the file. The class name
 stays in the worker's log line (jobs/ingestion.py logs the traceback).
 
-The code comes from the stage the job was in, then from the exception:
-
-- "fetch": reading the file out of object storage. Whatever went wrong, the
-  file itself is not at fault and processing it again can work.
-- "read": opening the file and reading its text. A known cause gets its own
-  code; anything else a reader raises on a file means that file could not
-  be read as its type, so FILE_UNREADABLE is the default here and not
-  INTERNAL_ERROR.
-- "process": chunking, embedding, storing. Never the file's fault.
-
-Read by the parse job, which maps its exception, and by the API's document
-schema, which serves the sentence.
+Read by the API's document schema, which serves the sentence, and by the
+parse job, which maps its exception to a code. That mapping is the
+worker's (tenderos_worker.jobs.ingestion_failure_mapping, PR 55): it needs
+pdfminer's and pytesseract's exception classes, and this module imports
+neither, so the API process does not load the PDF and OCR libraries to look
+up a sentence (tests/unit/test_api_import_weight.py). Keep it that way: no
+third-party import here.
 """
 
 from typing import Literal
-
-import pytesseract
-from pdfminer.pdfdocument import PDFEncryptionError, PDFPasswordIncorrect
 
 from tenderos_backend.db.models.document import INGESTION_FAILURE_CODES
 
@@ -62,29 +54,6 @@ class UnsupportedDocumentTypeError(ValueError):
     """The parse job has no reader for this file's extension. Upload accepts
     .csv for the library's imports, which never reach the parse job; a .csv
     that does reach it ends here."""
-
-
-def _is_password_failure(exc: BaseException) -> bool:
-    """pdfplumber wraps whatever pdfminer raised while opening the file
-    (PdfminerException(original)), so the cause is looked for one level
-    down as well."""
-    candidates = [exc, *(arg for arg in exc.args if isinstance(arg, BaseException))]
-    return any(isinstance(c, PDFPasswordIncorrect | PDFEncryptionError) for c in candidates)
-
-
-def failure_code(stage: Stage, exc: BaseException) -> str:
-    """The code for an exception the parse job caught while in `stage`."""
-    if stage == "fetch":
-        return STORAGE_UNAVAILABLE
-    if stage == "read":
-        if isinstance(exc, UnsupportedDocumentTypeError):
-            return UNSUPPORTED_TYPE
-        if _is_password_failure(exc):
-            return FILE_PROTECTED
-        if isinstance(exc, pytesseract.TesseractError | pytesseract.TesseractNotFoundError):
-            return TEXT_RECOGNITION_FAILED
-        return FILE_UNREADABLE
-    return INTERNAL_ERROR
 
 
 def message_for(code: str | None) -> str | None:

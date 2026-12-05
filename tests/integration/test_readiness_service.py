@@ -25,7 +25,13 @@ from datetime import date
 import pytest
 import pytest_asyncio
 from neo4j.exceptions import Neo4jError, ServiceUnavailable, TransientError
-from readiness_facts import add_parsed_document, mark_chunks_read, project_and_review
+from readiness_facts import (
+    add_parsed_document,
+    mark_chunks_read,
+    project_and_review,
+    reasons,
+    sentences,
+)
 from sqlalchemy import select, update
 from tenderos_backend.core.ist import end_of_day_ist
 from tenderos_backend.db.models.knowledge import Employee
@@ -263,6 +269,9 @@ async def test_clean_tender_is_ready():
 _EXPECTED_COUNTS_KEYS = {
     "requirements_total",
     "requirements_completed",
+    # PR 55: live requirements with no compliance entry (one set aside
+    # before compliance ran and then restored has none).
+    "requirements_not_checked",
     "mandatory_requirements_unresolved",
     "compliance_decisions_awaiting_approval",
     "requirements_lacking_valid_evidence",
@@ -552,15 +561,28 @@ async def test_a_selected_employee_removed_from_the_roster_blocks_until_restored
     removed = [
         b for b in blocked.blockers if b["category"] == readiness_service.SELECTED_EMPLOYEE_REMOVED
     ]
+    # PR 55: the report stores facts and labels, never a sentence. The
+    # person's name is a label (one more query, only when someone selected
+    # has left); no selection row was audited here, so no decision is named.
     assert removed == [
         {
             "category": readiness_service.SELECTED_EMPLOYEE_REMOVED,
+            "reason": None,
             "target_type": "role_match",
             "target_id": str(match_id),
-            "message": (
-                "Role 'Solution Architect' is filled by an employee removed from the roster."
-            ),
+            "facts": {"employee_item_id": str(employee_id)},
+            "decision_kind": None,
+            "decided_by": None,
+            "decided_at": None,
+            "analysed_at": None,
+            "added_by": None,
+            "added_at": None,
+            "labels": {"role_name": "Solution Architect", "person_name": "Removed From Roster"},
         }
+    ]
+    assert sentences(blocked, readiness_service.SELECTED_EMPLOYEE_REMOVED) == [
+        "Removed From Roster, selected for 'Solution Architect', has left the roster. "
+        "Select someone else."
     ]
     assert blocked.counts["selected_employees_removed"] == 1
     assert readiness_service.ROLE_WITH_NO_SELECTED_CANDIDATE not in categories
@@ -1102,17 +1124,11 @@ async def test_a_manual_report_does_not_hide_a_red_team_failure_recorded_later()
         await uow.commit()
     node = await readiness_service.evaluate_readiness(tender_id)
 
-    def _incomplete(result: readiness_service.ReadinessResult) -> list[str]:
-        return [
-            b["message"]
-            for b in result.blockers
-            if b["category"] == readiness_service.RED_TEAM_REVIEW_INCOMPLETE
-        ]
+    def _incomplete(result: readiness_service.ReadinessResult) -> list[str | None]:
+        return reasons(result, readiness_service.RED_TEAM_REVIEW_INCOMPLETE)
 
-    assert _incomplete(manual) == [
-        "No red-team pass has been recorded for this bid. Run the red team."
-    ]
-    assert _incomplete(node) == ["The most recent red-team pass failed. Run the red team again."]
+    assert _incomplete(manual) == ["never_run"]
+    assert _incomplete(node) == ["last_pass_failed"]
     assert node.tender_state_version == manual.tender_state_version
     assert node.report_id != manual.report_id
     stored = await readiness_service.get_report(node.report_id)
@@ -1157,11 +1173,13 @@ def _scripted_freshness(
     return calls
 
 
-_COULD_NOT_VERIFY = "Graph freshness could not be verified (the graph store was unreachable)."
+# The stale-links blocker's reason when the graph store did not answer
+# ("behind" is the other: it answered, and the links are behind the bid).
+_COULD_NOT_VERIFY = "unreachable"
 
 
-def _messages(result: readiness_service.ReadinessResult) -> set[str]:
-    return {b["message"] for b in result.blockers}
+def _messages(result: readiness_service.ReadinessResult) -> set[str | None]:
+    return set(reasons(result, readiness_service.STALE_GRAPH_PROJECTION))
 
 
 async def test_a_transient_error_on_the_freshness_read_is_retried(monkeypatch):

@@ -601,6 +601,7 @@ async def test_a_split_rows_copy_first_seen_in_the_neighbour_chunk_is_its_first_
         ],
         org_id,
         uuid.uuid4(),
+        expected_text=row.requirement_text,
     )
 
     await _found_again_in_the_other_chunk(tender_id, document_id, later, row.id)

@@ -5,6 +5,7 @@ from tenderos_backend.db.models.user import User
 from tenderos_backend.domain.services import readiness_service
 
 from tenderos_api.dependencies import require_permission
+from tenderos_api.readiness_view import blocker_views
 from tenderos_api.schemas.readiness import ReadinessReportResponse
 
 router = APIRouter(tags=["readiness"])
@@ -13,13 +14,16 @@ _VIEW = "view_readiness"
 _GENERATE = "generate_readiness"
 
 
-def _result_to_response(result: readiness_service.ReadinessResult) -> ReadinessReportResponse:
+async def _result_to_response(result: readiness_service.ReadinessResult) -> ReadinessReportResponse:
+    # PR 55: the report stores each blocker's facts; its title, sentence
+    # and the people's names are built here, on every answer
+    # (readiness_view), so a rewording reaches every stored report at once.
     return ReadinessReportResponse(
         id=result.report_id,
         tender_id=result.tender_id,
         tender_state_version=result.tender_state_version,
         counts=result.counts,
-        blockers=result.blockers,
+        blockers=await blocker_views(result.blockers),
         ready=result.ready,
         generated_at=result.generated_at,
     )
@@ -35,7 +39,7 @@ async def get_readiness(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="No readiness report has been generated for this tender yet.",
         )
-    return _result_to_response(result)
+    return await _result_to_response(result)
 
 
 @router.post("/tenders/{tender_id}/readiness/generate", response_model=ReadinessReportResponse)
@@ -56,4 +60,4 @@ async def generate_readiness(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found"
         ) from exc
-    return _result_to_response(result)
+    return await _result_to_response(result)

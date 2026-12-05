@@ -6744,7 +6744,9 @@ edits, not code bugs.
   tender with at least one mandatory submission item extracted -
   independent of and in addition to whatever else is or isn't resolved.
   `final_readiness_approval`'s own gate can still be reached and waived
-  (`GateDecisionPanel`'s waiver checkbox exists for exactly this), but
+  (`GateDecisionPanel`'s waiver checkbox exists for exactly this; since
+  PR 55 a waiver needs a reason in the notes, and one without is refused
+  with 422 `WAIVER_REASON_REQUIRED`), but
   the honest, unwaived `ready: true` state PRD 10.13 and Build Guide
   Part J both describe is unreachable through any of the 17 screens as
   they exist today, on any tender with a real submission checklist -
@@ -10039,7 +10041,9 @@ of a third and fourth hand-rolled copy.
   spec's "evidence coverage = 0" (:3561) - and **major** otherwise. A
   critical open finding is a readiness blocker
   (`_evaluate_readiness_once` in `readiness_service.py`: "Unresolved critical red-team finding:
-  deselected_fact_in_use."), which is the spec's last line (:3564).
+  deselected_fact_in_use." until PR 55; since then "Open problem: a deselected knowledge item
+  that is still used. Resolve it on the Final check page.", written by
+  `domain/readiness_wording.py`), which is the spec's last line (:3564).
 - **E2E consequence (B17 Phase 0):** `full-flow.spec.ts` step 14's final
   assertion ("at least one additional claim to become needs_review") was
   removed and replaced by a comment. It was unreachable twice over: the
@@ -13850,3 +13854,23 @@ Plan item 66, work item B5a (decision 0149). A requirement is served with its ci
 - **A document whose uploader's account was deleted shows no uploader**, and neither does a document stored by a caller that is not a person. 23 bid documents in the development data have none.
 - **`being_read` follows the running extraction's own list.** A document uploaded after that list was frozen is not on it and reads "not read" until the next run, which is true.
 - **The idempotency conflict's message changed** (see PR 53b above). No client matched on the old text.
+
+## [Phase 4 plan item 66, PR 55, 2026-12-05, decision 0151] Readiness in plain words, restore, a waiver's reason and the review writers: what stays open
+
+A readiness report now stores each blocker as facts (a reason, codes, flags, dates, ids) and the API writes the title and the sentence when it answers. The report's identity is a hash of those facts (`v2:`), never of wording or names. A requirement that was set aside can be restored. A final gate's waiver needs a reason. Four review writers write a row only for a change. What that leaves open:
+
+- **A report stored before PR 55 keeps its old sentence, raw ids and codes included, until the bid's readiness is generated again.** It is served with `stored_wording: true` and its stored sentence under its category's title. Generating again stores one more report row for the bid at its current version, because the old row's hash is the old kind and no new report equals it.
+- **The first approval of a final gate that was pending when PR 55 arrived is refused once with `READINESS_CHANGED`.** The approval recomputes readiness, the new report's hash differs in kind from the latest stored one, and that reads as a change. The second approval passes. 10 final gates were pending in the development data.
+- **A signed-off bid keeps the blockers it waived as they were recorded then:** the old sentence for a waiver made before PR 55, and the title and sentence the approver was shown for one made since. A waiver made since also records which report was approved (`readiness_report_id`, `readiness_generation`). Earlier ones do not, and are not backfilled.
+- **The waiver rule is not applied backwards.** 4 of the 5 waived final gates in the development data have no reason and stay as they are. From PR 55 an approval with `waive: true` and no notes (or only spaces) is refused with 422 `WAIVER_REASON_REQUIRED`, also on a bid that turns out to be ready. `waive` on a rejection, a request for changes or another gate type is still ignored.
+- **A restored requirement that was set aside before compliance ran has no compliance answer until a new run.** It has no compliance entry, so the Compliance page does not list it. Readiness says so: a blocker when it is mandatory ("has not been checked for compliance yet. A new run checks it."), and the count `requirements_not_checked` either way; its response carries `compliance_checked: false`. Checking one requirement again without a run is not built (planned with the rest of the "check again" work).
+- **No screen restores or splits yet.** `PATCH /requirements/{id}` accepts `action: "restore"` and `client.ts` has `splitRequirement`, but the Requirements screen has no button for either until its redesign. `compliance_checked` and `requirements_not_checked` are served and only the count is shown (on the Readiness page).
+- **A split whose first part keeps the original's exact words is not protected against a second click.** A split is refused when the wording sent (`expected_text`) is not exactly the stored wording, and a split rewrites the original to its first part, so a repeat usually no longer matches. When the first part keeps the original's words, the stored wording is unchanged, the repeat matches, and the later parts are made again. An idempotency key cannot be added to this route: its answer carries citation text by role, and a stored answer must not be replayed to another role (PR 53). This stays a known limit.
+- **`expected_text` is compared exactly.** A client that trims or re-cases the wording it shows before sending it back is refused with 409 `REQUIREMENT_TEXT_CHANGED`.
+- **A repeat that changes nothing leaves no trace.** A second confirm, the same edit again, a second set aside, a second restore, the same submission status or the same resolve writes no audit row and answers 200 with the row as it is. With a note, a requirement review writes the note's row (the note is the thing recorded); a note that is only spaces counts as no note. The 4 unchanged `requirement_confirm` rows already in the development data stay.
+- **A second set aside keeps the first time.** `rejected_at` is the moment the requirement was first set aside; setting it aside again, with or without a note, does not move it.
+- **A final-check category the model invents reads as a general sentence.** Readiness shows "Open problem: a critical problem the final check found. Resolve it on the Final check page." for a category the wording table does not know, and never the raw category. The Final check page shows the finding itself.
+- **Today's screens still say "Red team" and "Compliant"** where readiness now says "final check", "Met", "Partly met" and "Not met" (the redesign's words). The two agree once the screens are redesigned. Wording is not part of a report's identity, so it can be changed without making any report look changed.
+- **A decision line names a person only while their account exists.** The name is looked up when the API answers and is never stored or hashed. After an account is deleted the line keeps its time and drops the name ("Decided on 3 Dec 2026, 14:05 IST."), and the report's identity does not move. The same holds for who added a file.
+- **Who decided is read from the audit trail, newest row per target.** A blocker whose decision left no audit row (rows written before those actions were audited, or by a test that writes the table directly) shows no decision line.
+- **The links' freshness is not something checking readiness again fixes.** "Links out of date" clears when the graph is projected at the bid's current version: a run's projection step, the Graph page's own retry when a graph read answers 409, or `POST /tenders/{id}/graph/project`. Generating readiness does not start a projection.

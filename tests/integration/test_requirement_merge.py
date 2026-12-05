@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
+from requirement_text import wording
 from sqlalchemy import select, text
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
 from tenderos_backend.agents.requirements import verify as verify_module
@@ -440,6 +441,7 @@ async def test_every_requirements_own_key_is_in_requirement_keys_after_merge_and
         [{"requirement_text": "Part one."}, {"requirement_text": "Part two."}],
         ids["org"],
         ids["actor"],
+        expected_text=await wording(ids["first"]),
     )
     async with get_session() as session:
         missing = (
@@ -524,6 +526,7 @@ async def test_a_split_keeps_the_original_as_its_first_part_with_everything_it_h
         ],
         ids["org"],
         ids["actor"],
+        expected_text=await wording(original),
     )
 
     assert first_part.id == original
@@ -563,6 +566,7 @@ async def test_the_next_extraction_of_the_original_returns_the_first_part():
         [{"requirement_text": "Part one."}, {"requirement_text": "Part two."}],
         ids["org"],
         ids["actor"],
+        expected_text=await wording(ids["first"]),
     )
     before = await _requirement_ids(ids["tender"])
 
@@ -583,6 +587,7 @@ async def test_a_rejected_requirement_is_not_split():
             [{"requirement_text": "Part one."}, {"requirement_text": "Part two."}],
             ids["org"],
             ids["actor"],
+            expected_text=await wording(ids["first"]),
         )
     assert await _requirement_ids(ids["tender"]) == {ids["first"], ids["second"], ids["third"]}
 
@@ -608,6 +613,7 @@ async def _split(ids: dict[str, Any], requirement_id: uuid.UUID, *texts: str) ->
         [{"requirement_text": t} for t in texts],
         ids["org"],
         ids["actor"],
+        expected_text=await wording(requirement_id),
     )
 
 

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { ApiError, generateReadiness, getReadiness } from "../api/client";
-import type { ReadinessReportResponse } from "../api/client";
+import type { ReadinessBlocker, ReadinessReportResponse } from "../api/client";
+import { BlockerText } from "../components/BlockerText";
 import { GateDecisionPanel } from "../components/GateDecisionPanel";
 import { Button } from "../components/ui/Button";
 import { EmptyState } from "../components/ui/EmptyState";
@@ -31,6 +32,8 @@ const COUNT_LABELS: Readonly<Record<string, string>> = {
   selected_employees_removed: "Selected employees removed from roster",
   documents_not_parsed: "Documents not parsed",
   documents_not_extracted: "Documents not read by extraction",
+  // PR 55: live requirements with no compliance entry, mandatory or not.
+  requirements_not_checked: "Requirements not checked for compliance yet",
   proposal_claims_needing_review: "Proposal claims needing review",
   open_clarifications: "Open clarifications",
 };
@@ -39,48 +42,30 @@ function countLabel(key: string): string {
   return Object.hasOwn(COUNT_LABELS, key) ? COUNT_LABELS[key] : humanize(key);
 }
 
-// The blocker categories (the constants atop readiness_service.py) in words.
-// chosen, not in DESIGN (polish pass): hand-written like COUNT_LABELS, so
-// "critical_redteam_finding" reads "Critical red-team finding" - as the nav
-// says "Red team" - not humanize()'s "Critical redteam finding". A category
-// the backend adds later falls back to humanize.
-const BLOCKER_CATEGORY_LABELS: Readonly<Record<string, string>> = {
-  unresolved_mandatory_requirement: "Unresolved mandatory requirement",
-  compliant_decision_without_valid_evidence: "Compliant decision without valid evidence",
-  critical_redteam_finding: "Critical red-team finding",
-  missing_mandatory_submission_item: "Missing mandatory submission item",
-  unapproved_required_commercial_item: "Unapproved required commercial item",
-  role_with_no_selected_candidate: "Role without a selected candidate",
-  selected_employee_removed: "Selected employee removed from roster",
-  stale_graph_projection: "Stale graph projection",
-  red_team_review_incomplete: "Red-team review incomplete",
-  document_not_parsed: "Document not parsed",
-  document_not_extracted: "Document not read by extraction",
-};
-
-function blockerCategoryLabel(category: string): string {
-  return Object.hasOwn(BLOCKER_CATEGORY_LABELS, category)
-    ? BLOCKER_CATEGORY_LABELS[category]
-    : humanize(category);
-}
-
-// Blockers with the same category and message, as one line with a count
-// (polish pass): three distinct critical findings carry one identical
-// message, and three identical lines read as a glitch. Order is the
-// report's own, by first appearance.
+// PR 55 (decision 0151): a blocker's title and sentence are the server's
+// (schemas/readiness.py), shown as they are through BlockerText. The table of
+// category labels that used to be here is gone: with it the page showed its
+// own label beside the server's words.
+//
+// Blockers that read the same, as one line with a count (polish pass): three
+// distinct critical findings can carry one identical sentence, and three
+// identical lines read as a glitch. "The same" is the category and every
+// word shown (the sentence and the two who-and-when lines), so no line a
+// blocker carries is hidden behind another's. Order is the report's own, by
+// first appearance.
 interface BlockerGroup {
-  category: string;
-  message: string;
+  key: string;
+  blocker: ReadinessBlocker;
   count: number;
 }
 
-function groupBlockers(blockers: ReadinessReportResponse["blockers"]): BlockerGroup[] {
+function groupBlockers(blockers: ReadinessBlocker[]): BlockerGroup[] {
   const groups = new Map<string, BlockerGroup>();
   for (const b of blockers) {
-    const key = `${b.category}\u0000${b.message}`;
+    const key = [b.category, b.message, b.decided_line ?? "", b.added_line ?? ""].join("\u0000");
     const group = groups.get(key);
     if (group) group.count += 1;
-    else groups.set(key, { category: b.category, message: b.message, count: 1 });
+    else groups.set(key, { key, blocker: b, count: 1 });
   }
   return [...groups.values()];
 }
@@ -254,28 +239,25 @@ export function Readiness() {
           {report.blockers.length === 0 ? (
             <p className="readiness__none">No blockers.</p>
           ) : (
-            // Polish pass (P7): one <li> per distinct blocker, its message
-            // verbatim (step 13, readiness, looks for the D6 message inside an <li> and
-            // needs at least one), and how many blockers it stands for.
+            // Polish pass (P7): one <li> per distinct blocker, the server's
+            // sentence verbatim (step 13, readiness, looks for the D6 sentence
+            // inside an <li> and needs at least one), and how many blockers
+            // it stands for.
             <ul className="readiness__blockers">
               {groupBlockers(report.blockers).map((group) => (
-                <li key={`${group.category}:${group.message}`}>
+                <li key={group.key}>
                   <StatusIcon tone="blocked" className="readiness__blocker-icon" />
-                  <span>
-                    <span className="readiness__blocker-category">
-                      {blockerCategoryLabel(group.category)}
-                    </span>{" "}
-                    {group.message}
+                  <BlockerText blocker={group.blocker}>
                     {/* The space sits outside the count, so the line can still
                         break before it; the count itself never splits
-                        (.readiness__blocker-count). textContent unchanged. */}
+                        (.readiness__blocker-count). */}
                     {group.count > 1 && " "}
                     {group.count > 1 && (
                       <span className="readiness__blocker-category readiness__blocker-count">
                         ({group.count} blockers)
                       </span>
                     )}
-                  </span>
+                  </BlockerText>
                 </li>
               ))}
             </ul>

@@ -115,6 +115,8 @@ HISTORY_ACTIONS: dict[str, Shown] = {
     # Requirements. A confirm sent without action= is stored as an edit.
     "requirement_confirm": Shown("requirement_confirmed", "requirements"),
     "requirement_reject": Shown("requirement_set_aside", "requirements"),
+    # PR 55: a set-aside requirement brought back.
+    "requirement_restore": Shown("requirement_restored", "requirements"),
     "requirement_edit": Shown("requirement_edited", "requirements"),
     "requirement_merge": Shown("requirements_merged", "requirements"),
     "requirement_split": Shown("requirement_split", "requirements"),

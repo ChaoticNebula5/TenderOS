@@ -17,6 +17,7 @@ from sqlalchemy import func
 from tenderos_backend.db.models.knowledge import KnowledgeItem, TenderKnowledgeSelection
 from tenderos_backend.db.models.reanalysis_claim import ReanalysisClaim
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain import readiness_wording
 from tenderos_backend.domain.services import readiness_service
 
 pytestmark = pytest.mark.asyncio
@@ -82,10 +83,16 @@ async def _not_applied(tender_id: uuid.UUID) -> list[dict]:
     return [b for b in result.blockers if b["category"] == readiness_service.REANALYSIS_NOT_APPLIED]
 
 
+# PR 55: the report stores which case this is (the reason) and the item's
+# title as a label; the sentence is built when the API answers.
 _FAILED = (
-    "A selection change of {name} was not applied to this bid: its reanalysis failed, so "
-    "compliance decisions, approvals and claim grounding may not reflect it. "
+    "The change to {name} was not applied to this bid, so compliance answers, approvals and "
+    "the proposal's support may not reflect it. "
 )
+
+
+def _sentence(stored: dict) -> str:
+    return readiness_wording.render(stored).message
 
 
 async def test_a_failed_reanalysis_of_a_selected_item_says_deselect_then_select():
@@ -102,9 +109,11 @@ async def test_a_failed_reanalysis_of_a_selected_item_says_deselect_then_select(
     [blocker] = await _not_applied(tender)
 
     assert (blocker["target_type"], blocker["target_id"]) == ("knowledge_item", str(item))
-    assert blocker["message"] == _FAILED.format(name="'ISO 27001 certificate'") + (
-        "'ISO 27001 certificate' is selected for this bid. To re-run it, deselect it and then "
-        "select it again on the Knowledge selections page."
+    assert blocker["reason"] == "item_selected"
+    assert blocker["labels"] == {"item_title": "ISO 27001 certificate"}
+    assert _sentence(blocker) == _FAILED.format(name="'ISO 27001 certificate'") + (
+        "It is selected for this bid. To apply the change, deselect it and select it again "
+        "on the Knowledge selections page."
     )
 
 
@@ -120,9 +129,10 @@ async def test_a_failed_reanalysis_of_a_deselected_item_says_select_then_deselec
 
     [blocker] = await _not_applied(tender)
 
-    assert blocker["message"] == _FAILED.format(name="'Past project: harbour dredging'") + (
-        "'Past project: harbour dredging' is deselected for this bid. To re-run it, select it "
-        "and then deselect it again on the Knowledge selections page."
+    assert blocker["reason"] == "item_deselected"
+    assert _sentence(blocker) == _FAILED.format(name="'Past project: harbour dredging'") + (
+        "It is not selected for this bid. To apply the change, select it and deselect it "
+        "again on the Knowledge selections page."
     )
 
 
@@ -159,18 +169,24 @@ async def test_only_a_completed_reanalysis_after_the_failure_clears_it():
     assert [b["target_id"] for b in await _not_applied(tender)] == [str(item)]
 
 
-async def test_a_deleted_item_is_named_by_its_id_and_points_to_the_waiver():
+async def test_a_deleted_item_is_its_target_only_and_points_to_the_waiver():
     """B5. A claim's item has no foreign key (it outlives the item). An item
-    that no longer exists cannot be selected, so the message says it cannot
-    be re-run and that the final gate's waiver is the way on (PR 40's
-    review)."""
+    that no longer exists cannot be selected, so the sentence says the
+    change cannot be applied again and that a waiver is the way on (PR 40's
+    review). PR 55: the id is the blocker's target and is never shown in a
+    sentence (the test was named "...is_named_by_its_id..." while the old
+    sentence printed the id)."""
     _org, tender = await _bid("not-applied-deleted")
     gone = uuid.uuid4()
     await _claim(tender, gone, 5, "failed")
 
     [blocker] = await _not_applied(tender)
 
-    assert blocker["message"] == _FAILED.format(name=f"knowledge item {gone}") + (
-        "The item no longer exists, so its reanalysis cannot be re-run. To proceed, approve the "
-        "final gate with Waive outstanding blockers ticked."
+    assert (blocker["reason"], blocker["target_id"]) == ("item_gone", str(gone))
+    assert blocker["labels"] == {"item_title": None}
+    assert str(gone) not in _sentence(blocker)
+    assert _sentence(blocker) == (
+        "A change to a knowledge item that no longer exists was not applied to this bid, so "
+        "compliance answers, approvals and the proposal's support may not reflect it. It "
+        "cannot be applied again. To go on, sign off with a waiver and give the reason."
     )

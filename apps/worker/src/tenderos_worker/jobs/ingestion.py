@@ -4,16 +4,14 @@ import uuid
 from tenderos_backend.db.models.document import CHUNK_ORIGIN_PARSED
 from tenderos_backend.db.storage import storage
 from tenderos_backend.db.unit_of_work import UnitOfWork
-from tenderos_backend.domain.ingestion_failures import (
-    Stage,
-    UnsupportedDocumentTypeError,
-    failure_code,
-)
+from tenderos_backend.domain.ingestion_failures import Stage, UnsupportedDocumentTypeError
 from tenderos_backend.ingestion.chunk import ChunkDraft, ExtractedBlock, build_chunks
 from tenderos_backend.ingestion.embed import embed_texts
 from tenderos_backend.ingestion.parse_docx import parse_docx
 from tenderos_backend.ingestion.parse_pdf import parse_pdf
 from tenderos_backend.ingestion.parse_xlsx import parse_xlsx
+
+from tenderos_worker.jobs.ingestion_failure_mapping import failure_code
 
 logger = logging.getLogger(__name__)
 
@@ -172,7 +170,8 @@ async def parse_and_embed_document(document_id: str) -> None:
         await uow.commit()
 
     # PR 54: the stage the job is in decides the failure's code together
-    # with the exception (domain/ingestion_failures.py), so it is tracked
+    # with the exception (jobs/ingestion_failure_mapping.py; the codes and
+    # their sentences are domain/ingestion_failures.py), so it is tracked
     # here and read in the handler below.
     stage: Stage = "fetch"
     try:

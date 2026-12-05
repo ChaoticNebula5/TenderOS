@@ -119,6 +119,25 @@ class ReadinessChangedError(APIError):
         )
 
 
+class WaiverReasonRequiredError(APIError):
+    # PR 55: a waiver is the recorded choice to submit with blockers open,
+    # so it has to say why. Approving a final gate with waive=true and notes
+    # that are missing, empty or only whitespace is refused before readiness
+    # is read or generated, so the refused request stores no report and
+    # writes nothing. 422, as GATE_TARGET_UPDATES: the request itself is
+    # incomplete; the 409s on this route are for the bid's state. Refused
+    # whether or not the bid turns out ready: whether there is anything to
+    # waive is only known after the recompute, and a rule that depended on
+    # it would refuse some requests after storing a report. Waivers recorded
+    # before PR 55 without a reason stay as they are.
+    def __init__(self) -> None:
+        super().__init__(
+            422,
+            "WAIVER_REASON_REQUIRED",
+            "A waiver needs a reason. Say in the notes why this bid goes ahead with open blockers.",
+        )
+
+
 class GateTargetUpdatesError(APIError):
     # Plan item 21's note with item 67's gate-target note (PR 16, user
     # decision 2026-11-17): a gate decision decides the gate only. Each item
@@ -190,6 +209,21 @@ class RequirementRejectedAPIError(APIError):
             "REQUIREMENT_REJECTED",
             "A rejected requirement cannot be merged or split; bring it back first.",
             details={"display_codes": ", ".join(display_codes)},
+        )
+
+
+class RequirementTextChangedAPIError(APIError):
+    # PR 55: a split names the wording the person saw (expected_text); the
+    # requirement's stored wording is no longer that. 409, as the other
+    # state refusals here: the request is well formed, and reading the
+    # requirement again clears it. Nothing is written. It stops a second
+    # click of the same split (the first rewrote the wording) and a split
+    # made from a page that an edit, merge or split has since made stale.
+    def __init__(self) -> None:
+        super().__init__(
+            409,
+            "REQUIREMENT_TEXT_CHANGED",
+            "This requirement's wording changed since you opened it. Read it again, then split it.",
         )
 
 

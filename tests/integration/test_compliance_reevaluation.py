@@ -30,6 +30,7 @@ from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.session import get_session
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain import readiness_wording
 from tenderos_backend.domain.services import compliance_service, readiness_service
 from tenderos_backend.domain.services.compliance_service import (
     SufficiencyResult,
@@ -280,10 +281,16 @@ async def test_readiness_blocks_on_a_reopened_decision_only_until_it_is_approved
     assert [(b["target_type"], b["target_id"]) for b in blockers] == [
         ("compliance_entry", str(reopened_entry))
     ]
-    assert blockers[0]["message"] == (
-        "The compliance decision for requirement REQ-001 was reopened: the analysis now says "
-        "non_compliant, the reviewer decided fully_compliant. Approve it again or change it on "
-        "the Compliance page."
+    # PR 55: the report stores both statuses as facts; the sentence is built
+    # from them when the API answers, in the redesign's words.
+    assert blockers[0]["facts"] == {
+        "automated_status": "non_compliant",
+        "status": "fully_compliant",
+    }
+    assert blockers[0]["labels"] == {"requirement_code": "REQ-001"}
+    assert readiness_wording.render(blockers[0]).message == (
+        "TenderOS now says Not met for REQ-001; the reviewer's answer is Met. Approve the "
+        "answer again or change it on the Compliance page."
     )
 
     await approve_compliance_entry(reopened_entry, uuid.uuid4(), shown_status="fully_compliant")
@@ -365,7 +372,7 @@ async def test_an_entry_already_reopened_writes_no_second_event():
     )
     assert len(await _events(entry_id)) == 1
     blockers, count = await _reopened(tender_id)
-    assert count == 1 and "the analysis now says non_compliant" in blockers[0]["message"]
+    assert count == 1 and blockers[0]["facts"]["automated_status"] == "non_compliant"
 
 
 async def test_an_override_landing_while_a_reevaluation_runs_is_kept_on_an_unchanged_answer():

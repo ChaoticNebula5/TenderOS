@@ -231,6 +231,7 @@ async def test_split_requirement_keeps_the_original_as_its_first_part():
         ],
         org_id,
         uuid.uuid4(),
+        expected_text=original.requirement_text,
     )
 
     assert len(created) == 2

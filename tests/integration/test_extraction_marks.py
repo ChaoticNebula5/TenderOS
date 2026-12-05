@@ -48,6 +48,7 @@ from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.session import get_session
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain import readiness_wording
 from tenderos_backend.domain.services import document_service, readiness_service
 from tenderos_backend.orchestration.nodes import requirement_extraction
 from tenderos_backend.orchestration.nodes.requirement_extraction import (
@@ -60,9 +61,11 @@ pytestmark = pytest.mark.asyncio
 
 _DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 _XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+# PR 55: a report stores each blocker's reason and facts; the sentences here
+# are what the API builds from them when it answers.
 _NEW_RUN = (
-    "Start a new run on the Upload page to extract its requirements. If a run is still open, "
-    "first cancel it there or request changes at its gate."
+    "Start a new run on the Upload page to take them. If a run is still open, first cancel "
+    "it there or request changes at its review."
 )
 
 
@@ -199,7 +202,7 @@ async def _marks(document_id: uuid.UUID) -> list[uuid.UUID | None]:
 async def _not_extracted(tender_id: uuid.UUID) -> list[tuple[str | None, str]]:
     result = await readiness_service.evaluate_readiness(tender_id)
     return [
-        (b["target_id"], b["message"])
+        (b["target_id"], readiness_wording.render(b).message)
         for b in result.blockers
         if b["category"] == readiness_service.DOCUMENT_NOT_EXTRACTED
     ]
@@ -243,7 +246,7 @@ async def test_a_chunk_parsed_during_the_extraction_stays_unread(monkeypatch):
     assert await _not_extracted(tender_id) == [
         (
             str(late[0]),
-            "Document 'amendment_2.docx' has not been read by requirement extraction. "
+            "Requirements have not been taken from 'amendment_2.docx'. "
             + _NEW_RUN
             + " Then review the requirements it changes.",
         )
@@ -342,8 +345,8 @@ async def test_a_reparse_with_one_new_chunk_leaves_exactly_that_one_unread(monke
     assert await _not_extracted(tender_id) == [
         (
             str(document_id),
-            "Document 'rfp.docx' changed after the last requirement extraction "
-            "(1 of 2 parts not read). " + _NEW_RUN,
+            "'rfp.docx' changed after requirements were taken: 1 of 2 parts have not been "
+            "read. " + _NEW_RUN,
         )
     ]
 
@@ -366,11 +369,11 @@ async def test_a_document_no_extraction_read_blocks_whatever_its_doc_type(monkey
         [
             (
                 str(notice),
-                "Document 'notice.docx' has not been read by requirement extraction. " + _NEW_RUN,
+                "Requirements have not been taken from 'notice.docx'. " + _NEW_RUN,
             ),
             (
                 str(amendment),
-                "Document 'amendment_2.docx' has not been read by requirement extraction. "
+                "Requirements have not been taken from 'amendment_2.docx'. "
                 + _NEW_RUN
                 + " Then review the requirements it changes.",
             ),
@@ -397,8 +400,8 @@ async def test_a_parsed_document_with_no_readable_text_blocks(monkeypatch):
     assert await _not_extracted(tender_id) == [
         (
             str(blank),
-            "Document 'addendum_3.docx' has no readable text, so no requirements could be "
-            "extracted from it. Check the file; a scan may not have been read.",
+            "'addendum_3.docx' has no readable text, so no requirements could be taken from "
+            "it. Check the file; a scan may not have been read.",
         )
     ]
 

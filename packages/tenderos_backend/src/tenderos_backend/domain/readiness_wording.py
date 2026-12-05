@@ -1,0 +1,340 @@
+"""The words a person reads for a readiness blocker (PR 55, decision 0151).
+
+readiness_service.py decides the facts and stores them
+(domain/readiness_blockers.py); this module turns one stored blocker into a
+title and a sentence when the API answers. It reads no database and is
+stored nowhere, and the report's content hash never reads it, so any
+sentence here can be reworded at any time and no report changes identity.
+
+Rules for every title and sentence:
+
+- no raw id, no code name and no status name: a status is said in the
+  redesign's words (Met, Partly met, Not met), a finding's category or type
+  through the label tables below;
+- the redesign's names for the screens' work: "the final check", never
+  "red team"; "sign off with a waiver";
+- who decided and when is its own line (decision_line), built with the
+  person's name by the API when it answers. A name can change and an
+  account can go, so no name is stored in a report.
+
+One row per (category, reason) in readiness_blockers.REASONS, no more and
+no fewer (tests/unit/test_readiness_wording.py).
+"""
+
+from collections.abc import Mapping
+from datetime import date, datetime
+from typing import Any, NamedTuple
+
+from tenderos_backend.core.ist import to_ist
+from tenderos_backend.domain import ingestion_failures
+from tenderos_backend.domain import readiness_blockers as rb
+
+
+class Wording(NamedTuple):
+    title: str
+    message: str
+
+
+TITLES: dict[str, str] = {
+    rb.UNRESOLVED_MANDATORY_REQUIREMENT: "Mandatory requirement has no answer",
+    rb.MANDATORY_REQUIREMENT_NOT_MET: "Mandatory requirement marked Not met",
+    rb.COMPLIANCE_DECISION_PREDATES_EDIT: "Wording changed after its answer",
+    rb.REOPENED_COMPLIANCE_DECISION: "Compliance answer reopened",
+    rb.COMPLIANT_DECISION_WITHOUT_VALID_EVIDENCE: "Answer without valid evidence",
+    rb.CRITICAL_REDTEAM_FINDING: "Critical problem open in the proposal",
+    rb.MISSING_MANDATORY_SUBMISSION_ITEM: "Required submission document missing",
+    rb.UNAPPROVED_REQUIRED_COMMERCIAL_ITEM: "Serious pricing issue open",
+    rb.ROLE_WITH_NO_SELECTED_CANDIDATE: "Role with nobody selected",
+    rb.SELECTED_EMPLOYEE_REMOVED: "Selected person left the roster",
+    rb.RED_TEAM_REVIEW_INCOMPLETE: "Final check not complete",
+    rb.DOCUMENT_NOT_PARSED: "Document not read",
+    rb.DOCUMENT_NOT_EXTRACTED: "Requirements not taken from a document",
+    rb.REANALYSIS_NOT_APPLIED: "Knowledge change not applied",
+    rb.STALE_GRAPH_PROJECTION: "Links out of date",
+}
+
+# A blocker stored before PR 55 whose category this table does not know.
+UNKNOWN_TITLE = "Readiness blocker"
+
+# A compliance status in the redesign's words.
+STATUS_WORDS: dict[str, str] = {
+    "fully_compliant": "Met",
+    "partially_compliant": "Partly met",
+    "non_compliant": "Not met",
+    "not_reviewed": "Not reviewed",
+    "clarification_required": "Needs clarification",
+    "evidence_unavailable": "No evidence",
+}
+UNKNOWN_STATUS = "an answer"
+
+# A final-check finding's category, as it reads after "Open problem: ".
+# These are the categories the code itself writes (redteam_checks.py and
+# graph_service.GRAPH_CONTRADICTION_CATEGORIES) and the ones the model has
+# been seen to write. The model's category is a free string, so any other
+# value reads UNKNOWN_FINDING; the raw value is never shown.
+FINDING_WORDS: dict[str, str] = {
+    "deselected_fact_in_use": "a deselected knowledge item that is still used",
+    "removed_employee_committed": "a person removed from the roster who is still named",
+    "archived_employee_selected": "a selected person who has left the roster",
+    "unsupported_claim": "a claim with no support",
+    "unsupported_grounded_claim": "a claim whose support no longer holds",
+    "missed_mandatory_requirement": "a mandatory requirement the proposal does not answer",
+    "expired_certification": "a certification that has expired",
+    "missing_mandatory_submission_item": "a required submission document that is missing",
+    "pricing_mismatch": "a price that differs from the price workbook",
+    "role_qualification_gap": "a selected person who does not meet a role's qualification",
+    "internal_inconsistency": "a contradiction inside the proposal",
+    "requirement_misalignment": "a claim that does not match its requirement",
+    "vague_claim": "a claim that is too vague",
+    "overstated_claim": "a claim that overstates",
+}
+UNKNOWN_FINDING = "a critical problem the final check found"
+
+# A pricing finding's type (the check constraint's eight), as it starts a
+# sentence.
+PRICING_WORDS: dict[str, str] = {
+    "missing_cell": "A missing price",
+    "formula_error": "A formula error",
+    "wrong_total": "A total that does not add up",
+    "currency_mismatch": "A currency mismatch",
+    "duplicate_cost": "A cost counted twice",
+    "cross_doc_mismatch": "A price that differs between documents",
+    "unpriced_requirement": "A requirement with no price",
+    "needs_human_review": "A price that needs a person's check",
+}
+UNKNOWN_PRICING = "A pricing issue"
+
+_NEW_RUN = (
+    "Start a new run on the Upload page to take them. If a run is still open, first cancel "
+    "it there or request changes at its review."
+)
+_AMENDMENT = " Then review the requirements it changes."
+_NOT_REFLECTED = "so compliance answers, approvals and the proposal's support may not reflect it."
+_WAIVE = "sign off with a waiver and give the reason."
+
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _day(value: date) -> str:
+    return f"{value.day} {_MONTHS[value.month - 1]} {value.year}"
+
+
+def _status(code: Any) -> str:
+    return STATUS_WORDS.get(code, UNKNOWN_STATUS)
+
+
+def _quoted(labels: Mapping[str, Any], key: str, missing: str) -> str:
+    """A label in quotes, or plain words when the report has none (the row
+    it named is gone)."""
+    value = labels.get(key)
+    return f"'{value}'" if value else missing
+
+
+def _evidence_parts(reason: str, labels: Mapping[str, Any]) -> str:
+    parts = []
+    for item in labels.get("evidence") or []:
+        name = f"'{item.get('title') or 'untitled'}'"
+        if reason == "expired":
+            expired_on = item.get("expired_on")
+            when = f" on {_day(date.fromisoformat(expired_on))}" if expired_on else ""
+            parts.append(f"{name} expired{when}")
+        elif reason == "unverified":
+            parts.append(f"{name} is not verified")
+        else:
+            parts.append(f"{name} was withdrawn")
+    return " and ".join(parts)
+
+
+def _sentence(stored: Mapping[str, Any]) -> str:
+    category, reason = stored["category"], stored.get("reason")
+    facts: Mapping[str, Any] = stored.get("facts") or {}
+    labels: Mapping[str, Any] = stored.get("labels") or {}
+    req = labels.get("requirement_code") or "A requirement"
+    req_inline = labels.get("requirement_code") or "a requirement"
+    file = _quoted(labels, "file_name", "A document")
+    role = _quoted(labels, "role_name", "A role")
+    # The same two inside a sentence.
+    file_inline = _quoted(labels, "file_name", "a document")
+    role_inline = _quoted(labels, "role_name", "a role")
+
+    if category == rb.UNRESOLVED_MANDATORY_REQUIREMENT:
+        if reason == "not_checked":
+            return (
+                f"{req} is mandatory and has not been checked for compliance yet. "
+                "A new run checks it."
+            )
+        if reason == "needs_clarification":
+            return (
+                f"{req} is mandatory and is waiting on a clarification. Decide it on the "
+                "Compliance page when the answer is in."
+            )
+        if reason == "no_evidence":
+            return (
+                f"{req} is mandatory and no evidence was found for it. Add evidence, or "
+                "decide it on the Compliance page."
+            )
+        return (
+            f"{req} is mandatory and has no compliance answer yet. Decide it on the "
+            "Compliance page."
+        )
+    if category == rb.MANDATORY_REQUIREMENT_NOT_MET:
+        return (
+            f"{req} is mandatory and marked Not met. If that is wrong, change it on the "
+            f"Compliance page. To submit without meeting it, {_WAIVE}"
+        )
+    if category == rb.COMPLIANCE_DECISION_PREDATES_EDIT:
+        return (
+            f"The wording of {req_inline} changed after its compliance answer was given. Check "
+            "the answer against the new wording on the Compliance page, then approve it again "
+            "or change it."
+        )
+    if category == rb.REOPENED_COMPLIANCE_DECISION:
+        return (
+            f"TenderOS now says {_status(facts.get('automated_status'))} for {req_inline}; the "
+            f"reviewer's answer is {_status(facts.get('status'))}. Approve the answer again or "
+            "change it on the Compliance page."
+        )
+    if category == rb.COMPLIANT_DECISION_WITHOUT_VALID_EVIDENCE:
+        marked = f"{req} is marked {_status(facts.get('status'))} but"
+        parts = _evidence_parts(reason, labels) if reason and reason != "none_valid" else ""
+        if not parts:
+            return f"{marked} has no verified, currently valid evidence."
+        return f"{marked} its evidence {parts}."
+    if category == rb.CRITICAL_REDTEAM_FINDING:
+        finding = FINDING_WORDS.get(str(labels.get("finding_category")), UNKNOWN_FINDING)
+        return f"Open problem: {finding}. Resolve it on the Final check page."
+    if category == rb.MISSING_MANDATORY_SUBMISSION_ITEM:
+        return f"{_quoted(labels, 'item_name', 'A submission document')} is required and missing."
+    if category == rb.UNAPPROVED_REQUIRED_COMMERCIAL_ITEM:
+        finding = PRICING_WORDS.get(str(facts.get("finding_type")), UNKNOWN_PRICING)
+        return f"{finding} in the price workbook is not resolved."
+    if category == rb.ROLE_WITH_NO_SELECTED_CANDIDATE:
+        return f"{role} has nobody selected."
+    if category == rb.SELECTED_EMPLOYEE_REMOVED:
+        person = labels.get("person_name")
+        if person:
+            who = f"{person}, selected for {role_inline},"
+        else:
+            who = f"The person selected for {role_inline}"
+        return f"{who} has left the roster. Select someone else."
+    if category == rb.RED_TEAM_REVIEW_INCOMPLETE:
+        if reason == "never_run":
+            return "The final check has not run for this bid. Run the final check."
+        if reason == "last_pass_failed":
+            return "The last final check failed. Run the final check again."
+        if reason == "graph_not_checked":
+            return (
+                "The last final check could not read the links between requirements, evidence "
+                "and the proposal. Run the final check again."
+            )
+        return "The bid changed after the last final check. Run the final check again."
+    if category == rb.DOCUMENT_NOT_PARSED:
+        if reason == "no_documents":
+            return "The bid has no documents."
+        if reason == "failed":
+            why = ingestion_failures.message_for(facts.get("failure_code"))
+            return f"{file} could not be read. {why or 'Process the document again.'}"
+        # Never "is still being read": a document left waiting may be stuck
+        # (plan item 99), so the sentence claims no progress.
+        return f"{file} has not been read yet. If this does not change, process the document again."
+    if category == rb.DOCUMENT_NOT_EXTRACTED:
+        if reason == "no_text":
+            return (
+                f"{file} has no readable text, so no requirements could be taken from it. "
+                "Check the file; a scan may not have been read."
+            )
+        if reason == "not_read":
+            sentence = f"Requirements have not been taken from {file_inline}. {_NEW_RUN}"
+        else:
+            sentence = (
+                f"{file} changed after requirements were taken: {facts.get('parts_unread')} of "
+                f"{facts.get('parts_total')} parts have not been read. {_NEW_RUN}"
+            )
+        return sentence + (_AMENDMENT if facts.get("amendment") else "")
+    if category == rb.REANALYSIS_NOT_APPLIED:
+        if reason == "item_gone":
+            return (
+                "A change to a knowledge item that no longer exists was not applied to this "
+                f"bid, {_NOT_REFLECTED} It cannot be applied again. To go on, {_WAIVE}"
+            )
+        item = _quoted(labels, "item_title", "a knowledge item")
+        failed = f"The change to {item} was not applied to this bid, {_NOT_REFLECTED}"
+        if reason == "item_selected":
+            return (
+                f"{failed} It is selected for this bid. To apply the change, deselect it and "
+                "select it again on the Knowledge selections page."
+            )
+        return (
+            f"{failed} It is not selected for this bid. To apply the change, select it and "
+            "deselect it again on the Knowledge selections page."
+        )
+    if category == rb.STALE_GRAPH_PROJECTION:
+        if reason == "unreachable":
+            return (
+                "The links between requirements, evidence and the proposal could not be "
+                "checked: the graph store did not answer. Check readiness again."
+            )
+        # What rebuilds them (checked in PR 55): a run's own step, and the
+        # Graph page, which asks for a rebuild when a trace it opens finds
+        # them behind. A state change alone does not, and neither does
+        # checking readiness again.
+        return (
+            "The links between requirements, evidence and the proposal are behind the bid. "
+            "A run rebuilds them, and so does opening a trace on the Graph page. Then check "
+            "readiness again."
+        )
+    raise KeyError(category)
+
+
+def render(stored: Mapping[str, Any]) -> Wording:
+    """The title and sentence for one stored blocker. A blocker stored
+    before PR 55 holds its own sentence and no facts: it keeps that
+    sentence, under its category's title."""
+    title = TITLES.get(stored.get("category", ""), UNKNOWN_TITLE)
+    if rb.is_stored_wording(stored):
+        return Wording(title, str(stored.get("message") or ""))
+    return Wording(title, _sentence(stored))
+
+
+def when_ist(instant: str | datetime) -> str:
+    """An instant as a person in India reads it: "3 Dec 2026, 14:05 IST"."""
+    value = datetime.fromisoformat(instant) if isinstance(instant, str) else instant
+    local = to_ist(value)
+    return f"{_day(local.date())}, {local:%H:%M} IST"
+
+
+_DECISION_VERBS: dict[str, str] = {
+    "decided": "Decided",
+    "approved": "Approved",
+    "changed_wording": "Wording changed",
+    "selected": "Selected",
+    "deselected": "Deselected",
+    "marked_missing": "Marked missing",
+}
+
+
+def decision_line(stored: Mapping[str, Any], name: str | None) -> str | None:
+    """Who made the decision behind a blocker and when, as one line, or None
+    when no decision is behind it. `name` is the person's name as the API
+    read it now; None (the account is gone) leaves the person out and never
+    shows the id."""
+    kind = stored.get("decision_kind")
+    if kind == rb.ANALYSED:
+        at = stored.get("analysed_at")
+        return f"Answered by TenderOS on {when_ist(at)}." if at else "Answered by TenderOS."
+    verb = _DECISION_VERBS.get(kind or "")
+    at = stored.get("decided_at")
+    if verb is None or at is None:
+        return None
+    by = f" by {name}" if name else ""
+    return f"{verb}{by} on {when_ist(at)}."
+
+
+def added_line(stored: Mapping[str, Any], name: str | None) -> str | None:
+    """Who added a document blocker's file and when. Not a decision, and not
+    in the report's hash."""
+    at = stored.get("added_at")
+    if at is None:
+        return None
+    by = f" by {name}" if name else ""
+    return f"Added{by} on {when_ist(at)}."

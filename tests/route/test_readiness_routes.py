@@ -13,6 +13,7 @@ fix (tests/route/conftest.py's autouse _no_pooling_for_neo4j/_clean_neo4j)
 since check_freshness reaches Neo4j regardless of which branch it takes.
 """
 
+import re
 import uuid
 
 import pytest
@@ -20,6 +21,27 @@ from fastapi.testclient import TestClient
 from tenderos_backend.db.unit_of_work import UnitOfWork
 
 pytestmark = pytest.mark.asyncio
+
+# PR 55: a blocker is served with its code (category, reason), the server's
+# words (title, message), its facts and its labels. These are the parts a
+# test can write out in full; the people and times are asserted beside them.
+_CORE = (
+    "category",
+    "reason",
+    "target_type",
+    "target_id",
+    "title",
+    "message",
+    "facts",
+    "labels",
+    "stored_wording",
+)
+# "Added on 5 Dec 2026, 14:05 IST." with no name: nobody is recorded.
+_ADDED_ON = re.compile(r"Added on \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} IST\.")
+
+
+def _core(served: dict) -> dict:
+    return {key: served[key] for key in _CORE}
 
 
 async def test_get_readiness_404s_before_any_report_has_been_generated(
@@ -167,12 +189,19 @@ async def test_generate_readiness_returns_a_removed_selected_employee_blocker(
     assert after.status_code == 200, after.text
     body = after.json()
     assert body["tender_state_version"] == before["tender_state_version"] + 1
-    assert [b for b in body["blockers"] if b["category"] == "selected_employee_removed"] == [
+    assert [_core(b) for b in body["blockers"] if b["category"] == "selected_employee_removed"] == [
         {
             "category": "selected_employee_removed",
+            "reason": None,
             "target_type": "role_match",
             "target_id": str(match.id),
-            "message": "Role 'Site Lead' is filled by an employee removed from the roster.",
+            "title": "Selected person left the roster",
+            "message": (
+                "Removed Lead, selected for 'Site Lead', has left the roster. Select someone else."
+            ),
+            "facts": {"employee_item_id": str(item.id)},
+            "labels": {"role_name": "Site Lead", "person_name": "Removed Lead"},
+            "stored_wording": False,
         }
     ]
     assert body["counts"]["selected_employees_removed"] == 1
@@ -210,14 +239,27 @@ async def test_readiness_routes_return_a_document_not_parsed_blocker(
     for response in (generated, shown):
         assert response.status_code == 200, response.text
         body = response.json()
-        assert [b for b in body["blockers"] if b["category"] == "document_not_parsed"] == [
+        served = [b for b in body["blockers"] if b["category"] == "document_not_parsed"]
+        assert [_core(b) for b in served] == [
             {
                 "category": "document_not_parsed",
+                "reason": "failed",
                 "target_type": "document",
                 "target_id": str(document.id),
-                "message": "Document 'pricing.xlsx' failed to parse. Retry it on the Upload page.",
+                "title": "Document not read",
+                # No ingestion run recorded a failure code for this row, so
+                # the sentence gives the general next step.
+                "message": "'pricing.xlsx' could not be read. Process the document again.",
+                "facts": {"failure_code": None, "parse_status": "failed"},
+                "labels": {"file_name": "pricing.xlsx"},
+                "stored_wording": False,
             }
         ]
+        # Nobody is recorded as having added this row (the test wrote it
+        # directly), so the line gives the time alone and no name.
+        assert served[0]["added_by"] is None and served[0]["added_by_name"] is None
+        assert _ADDED_ON.fullmatch(served[0]["added_line"]), served[0]["added_line"]
+        assert served[0]["decided_line"] is None
         assert body["counts"]["documents_not_parsed"] == 1
 
 
@@ -262,15 +304,21 @@ async def test_readiness_routes_return_a_document_not_extracted_blocker(
     for response in (generated, shown):
         assert response.status_code == 200, response.text
         body = response.json()
-        assert [b for b in body["blockers"] if b["category"] == "document_not_extracted"] == [
+        served = [b for b in body["blockers"] if b["category"] == "document_not_extracted"]
+        assert [_core(b) for b in served] == [
             {
                 "category": "document_not_extracted",
+                "reason": "not_read",
                 "target_type": "document",
                 "target_id": str(document.id),
-                "message": "Document 'amendment_2.pdf' has not been read by requirement "
-                "extraction. Start a new run on the Upload page to extract its requirements. "
-                "If a run is still open, first cancel it there or request changes at its gate. "
-                "Then review the requirements it changes.",
+                "title": "Requirements not taken from a document",
+                "message": "Requirements have not been taken from 'amendment_2.pdf'. Start a "
+                "new run on the Upload page to take them. If a run is still open, first cancel "
+                "it there or request changes at its review. Then review the requirements it "
+                "changes.",
+                "facts": {"amendment": True, "parts_total": None, "parts_unread": None},
+                "labels": {"file_name": "amendment_2.pdf"},
+                "stored_wording": False,
             }
         ]
         assert body["counts"]["documents_not_extracted"] == 1

@@ -254,10 +254,12 @@ async def test_split_one_requirement_into_two():
         resp = await client.post(
             f"/requirements/{requirements[0]['id']}/split",
             json={
+                # PR 55: the wording the person saw.
+                "expected_text": "Bidders must submit form G and form H.",
                 "new_items": [
                     {"requirement_text": "Bidders must submit form G."},
                     {"requirement_text": "Bidders must submit form H."},
-                ]
+                ],
             },
             headers=headers,
         )
@@ -350,7 +352,10 @@ async def test_a_split_into_one_part_is_refused_before_anything_is_written():
 
         resp = await client.post(
             f"/requirements/{requirements[0]['id']}/split",
-            json={"new_items": [{"requirement_text": "N only."}]},
+            json={
+                "expected_text": "Bidders must submit N.",
+                "new_items": [{"requirement_text": "N only."}],
+            },
             headers=headers,
         )
 
@@ -372,7 +377,10 @@ async def test_splitting_a_rejected_requirement_answers_409():
 
         resp = await client.post(
             f"/requirements/{requirements[0]['id']}/split",
-            json={"new_items": [{"requirement_text": "L1."}, {"requirement_text": "L2."}]},
+            json={
+                "expected_text": "Bidders must submit L.",
+                "new_items": [{"requirement_text": "L1."}, {"requirement_text": "L2."}],
+            },
             headers=headers,
         )
 

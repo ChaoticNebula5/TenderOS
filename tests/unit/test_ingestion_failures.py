@@ -1,5 +1,6 @@
 """PR 54 (decision 0150): why a parse failed is one of six fixed codes, each
-with one fixed sentence (domain/ingestion_failures.py).
+with one fixed sentence (domain/ingestion_failures.py; the mapping from an
+exception to a code is the worker's, jobs/ingestion_failure_mapping.py).
 
 - The six codes are written in three places that cannot import each other's
   list safely (the model, migration 057, the messages). They must be the
@@ -25,9 +26,12 @@ from tenderos_backend.domain.ingestion_failures import (
     CODES,
     MESSAGES,
     UnsupportedDocumentTypeError,
-    failure_code,
     message_for,
 )
+
+# PR 55: the mapping from an exception to a code is the worker's; the codes
+# and sentences stay in the domain module the API reads.
+from tenderos_worker.jobs.ingestion_failure_mapping import failure_code
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 MIGRATION = (

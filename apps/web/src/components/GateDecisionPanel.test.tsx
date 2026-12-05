@@ -220,6 +220,44 @@ describe("GateSummary - each gate_type renders its own typed fields", () => {
     expect(screen.getByText("Not ready")).toHaveClass("status-badge--blocked");
     expect(screen.getByText("REQ-001 has no resolved compliance decision.")).toBeInTheDocument();
   });
+
+  // PR 55 (decision 0151): the title, the sentence and the who-and-when
+  // lines are the response's, shown as they are.
+  it("final_readiness - each blocker in the response's words: title, sentence, who and when", () => {
+    const gate = finalReadinessGate({ ready: false });
+    gate.summary.blockers = [
+      {
+        category: "mandatory_requirement_not_met",
+        target_type: "requirement",
+        target_id: "33333333-3333-3333-3333-333333333333",
+        title: "A title only the response knows",
+        message: "ELIG-001 is mandatory and marked Not met.",
+        decided_line: "Decided by Asha Rao on 3 Dec 2026, 14:05 IST.",
+      },
+      {
+        category: "document_not_parsed",
+        target_type: "document",
+        target_id: "44444444-4444-4444-4444-444444444444",
+        title: "Document not read",
+        message: "'rates.xlsx' could not be read.",
+        added_line: "Added by Ravi Menon on 2 Dec 2026, 09:40 IST.",
+      },
+    ];
+    const { container } = render(<GateDecisionPanel gate={gate} onDecided={vi.fn()} />);
+
+    const items = Array.from(container.querySelectorAll(".gate-blockers > li")).map(
+      (li) => li.textContent,
+    );
+    expect(items).toEqual([
+      "A title only the response knows ELIG-001 is mandatory and marked Not met." +
+        "Decided by Asha Rao on 3 Dec 2026, 14:05 IST.",
+      "Document not read 'rates.xlsx' could not be read." +
+        "Added by Ravi Menon on 2 Dec 2026, 09:40 IST.",
+    ]);
+    // Nothing is made from the category on this side.
+    expect(container.textContent).not.toContain("mandatory_requirement_not_met");
+    expect(container.textContent).not.toContain("Mandatory requirement");
+  });
 });
 
 describe("final_readiness waive flag", () => {
@@ -233,21 +271,110 @@ describe("final_readiness waive flag", () => {
     expect(screen.queryByLabelText("Waive outstanding blockers")).not.toBeInTheDocument();
   });
 
-  it("checking the box and approving sends waive: true", async () => {
+  // PR 55: a waiver needs a reason, so this one gives it.
+  it("checking the box, giving the reason and approving sends waive: true with the reason", async () => {
     const user = userEvent.setup();
     const onDecided = vi.fn();
     decideGate.mockResolvedValue(finalReadinessGate({ ready: false }));
     render(<GateDecisionPanel gate={finalReadinessGate({ ready: false })} onDecided={onDecided} />);
 
     await user.click(screen.getByLabelText("Waive outstanding blockers"));
+    await user.type(
+      screen.getByLabelText("Reason for the waiver (required to approve)"),
+      "The client accepted REQ-001 in writing.",
+    );
     await user.click(screen.getByRole("button", { name: "Approve" }));
 
+    expect(decideGate).toHaveBeenCalledWith(
+      BASE.gate_id,
+      {
+        decision: "approve",
+        waive: true,
+        notes: "The client accepted REQ-001 in writing.",
+      },
+      expect.any(String),
+    );
+    expect(onDecided).toHaveBeenCalled();
+  });
+
+  // PR 55 (decision 0151): the server refuses a waiver with no reason (422
+  // WAIVER_REASON_REQUIRED), so the panel does not send one.
+  it.each([
+    ["no notes", ""],
+    ["spaces only", "   "],
+  ])("a waiver with %s is not sent, and the panel says what is missing", async (_, typed) => {
+    const user = userEvent.setup();
+    const onDecided = vi.fn();
+    decideGate.mockResolvedValue(finalReadinessGate({ ready: false }));
+    render(<GateDecisionPanel gate={finalReadinessGate({ ready: false })} onDecided={onDecided} />);
+
+    await user.click(screen.getByLabelText("Waive outstanding blockers"));
+    if (typed !== "") await user.type(screen.getByRole("textbox"), typed);
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+
+    expect(decideGate).not.toHaveBeenCalled();
+    expect(onDecided).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "A waiver needs a reason. Say in the notes why this bid goes ahead with open blockers.",
+    );
+    // The buttons are not left busy: the reason can be typed and sent.
+    await user.type(screen.getByRole("textbox"), "Accepted by the client.");
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    expect(decideGate).toHaveBeenCalledTimes(1);
     expect(decideGate).toHaveBeenCalledWith(
       BASE.gate_id,
       expect.objectContaining({ decision: "approve", waive: true }),
       expect.any(String),
     );
-    expect(onDecided).toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("the notes read as optional until the waive box is ticked", async () => {
+    const user = userEvent.setup();
+    render(<GateDecisionPanel gate={finalReadinessGate({ ready: false })} onDecided={vi.fn()} />);
+
+    expect(screen.getByLabelText("Notes (optional)")).toBeInTheDocument();
+    await user.click(screen.getByLabelText("Waive outstanding blockers"));
+    expect(screen.queryByLabelText("Notes (optional)")).toBeNull();
+    expect(
+      screen.getByLabelText("Reason for the waiver (required to approve)"),
+    ).toBeInTheDocument();
+  });
+
+  it("only an approval needs the reason: a rejection with the box ticked is sent", async () => {
+    const user = userEvent.setup();
+    decideGate.mockResolvedValue(finalReadinessGate({ ready: false }));
+    render(<GateDecisionPanel gate={finalReadinessGate({ ready: false })} onDecided={vi.fn()} />);
+
+    await user.click(screen.getByLabelText("Waive outstanding blockers"));
+    await user.click(screen.getByRole("button", { name: "Reject" }));
+
+    expect(decideGate).toHaveBeenCalledWith(
+      BASE.gate_id,
+      expect.objectContaining({ decision: "reject", notes: null }),
+      expect.any(String),
+    );
+  });
+
+  it("shows the server's message when a waiver is refused for its reason anyway", async () => {
+    const user = userEvent.setup();
+    decideGate.mockRejectedValue(
+      new apiClient.ApiError(422, {
+        error: {
+          code: "WAIVER_REASON_REQUIRED",
+          message: "The server's own words about the missing reason.",
+        },
+      }),
+    );
+    render(<GateDecisionPanel gate={finalReadinessGate({ ready: false })} onDecided={vi.fn()} />);
+
+    await user.click(screen.getByLabelText("Waive outstanding blockers"));
+    await user.type(screen.getByRole("textbox"), "x");
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The server's own words about the missing reason.",
+    );
   });
 
   it("approving without checking the box sends waive: false", async () => {
@@ -280,8 +407,10 @@ describe("final_readiness waive flag", () => {
 });
 
 describe("notes and the waive box belong to their gate (plan item 102)", () => {
+  // By role, not by label: since PR 55 the label says "Reason for the
+  // waiver" once the waive box is ticked. The panel has one text box.
   function notesBox(): HTMLInputElement | HTMLTextAreaElement {
-    return screen.getByLabelText("Notes (optional)") as HTMLInputElement | HTMLTextAreaElement;
+    return screen.getByRole("textbox") as HTMLInputElement | HTMLTextAreaElement;
   }
   function waiveBox(): HTMLInputElement {
     return screen.getByLabelText("Waive outstanding blockers") as HTMLInputElement;

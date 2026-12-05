@@ -18,6 +18,7 @@ import uuid
 
 import pytest
 from _lock_waits import first_then_second, pause_once
+from requirement_text import wording
 from sqlalchemy import select
 from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.requirement import Requirement, RequirementCitation
@@ -179,6 +180,8 @@ async def test_a_split_during_an_extraction_waits(monkeypatch):
     extraction's commit. (Display numbers come from the bid's counter, which
     is safe on its own.)"""
     ids = await _bid()
+    # PR 55: a split names the wording the person saw; read before the race.
+    seen = await wording(ids["kept"])
     reached, release = pause_once(monkeypatch, RequirementRepository, "add_citation", after=False)
 
     extraction, split, waiting_sql = await first_then_second(
@@ -192,6 +195,7 @@ async def test_a_split_during_an_extraction_waits(monkeypatch):
             [{"requirement_text": "Part one."}, {"requirement_text": "Part two."}],
             ids["org"],
             uuid.uuid4(),
+            expected_text=seen,
         ),
         "the split did not wait for the extraction",
     )

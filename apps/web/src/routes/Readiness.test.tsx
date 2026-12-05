@@ -42,7 +42,11 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-const D6 = "Unresolved critical red-team finding: deselected_fact_in_use.";
+// PR 55: the server's sentence and title for the D6 finding, as the routes
+// send them (domain/readiness_wording.py). The page shows both as they are.
+const D6 =
+  "Open problem: a deselected knowledge item that is still used. Resolve it on the Final check page.";
+const D6_TITLE = "Critical problem open in the proposal";
 
 function report(overrides: Partial<ReadinessReportResponse> = {}): ReadinessReportResponse {
   return {
@@ -192,13 +196,15 @@ describe("Readiness (restyle batch 5)", () => {
   });
 
   // Polish pass (P7): identical blockers become one <li> with a count, the
-  // message verbatim (:1464 looks for it inside an <li>; :1459 needs at
-  // least one); categories read from a hand-written map.
-  it("groups identical blockers into one li with a count and names categories in words", async () => {
+  // sentence verbatim (:1464 looks for it inside an <li>; :1459 needs at
+  // least one). PR 55: the title is the response's, shown as it is; the page
+  // has no label of its own, so a blocker sent without a title shows none.
+  it("groups identical blockers into one li with a count, each under the response's title", async () => {
     const d6 = (id: string) => ({
       category: "critical_redteam_finding",
       target_type: "redteam_finding",
       target_id: id,
+      title: D6_TITLE,
       message: D6,
     });
     getReadiness.mockResolvedValue(
@@ -212,7 +218,8 @@ describe("Readiness (restyle batch 5)", () => {
             category: "role_with_no_selected_candidate",
             target_type: "role_requirement",
             target_id: "r1",
-            message: "Role 'Quality Lead' has no selected candidate.",
+            title: "A title only the response knows",
+            message: "Nobody is selected for 'Quality Lead'.",
           },
           {
             category: "some_new_category",
@@ -231,16 +238,67 @@ describe("Readiness (restyle batch 5)", () => {
     while (ul && ul.tagName !== "UL") ul = ul.nextElementSibling;
     const items = Array.from(ul!.querySelectorAll(":scope > li")).map((li) => li.textContent ?? "");
     expect(items).toEqual([
-      `Critical red-team finding ${D6} (3 blockers)`,
-      "Role without a selected candidate Role 'Quality Lead' has no selected candidate.",
-      "Some new category Something new.",
+      `${D6_TITLE} ${D6} (3 blockers)`,
+      "A title only the response knows Nobody is selected for 'Quality Lead'.",
+      // No title sent: the sentence alone, and no word made from the category.
+      "Something new.",
     ]);
     expect(items.filter((t) => t.includes(D6))).toHaveLength(1);
+    expect(container.textContent).not.toMatch(/some new category/i);
     // The count never splits across lines; the space before it is outside it.
     const count = ul!.querySelector(".readiness__blocker-count")!;
     expect(count.textContent).toBe("(3 blockers)");
     // The stored line still counts every blocker, not every line.
     expect(container.textContent).toMatch(/5 blockers at that version/);
+  });
+
+  // PR 55: who decided and who added the file, as the response's own lines.
+  it("shows the response's who-and-when lines under the sentence, and does not group across them", async () => {
+    const notMet = (id: string, code: string, decidedLine: string) => ({
+      category: "mandatory_requirement_not_met",
+      target_type: "requirement",
+      target_id: id,
+      title: "Mandatory requirement marked Not met",
+      message: `${code} is mandatory and marked Not met.`,
+      decided_line: decidedLine,
+    });
+    const unread = (id: string, addedLine: string) => ({
+      category: "document_not_parsed",
+      target_type: "document",
+      target_id: id,
+      title: "Document not read",
+      message: "'rates.xlsx' could not be read.",
+      added_line: addedLine,
+    });
+    getReadiness.mockResolvedValue(
+      report({
+        ready: false,
+        blockers: [
+          notMet("r1", "ELIG-001", "Decided by Asha Rao on 3 Dec 2026, 14:05 IST."),
+          // The same sentence twice, added by two people: two lines, so
+          // neither person's line is hidden behind the other's.
+          unread("d1", "Added by Asha Rao on 2 Dec 2026, 09:10 IST."),
+          unread("d2", "Added by Ravi Menon on 2 Dec 2026, 09:40 IST."),
+        ],
+      }),
+    );
+    listWorkflowRuns.mockResolvedValue([]);
+    const { container } = renderScreen();
+
+    const h2 = await screen.findByRole("heading", { name: "Blockers" });
+    let ul = h2.nextElementSibling;
+    while (ul && ul.tagName !== "UL") ul = ul.nextElementSibling;
+    const items = Array.from(ul!.querySelectorAll(":scope > li"));
+    expect(items).toHaveLength(3);
+    expect(
+      Array.from(container.querySelectorAll(".blocker-text__line")).map((el) => el.textContent),
+    ).toEqual([
+      "Decided by Asha Rao on 3 Dec 2026, 14:05 IST.",
+      "Added by Asha Rao on 2 Dec 2026, 09:10 IST.",
+      "Added by Ravi Menon on 2 Dec 2026, 09:40 IST.",
+    ]);
+    expect(items[0].textContent).toContain("ELIG-001 is mandatory and marked Not met.");
+    expect(container.querySelector(".readiness__blocker-count")).toBeNull();
   });
 
   it("labels the counts by hand, falls back to humanize, and renders them as a <dl>", async () => {
@@ -252,6 +310,22 @@ describe("Readiness (restyle batch 5)", () => {
     expect(screen.getByText("Open critical or major red-team findings")).toBeInTheDocument();
     expect(screen.getByText("Some new count")).toBeInTheDocument();
     expect(container.querySelectorAll(".readiness__counts dt")).toHaveLength(3);
+  });
+
+  it("labels PR 55's count of requirements with no compliance answer", async () => {
+    getReadiness.mockResolvedValue(
+      report({
+        counts: {
+          requirements_total: 2,
+          requirements_not_checked: 1,
+        } as unknown as ReadinessReportResponse["counts"],
+      }),
+    );
+    listWorkflowRuns.mockResolvedValue([]);
+    renderScreen();
+
+    const term = await screen.findByText("Requirements not checked for compliance yet");
+    expect(term.nextElementSibling).toHaveTextContent("1");
   });
 
   it("labels item 86's blocker and count, and shows no row for a count the stored report never had", async () => {
@@ -267,6 +341,7 @@ describe("Readiness (restyle batch 5)", () => {
             category: "selected_employee_removed",
             target_type: "role_match",
             target_id: "m1",
+            title: "Selected person left the roster",
             message: "Role 'Site Lead' is filled by an employee removed from the roster.",
           },
         ],
@@ -275,7 +350,7 @@ describe("Readiness (restyle batch 5)", () => {
     listWorkflowRuns.mockResolvedValue([]);
     const { unmount } = renderScreen();
 
-    expect(await screen.findByText("Selected employee removed from roster")).toBeInTheDocument();
+    expect(await screen.findByText("Selected person left the roster")).toBeInTheDocument();
     expect(screen.getByText("Selected employees removed from roster")).toBeInTheDocument();
     unmount();
 
@@ -306,6 +381,7 @@ describe("Readiness (restyle batch 5)", () => {
             category: "document_not_parsed",
             target_type: "document",
             target_id: "d1",
+            title: "Document not read",
             message: "Document 'pricing.xlsx' failed to parse. Retry it on the Upload page.",
           },
         ],
@@ -314,7 +390,7 @@ describe("Readiness (restyle batch 5)", () => {
     listWorkflowRuns.mockResolvedValue([]);
     renderScreen();
 
-    expect(await screen.findByText("Document not parsed")).toBeInTheDocument();
+    expect(await screen.findByText("Document not read")).toBeInTheDocument();
     expect(screen.getByText("Documents not parsed")).toBeInTheDocument();
     expect(
       screen.getByText("Document 'pricing.xlsx' failed to parse. Retry it on the Upload page.", {
@@ -340,6 +416,7 @@ describe("Readiness (restyle batch 5)", () => {
             category: "document_not_extracted",
             target_type: "document",
             target_id: "d2",
+            title: "Requirements not taken from a document",
             message,
           },
         ],
@@ -348,7 +425,7 @@ describe("Readiness (restyle batch 5)", () => {
     listWorkflowRuns.mockResolvedValue([]);
     renderScreen();
 
-    expect(await screen.findByText("Document not read by extraction")).toBeInTheDocument();
+    expect(await screen.findByText("Requirements not taken from a document")).toBeInTheDocument();
     expect(screen.getByText("Documents not read by extraction")).toBeInTheDocument();
     expect(screen.getByText(message, { exact: false })).toBeInTheDocument();
   });

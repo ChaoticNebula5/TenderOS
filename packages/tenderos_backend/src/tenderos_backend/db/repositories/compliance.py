@@ -258,6 +258,21 @@ class ComplianceRepository:
         )
         return result.scalar_one_or_none()
 
+    async def requirement_ids_with_entries(
+        self, requirement_ids: list[uuid.UUID]
+    ) -> set[uuid.UUID]:
+        """PR 55: which of these requirements have a compliance entry, for
+        the requirement responses' compliance_checked. Ids only, one query
+        for the whole list; an empty list queries nothing."""
+        if not requirement_ids:
+            return set()
+        result = await self._session.execute(
+            select(ComplianceEntry.requirement_id).where(
+                ComplianceEntry.requirement_id.in_(requirement_ids)
+            )
+        )
+        return set(result.scalars().all())
+
     async def list_compliance_entries_by_requirement_ids(
         self, requirement_ids: list[uuid.UUID]
     ) -> dict[uuid.UUID, ComplianceEntry]:

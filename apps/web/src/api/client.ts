@@ -770,6 +770,7 @@ export type HistoryActionKey =
   | "work_finished"
   | "requirement_confirmed"
   | "requirement_set_aside"
+  | "requirement_restored"
   | "requirement_edited"
   | "requirements_merged"
   | "requirement_split"
@@ -1276,11 +1277,41 @@ export interface CostBudgetGateResponse extends GateResponseBase {
   live_summary?: CostBudgetSummary | null;
 }
 
+// One readiness blocker, as the readiness routes and the final gate's
+// summary serve it (schemas/readiness.py). PR 55 (decision 0151): the server
+// writes the words. `title` and `message` hold no raw id, code or status
+// name, and a screen shows them as they are; it builds no sentence from
+// `facts`. `decided_line` and `added_line` are whole lines, in IST ("Decided
+// by Asha Rao on 3 Dec 2026, 14:05 IST."). `facts` (codes, flags, numbers,
+// ids) and `labels` (a requirement's code, a file's name) are for links and
+// filters. `stored_wording` true: a report stored before PR 55, whose
+// `message` is the sentence stored then.
+//
+// Every field added in PR 55 is always sent; they are optional here only so
+// existing test fixtures need no change (as `citations` is).
 export interface ReadinessBlocker {
   category: string;
   target_type: string;
   target_id: string | null;
   message: string;
+  reason?: string | null;
+  title?: string;
+  facts?: Record<string, unknown>;
+  labels?: Record<string, unknown>;
+  // What was done: "decided", "approved", "changed_wording", "selected",
+  // "deselected", "marked_missing", or "analysed" when the answer is
+  // TenderOS's own (then decided_by is null).
+  decision_kind?: string | null;
+  decided_by?: string | null;
+  decided_by_name?: string | null;
+  decided_at?: string | null;
+  decided_line?: string | null;
+  // Who added the file a document blocker is about. Not a decision.
+  added_by?: string | null;
+  added_by_name?: string | null;
+  added_at?: string | null;
+  added_line?: string | null;
+  stored_wording?: boolean;
 }
 
 export interface FinalReadinessGateResponse extends GateResponseBase {
@@ -1335,8 +1366,9 @@ export function decideGate(
 // ----------------------------------------------------------------------
 // G5. Requirements - mirrors apps/api/src/tenderos_api/schemas/
 // requirements.py. merge/split are real routes with no screen consuming
-// them yet (B13 plan's own §3a inventory) - not wired here; list/patch/
-// verify are screen 8's actual scope.
+// them yet (B13 plan's own §3a inventory); list/patch/verify are screen 8's
+// actual scope. Split's call is here since PR 55, so its precondition is in
+// the type before a screen exists; merge is still not wired.
 // ----------------------------------------------------------------------
 
 // PR 53 (decision 0149): where a piece of document text came from. Mirrors
@@ -1398,15 +1430,23 @@ export interface RequirementResponse {
   verification_checked_at: string | null;
   human_reviewed: boolean;
   rejected_at: string | null;
+  // PR 55: whether a compliance entry exists for it. False for a requirement
+  // set aside before compliance ran and then restored: it is in no compliance
+  // list until a new run checks it. Always sent; optional only so existing
+  // test fixtures need no change.
+  compliance_checked?: boolean;
   created_at: string;
   updated_at: string;
 }
 
+// PR 55: "restore" brings back a requirement that was set aside ("reject").
+// Both ignore field edits sent with them. A request that changes nothing and
+// carries no note writes nothing, and answers with the requirement as it is.
 export interface PatchRequirementRequest {
   requirement_text?: string | null;
   category?: string | null;
   mandatory?: boolean | null;
-  action?: "confirm" | "reject" | null;
+  action?: "confirm" | "reject" | "restore" | null;
   notes?: string | null;
 }
 
@@ -1437,6 +1477,40 @@ export function patchRequirement(
 export function verifyRequirement(requirementId: string): Promise<RequirementDetailResponse> {
   return apiFetch<RequirementDetailResponse>(`/requirements/${requirementId}/verify`, {
     method: "POST",
+  });
+}
+
+// PR 55: a split's request. `expected_text` is required: the requirement's
+// wording as the person saw it, sent back unchanged. The server compares it
+// with the stored wording, exactly, and refuses with 409
+// REQUIREMENT_TEXT_CHANGED when they differ (a second click of the same
+// split, or an edit in between), writing nothing. No screen splits yet; the
+// type is here so the one that does cannot be written without it.
+export interface SplitRequirementItem {
+  requirement_text: string;
+  category?: string | null;
+  mandatory?: boolean | null;
+}
+
+export interface SplitRequirementRequest {
+  expected_text: string;
+  // At least two.
+  new_items: SplitRequirementItem[];
+}
+
+// The code of a split's 409 when the wording changed since it was read.
+export const REQUIREMENT_TEXT_CHANGED = "REQUIREMENT_TEXT_CHANGED";
+
+// Answers with every part, the first being the original under its new words.
+// No idempotency key: the answer carries citation text by role, and a stored
+// answer must not be replayed to another role (PR 53).
+export function splitRequirement(
+  requirementId: string,
+  body: SplitRequirementRequest,
+): Promise<RequirementDetailResponse[]> {
+  return apiFetch<RequirementDetailResponse[]>(`/requirements/${requirementId}/split`, {
+    method: "POST",
+    body,
   });
 }
 
@@ -2308,12 +2382,8 @@ export function resolveRedteamFinding(
 // G11. Readiness - screen 15.
 // ----------------------------------------------------------------------
 
-export interface ReadinessBlocker {
-  category: string;
-  target_type: string;
-  target_id: string | null;
-  message: string;
-}
+// ReadinessBlocker is declared once, with the gates (PR 55): the final gate's
+// summary and these two routes serve the same model.
 
 export interface ReadinessCounts {
   requirements_total: number;
@@ -2343,6 +2413,9 @@ export interface ReadinessCounts {
   compliance_decisions_predating_edit?: number | null;
   // Plan item 131: null on a report stored before this count existed.
   mandatory_requirements_not_met?: number | null;
+  // PR 55: live requirements with no compliance entry, mandatory or not.
+  // Null on a report stored before this count existed.
+  requirements_not_checked?: number | null;
 }
 
 export interface ReadinessReportResponse {
