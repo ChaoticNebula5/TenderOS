@@ -38,6 +38,16 @@ class RequirementBase(BaseModel):
     # has none until a new run. Filled by the routes (one query for the
     # whole list), never read off the ORM row.
     compliance_checked: bool = False
+    # PR 57: the requirement's source needs a person's review, and why. The
+    # reason is a state of the source now ("not_a_source": its document is
+    # of a kind TenderOS does not read requirements from), never what
+    # somebody did; source_marked_at is since when TenderOS has recorded it,
+    # which for a requirement marked by a migration is the migration's time
+    # and not a change. Both null: not marked. A confirm, an edit or a set
+    # aside clears both; readiness blocks while any live requirement holds
+    # one. A requirement's text stays every member's, marked or not.
+    source_marked_at: datetime | None = None
+    source_mark_reason: str | None = None
     created_at: datetime
     updated_at: datetime
 

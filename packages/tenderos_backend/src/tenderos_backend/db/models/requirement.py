@@ -96,6 +96,18 @@ class RequirementCodeCounter(Base):
     last_number: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
+# PR 57 (migration 059): why a requirement's source is marked. A reason
+# names what is true of the requirement's primary source now, never what
+# somebody did:
+# - not_a_source: the source's document is of a kind requirement extraction
+#   does not read (core.document_kinds.REQUIREMENT_SOURCES), whether a
+#   person set that kind or it was guessed from the file name.
+# Only the reasons this schema can read from the source are allowed: a
+# stored reason nothing can check would be cleared as "no longer true".
+SOURCE_MARK_NOT_A_SOURCE = "not_a_source"
+SOURCE_MARK_REASONS: tuple[str, ...] = (SOURCE_MARK_NOT_A_SOURCE,)
+
+
 class Requirement(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     __tablename__ = "requirements"
     __table_args__ = (
@@ -114,6 +126,27 @@ class Requirement(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
         ),
         # 004_requirements.py
         Index("idx_requirements_tender_category", "tender_id", "category", "mandatory"),
+        # PR 57 (migration 059): the source mark. A time and a reason, both
+        # or neither; the reason is one of SOURCE_MARK_REASONS; a set-aside
+        # requirement is never marked, so setting one aside clears the mark
+        # in the same statement or is refused here.
+        CheckConstraint(
+            "(source_marked_at IS NULL) = (source_mark_reason IS NULL)",
+            name="ck_requirement_source_mark",
+        ),
+        CheckConstraint(
+            "source_mark_reason IS NULL OR source_mark_reason IN ("
+            + ", ".join(f"'{reason}'" for reason in SOURCE_MARK_REASONS)
+            + ")",
+            name="ck_requirement_source_mark_reason",
+        ),
+        CheckConstraint(
+            "source_mark_reason IS NULL OR rejected_at IS NULL",
+            name="ck_requirement_source_mark_live",
+        ),
+        # "The requirements whose source is on this document": what every
+        # writer of the mark asks, through the document's chunks.
+        Index("idx_requirements_source_chunk", "source_chunk_id"),
     )
 
     tender_id: Mapped[uuid.UUID] = mapped_column(
@@ -143,6 +176,16 @@ class Requirement(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
         Boolean, nullable=False, default=False, server_default=false()
     )
     rejected_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    # PR 57 (migration 059): set while the requirement's primary source is
+    # in a state a person has not yet looked at (SOURCE_MARK_REASONS). The
+    # time is when it was marked, not when the source changed: for a row
+    # migration 059 marked, nothing changed. It does not touch
+    # human_reviewed or compliance. Cleared by a person's confirm, edit or
+    # set aside.
+    source_marked_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+    source_mark_reason: Mapped[str | None] = mapped_column(nullable=True)
     content_fingerprint: Mapped[str] = mapped_column(nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True),

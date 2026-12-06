@@ -2,16 +2,30 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from tenderos_backend.db.models.user import User
-from tenderos_backend.domain.services import commercial_service, operation_service, tender_service
+from tenderos_backend.domain.services import (
+    commercial_service,
+    document_service,
+    operation_service,
+    tender_service,
+)
 
-from tenderos_api.dependencies import require_permission
+from tenderos_api.dependencies import (
+    AuthorizedActor,
+    require_permission,
+    require_permission_with_org,
+)
+from tenderos_api.errors import NotAPricingWorkbookAPIError
 from tenderos_api.schemas.commercial import (
+    AmountUnitRequest,
+    AmountUnitResponse,
     PricingDocumentResponse,
     PricingFindingResponse,
     PricingLineItemsResponse,
     line_items_response,
+    pricing_document_response,
 )
 from tenderos_api.schemas.operations import OperationResponse
+from tenderos_api.user_names import add_names
 
 router = APIRouter(tags=["commercial"])
 
@@ -29,8 +43,75 @@ _VIEW = "view_pricing"
 async def list_pricing_documents(
     tender_id: UUID, current_user: User = Depends(require_permission(_VIEW))
 ) -> list[PricingDocumentResponse]:
-    documents = await commercial_service.list_pricing_documents_for_tender(tender_id)
-    return [PricingDocumentResponse.model_validate(d, from_attributes=True) for d in documents]
+    # PR 57: the sheets whose document is a pricing workbook now, each with
+    # its workbook's unit and, where it can be said, its total in rupees.
+    sheets = await commercial_service.list_priced_sheets_for_tender(tender_id)
+    return [pricing_document_response(sheet) for sheet in sheets]
+
+
+@router.post(
+    "/tenders/{tender_id}/pricing/validate",
+    response_model=OperationResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def validate_pricing(
+    tender_id: UUID, current_user: User = Depends(require_permission(_RESOLVE))
+) -> OperationResponse:
+    """PR 57: start the bid's pricing check without naming a sheet. The
+    per-sheet route below needs a sheet id, and a workbook has none until
+    its first check, so a document a person has just called a pricing
+    workbook could not be checked from the app at all.
+
+    The same commercial_validation operation as the per-sheet route, one per
+    bid: a request while one is queued or running answers that one, so no
+    Idempotency-Key is needed. It prices whatever is a pricing workbook when
+    the worker runs it; a bid with none completes with no findings.
+    """
+    tender = await tender_service.get_tender(tender_id)
+    if tender is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found")
+    requested = await operation_service.request_operation(
+        tender.organization_id, tender.id, "commercial_validation", current_user.id
+    )
+    return OperationResponse.from_operation(requested.operation)
+
+
+@router.put("/documents/{document_id}/amount-unit", response_model=AmountUnitResponse)
+async def set_amount_unit(
+    document_id: UUID,
+    body: AmountUnitRequest,
+    actor: AuthorizedActor = Depends(require_permission_with_org(_RESOLVE)),
+) -> AmountUnitResponse:
+    """PR 57: say how a pricing workbook's figures are to be read (rupees,
+    lakhs or crores), or clear that with null. The pricing roles' action,
+    and on this router and not the documents one, because the unit is
+    pricing data: the document's own record, which every member reads,
+    does not carry it.
+
+    The same value again writes nothing and answers 200, so no
+    Idempotency-Key. 409 NOT_A_PRICING_WORKBOOK for any other document; 404
+    for a document that does not exist or is the library's.
+    """
+    try:
+        document = await document_service.set_amount_unit(
+            document_id, actor.organization_id, actor.user.id, body.amount_unit
+        )
+    except document_service.NotAPricingWorkbookError as exc:
+        raise NotAPricingWorkbookAPIError() from exc
+    if document is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    (served,) = await add_names(
+        [
+            AmountUnitResponse(
+                document_id=document.id,
+                amount_unit=document.amount_unit,
+                amount_unit_set_by=document.amount_unit_set_by,
+                amount_unit_set_at=document.amount_unit_set_at,
+            )
+        ],
+        {"amount_unit_set_by": "amount_unit_set_by_name"},
+    )
+    return served
 
 
 @router.get(

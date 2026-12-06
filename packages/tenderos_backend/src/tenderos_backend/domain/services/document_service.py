@@ -1,9 +1,18 @@
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from sqlalchemy.exc import IntegrityError
 
-from tenderos_backend.core.document_kinds import ExtractionState, extraction_state
+from tenderos_backend.core.document_kinds import (
+    BID_SETTABLE_KINDS,
+    DOC_TYPE_PRICING_WORKBOOK,
+    REQUIREMENT_SOURCES,
+    ExtractionState,
+    extraction_state,
+    is_priced,
+    may_set_kind,
+)
 from tenderos_backend.core.hashing import sha256_hex
 from tenderos_backend.db.models.document import CHUNK_ORIGIN_SYNTHETIC, Document, DocumentChunk
 from tenderos_backend.db.storage import storage
@@ -14,9 +23,52 @@ from tenderos_backend.domain.events.outbox_events import (
     document_uploaded_idempotency_key,
     document_uploaded_payload,
 )
+from tenderos_backend.domain.requirement_source import NOT_A_SOURCE
+from tenderos_backend.domain.services import requirement_service
 from tenderos_backend.ingestion.chunk import normalize_text
 from tenderos_backend.ingestion.classify import classify_document
 from tenderos_backend.ingestion.embed import embed_texts
+
+# PR 57: the audit actions this module writes for a bid's document, each
+# its own line in the bid's history (domain/history.py).
+ACTION_DOCUMENT_REPROCESS = "document_reprocess"
+ACTION_DOCUMENT_KIND_CHANGE = "document_kind_change"
+ACTION_PRICING_UNIT_SET = "pricing_unit_set"
+
+# The run step and the operation that price a bid's workbooks: both list
+# them when they start.
+_PRICING_TASK_TYPE = "commercial_validation"
+_PRICING_OPERATION_KIND = "commercial_validation"
+
+
+class DocumentKindInvalidError(Exception):
+    """The kind asked for is not one a person may give this file: not a
+    kind settable on a bid, or the pricing workbook for a file the pricing
+    reader does not open."""
+
+
+class DocumentKindRestrictedError(Exception):
+    """The caller may not open a document of the kind it has now, so may
+    not change that kind: a change away from a need-to-know kind would open
+    the file to everyone. `kind` is the kind it has now."""
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(kind)
+        self.kind = kind
+
+
+class DocumentBeingReadError(Exception):
+    """A requirement extraction is reading this document now: its retry
+    rebuilds its batches from the list it froze, kinds included."""
+
+
+class PricingCheckRunningError(Exception):
+    """A pricing check listed the bid's workbooks when it started and is
+    still running, and this change is to or from a workbook."""
+
+
+class NotAPricingWorkbookError(Exception):
+    """A unit was set on a document commercial validation does not price."""
 
 
 async def create_synthetic_chunk(
@@ -97,6 +149,7 @@ async def create_document(
     tender_id: uuid.UUID | None = None,
     side: str = "client",
     doc_type: str | None = None,
+    kind_chosen: bool = False,
 ) -> tuple[Document, bool]:
     """G2's upload flow (hash -> row + storage key -> upload object -> outbox
     event, 202) plus the duplicate-upload check the smoke test names
@@ -119,7 +172,18 @@ async def create_document(
     Returns (document, is_new) - is_new=False means this exact file was
     already uploaded for this tender/organization; no second storage write,
     no second outbox event, no second ingestion run.
+
+    PR 57: `kind_chosen` says the uploader picked `doc_type` themselves (the
+    bid upload's `kind` field), so the document records them as who set its
+    kind. The library's routes also pass a doc_type, but that names the
+    route the file came through, not a person's choice, and records nobody.
+    A kind a person may not give this file is refused before anything is
+    stored (DocumentKindInvalidError). A file already uploaded is returned
+    as it is, kind included: the upload converges on the bytes, and a kind
+    is changed with set_document_kind.
     """
+    if kind_chosen and (doc_type is None or not may_set_kind(doc_type, filename)):
+        raise DocumentKindInvalidError()
     sha256 = sha256_hex(content)
 
     async with UnitOfWork() as uow:
@@ -152,6 +216,7 @@ async def create_document(
                 # PR 54: the uploader, once. A duplicate upload returned the
                 # existing row above and never reaches this.
                 uploaded_by=actor_user_id,
+                kind_set_by=actor_user_id if kind_chosen else None,
             )
             # B13: only for a real tender document - see KNOWN_LIMITATIONS.md.
             # DocumentUploaded's one consumer (outbox_dispatcher's own
@@ -317,6 +382,10 @@ async def reprocess_document(
     each call is a deliberate retry, not something that needs replay-safety
     at the HTTP layer. Retry-safety for the actual chunk writes lives in the
     ingestion job itself, not here.
+
+    PR 57: its audit row is document_reprocess. Before, it wrote the upload's
+    own action, so the bid's history said a document was added each time one
+    was processed again. Rows written before this keep the old action.
     """
     async with UnitOfWork() as uow:
         document = await uow.documents.get(document_id)
@@ -338,10 +407,171 @@ async def reprocess_document(
             organization_id=organization_id,
             actor_type="user",
             actor_id=str(actor_user_id),
-            action="upload_client_docs",
+            action=ACTION_DOCUMENT_REPROCESS,
             tender_id=document.tender_id,
             target_type="document",
             target_id=document.id,
+        )
+        await uow.commit()
+        return await uow.documents.get(document_id)
+
+
+async def _refuse_while_in_use(
+    uow: UnitOfWork, document: Document, tender_id: uuid.UUID, kinds: set[str]
+) -> None:
+    """PR 57: the two moments a document's kind may not move.
+
+    - A requirement extraction is reading it: the document is on the frozen
+      list of the bid's running extraction task, which a retry reads again.
+    - A pricing check is running and the change is to or from a pricing
+      workbook: the check listed the bid's workbooks when it started. Either
+      form of the check counts: the operation a person starts, and the
+      commercial step of the bid's run.
+    """
+    if document.id in await uow.workflow.documents_being_read(tender_id):
+        raise DocumentBeingReadError()
+    if DOC_TYPE_PRICING_WORKBOOK not in kinds:
+        return
+    if await uow.operations.get_active(tender_id, _PRICING_OPERATION_KIND) is not None:
+        raise PricingCheckRunningError()
+    run = await uow.workflow.get_active_run_for_tender(tender_id)
+    if run is not None and any(
+        task.task_type == _PRICING_TASK_TYPE and task.status == "running"
+        for task in await uow.workflow.list_tasks(run.id)
+    ):
+        raise PricingCheckRunningError()
+
+
+async def set_document_kind(
+    document_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    doc_type: str,
+    *,
+    may_leave: Callable[[str], bool],
+) -> Document | None:
+    """PR 57: a person gives a bid's document its kind (PATCH
+    /documents/{id}). None for a document that does not exist or is the
+    library's: a library document's kind is the route it was imported by.
+
+    The checks, in order, all under the document's row lock:
+    1. the kind is one a person may set on a bid (DocumentKindInvalidError);
+    2. the kind it already has: nothing is written and the document is the
+       answer, so a second click records nothing;
+    3. `may_leave(kind it has now)`: the caller may open a document of that
+       kind. The rule is the API's (tenderos_api.redaction), so it is passed
+       in and asked here, about the kind as stored now and not as the route
+       read it a moment ago (DocumentKindRestrictedError);
+    4. the kind fits the file: the pricing workbook only for a file the
+       pricing reader opens (DocumentKindInvalidError);
+    5. nothing is reading it (_refuse_while_in_use).
+
+    What a change does:
+    - the kind, who set it and when; a workbook's unit is cleared with it
+      (DocumentRepository.set_kind);
+    - the requirements whose primary source is on the document are settled
+      (requirement_service.settle_source_marks): a change away from a kind
+      that holds requirements begins the cause not_a_source for them; any
+      other change begins nothing, and a mark goes only when no cause holds;
+    - one audit row, document_kind_change, with the two kinds and how many
+      requirements were marked and cleared.
+
+    Nothing is written to chunks, and no state version moves: neither a
+    document's kind nor a requirement's source mark is in the graph. A
+    document that becomes a requirement source has never been read, so
+    readiness's "not read" blocker holds the bid until the next extraction.
+
+    Lock order: the bid's requirement-set lock (extraction's persist takes
+    it too, so a requirement written while this runs is marked by one of the
+    two), the document, the requirements.
+    """
+    if doc_type not in BID_SETTABLE_KINDS:
+        raise DocumentKindInvalidError()
+    async with UnitOfWork() as uow:
+        found = await uow.documents.get(document_id)
+        if found is None or found.tender_id is None:
+            return None
+        tender_id = found.tender_id
+        await uow.requirements.lock_tender_requirements(tender_id)
+        document = await uow.documents.get_for_update(document_id)
+        if document is None:
+            return None
+        old_kind = document.doc_type
+        if old_kind == doc_type:
+            return document
+        if not may_leave(old_kind):
+            raise DocumentKindRestrictedError(old_kind)
+        if not may_set_kind(doc_type, document.filename):
+            raise DocumentKindInvalidError()
+        await _refuse_while_in_use(uow, document, tender_id, {old_kind, doc_type})
+
+        unit_cleared = document.amount_unit is not None
+        await uow.documents.set_kind(document, doc_type, actor_user_id)
+        left_the_sources = old_kind in REQUIREMENT_SOURCES and doc_type not in REQUIREMENT_SOURCES
+        settled = await requirement_service.settle_source_marks(
+            uow,
+            await uow.requirements.ids_with_source_on_document(document_id),
+            began=NOT_A_SOURCE if left_the_sources else None,
+        )
+        await uow.audit.create(
+            organization_id=organization_id,
+            actor_type="user",
+            actor_id=str(actor_user_id),
+            action=ACTION_DOCUMENT_KIND_CHANGE,
+            tender_id=tender_id,
+            target_type="document",
+            target_id=document.id,
+            before={"doc_type": old_kind},
+            after={"doc_type": doc_type},
+            metadata={
+                "requirements_marked": settled.marked,
+                "requirements_cleared": settled.cleared,
+                "amount_unit_cleared": unit_cleared,
+            },
+        )
+        await uow.commit()
+        return await uow.documents.get(document_id)
+
+
+async def set_amount_unit(
+    document_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    amount_unit: str | None,
+) -> Document | None:
+    """PR 57: a person says how a pricing workbook's figures are to be read
+    (rupees, lakhs or crores), or clears that (None). None is returned for a
+    document that does not exist or is the library's.
+
+    Only a document commercial validation prices has a unit
+    (NotAPricingWorkbookError). The unit it already has writes nothing and
+    records nothing. Otherwise: the unit, who set it and when, and one audit
+    row, pricing_unit_set, with the unit before and after.
+
+    Nothing is recomputed and no state version moves: the unit is read when
+    the pricing sheets are served (the total in rupees), stored nowhere
+    else, and not in the graph.
+    """
+    async with UnitOfWork() as uow:
+        document = await uow.documents.get_for_update(document_id)
+        if document is None or document.tender_id is None:
+            return None
+        if not is_priced(document.doc_type, document.filename):
+            raise NotAPricingWorkbookError()
+        before = document.amount_unit
+        if before == amount_unit:
+            return document
+        await uow.documents.set_amount_unit(document, amount_unit, actor_user_id)
+        await uow.audit.create(
+            organization_id=organization_id,
+            actor_type="user",
+            actor_id=str(actor_user_id),
+            action=ACTION_PRICING_UNIT_SET,
+            tender_id=document.tender_id,
+            target_type="document",
+            target_id=document.id,
+            before={"amount_unit": before},
+            after={"amount_unit": amount_unit},
         )
         await uow.commit()
         return await uow.documents.get(document_id)

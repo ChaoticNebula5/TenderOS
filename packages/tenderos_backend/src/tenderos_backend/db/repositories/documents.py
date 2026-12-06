@@ -9,7 +9,7 @@ from sqlalchemy import ColumnElement, func, select, text, update
 from sqlalchemy.dialects.postgresql import TSQUERY
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tenderos_backend.core.document_kinds import NOT_REQUIREMENT_SOURCES, TextAccess
+from tenderos_backend.core.document_kinds import REQUIREMENT_SOURCES, TextAccess
 from tenderos_backend.db.models.document import (
     CHUNK_ORIGIN_PARSED,
     CHUNK_ORIGIN_SYNTHETIC,
@@ -98,15 +98,23 @@ class DocumentRepository:
         version: int = 1,
         supersedes_document_id: uuid.UUID | None = None,
         uploaded_by: uuid.UUID | None = None,
+        kind_set_by: uuid.UUID | None = None,
     ) -> Document:
         """PR 54: `uploaded_by` names the uploader while that user exists,
         the rule migration 057's backfill applies to the documents already
         stored. It is looked up here so an id with no user row (a user
         removed while their upload was in flight, or a caller that is not a
         person) stores a document with no uploader, where the foreign key
-        would otherwise refuse the whole upload."""
+        would otherwise refuse the whole upload.
+
+        PR 57: `kind_set_by` is given when the uploader chose the kind, and
+        records them and the time. Left out, the kind is the guess from the
+        file name and both stay null."""
         if uploaded_by is not None:
             uploaded_by = await self._session.scalar(select(User.id).where(User.id == uploaded_by))
+        kind_set_at = datetime.now(UTC) if kind_set_by is not None else None
+        if kind_set_by is not None:
+            kind_set_by = await self._existing_user(kind_set_by)
         document = Document(
             tender_id=tender_id,
             organization_id=organization_id,
@@ -120,6 +128,8 @@ class DocumentRepository:
             version=version,
             supersedes_document_id=supersedes_document_id,
             uploaded_by=uploaded_by,
+            kind_set_by=kind_set_by,
+            kind_set_at=kind_set_at,
         )
         self._session.add(document)
         await self._session.flush()
@@ -127,6 +137,61 @@ class DocumentRepository:
 
     async def get(self, document_id: uuid.UUID) -> Document | None:
         return await self._session.get(Document, document_id)
+
+    async def get_for_update(self, document_id: uuid.UUID) -> Document | None:
+        """PR 57: the document's row, locked, read as it is stored now. A
+        change of kind or unit judges the kind under this lock, so two
+        changes of one document take their turn and neither is judged
+        against a kind the other has already replaced."""
+        result = await self._session.execute(
+            select(Document)
+            .where(Document.id == document_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return result.scalar_one_or_none()
+
+    async def set_kind(self, document: Document, doc_type: str, set_by: uuid.UUID) -> None:
+        """PR 57: a person gave the document this kind. The one writer of a
+        kind after the row is created. A unit belongs to a pricing workbook
+        only (ck_document_amount_unit_kind), so it is cleared here with the
+        kind, in the same statement: the kind decided how the figures were
+        read, and a document that comes back to being a workbook is asked
+        its unit again.
+
+        The setter is looked up BEFORE any column is assigned: a query
+        flushes what is pending first (autoflush), and a row flushed with
+        its new kind and its old unit is refused by that check."""
+        setter = await self._existing_user(set_by)
+        document.doc_type = doc_type
+        document.kind_set_by = setter
+        document.kind_set_at = datetime.now(UTC)
+        document.amount_unit = None
+        document.amount_unit_set_by = None
+        document.amount_unit_set_at = None
+        await self._session.flush()
+
+    async def set_amount_unit(
+        self, document: Document, amount_unit: str | None, set_by: uuid.UUID
+    ) -> None:
+        """PR 57: a person set, or cleared, a pricing workbook's unit. A
+        cleared unit has no setter and no time (ck_document_amount_unit_set);
+        who cleared it is the audit row's.
+
+        The setter is looked up BEFORE any column is assigned, as in
+        set_kind: the lookup's autoflush would otherwise write a unit with
+        no time, which that check refuses."""
+        setter = await self._existing_user(set_by) if amount_unit is not None else None
+        document.amount_unit = amount_unit
+        document.amount_unit_set_by = setter
+        document.amount_unit_set_at = datetime.now(UTC) if amount_unit is not None else None
+        await self._session.flush()
+
+    async def _existing_user(self, user_id: uuid.UUID) -> uuid.UUID | None:
+        """The id when that user's row exists, as create() does for the
+        uploader: an id with no row would have the foreign key refuse the
+        whole write."""
+        return await self._session.scalar(select(User.id).where(User.id == user_id))
 
     async def doc_types_for(self, document_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
         """Each listed document's doc_type, in one query (PR 47: which
@@ -404,12 +469,16 @@ class DocumentRepository:
         # so its cells never reach the extractor. Filtered here, in the one
         # query extraction reads, so a retry, a resume or a later re-run
         # cannot forget it. The workbook keeps its chunks.
+        # PR 57: a positive list. A document is read because its kind is on
+        # REQUIREMENT_SOURCES, so a kind added later, or text the code does
+        # not know, is skipped (and counted by readiness), never read by
+        # accident. "Not in the skipped kinds" read every unknown kind.
         query = (
             select(DocumentChunk)
             .join(Document, DocumentChunk.document_id == Document.id)
             .where(
                 Document.tender_id == tender_id,
-                Document.doc_type.not_in(NOT_REQUIREMENT_SOURCES),
+                Document.doc_type.in_(REQUIREMENT_SOURCES),
                 DocumentChunk.origin == CHUNK_ORIGIN_PARSED,
             )
             .order_by(DocumentChunk.document_id, DocumentChunk.chunk_index)
@@ -423,8 +492,8 @@ class DocumentRepository:
         self, tender_ids: list[uuid.UUID]
     ) -> dict[uuid.UUID, dict[str, int]]:
         """PR 51, the Home read: each bid's documents by parse status, in one
-        statement. Every document on the bid counts, a workbook included:
-        kinds are the classifier's guess until people set them (B8). A bid
+        statement. Every document on the bid counts, whatever its kind: a
+        run does not start until every one of them is parsed. A bid
         with no documents has no entry."""
         if not tender_ids:
             return {}
@@ -460,8 +529,8 @@ class DocumentRepository:
         """Plan item 104: for each of the tender's documents, (parsed chunks,
         parsed chunks no completed extraction has read). Every tender
         document extraction reads has an entry, (0, 0) when it has no parsed
-        chunks; a document of a kind extraction never reads
-        (NOT_REQUIREMENT_SOURCES, PR 47b) has none, the same filter as
+        chunks; a document of a kind extraction never reads (any kind not on
+        REQUIREMENT_SOURCES, PR 57) has none, the same filter as
         list_chunks_for_tender. Synthetic chunks are not counted: they are
         not the file's text, and extraction never reads them. One query for
         the whole bid."""
@@ -479,7 +548,7 @@ class DocumentRepository:
             )
             .where(
                 Document.tender_id == tender_id,
-                Document.doc_type.not_in(NOT_REQUIREMENT_SOURCES),
+                Document.doc_type.in_(REQUIREMENT_SOURCES),
             )
             .group_by(Document.id)
         )

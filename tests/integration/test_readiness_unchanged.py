@@ -159,6 +159,10 @@ async def test_readiness_says_what_it_said_for_a_document_in_each_state(monkeypa
         "requirements_completed": 0,
         "requirements_lacking_valid_evidence": 0,
         "requirements_not_checked": 0,
+        # PR 57: a new count, 0 on this bid. The counts are report content,
+        # so this key moves the content hash of every bid's next report
+        # (KNOWN_LIMITATIONS, PR 57); every other value here is as it was.
+        "requirements_source_needs_review": 0,
         "requirements_total": 0,
         "resource_gaps": 0,
         "selected_employees_removed": 0,

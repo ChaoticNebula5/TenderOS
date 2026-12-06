@@ -4,15 +4,16 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-# The 15 blocker categories readiness_service.py actually produces
+# The 16 blocker categories readiness_service.py actually produces
 # (the constants atop readiness_service.py - the Build Guide's 7 required
 # categories plus this project's own red_team_review_incomplete, since plan
 # item 86 selected_employee_removed, since plan item 99
 # document_not_parsed, since plan item 104 document_not_extracted, since
 # plan item 121 reopened_compliance_decision, since plan item 124
 # reanalysis_not_applied, since plan item 127
-# compliance_decision_predates_edit, and since plan item 131
-# mandatory_requirement_not_met). Restated
+# compliance_decision_predates_edit, since plan item 131
+# mandatory_requirement_not_met, and since PR 57
+# requirement_source_needs_review). Restated
 # here as literal strings rather than imported, matching this schema
 # module's existing convention (schemas/gates.py's GateDecisionRequest.
 # decision does the same for its three values) - a new category added to that file without
@@ -40,6 +41,9 @@ _BlockerCategory = Literal[
     "compliance_decision_predates_edit",
     # Plan item 131: a mandatory requirement decided non_compliant.
     "mandatory_requirement_not_met",
+    # PR 57: requirements whose source document is not one TenderOS reads
+    # requirements from. One blocker per document and reason.
+    "requirement_source_needs_review",
 ]
 
 
@@ -116,9 +120,10 @@ class ReadinessCounts(BaseModel):
     # count existed.
     documents_not_extracted: int | None = None
     # PR 47b: parsed tender documents of a kind requirement extraction never
-    # reads (NOT_REQUIREMENT_SOURCES: the pricing workbook), so blocker 10
-    # skips them; counted so the skip is never silent. None on a report
-    # stored before this count existed.
+    # reads, so blocker 10 skips them; counted so the skip is never silent.
+    # Since PR 57 that is every kind outside REQUIREMENT_SOURCES (it was the
+    # pricing workbook alone). None on a report stored before this count
+    # existed.
     documents_skipped_by_kind: int | None = None
     # Plan item 121: reviewers' compliance decisions a changed analysis
     # answer reopened. None on a report stored before this count existed.
@@ -134,6 +139,10 @@ class ReadinessCounts(BaseModel):
     # none), so one that blocks nothing is still never silent. None on a
     # report stored before this count existed.
     requirements_not_checked: int | None = None
+    # PR 57: live requirements whose source document is not one TenderOS
+    # reads requirements from, until a person confirms, edits or sets aside
+    # each. None on a report stored before this count existed.
+    requirements_source_needs_review: int | None = None
 
 
 class ReadinessReportResponse(BaseModel):

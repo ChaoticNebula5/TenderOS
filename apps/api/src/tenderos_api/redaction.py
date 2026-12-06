@@ -35,6 +35,7 @@ from typing import Literal
 from tenderos_backend.core.document_kinds import (
     DOC_TYPE_AMENDMENT,
     DOC_TYPE_ANNEXURE,
+    DOC_TYPE_BIDDER_DOCUMENT,
     DOC_TYPE_CAPABILITY_STATEMENT,
     DOC_TYPE_CERTIFICATION_DOCUMENTS,
     DOC_TYPE_CLARIFICATION,
@@ -80,6 +81,11 @@ DOCUMENT_RULES: dict[str, tuple[str, OtherRoles]] = {
     DOC_TYPE_CLARIFICATION: (_BID, "withheld"),
     DOC_TYPE_ANNEXURE: (_BID, "withheld"),
     DOC_TYPE_UNCLASSIFIED: (_BID, "withheld"),
+    # PR 57: the bidder's own document on a bid that is not a resume, a
+    # certificate file, the employee file or the price sheet. It follows the
+    # bid's read rule; a file that holds personal details or prices is given
+    # the kind that says so.
+    DOC_TYPE_BIDDER_DOCUMENT: (_BID, "withheld"),
     DOC_TYPE_CERTIFICATION_DOCUMENTS: (_KNOWLEDGE, "withheld"),
     DOC_TYPE_CAPABILITY_STATEMENT: (_KNOWLEDGE, "withheld"),
 }

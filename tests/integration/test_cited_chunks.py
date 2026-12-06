@@ -124,7 +124,9 @@ async def test_the_sql_loads_text_exactly_where_the_rule_does_not_withhold_it():
             )
             links[link.id] = chunk_id
         await uow.commit()
-    assert len(cases) == 44
+    # 12 kinds (the 11 the code writes, bidder_document since PR 57, and one
+    # it does not know) by parsed or synthetic by on a bid or in the library.
+    assert len(cases) == 48
 
     withheld_somewhere = served_somewhere = 0
     for role in Role:

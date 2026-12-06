@@ -158,11 +158,14 @@ async def build_need_to_know_world(
             pricing_document_id=workbook_sheet.id,
         )
         # The read world's pricing sheet sits on its uploaded docx, kind "rfp".
-        (other_sheet,) = [
-            sheet
-            for sheet in await uow.commercial.list_pricing_documents_for_tender(tender_id)
-            if sheet.id != workbook_sheet.id
-        ]
+        # PR 57: read by its id. The bid's list of sheets holds only those on
+        # a pricing workbook, so it no longer returns this one; a sheet on a
+        # document of another kind is what a workbook given another kind
+        # leaves behind, and its finding's note is still pricing text.
+        other_sheet = await uow.commercial.get_pricing_document(uuid.UUID(read.pricing_document_id))
+        assert other_sheet is not None and other_sheet.id != workbook_sheet.id
+        listed = await uow.commercial.list_pricing_documents_for_tender(tender_id)
+        assert [sheet.id for sheet in listed] == [workbook_sheet.id]
         other_document = await uow.documents.get(other_sheet.document_id)
         assert other_document is not None and other_document.doc_type == "rfp"
         other_finding = await uow.commercial.create_pricing_finding(

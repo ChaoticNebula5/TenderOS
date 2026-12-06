@@ -3,7 +3,7 @@
 
 A blocker is stored as facts, never as a sentence:
 
-    category      one of the fifteen below
+    category      one of the sixteen below
     reason        which cause, where a category has more than one; else None
     target_type   what it is about ("requirement", "document", ...)
     target_id     that row's id, or None
@@ -44,7 +44,7 @@ from typing import Any
 
 from tenderos_backend.core.hashing import sha256_hex
 
-# The fifteen categories, in alphabetical order (their order here means
+# The sixteen categories, in alphabetical order (their order here means
 # nothing). Each is described where readiness_service.py computes it.
 COMPLIANCE_DECISION_PREDATES_EDIT = "compliance_decision_predates_edit"
 COMPLIANT_DECISION_WITHOUT_VALID_EVIDENCE = "compliant_decision_without_valid_evidence"
@@ -56,6 +56,7 @@ MISSING_MANDATORY_SUBMISSION_ITEM = "missing_mandatory_submission_item"
 REANALYSIS_NOT_APPLIED = "reanalysis_not_applied"
 RED_TEAM_REVIEW_INCOMPLETE = "red_team_review_incomplete"
 REOPENED_COMPLIANCE_DECISION = "reopened_compliance_decision"
+REQUIREMENT_SOURCE_NEEDS_REVIEW = "requirement_source_needs_review"
 ROLE_WITH_NO_SELECTED_CANDIDATE = "role_with_no_selected_candidate"
 SELECTED_EMPLOYEE_REMOVED = "selected_employee_removed"
 STALE_GRAPH_PROJECTION = "stale_graph_projection"
@@ -88,6 +89,11 @@ REASONS: dict[str, tuple[str | None, ...]] = {
     DOCUMENT_NOT_PARSED: ("no_documents", "failed", "not_finished"),
     DOCUMENT_NOT_EXTRACTED: ("no_text", "not_read", "partly_read"),
     REANALYSIS_NOT_APPLIED: ("item_selected", "item_deselected", "item_gone"),
+    # PR 57: the reason is the requirement's stored source mark
+    # (domain/requirement_source.py), a state of its source and never what
+    # somebody did. One reason is readable in PR 57; the other two arrive
+    # with the columns that make them true.
+    REQUIREMENT_SOURCE_NEEDS_REVIEW: ("not_a_source",),
     STALE_GRAPH_PROJECTION: ("behind", "unreachable"),
 }
 
@@ -125,6 +131,13 @@ FACTS: dict[str, dict[str, str]] = {
     RED_TEAM_REVIEW_INCOMPLETE: {"checked_version": NUMBER},
     DOCUMENT_NOT_PARSED: {"parse_status": CODE, "failure_code": CODE},
     DOCUMENT_NOT_EXTRACTED: {"parts_unread": NUMBER, "parts_total": NUMBER, "amendment": FLAG},
+    # PR 57: one blocker per document and reason. requirement_count is how
+    # many of the document's live requirements hold the mark; document_kind
+    # is the kind the document has when readiness is generated (None for a
+    # kind the code does not know: a stored kind is free text, and a fact
+    # never is). Both are hashed: a requirement confirmed, or the kind moved,
+    # is a different report.
+    REQUIREMENT_SOURCE_NEEDS_REVIEW: {"requirement_count": NUMBER, "document_kind": CODE},
 }
 
 # What a person did that is behind a blocker, or "analysed" for TenderOS's

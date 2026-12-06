@@ -146,7 +146,7 @@ async def requirement_extraction_node(state: TenderState) -> dict:
                 # the requirements were persisted and deleted this one. Not
                 # a failure: there is nothing left to verify.
                 logger.info(
-                    "requirement %s no longer exists (merged or split meanwhile); "
+                    "requirement %s no longer exists (merged into another requirement); "
                     "verification skipped",
                     requirement.id,
                 )

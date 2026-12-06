@@ -46,12 +46,30 @@ class DocumentResponse(BaseModel):
     # of six fixed codes and its fixed sentence, never the exception's text.
     failure_code: str | None = None
     failure_message: str | None = None
+    # PR 57: the person who last set the document's kind, named beside the
+    # id, and when. All three null: the kind is TenderOS's guess from the
+    # file name. The id and the name null with a time: that person's account
+    # was deleted.
+    kind_set_by: UUID | None = None
+    kind_set_by_name: str | None = None
+    kind_set_at: datetime | None = None
 
+    # A workbook's unit is deliberately absent: it says how to read the
+    # bid's prices, and this record is every member's. The pricing reads
+    # serve it (GET /tenders/{id}/pricing-documents).
     # storage_key is deliberately absent: it is an internal object-storage
     # path, and A5.1 keeps infrastructure detail out of API responses.
     # Clients address documents by id and never touch the bucket directly;
     # the file is read through GET /documents/{id}/file.
     model_config = {"from_attributes": True}
+
+
+class DocumentKindRequest(BaseModel):
+    """PATCH /documents/{id} (PR 57). The kind is checked by the service,
+    against the kinds a person may set and against the file, so a refusal
+    carries its code (DOCUMENT_KIND_INVALID) and not a schema error."""
+
+    doc_type: str
 
 
 def document_response(document: Document, facts: DocumentFacts) -> DocumentResponse:

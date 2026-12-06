@@ -192,6 +192,11 @@ NOT_PROJECTED_WRITES: dict[str, str] = {
         "writes only a draft section's content, which the projector does not copy; the "
         "section's node carries its version and status (plan item 59)"
     ),
+    "RequirementRepository.set_source_marks": (
+        "writes only source_marked_at and source_mark_reason (PR 57), which are not on the "
+        "Requirement node (PROJECTED_PROPERTIES above) and do not decide whether it exists: a "
+        "marked requirement is in the graph exactly as before"
+    ),
 }
 
 # The calls that move a bid's state version.

@@ -28,7 +28,16 @@ OCTET_STREAM = "application/octet-stream"
 
 # The kinds a bid holds; every other kind is the library's.
 BID_KINDS = frozenset(
-    {"amendment", "annexure", "clarification", "pricing_workbook", "rfp", "unclassified"}
+    {
+        "amendment",
+        "annexure",
+        # PR 57: the bidder's own file on a bid; only a person sets it.
+        "bidder_document",
+        "clarification",
+        "pricing_workbook",
+        "rfp",
+        "unclassified",
+    }
 )
 
 FILE_ACTIONS = ("document_file_open", "document_file_refuse")

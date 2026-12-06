@@ -4,7 +4,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from tenderos_backend.core.document_kinds import EXTRACTION_STATES_BLOCKING, extraction_state
+from tenderos_backend.core.document_kinds import (
+    DOCUMENT_KINDS,
+    EXTRACTION_STATES_BLOCKING,
+    extraction_state,
+)
 from tenderos_backend.core.evidence_validity import (
     REASON_EXPIRED,
     REASON_UNVERIFIED,
@@ -30,6 +34,7 @@ from tenderos_backend.domain.readiness_blockers import (
     REANALYSIS_NOT_APPLIED,
     RED_TEAM_REVIEW_INCOMPLETE,
     REOPENED_COMPLIANCE_DECISION,
+    REQUIREMENT_SOURCE_NEEDS_REVIEW,
     ROLE_WITH_NO_SELECTED_CANDIDATE,
     SELECTED_EMPLOYEE_REMOVED,
     STALE_GRAPH_PROJECTION,
@@ -785,15 +790,19 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         # a document blocks (Q4): a renamed amendment must not slip through.
         #
         # One named exception to Q4 (PR 47b, decision 0143): a kind
-        # extraction never reads (NOT_REQUIREMENT_SOURCES, the pricing
-        # workbook) cannot block here, since nothing will ever read it. The
-        # skip is never silent: each parsed document skipped by kind is
-        # counted in documents_skipped_by_kind, which the final gate copies
-        # with the other counts. The classifier calls any unrecognised .xlsx
-        # a pricing workbook, so a client's spreadsheet of requirements
-        # would be skipped too; the count is what shows it, and the bid's
-        # document list names each document's kind. Blocker 9 (not parsed)
-        # still applies to these kinds.
+        # extraction never reads cannot block here, since nothing will ever
+        # read it. Since PR 57 that is every kind outside REQUIREMENT_SOURCES
+        # (the pricing workbook, a resume, a certificates file, the employee
+        # file, the bidder's own document, and any kind the code does not
+        # know), where it was the pricing workbook alone. The skip is never
+        # silent: each parsed document skipped by kind is counted in
+        # documents_skipped_by_kind, which the final gate copies with the
+        # other counts. The classifier calls any unrecognised .xlsx a
+        # pricing workbook, so a client's spreadsheet of requirements would
+        # be skipped too; the count is what shows it, the bid's document
+        # list names each document's kind, and a person can now correct it
+        # (PATCH /documents/{id}). Blocker 9 (not parsed) still applies to
+        # these kinds.
         # ------------------------------------------------------------
         coverage = await uow.documents.extraction_coverage_for_tender(tender_id)
         not_extracted = 0
@@ -835,6 +844,53 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
             )
         counts["documents_not_extracted"] = not_extracted
         counts["documents_skipped_by_kind"] = skipped_by_kind
+
+        # ------------------------------------------------------------
+        # 16. Requirements whose source needs a person's review (PR 57). A
+        # requirement holds a source mark while something is true of its
+        # primary source that means it may not belong to the bid as written
+        # (domain/requirement_source.py). In PR 57 one such state exists:
+        # the source's document is of a kind extraction does not read
+        # (not_a_source), because a person gave it that kind after the
+        # requirement was read, or because it was read from a workbook
+        # before workbooks stopped being read (migration 059 marked those).
+        # The requirement is kept; a person confirms, edits or sets aside
+        # each one, and that clears its mark.
+        #
+        # One blocker per document and reason, not per requirement: a
+        # workbook can hold dozens, and the cause is the document's. The
+        # reason is the stored mark. The kind is the document's now, read
+        # here and not stored with the mark, so the sentence stays true if
+        # the kind moves between two kinds that are both not sources. A kind
+        # the code does not know is stored as no kind: a stored kind is free
+        # text, and a blocker's fact never is.
+        #
+        # Mandatory or not, reviewed before or not: every marked live
+        # requirement counts. Set-aside requirements hold no mark.
+        # ------------------------------------------------------------
+        documents_by_id = {doc.id: doc for doc in documents}
+        source_needs_review = 0
+        source_marks = await uow.requirements.source_marks_by_document(tender_id)
+        for document_id, mark_reason, requirement_count in source_marks:
+            source_needs_review += requirement_count
+            source_doc = documents_by_id.get(document_id)
+            kind = source_doc.doc_type if source_doc is not None else None
+            blockers.append(
+                _blocker(
+                    REQUIREMENT_SOURCE_NEEDS_REVIEW,
+                    "document",
+                    document_id,
+                    reason=mark_reason,
+                    facts={
+                        "requirement_count": requirement_count,
+                        "document_kind": kind if kind in DOCUMENT_KINDS else None,
+                    },
+                    labels={"file_name": source_doc.filename if source_doc is not None else None},
+                    added_by=source_doc.uploaded_by if source_doc is not None else None,
+                    added_at=source_doc.created_at if source_doc is not None else None,
+                )
+            )
+        counts["requirements_source_needs_review"] = source_needs_review
 
         # ------------------------------------------------------------
         # 12. A knowledge change not applied (plan item 124, the user's

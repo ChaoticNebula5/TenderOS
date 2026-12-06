@@ -4,7 +4,31 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tenderos_backend.core.document_kinds import DOC_TYPE_PRICING_WORKBOOK
 from tenderos_backend.db.models.commercial import PricingDocument, PricingFinding, PricingLineItem
+from tenderos_backend.db.models.document import Document
+
+# The key a finding's item_a_ref and item_b_ref name their sheet under
+# (pricing_checks.check_cross_doc_mismatch writes it).
+_REF_SHEET_KEY = "pricing_document_id"
+
+
+def finding_sheet_ids(finding: PricingFinding) -> set[uuid.UUID]:
+    """Every pricing sheet a finding is about (PR 57): its own sheet, and for
+    a cross-sheet finding (which has no sheet of its own) the two its
+    references name. A reference whose sheet id cannot be read names none."""
+    sheets: set[uuid.UUID] = set()
+    if finding.pricing_document_id is not None:
+        sheets.add(finding.pricing_document_id)
+    for ref in (finding.item_a_ref, finding.item_b_ref):
+        named = ref.get(_REF_SHEET_KEY) if isinstance(ref, dict) else None
+        if not isinstance(named, str):
+            continue
+        try:
+            sheets.add(uuid.UUID(named))
+        except ValueError:
+            continue
+    return sheets
 
 
 class CommercialRepository:
@@ -69,10 +93,32 @@ class CommercialRepository:
     async def list_pricing_documents_for_tender(
         self, tender_id: uuid.UUID
     ) -> list[PricingDocument]:
+        """The bid's pricing sheets that count: those whose document is a
+        pricing workbook now (PR 57). A sheet row is kept when its document
+        is given another kind, and counts again if the kind comes back;
+        nothing is written to it either way."""
         result = await self._session.execute(
-            select(PricingDocument).where(PricingDocument.tender_id == tender_id)
+            select(PricingDocument)
+            .join(Document, Document.id == PricingDocument.document_id)
+            .where(
+                PricingDocument.tender_id == tender_id,
+                Document.doc_type == DOC_TYPE_PRICING_WORKBOOK,
+            )
         )
         return list(result.scalars().all())
+
+    async def workbook_units_for_tender(self, tender_id: uuid.UUID) -> dict[uuid.UUID, str | None]:
+        """document id -> the unit a person set on it (rupees, lakhs, crores)
+        or None, for every pricing workbook of the bid (PR 57). The pricing
+        sheets' read serves each sheet its workbook's unit from this, in one
+        query for the whole list."""
+        result = await self._session.execute(
+            select(Document.id, Document.amount_unit).where(
+                Document.tender_id == tender_id,
+                Document.doc_type == DOC_TYPE_PRICING_WORKBOOK,
+            )
+        )
+        return {document_id: amount_unit for document_id, amount_unit in result.all()}
 
     # ------------------------------------------------------------------
     # pricing_line_items
@@ -225,10 +271,25 @@ class CommercialRepository:
         return result.scalar_one_or_none()
 
     async def list_pricing_findings_for_tender(self, tender_id: uuid.UUID) -> list[PricingFinding]:
+        """The bid's pricing findings that count (PR 57): those whose every
+        sheet is on a document that is a pricing workbook now. Every reader
+        of a bid's findings comes through here (the pricing read, readiness,
+        the review's counts, the final check, drafting), so a workbook given
+        another kind stops counting for all of them at once, and counts
+        again if the kind comes back. A finding that names no sheet at all
+        is kept: nothing says its workbook is gone.
+
+        Two queries: the findings, then the ids of the sheets that count. A
+        cross-sheet finding names its two sheets inside two JSON columns,
+        so the test is made here in Python and not in the WHERE clause."""
         result = await self._session.execute(
             select(PricingFinding).where(PricingFinding.tender_id == tender_id)
         )
-        return list(result.scalars().all())
+        findings = list(result.scalars().all())
+        if not findings:
+            return findings
+        current = {sheet.id for sheet in await self.list_pricing_documents_for_tender(tender_id)}
+        return [finding for finding in findings if finding_sheet_ids(finding) <= current]
 
     async def update_pricing_finding(
         self, pricing_finding_id: uuid.UUID, **fields: object

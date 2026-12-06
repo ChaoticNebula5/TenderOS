@@ -53,6 +53,8 @@ NOBODY: frozenset[str] = frozenset()
 WHO_OPENS: dict[str, tuple[frozenset[str], str | None]] = {
     "amendment": (EVERY_MEMBER, None),
     "annexure": (EVERY_MEMBER, None),
+    # PR 57: the bidder's own file on a bid (a brochure, a signed form).
+    "bidder_document": (EVERY_MEMBER, None),
     "capability_statement": (EVERY_MEMBER, None),
     "certification_documents": (EVERY_MEMBER, None),
     "clarification": (EVERY_MEMBER, None),

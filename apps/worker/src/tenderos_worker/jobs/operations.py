@@ -57,8 +57,12 @@ _FAILURES: dict[str, str] = {
     "JOB_TIMEOUT": "This took longer than allowed and was stopped. Please try again.",
     "INTERNAL_ERROR": "Something went wrong on our side. Please try again.",
     # PR 56, a handler's own endings (OperationFailedError below).
-    # A check whose requirement was merged or split away while it ran.
-    "REQUIREMENT_GONE": "This requirement no longer exists. It was merged or split meanwhile.",
+    # A check whose requirement was merged into another while it ran. A
+    # split keeps the original row as its first part, so only a merge
+    # removes one.
+    "REQUIREMENT_GONE": (
+        "This requirement no longer exists. It was merged into another requirement."
+    ),
     # A check whose answer is for wording the requirement no longer has. The
     # answer is kept, marked as an edit marks it; what failed is the request.
     "REQUIREMENT_TEXT_CHANGED": "The wording changed while this ran. Analyse it again.",
@@ -161,7 +165,7 @@ async def _run_compliance_check(operation: AsyncOperation) -> None:
     carries none.
 
     Two endings are the handler's own. The requirement no longer exists
-    (merged or split away): nothing is written. Or the answer just written
+    (merged into another): nothing is written. Or the answer just written
     is for wording the requirement no longer has (edited while this ran):
     the write has marked the entry as an edit does, readiness blocks until
     a person decides, and the operation says the request was not met, so

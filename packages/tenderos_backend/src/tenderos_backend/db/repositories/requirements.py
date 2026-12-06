@@ -8,6 +8,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tenderos_backend.db.models.document import Document, DocumentChunk
 from tenderos_backend.db.models.requirement import (
     ClarificationItem,
     Requirement,
@@ -37,9 +38,134 @@ class VerdictWrite:
     tender_id: uuid.UUID | None
 
 
+@dataclass(frozen=True)
+class SourceState:
+    """One requirement and the state of its primary source, as
+    RequirementRepository.source_states read it (PR 57): what
+    domain.requirement_source.settle is asked about.
+
+    `superseded` and `retired` are always False here: the columns that say a
+    document has a newer version and a chunk's text is gone do not exist
+    yet. They are fields now so the rule and its caller are written once."""
+
+    requirement_id: uuid.UUID
+    stored_reason: str | None
+    set_aside: bool
+    document_id: uuid.UUID
+    doc_type: str
+    superseded: bool = False
+    retired: bool = False
+
+
 class RequirementRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    async def ids_with_source_on_document(self, document_id: uuid.UUID) -> list[uuid.UUID]:
+        """PR 57: the requirements whose primary source is on this document,
+        set aside or not, through idx_requirements_source_chunk."""
+        result = await self._session.execute(
+            select(Requirement.id)
+            .join(DocumentChunk, DocumentChunk.id == Requirement.source_chunk_id)
+            .where(DocumentChunk.document_id == document_id)
+            .order_by(Requirement.id)
+        )
+        return list(result.scalars().all())
+
+    async def source_states(self, requirement_ids: list[uuid.UUID]) -> list[SourceState]:
+        """PR 57: each of these requirements with the state of its primary
+        source, in one statement, the requirement rows locked in id order
+        until the transaction ends. A person's review locks the same row
+        (get_for_update), so a settle and a confirm of one requirement take
+        their turn. The chunk and the document are read, not locked: the
+        caller that changes a document holds its row already."""
+        if not requirement_ids:
+            return []
+        result = await self._session.execute(
+            select(
+                Requirement.id,
+                Requirement.source_mark_reason,
+                Requirement.rejected_at,
+                Document.id.label("document_id"),
+                Document.doc_type,
+            )
+            .join(DocumentChunk, DocumentChunk.id == Requirement.source_chunk_id)
+            .join(Document, Document.id == DocumentChunk.document_id)
+            .where(Requirement.id.in_(requirement_ids))
+            .order_by(Requirement.id)
+            .with_for_update(of=Requirement, key_share=True)
+        )
+        return [
+            SourceState(
+                requirement_id=row.id,
+                stored_reason=row.source_mark_reason,
+                set_aside=row.rejected_at is not None,
+                document_id=row.document_id,
+                doc_type=row.doc_type,
+            )
+            for row in result.all()
+        ]
+
+    async def set_source_marks(self, reasons: dict[uuid.UUID, str | None]) -> None:
+        """PR 57: write each requirement's source mark as
+        requirement_service.settle_source_marks decided it. The only
+        statement that writes the two columns for an automatic writer
+        (tests/unit/test_source_mark_writers.py); a person's review clears
+        them in patch_requirement.
+
+        The time is set when a requirement goes from not marked to marked
+        and kept while it stays marked, also when its reason moves to
+        another cause. updated_at is left alone: nobody edited the
+        requirement. Objects already loaded in this session keep their old
+        values; a caller that returns one refreshes it."""
+        by_reason: dict[str | None, list[uuid.UUID]] = {}
+        for requirement_id, reason in reasons.items():
+            by_reason.setdefault(reason, []).append(requirement_id)
+        for reason, ids in by_reason.items():
+            await self._session.execute(
+                update(Requirement)
+                .where(Requirement.id.in_(ids))
+                .values(
+                    source_mark_reason=reason,
+                    source_marked_at=(
+                        func.coalesce(Requirement.source_marked_at, func.now())
+                        if reason is not None
+                        else None
+                    ),
+                    updated_at=Requirement.updated_at,
+                )
+                .execution_options(synchronize_session=False)
+            )
+
+    async def source_marks_by_document(
+        self, tender_id: uuid.UUID
+    ) -> list[tuple[uuid.UUID, str, int]]:
+        """PR 57, for readiness: (document id, stored reason, how many of the
+        bid's live requirements on that document hold that mark), one row
+        per document and reason, in one grouped statement. Ordered, so two
+        reads of an unchanged bid list them alike. A set-aside requirement
+        holds no mark (ck_requirement_source_mark_live), and the filter says
+        so again."""
+        result = await self._session.execute(
+            select(
+                DocumentChunk.document_id,
+                Requirement.source_mark_reason,
+                func.count(Requirement.id),
+            )
+            .join(DocumentChunk, DocumentChunk.id == Requirement.source_chunk_id)
+            .where(
+                Requirement.tender_id == tender_id,
+                Requirement.source_mark_reason.is_not(None),
+                Requirement.rejected_at.is_(None),
+            )
+            .group_by(DocumentChunk.document_id, Requirement.source_mark_reason)
+            .order_by(DocumentChunk.document_id, Requirement.source_mark_reason)
+        )
+        return [
+            (document_id, reason, count)
+            for document_id, reason, count in result.all()
+            if reason is not None
+        ]
 
     async def get(self, requirement_id: uuid.UUID) -> Requirement | None:
         return await self._session.get(Requirement, requirement_id)

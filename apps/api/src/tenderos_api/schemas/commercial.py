@@ -4,7 +4,12 @@ from uuid import UUID
 
 from pydantic import BaseModel
 from tenderos_backend.db.models.commercial import PricingLineItem
-from tenderos_backend.domain.services.commercial_service import LINE_ITEMS_READY, LineItemsPage
+from tenderos_backend.domain.amount_units import total_in_rupees
+from tenderos_backend.domain.services.commercial_service import (
+    LINE_ITEMS_READY,
+    LineItemsPage,
+    PricedSheet,
+)
 from tenderos_backend.domain.services.pricing_checks import cell_decimal
 
 from tenderos_api.schemas.money import Money
@@ -25,15 +30,59 @@ class PricingDocumentResponse(BaseModel):
     grand_total: Money | None = None
     grand_total_source: str | None = None
     # Rupees, lakhs or crores: never read from a workbook (its header row
-    # cannot carry it), so always null until a person sets it (B8). A screen
-    # compares the total with the bid's estimate only when currency is INR
-    # and amount_unit is rupees.
+    # cannot carry it), so null until a person sets it on the workbook
+    # (PR 57, PUT /documents/{id}/amount-unit). Every sheet of one workbook
+    # carries the same unit: it is stored on the document.
     amount_unit: str | None = None
+    # PR 57: the total multiplied out to rupees (by 1, 100,000 or
+    # 10,000,000), exactly, as a decimal string. Present only when the
+    # currency is INR, the unit is set and the sheet has a total. A screen
+    # compares THIS with the bid's estimated value and never multiplies
+    # money itself.
+    grand_total_in_rupees: Money | None = None
     # PR 54 (decision 0150): the line rows the last validation's checks ran
     # over, the Total row not counted. Null until the sheet is validated.
     rows_checked: int | None = None
 
     model_config = {"from_attributes": True}
+
+
+AmountUnit = Literal["rupees", "lakhs", "crores"]
+
+
+class AmountUnitRequest(BaseModel):
+    """PUT /documents/{id}/amount-unit (PR 57). Null clears the unit. The
+    field is required: a body without it is a mistake, not a clear."""
+
+    amount_unit: AmountUnit | None
+
+
+class AmountUnitResponse(BaseModel):
+    """A pricing workbook's unit, who set it and when (PR 57). All null when
+    no unit is set. Pricing data, so here with the pricing responses and
+    served to the pricing roles only; the document's own record does not
+    carry it."""
+
+    document_id: UUID
+    amount_unit: AmountUnit | None
+    amount_unit_set_by: UUID | None = None
+    amount_unit_set_by_name: str | None = None
+    amount_unit_set_at: datetime | None = None
+
+
+def pricing_document_response(sheet: PricedSheet) -> PricingDocumentResponse:
+    """A pricing sheet and its workbook's unit as one response. The rupee
+    total is worked out here from the two, by the one function that
+    multiplies money (domain.amount_units.total_in_rupees)."""
+    row = sheet.pricing_document
+    return PricingDocumentResponse.model_validate(row, from_attributes=True).model_copy(
+        update={
+            "amount_unit": sheet.amount_unit,
+            "grand_total_in_rupees": total_in_rupees(
+                row.grand_total, row.currency, sheet.amount_unit
+            ),
+        }
+    )
 
 
 class PricingCellResponse(BaseModel):

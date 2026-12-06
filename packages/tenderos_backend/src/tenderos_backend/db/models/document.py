@@ -15,13 +15,42 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
+from tenderos_backend.core.document_kinds import DOC_TYPE_PRICING_WORKBOOK
 from tenderos_backend.db.models.base import Base, CreatedAtMixin, UUIDPrimaryKeyMixin
+
+# PR 57 (migration 059): how a pricing workbook's figures are to be read. A
+# person sets it; nothing reads it from the file. In migration 059's order.
+AMOUNT_UNITS: tuple[str, ...] = ("rupees", "lakhs", "crores")
+
+
+def _in(values: tuple[str, ...]) -> str:
+    return ", ".join(f"'{value}'" for value in values)
 
 
 class Document(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     __tablename__ = "documents"
     __table_args__ = (
         CheckConstraint("side IN ('client', 'company')", name="ck_document_side"),
+        # PR 57 (migration 059). A setter needs a time, one way only:
+        # deleting the user nulls the setter and leaves the time.
+        CheckConstraint(
+            "kind_set_by IS NULL OR kind_set_at IS NOT NULL", name="ck_document_kind_set"
+        ),
+        CheckConstraint(
+            f"amount_unit IS NULL OR amount_unit IN ({_in(AMOUNT_UNITS)})",
+            name="ck_document_amount_unit",
+        ),
+        # Only a pricing workbook has a unit, so a change of kind away from
+        # one clears the unit in the same statement or is refused here.
+        CheckConstraint(
+            f"amount_unit IS NULL OR doc_type = '{DOC_TYPE_PRICING_WORKBOOK}'",
+            name="ck_document_amount_unit_kind",
+        ),
+        CheckConstraint(
+            "(amount_unit IS NULL) = (amount_unit_set_at IS NULL) "
+            "AND (amount_unit_set_by IS NULL OR amount_unit_set_at IS NOT NULL)",
+            name="ck_document_amount_unit_set",
+        ),
         CheckConstraint(
             "parse_status IN ('uploaded','queued','parsing','parsed','failed')",
             name="ck_document_parse_status",
@@ -99,6 +128,27 @@ class Document(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     # has no chunk. Null for other file types, and for a workbook parsed
     # before PR 54 until it is processed again.
     sheet_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # PR 57 (migration 059): the person who last set the kind, and when.
+    # Both null means the kind is the guess made from the file name at
+    # upload (ingestion/classify.py). The setter is null with a time when
+    # that user's row was deleted.
+    kind_set_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL", name="fk_documents_kind_set_by"),
+        nullable=True,
+    )
+    kind_set_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    # PR 57: a pricing workbook's unit (AMOUNT_UNITS), who set it and when.
+    # Null until a person sets it, and on every other kind of document.
+    amount_unit: Mapped[str | None] = mapped_column(nullable=True)
+    amount_unit_set_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL", name="fk_documents_amount_unit_set_by"),
+        nullable=True,
+    )
+    amount_unit_set_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
 
 
 # PR 54 (migration 057): why a parse failed, as a closed set. The sentence a
