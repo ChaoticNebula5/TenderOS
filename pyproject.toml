@@ -7,6 +7,11 @@ dev = [
     "mypy>=2.4.0",
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
+    # CI only (--timeout on ci.yml's pytest command): a hung test fails with
+    # its name instead of running to the job's limit. Not in the shared
+    # config: the Windows host has no SIGALRM, and the thread method's
+    # timeout ends the whole run.
+    "pytest-timeout>=2.4.0",
     "pre-commit>=4.7.0",
     "detect-secrets>=1.5",
     "pip-audit>=2.7",

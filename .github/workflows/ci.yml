@@ -74,14 +74,46 @@ jobs:
   # else comes from scripts/test-backend.env, the same file local runs use.
   # LLM_PROVIDER is fake and every Gemini key is blank - this workflow holds
   # no secrets and makes no real-provider call.
+  #
+  # Split by tier (2026-12-06). One job ran the whole suite: its limit went
+  # from 25 to 40 minutes on 2026-12-02, and PR 57's run (4,310 tests) was
+  # cancelled at 40 minutes, 95% through and still moving, 72 tests every
+  # 32 s. Each shard below is its own job with the full services block, and
+  # test-gate after it reports for all three under the check name `test`.
+  # This job keeps the id `test`: scripts/check_ci_stays_fake.py reports by
+  # job id, and its tests name this job.
+  #
+  # Each shard is its own pytest session, which the suite allows: nothing
+  # reads the whole run (no coverage, no artifact, no step summary, no
+  # session hook, no check of the collected count), and the leak guard in
+  # tests/conftest.py works per session (its gc.freeze() before the first
+  # test, gc.collect() after each, gc.unfreeze() at the end). The schema is
+  # rebuilt from the models in each shard that asks for it.
+  #
+  # `unit` runs everything outside the other two directories, so a test file
+  # put anywhere else is still collected, as `uv run pytest` collects it. On
+  # 2026-12-06 the three shards collected 1,697 + 711 + 1,466 = 3,874 tests,
+  # the same ids as the whole suite, none twice.
+  #
+  # 25 minutes, under item 51's rule above (twice the slowest run would be
+  # 35): from the per-file times of PR 57's run, with setup, the shards take
+  # about 13 to 16 minutes, and a shard growing toward its limit should be a
+  # decision to split again, not room quietly used up.
   test:
+    name: test (${{ matrix.tier }})
     runs-on: ubuntu-latest
-    # 25 until 2026-12-02. The last 10 green runs of this job (2026-11-29 to
-    # 2026-12-02, measured from the Actions API) took 18.1 to 24.9 minutes,
-    # the tests step 16.9 to 23.6, and PR 47b's run was cancelled at the limit
-    # (25.3 minutes, 94% through). 40 leaves room while the job is not split;
-    # pytest has no per-test timeout, so a hung test runs until this limit.
-    timeout-minutes: 40
+    timeout-minutes: 25
+    strategy:
+      # Every shard runs to its end, so one failure does not hide another.
+      fail-fast: false
+      matrix:
+        include:
+          - tier: integration
+            args: tests/integration
+          - tier: route
+            args: tests/route
+          - tier: unit
+            args: --ignore=tests/integration --ignore=tests/route
     env:
       JWT_SIGNING_KEY: ci-only-throwaway-jwt-signing-key-not-a-secret
       S3_ACCESS_KEY: changeme
@@ -218,14 +250,42 @@ jobs:
       - name: Download the models (cache miss only)
         if: steps.hfcache.outputs.cache-hit != 'true'
         run: uv run python -c "from tenderos_backend.ingestion.embed import _get_model as e; from tenderos_backend.agents.knowledge.rerank import _get_model as r; e(); r()"
+      # --timeout: a test (with its fixtures) still running after 300 s fails
+      # with its name and stack (pytest-timeout, signal method on Linux),
+      # instead of holding the shard until its limit. The slowest test takes
+      # about 6 s. CI only, not in pyproject.toml's pytest settings: the
+      # Windows host has no SIGALRM, and the thread method's timeout ends the
+      # whole run. SHARD_ARGS is split into words on purpose.
       - name: Run tests
         env:
           HF_HUB_OFFLINE: "1"
           TRANSFORMERS_OFFLINE: "1"
           TENDEROS_REQUIRE_OCR: "1"
+          SHARD_ARGS: ${{ matrix.args }}
         run: |
           set -a && . scripts/test-backend.env && set +a
-          uv run pytest
+          uv run pytest --timeout=300 $SHARD_ARGS
+
+  # The ruleset on main requires a check named exactly `test`. A check takes
+  # its job's name, not its id: the shards report as `test (integration)`
+  # and so on, and this job, named `test`, passes only if every shard passed.
+  # needs.test.result is `success` only when every leg succeeded; `failure`,
+  # `cancelled` and `skipped` all fail here. if: always(), because without it
+  # a failed shard skips this job, and a required check that is skipped
+  # counts as passed.
+  test-gate:
+    name: test
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Every test shard passed
+        env:
+          SHARDS: ${{ needs.test.result }}
+        run: |
+          echo "test shards: $SHARDS"
+          test "$SHARDS" = "success"
 
   # B17 Phase 0b: A2's CI row (Build Guide :176) names lint, typecheck and
   # tests; the frontend had only eslint here. tsc and vitest for apps/web,
