@@ -41,6 +41,8 @@ HistoryActionKey = Literal[
     "bid_reopened",
     "bid_details_edited",
     "document_added",
+    "document_processed_again",
+    "document_kind_changed",
     "run_started",
     "run_cancelled",
     "run_stopped_worker_lost",
@@ -67,6 +69,7 @@ HistoryActionKey = Literal[
     "redteam_finding_resolved",
     "review_decided",
     "pricing_finding_resolved",
+    "pricing_unit_set",
 ]
 
 # What a label names, by target:

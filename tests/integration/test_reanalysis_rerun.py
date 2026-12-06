@@ -561,7 +561,7 @@ async def test_a_first_delivery_in_which_everything_worked_completes(monkeypatch
 
 # --- a requirement merged away while the job ran -------------------------------
 
-_SKIPPED = "no longer exists (merged or split meanwhile); evaluation skipped"
+_SKIPPED = "no longer exists (merged into another requirement); evaluation skipped"
 
 
 def _merge_away_once(bid: dict, work: _Work, wording: dict, when: str, pair=None) -> dict:

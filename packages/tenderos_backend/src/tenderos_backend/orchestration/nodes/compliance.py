@@ -90,7 +90,7 @@ async def compliance_analysis_node(state: SpecialistTaskState) -> dict:
                 # bid, and its survivor or first part is in the list.
                 skipped += 1
                 logger.info(
-                    "requirement %s no longer exists (merged or split meanwhile); "
+                    "requirement %s no longer exists (merged into another requirement); "
                     "compliance analysis skipped",
                     requirement.id,
                 )

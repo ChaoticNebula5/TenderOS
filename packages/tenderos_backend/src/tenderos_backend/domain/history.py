@@ -104,6 +104,14 @@ HISTORY_ACTIONS: dict[str, Shown] = {
     # Documents: every member's (decision 10), a workbook included. The
     # label is the file name; a document record holds no figure.
     "upload_client_docs": Shown("document_added", "documents"),
+    # PR 57: processing a document again is its own line. Until then it
+    # wrote the upload's action, so the history said a document was added
+    # each time; rows written before PR 57 still read that way.
+    "document_reprocess": Shown("document_processed_again", "documents"),
+    # PR 57: a person gave a document its kind. Not pricing: the kind is on
+    # the document's record, which every member reads. The two kinds are in
+    # before and after, which this read never serves.
+    "document_kind_change": Shown("document_kind_changed", "documents"),
     # The run
     "create_workflow_run": Shown("run_started", "run"),
     "cancel_workflow_run": Shown("run_cancelled", "run"),
@@ -153,6 +161,10 @@ HISTORY_ACTIONS: dict[str, Shown] = {
     # findings read); its existence, type and sheet say where the prices
     # are wrong.
     "pricing_finding_resolve": Shown("pricing_finding_resolved", "pricing", pricing=True),
+    # PR 57: a person said whether a workbook's figures are rupees, lakhs or
+    # crores. Pricing: it says how to read the prices. Its target is the
+    # workbook's document, so the label is the file name.
+    "pricing_unit_set": Shown("pricing_unit_set", "pricing", pricing=True),
 }
 
 NOT_SHOWN: dict[str, str] = {

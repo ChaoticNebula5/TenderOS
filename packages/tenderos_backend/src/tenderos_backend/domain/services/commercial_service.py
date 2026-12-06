@@ -7,6 +7,7 @@ from tenderos_backend.agents.commercial.parse_pricing_workbook import (
     parse_pricing_workbook,
 )
 from tenderos_backend.agents.llm.client import LLMClient
+from tenderos_backend.core.document_kinds import is_priced
 from tenderos_backend.core.hashing import sha256_hex
 from tenderos_backend.db.models.commercial import (
     PricingDocument,
@@ -205,22 +206,26 @@ async def evaluate_commercial_for_tender(
     task_id: uuid.UUID | None = None,
     operation_id: uuid.UUID | None = None,
 ) -> list[PricingFinding]:
-    """The full pipeline: ingest every .xlsx document uploaded to this
-    tender, run every deterministic check across all of them together
+    """The full pipeline: ingest every pricing workbook of this tender, run
+    every deterministic check across all of them together
     (cross_doc_mismatch needs every sheet at once, not one at a time), then
-    explain and persist each finding. PRD 10.10's own scoping choice
-    applied here: every .xlsx uploaded to the tender is treated as a
-    commercial artefact - this build doesn't yet distinguish a pricing
-    workbook from some other unrelated spreadsheet a bidder might upload,
-    since the synthetic package (and PRD 10.10's own "when commercial
-    artefacts exist" framing) doesn't require that distinction yet.
+    explain and persist each finding.
+
+    PR 57: which documents are priced is decided by kind
+    (core.document_kinds.is_priced: the kind pricing_workbook on a file the
+    reader opens), not by the file's name. Before, every .xlsx on the bid
+    was priced, so a spreadsheet annexure was read as prices. A person now
+    gives a document its kind (document_service.set_document_kind), and a
+    document given another kind is not priced by the next check; its stored
+    sheets and findings stop counting through the repository's two list
+    methods, and nothing is deleted.
     """
     async with UnitOfWork() as uow:
         documents = await uow.documents.list_for_tender(tender_id)
-    xlsx_documents = [d for d in documents if d.filename.lower().endswith(".xlsx")]
+    workbooks = [d for d in documents if is_priced(d.doc_type, d.filename)]
 
     document_rows: list[_DocumentRows] = []
-    for document in xlsx_documents:
+    for document in workbooks:
         content = await storage.get(document.storage_key)
         cells = parse_pricing_workbook(content)
         pricing_documents = await _persist_pricing_cells(document.id, tender_id, cells)
@@ -446,6 +451,26 @@ async def resolve_pricing_finding(
 async def list_pricing_documents_for_tender(tender_id: uuid.UUID) -> list[PricingDocument]:
     async with UnitOfWork() as uow:
         return await uow.commercial.list_pricing_documents_for_tender(tender_id)
+
+
+@dataclass(frozen=True)
+class PricedSheet:
+    """A pricing sheet as the pricing read serves it (PR 57): the sheet row,
+    and the unit a person set on its workbook (None until one is set). The
+    unit is the document's, so it is read beside the sheet, never copied
+    onto it."""
+
+    pricing_document: PricingDocument
+    amount_unit: str | None
+
+
+async def list_priced_sheets_for_tender(tender_id: uuid.UUID) -> list[PricedSheet]:
+    """The bid's pricing sheets that count, each with its workbook's unit.
+    Two statements whatever the number of sheets."""
+    async with UnitOfWork() as uow:
+        sheets = await uow.commercial.list_pricing_documents_for_tender(tender_id)
+        units = await uow.commercial.workbook_units_for_tender(tender_id) if sheets else {}
+    return [PricedSheet(sheet, units.get(sheet.document_id)) for sheet in sheets]
 
 
 async def list_pricing_findings_for_tender(tender_id: uuid.UUID) -> list[PricingFinding]:

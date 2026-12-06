@@ -292,6 +292,9 @@ _EXPECTED_COUNTS_KEYS = {
     "compliance_decisions_predating_edit",
     # Plan item 131: mandatory requirements decided non_compliant.
     "mandatory_requirements_not_met",
+    # PR 57: live requirements whose source mark is set (their source is on
+    # a document of a kind extraction does not read).
+    "requirements_source_needs_review",
 }
 
 

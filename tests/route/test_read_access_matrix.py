@@ -31,7 +31,7 @@ from fastapi.testclient import TestClient
 from read_world import ROLES, ReadWorld, build_read_world
 from tenderos_api.main import app
 from tenderos_api.routes.operations import _KIND_ACTIONS
-from tenderos_backend.domain.policies.rbac import READ_ACTIONS
+from tenderos_backend.domain.policies.rbac import ACTION_ROLES, READ_ACTIONS
 
 # ALL_ROLES is every role in the enum (read_world.ROLES), so a new role is
 # expected to read the bid and nothing need-to-know, and the matrix fails
@@ -617,6 +617,8 @@ PRICING_FIELDS = frozenset(
         "amount_unit",
         "formula",
         "grand_total",
+        # PR 57: the total multiplied out to rupees.
+        "grand_total_in_rupees",
         "grand_total_source",
         "line_total",
         "quantity",
@@ -667,6 +669,17 @@ def _routes_serving(field_names: frozenset[str]) -> dict[tuple[str, str], set[st
     return found
 
 
+# PR 57: a write whose answer carries pricing data (a workbook's unit). A
+# write has no row in READ_MATRIX, so it is named here with the one
+# permission action it must sit behind, and that action's roles must be
+# exactly PRICING, written out above. Any other route that serves a pricing
+# field still fails the test below until someone decides who reads it.
+# tests/route/test_workbook_unit.py calls this route as every role.
+PRICING_WRITES: dict[tuple[str, str], str] = {
+    ("PUT", "/documents/{document_id}/amount-unit"): "resolve_commercial_finding",
+}
+
+
 def test_pricing_amounts_are_served_only_on_pricing_reads():
     allowed = {(read.method, read.template): read.allowed for read in READ_MATRIX}
     serving = _routes_serving(PRICING_FIELDS)
@@ -674,9 +687,30 @@ def test_pricing_amounts_are_served_only_on_pricing_reads():
     wrong = sorted(
         f"{method} {path} ({', '.join(sorted(holders))})"
         for (method, path), holders in serving.items()
-        if allowed.get((method, path)) != PRICING
+        if allowed.get((method, path)) != PRICING and (method, path) not in PRICING_WRITES
     )
     assert wrong == [], "a route serves a pricing sheet's total to more than the pricing roles"
+
+
+def test_a_write_that_answers_with_pricing_data_is_the_pricing_roles_own():
+    serving = _routes_serving(PRICING_FIELDS)
+    in_matrix = {(read.method, read.template) for read in READ_MATRIX}
+    routes = {
+        (method, route.path): route
+        for route in iter_route_contexts(app.routes)
+        if isinstance(route.original_route, APIRoute)
+        for method in route.methods or ()
+    }
+    for key, action in PRICING_WRITES.items():
+        assert key in routes, f"{key} is not a route"
+        assert key in serving, f"{key} serves no pricing field: take it off PRICING_WRITES"
+        assert key not in in_matrix and key[0] != "GET", (
+            f"{key} is a read: it belongs in the matrix"
+        )
+        assert _rbac_actions(routes[key]) == {action}, key
+        assert frozenset(role.value for role in ACTION_ROLES[action]) == PRICING, (
+            f"{action} is no longer the pricing roles' alone"
+        )
 
 
 def test_the_estimated_value_is_a_bid_fact_every_member_reads():

@@ -15,16 +15,19 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
+from tenderos_backend.core.document_kinds import NOT_REQUIREMENT_SOURCES
 from tenderos_backend.db.models.commercial import PricingFinding
 from tenderos_backend.domain import ingestion_failures
 from tenderos_backend.domain import readiness_blockers as rb
 from tenderos_backend.domain.readiness_blockers import blocker
 from tenderos_backend.domain.readiness_wording import (
     FINDING_WORDS,
+    KIND_WORDS,
     PRICING_WORDS,
     STATUS_WORDS,
     TITLES,
     UNKNOWN_FINDING,
+    UNKNOWN_KIND,
     added_line,
     decision_line,
     render,
@@ -292,6 +295,19 @@ ROWS = {
         f"{_NOT_REFLECTED} It cannot be applied again. To go on, sign off with a waiver and "
         "give the reason.",
     ),
+    # PR 57: requirements whose document is of a kind that is not read.
+    (rb.REQUIREMENT_SOURCE_NEEDS_REVIEW, "not_a_source"): (
+        _b(
+            rb.REQUIREMENT_SOURCE_NEEDS_REVIEW,
+            "document",
+            "not_a_source",
+            {"requirement_count": 3, "document_kind": "pricing_workbook"},
+            _FILE,
+        ),
+        "Requirements from a document that is not read",
+        "3 requirements were read from 'Tender notice.pdf'. It is a pricing workbook, which "
+        "TenderOS does not read requirements from. Confirm, edit or set aside each one.",
+    ),
     (rb.STALE_GRAPH_PROJECTION, "behind"): (
         _b(rb.STALE_GRAPH_PROJECTION, "tender", "behind"),
         "Links out of date",
@@ -311,9 +327,10 @@ ROWS = {
 def test_the_table_covers_exactly_what_can_be_stored():
     allowed = {(category, reason) for category, reasons in rb.REASONS.items() for reason in reasons}
     assert set(ROWS) == allowed
-    assert len(ROWS) == 31
+    # PR 57: one more category with one reason (31 and 15 before it).
+    assert len(ROWS) == 32
     assert set(TITLES) == set(rb.REASONS), "a title per category"
-    assert len(rb.REASONS) == 15
+    assert len(rb.REASONS) == 16
 
 
 @pytest.mark.parametrize("key", sorted(ROWS, key=str), ids=lambda key: f"{key[0]}:{key[1]}")
@@ -393,7 +410,16 @@ def test_a_blocker_with_no_labels_still_reads_as_a_sentence(key):
     # id and never the word None.
     stored, _, _ = ROWS[key]
     message = render({**stored, "labels": {}}).message
-    assert message and message[0].isupper() and message.endswith(".")
+    assert message and message.endswith(".")
+    # A sentence opens with a capital letter. PR 57: the one sentence that
+    # opens with a number opens with exactly the blocker's own count of
+    # requirements, and no other row may open with anything but a capital.
+    count = stored["facts"].get("requirement_count")
+    if count is None:
+        assert message[0].isupper(), message
+    else:
+        assert key[0] == rb.REQUIREMENT_SOURCE_NEEDS_REVIEW
+        assert message.startswith(f"{count} requirements were read from a document. It is ")
     assert not _UUID.search(message) and "None" not in message and "''" not in message
 
 
@@ -445,6 +471,68 @@ def test_every_pricing_finding_type_has_words():
     allowed = set(re.findall(r"'([a-z_]+)'", str(constraint.sqltext)))
     assert len(allowed) == 8
     assert set(PRICING_WORDS) == allowed
+
+
+def _source_sentence(count, kind) -> str:
+    return render(
+        _b(
+            rb.REQUIREMENT_SOURCE_NEEDS_REVIEW,
+            "document",
+            "not_a_source",
+            {"requirement_count": count, "document_kind": kind},
+            _FILE,
+        )
+    ).message
+
+
+def test_every_kind_that_is_not_read_has_words():
+    """PR 57: a kind is named in words, written out here. A kind added to
+    the kinds that are not read fails until it has words."""
+    assert set(KIND_WORDS) == set(NOT_REQUIREMENT_SOURCES)
+    assert KIND_WORDS == {
+        "pricing_workbook": "a pricing workbook",
+        "resume": "a resume",
+        "certification_documents": "a certificates file",
+        "employee_master": "an employee file",
+        "capability_statement": "a capability statement",
+        "bidder_document": "one of your own documents",
+    }
+    for kind, words in KIND_WORDS.items():
+        sentence = _source_sentence(2, kind)
+        assert sentence == (
+            f"2 requirements were read from 'Tender notice.pdf'. It is {words}, which TenderOS "
+            "does not read requirements from. Confirm, edit or set aside each one."
+        )
+        assert not _SNAKE.search(sentence), sentence
+
+
+@pytest.mark.parametrize("kind", ["site_photographs", "a_kind_added_later", None])
+def test_a_kind_the_code_does_not_know_reads_as_plain_words(kind):
+    """Readiness sends None for a kind that is not a known one. A report
+    stored with a code that has no words (a kind added later) still never
+    shows the raw value. A value that is not a code at all cannot be stored:
+    readiness_blockers.blocker refuses it."""
+    sentence = _source_sentence(4, kind)
+    assert sentence == (
+        f"4 requirements were read from 'Tender notice.pdf'. It is {UNKNOWN_KIND}, which "
+        "TenderOS does not read requirements from. Confirm, edit or set aside each one."
+    )
+    if kind:
+        assert kind not in sentence
+    assert "None" not in sentence
+
+
+def test_one_requirement_reads_in_the_singular():
+    assert _source_sentence(1, "bidder_document") == (
+        "1 requirement was read from 'Tender notice.pdf'. It is one of your own documents, "
+        "which TenderOS does not read requirements from. Confirm, edit or set it aside."
+    )
+    # No word in either form says anything changed: a requirement can hold
+    # the mark with nobody having changed a kind (migration 059's rows).
+    for count in (1, 2):
+        sentence = _source_sentence(count, "pricing_workbook").lower()
+        for word in ("chang", "now", "no longer", "was a", "used to"):
+            assert not re.search(rf"\b{word}", sentence), (word, sentence)
 
 
 def test_a_failed_document_uses_its_failure_codes_own_sentence():

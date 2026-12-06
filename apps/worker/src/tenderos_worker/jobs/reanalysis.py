@@ -458,7 +458,7 @@ async def _reanalyze(
             # graph check below runs on the bid as it is by then. Only this
             # error: every other one is counted below.
             logger.info(
-                "reanalysis: requirement %s no longer exists (merged or split meanwhile); "
+                "reanalysis: requirement %s no longer exists (merged into another requirement); "
                 "evaluation skipped (tender=%s, knowledge_item=%s)",
                 requirement_id,
                 tid,

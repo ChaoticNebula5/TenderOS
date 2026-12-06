@@ -2,13 +2,28 @@ import io
 import zipfile
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from tenderos_backend.core.config import settings
 from tenderos_backend.db.models.user import User
 from tenderos_backend.domain.services import document_service, tender_service
 
-from tenderos_api.dependencies import require_permission
-from tenderos_api.schemas.documents import DocumentResponse, document_response
+from tenderos_api.dependencies import (
+    AuthorizedActor,
+    require_permission,
+    require_permission_with_org,
+)
+from tenderos_api.errors import (
+    DocumentBeingReadAPIError,
+    DocumentKindInvalidAPIError,
+    DocumentRestrictedError,
+    PricingCheckRunningAPIError,
+)
+from tenderos_api.redaction import document_restricted_to, may_read_document
+from tenderos_api.schemas.documents import (
+    DocumentKindRequest,
+    DocumentResponse,
+    document_response,
+)
 from tenderos_api.user_names import add_names
 
 router = APIRouter(tags=["documents"])
@@ -245,7 +260,8 @@ def validated_content_type(filename: str) -> str:
 
 
 # PR 54: the uploader, named beside the id (PR 49), one query per response.
-_UPLOADER_NAME = {"uploaded_by": "uploaded_by_name"}
+# PR 57: and the person who set the document's kind, in the same query.
+_UPLOADER_NAME = {"uploaded_by": "uploaded_by_name", "kind_set_by": "kind_set_by_name"}
 
 
 async def _one(document_id: UUID) -> DocumentResponse | None:
@@ -267,6 +283,10 @@ async def upload_document(
     tender_id: UUID,
     response: Response,
     file: UploadFile = File(...),
+    # PR 57: the kind the uploader gives the file. Left out, TenderOS guesses
+    # it from the file's name, as before. An empty value is "left out": a
+    # form's unselected field arrives as "".
+    kind: str | None = Form(default=None),
     current_user: User = Depends(require_permission("upload_client_docs")),
 ) -> DocumentResponse:
     """G2's upload flow. Returns 202 as soon as the object is stored and the
@@ -277,6 +297,12 @@ async def upload_document(
     and the SHA-256 dedup below is the stronger guarantee anyway - it is
     keyed on the file's own bytes rather than a client-chosen header, so a
     retried upload converges even if the client forgets the key.
+
+    PR 57: with `kind`, the document is stored under that kind and records
+    the uploader as who set it. 422 DOCUMENT_KIND_INVALID for a kind a
+    person may not set on a bid, or the pricing workbook for a file that is
+    not .xlsx; nothing is stored. A file already on the bid is returned as
+    it is, kind included (PATCH /documents/{id} changes a kind).
     """
     tender = await tender_service.get_tender(tender_id)
     if tender is None:
@@ -285,15 +311,21 @@ async def upload_document(
     filename = file.filename or "upload"
     content = await _read_and_validate_upload(file, filename, file.content_type)
 
-    document, is_new = await document_service.create_document(
-        tender_id=tender_id,
-        organization_id=tender.organization_id,
-        actor_user_id=current_user.id,
-        filename=filename,
-        content=content,
-        # PR 54: the type the bytes were checked against, not the client's.
-        mime_type=validated_content_type(filename),
-    )
+    chosen_kind = kind or None
+    try:
+        document, is_new = await document_service.create_document(
+            tender_id=tender_id,
+            organization_id=tender.organization_id,
+            actor_user_id=current_user.id,
+            filename=filename,
+            content=content,
+            # PR 54: the type the bytes were checked against, not the client's.
+            mime_type=validated_content_type(filename),
+            doc_type=chosen_kind,
+            kind_chosen=chosen_kind is not None,
+        )
+    except document_service.DocumentKindInvalidError as exc:
+        raise DocumentKindInvalidAPIError() from exc
     # A duplicate is not newly accepted work - 200 says "this already
     # exists, here it is" rather than implying a second ingestion run was
     # queued (it was not).
@@ -329,6 +361,57 @@ async def get_document(
     current_user: User = Depends(require_permission("view_bid")),
 ) -> DocumentResponse:
     served = await _one(document_id)
+    if served is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    return served
+
+
+@router.patch("/documents/{document_id}", response_model=DocumentResponse)
+async def set_document_kind(
+    document_id: UUID,
+    body: DocumentKindRequest,
+    actor: AuthorizedActor = Depends(require_permission_with_org("upload_client_docs")),
+) -> DocumentResponse:
+    """PR 57: a person gives a bid's document its kind. Anyone who can
+    upload can set a kind; what the kind decides (whether requirements are
+    read from the file, whether it is priced, who can open it) follows from
+    the stored kind at each read, so nothing else is written here but the
+    marks on requirements already read from it.
+
+    One more check for a kind not every member can open (a pricing
+    workbook, a resume, the employee file): changing AWAY from it would
+    open the file to everyone, so the caller's role must be able to open it
+    now. The rule is the file route's own (redaction.may_read_document), and
+    the service asks it about the kind as stored under the row's lock, not
+    as this request first read it. 403 DOCUMENT_RESTRICTED, PR 54's code and
+    words, otherwise.
+
+    The kind it already has writes nothing and answers 200, so no
+    Idempotency-Key. 422 DOCUMENT_KIND_INVALID; 409 DOCUMENT_BEING_READ and
+    PRICING_CHECK_RUNNING; 404 for a document that does not exist or is the
+    library's.
+    """
+
+    def may_leave(kind: str) -> bool:
+        return document_restricted_to(kind) is None or may_read_document(kind, actor.role)
+
+    try:
+        changed = await document_service.set_document_kind(
+            document_id,
+            actor.organization_id,
+            actor.user.id,
+            body.doc_type,
+            may_leave=may_leave,
+        )
+    except document_service.DocumentKindInvalidError as exc:
+        raise DocumentKindInvalidAPIError() from exc
+    except document_service.DocumentKindRestrictedError as exc:
+        raise DocumentRestrictedError(document_restricted_to(exc.kind) or "nobody") from exc
+    except document_service.DocumentBeingReadError as exc:
+        raise DocumentBeingReadAPIError() from exc
+    except document_service.PricingCheckRunningError as exc:
+        raise PricingCheckRunningAPIError() from exc
+    served = await _one(document_id) if changed is not None else None
     if served is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
     return served

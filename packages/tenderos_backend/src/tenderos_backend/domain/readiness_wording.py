@@ -50,6 +50,7 @@ TITLES: dict[str, str] = {
     rb.DOCUMENT_NOT_PARSED: "Document not read",
     rb.DOCUMENT_NOT_EXTRACTED: "Requirements not taken from a document",
     rb.REANALYSIS_NOT_APPLIED: "Knowledge change not applied",
+    rb.REQUIREMENT_SOURCE_NEEDS_REVIEW: "Requirements from a document that is not read",
     rb.STALE_GRAPH_PROJECTION: "Links out of date",
 }
 
@@ -103,6 +104,21 @@ PRICING_WORDS: dict[str, str] = {
     "needs_human_review": "A price that needs a person's check",
 }
 UNKNOWN_PRICING = "A pricing issue"
+
+# PR 57: a document's kind as it reads after "It is ", for every kind
+# requirement extraction does not read (core.document_kinds.
+# NOT_REQUIREMENT_SOURCES; tests/unit/test_readiness_wording.py holds the two
+# together). A stored kind is free text, so any other value reads
+# UNKNOWN_KIND and the raw value is never shown.
+KIND_WORDS: dict[str, str] = {
+    "pricing_workbook": "a pricing workbook",
+    "resume": "a resume",
+    "certification_documents": "a certificates file",
+    "employee_master": "an employee file",
+    "capability_statement": "a capability statement",
+    "bidder_document": "one of your own documents",
+}
+UNKNOWN_KIND = "a document of a kind TenderOS does not know"
 
 _NEW_RUN = (
     "Start a new run on the Upload page to take them. If a run is still open, first cancel "
@@ -275,6 +291,21 @@ def _sentence(stored: Mapping[str, Any]) -> str:
         if reason == "item_selected":
             return f"{failed} It is selected for this bid. {again}"
         return f"{failed} It is not selected for this bid. {again}"
+    if category == rb.REQUIREMENT_SOURCE_NEEDS_REVIEW:
+        # PR 57. The sentence says what is true of the source NOW, and has
+        # no word about a change: a requirement can hold this mark without
+        # anybody having changed anything (one read from a workbook before
+        # workbooks stopped being read). The kind is the document's own at
+        # the time readiness was generated.
+        count = facts.get("requirement_count")
+        one = count == 1
+        read = "1 requirement was" if one else f"{count} requirements were"
+        kind = KIND_WORDS.get(str(facts.get("document_kind")), UNKNOWN_KIND)
+        act = "Confirm, edit or set it aside." if one else "Confirm, edit or set aside each one."
+        return (
+            f"{read} read from {file_inline}. It is {kind}, which TenderOS does not read "
+            f"requirements from. {act}"
+        )
     if category == rb.STALE_GRAPH_PROJECTION:
         if reason == "unreachable":
             return (

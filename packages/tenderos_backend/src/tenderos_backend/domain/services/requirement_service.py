@@ -23,6 +23,7 @@ from tenderos_backend.domain.events.outbox_events import (
     requirement_verification_requested_idempotency_key,
     requirement_verification_requested_payload,
 )
+from tenderos_backend.domain.requirement_source import causes_holding, settle
 from tenderos_backend.domain.services.cited_sources import CitedSource, cited_sources_in_uow
 from tenderos_backend.ingestion.chunk import carried_overlap, normalize_text
 
@@ -294,6 +295,63 @@ async def _same_requirement(
     return None
 
 
+@dataclass(frozen=True)
+class SourceMarksSettled:
+    """What settle_source_marks wrote: how many requirements it marked, and
+    how many marks it cleared. A mark whose reason moved to another cause
+    is in neither count."""
+
+    marked: int = 0
+    cleared: int = 0
+
+
+async def settle_source_marks(
+    uow: UnitOfWork,
+    requirement_ids: list[uuid.UUID],
+    *,
+    began: str | None = None,
+    newly_written: bool = False,
+) -> SourceMarksSettled:
+    """PR 57: bring these requirements' source marks in line with their
+    sources as they are now. The one caller of
+    domain.requirement_source.settle, and so the one place an automatic
+    writer sets or clears a mark: a change of a document's kind, extraction
+    writing a requirement, a restore, a split's new parts. None of them
+    clears a mark for its own reason; each asks here, and a mark stays while
+    any cause holds for the requirement's source.
+
+    `began` is the cause the caller's event started for all of them (a kind
+    set away from a source: not_a_source), or None when the event could
+    only have ended one (a kind set to a source). `newly_written` is for
+    rows that have just come into the live set (created, restored): a cause
+    that holds for one of them counts as beginning now, since nobody has
+    looked at that row with its source as it is.
+
+    A set-aside requirement is skipped: it has no mark
+    (ck_requirement_source_mark_live), and nobody is asked to review it.
+
+    The caller holds the bid's requirement-set lock, so the set of rows is
+    still; the rows read are locked here in id order. Writes only the rows
+    whose answer differs, and leaves updated_at alone. No state version
+    moves: the mark is not in the graph, and readiness reads it afresh.
+    """
+    writes: dict[uuid.UUID, str | None] = {}
+    marked = cleared = 0
+    for state in await uow.requirements.source_states(requirement_ids):
+        if state.set_aside:
+            continue
+        holding = causes_holding(state.doc_type, superseded=state.superseded, retired=state.retired)
+        row_began = (holding[0] if holding else None) if newly_written else began
+        reason = settle(state.stored_reason, holding, row_began)
+        if reason == state.stored_reason:
+            continue
+        writes[state.requirement_id] = reason
+        marked += state.stored_reason is None
+        cleared += reason is None
+    await uow.requirements.set_source_marks(writes)
+    return SourceMarksSettled(marked=marked, cleared=cleared)
+
+
 async def persist_extraction_results(
     tender_id: uuid.UUID, drafts: list[RequirementDraft]
 ) -> list[Requirement]:
@@ -323,10 +381,18 @@ async def persist_extraction_results(
     or split never commits between a key's lookup and its citation: without
     it, a merge could delete the row a key just found, and the citation
     would fail its foreign key or the deleted row be returned.
+
+    PR 57: a row created here is settled before the commit
+    (settle_source_marks). Extraction reads only documents of a kind that
+    holds requirements, but a person can change a document's kind while an
+    extraction that listed it is still running; the change takes the same
+    requirement-set lock, so either it marked the rows already written or
+    this marks the ones written after it. No order leaves one unmarked.
     """
     persisted: list[Requirement] = []
     async with UnitOfWork() as uow:
         await uow.requirements.lock_tender_requirements(tender_id)
+        created_ids: list[uuid.UUID] = []
         created_any = False
         for draft in drafts:
             normalized = normalize_text(draft.requirement_text)
@@ -359,8 +425,17 @@ async def persist_extraction_results(
                 confidence=draft.confidence,
             )
             persisted.append(created)
+            created_ids.append(created.id)
             created_any = True
         if created_any:
+            settled = await settle_source_marks(uow, created_ids, newly_written=True)
+            if settled.marked:
+                # The marks were written by a statement, not through these
+                # objects: read them again so what is returned is what is
+                # stored.
+                for requirement in persisted:
+                    if requirement.id in created_ids:
+                        await uow.session.refresh(requirement)
             # Requirements are graph nodes: one bump for the whole batch
             # (plan item 95). It runs before the run's project_graph step.
             await uow.tenders.bump_state_version(tender_id)
@@ -588,7 +663,16 @@ def _review_snapshot(requirement: Requirement) -> dict[str, object]:
         "human_reviewed": requirement.human_reviewed,
         "rejected_at": requirement.rejected_at.isoformat() if requirement.rejected_at else None,
         "verified": requirement.verified,
+        # PR 57: the source mark, so a review that cleared one shows it.
+        "source_mark_reason": requirement.source_mark_reason,
     }
+
+
+# PR 57: what a person's confirm, edit or set aside does to a source mark.
+# Whatever still holds for the source: the person has looked at the
+# requirement as it stands. The only writer of these two columns outside
+# RequirementRepository.set_source_marks.
+_SOURCE_MARK_CLEARED: dict[str, object] = {"source_marked_at": None, "source_mark_reason": None}
 
 
 async def patch_requirement(
@@ -621,6 +705,14 @@ async def patch_requirement(
     Plan item 127: an edit that changes what the requirement says
     (_text_changed) reopens its compliance decision, which was made for the
     old text (_mark_decision_predates_edit).
+
+    PR 57: a confirm, an edit and a set aside clear the requirement's source
+    mark, whatever still holds for its source (_SOURCE_MARK_CLEARED). So a
+    confirm of a requirement that is already confirmed but marked changes
+    something, and is recorded. A restore clears nothing: the requirement
+    comes back into the live set and is settled as a newly written row is
+    (settle_source_marks), so it is marked when a cause holds for its
+    source. No state version moves for a mark: it is not in the graph.
     """
     async with UnitOfWork() as uow:
         # PR 55 (D7): set aside and restore change which requirements are
@@ -659,6 +751,9 @@ async def patch_requirement(
             if requirement.rejected_at is None:
                 fields["rejected_at"] = datetime.now(UTC)
             fields["human_reviewed"] = True
+            # In the same UPDATE as rejected_at: a set-aside requirement
+            # has no mark (ck_requirement_source_mark_live).
+            fields.update(_SOURCE_MARK_CLEARED)
         elif action == "restore":
             # Only a set-aside requirement is restored; one that is live is
             # left exactly as it is, its reviewed flag included.
@@ -667,6 +762,7 @@ async def patch_requirement(
                 fields["human_reviewed"] = True
         else:
             fields["human_reviewed"] = True
+            fields.update(_SOURCE_MARK_CLEARED)
             if requirement_text is not None:
                 fields["requirement_text"] = requirement_text
                 fields["normalized_text"] = normalize_text(requirement_text)
@@ -697,6 +793,12 @@ async def patch_requirement(
             if changed
             else requirement
         )
+        if action == "restore" and changed:
+            # Back in the live set: marked when a cause holds for its
+            # source, under the requirement-set lock taken above.
+            settled = await settle_source_marks(uow, [requirement_id], newly_written=True)
+            if settled.marked:
+                await uow.session.refresh(updated)
 
         approval_cleared = False
         entry = entries.get(requirement_id)
@@ -1121,6 +1223,17 @@ async def split_requirement(
                 "roles_sourced": [str(i) for i in roles],
             }
             created.append(part)
+
+        # PR 57: a split does not clear a source mark, so the first part
+        # keeps the original's as it is. The later parts are new rows on the
+        # original's source, and are settled as any newly written row is:
+        # marked when a cause holds for that source.
+        settled = await settle_source_marks(
+            uow, [part.id for part in created[1:]], newly_written=True
+        )
+        if settled.marked:
+            for part in created[1:]:
+                await uow.session.refresh(part)
 
         await uow.audit.create(
             organization_id=organization_id,

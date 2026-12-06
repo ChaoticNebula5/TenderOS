@@ -25,6 +25,11 @@ DOC_TYPE_EMPLOYEE_MASTER = "employee_master"
 DOC_TYPE_CERTIFICATION_DOCUMENTS = "certification_documents"
 DOC_TYPE_RESUME = "resume"
 DOC_TYPE_CAPABILITY_STATEMENT = "capability_statement"
+# PR 57: a document of the bidder's own on a bid that is none of the above
+# (a brochure, a covering letter, a signed form). Only a person gives a
+# document this kind. Without it such a file could only be called an
+# annexure, which requirement extraction reads as the tender's text.
+DOC_TYPE_BIDDER_DOCUMENT = "bidder_document"
 
 # Every kind the code writes (PR 53, decision 0149). The rule for who reads a
 # kind's text and file (tenderos_api.redaction) names each of these, and
@@ -42,15 +47,80 @@ DOCUMENT_KINDS: frozenset[str] = frozenset(
         DOC_TYPE_CERTIFICATION_DOCUMENTS,
         DOC_TYPE_RESUME,
         DOC_TYPE_CAPABILITY_STATEMENT,
+        DOC_TYPE_BIDDER_DOCUMENT,
     }
 )
 
-# The kinds requirement extraction never reads. The one place this is decided:
+# The kinds that can hold a tender's requirements (PR 57, migration 059). A
+# positive list: a kind is read because it is named here, so a kind added
+# later, or text the code does not know, is not read by accident.
+# `unclassified` is on it: a file whose name says nothing was read before
+# this list existed, and stays read. The one place this is decided:
 # DocumentRepository.list_chunks_for_tender (extraction's only source of bid
-# text) and extraction_coverage_for_tender filter on it in their queries, and
-# readiness skips these kinds when it asks what extraction has not read, and
-# counts them instead (documents_skipped_by_kind), so the skip is never silent.
-NOT_REQUIREMENT_SOURCES: frozenset[str] = frozenset({DOC_TYPE_PRICING_WORKBOOK})
+# text) and extraction_coverage_for_tender filter on it in their queries,
+# extraction_state below reads it, and so does the rule for a requirement's
+# source mark (domain/requirement_source.py). Migration 059 marks the
+# requirements whose source is on a document of any other kind, from its own
+# copy of this list (tests/unit/test_document_kind_lists.py compares the two).
+REQUIREMENT_SOURCES: frozenset[str] = frozenset(
+    {
+        DOC_TYPE_RFP,
+        DOC_TYPE_AMENDMENT,
+        DOC_TYPE_CLARIFICATION,
+        DOC_TYPE_ANNEXURE,
+        DOC_TYPE_UNCLASSIFIED,
+    }
+)
+
+# The known kinds requirement extraction never reads: every kind that is not
+# a source. Derived, so a kind added to DOCUMENT_KINDS is skipped until it is
+# put on the list above (tests/unit/test_requirement_sources.py writes this
+# set out, so that addition is a decision somebody makes). Readiness counts
+# each parsed document skipped by kind (documents_skipped_by_kind), a kind
+# the code does not know included, so the skip is never silent.
+NOT_REQUIREMENT_SOURCES: frozenset[str] = DOCUMENT_KINDS - REQUIREMENT_SOURCES
+
+# PR 57: the kinds a person may give a bid's document, at upload and after.
+# Not capability_statement, which is the library's own import.
+BID_SETTABLE_KINDS: frozenset[str] = frozenset(
+    {
+        DOC_TYPE_RFP,
+        DOC_TYPE_AMENDMENT,
+        DOC_TYPE_CLARIFICATION,
+        DOC_TYPE_ANNEXURE,
+        DOC_TYPE_UNCLASSIFIED,
+        DOC_TYPE_PRICING_WORKBOOK,
+        DOC_TYPE_RESUME,
+        DOC_TYPE_CERTIFICATION_DOCUMENTS,
+        DOC_TYPE_EMPLOYEE_MASTER,
+        DOC_TYPE_BIDDER_DOCUMENT,
+    }
+)
+
+# The one file type the pricing reader opens (commercial/pricing_parser).
+WORKBOOK_EXTENSION = ".xlsx"
+
+
+def is_workbook_file(filename: str) -> bool:
+    return filename.lower().endswith(WORKBOOK_EXTENSION)
+
+
+def is_priced(doc_type: str, filename: str) -> bool:
+    """Whether commercial validation prices this document (PR 57): its kind
+    is the pricing workbook AND its file is one the pricing reader opens.
+    Both, because the file-name guess calls any name holding a pricing word
+    a workbook, a PDF included (ingestion/classify.py), and a person can
+    correct a kind but not a file type."""
+    return doc_type == DOC_TYPE_PRICING_WORKBOOK and is_workbook_file(filename)
+
+
+def may_set_kind(doc_type: str, filename: str) -> bool:
+    """Whether a person may give this file this kind: a settable kind, and
+    the pricing workbook only for a file the pricing reader opens."""
+    if doc_type not in BID_SETTABLE_KINDS:
+        return False
+    return doc_type != DOC_TYPE_PRICING_WORKBOOK or is_workbook_file(filename)
+
 
 # Whether requirement extraction has read a bid's document (PR 54, decision
 # 0150). One function, called by readiness (its "not read" blocker) and by
@@ -80,13 +150,15 @@ def extraction_state(
 
     - not parsed comes first: nothing can be said about text that is not
       there yet, whatever the kind (readiness's "not parsed" blocker alone);
-    - then the kind: a kind extraction never reads is never "not read";
+    - then the kind: a kind extraction never reads is never "not read",
+      and since PR 57 that is every kind not on REQUIREMENT_SOURCES, a
+      kind the code does not know included;
     - then the counts. No parsed chunks is its own state, not "read": a
       scan whose OCR found nothing looks exactly like an empty file.
     """
     if parse_status != "parsed":
         return "not_parsed"
-    if doc_type in NOT_REQUIREMENT_SOURCES:
+    if doc_type not in REQUIREMENT_SOURCES:
         return "not_a_requirement_source"
     if parsed_chunks == 0:
         return "no_text"
@@ -136,10 +208,11 @@ class TextAccess:
 
         A synthetic chunk on a bid's document is a resolved pricing finding's
         note (commercial_service is the only writer of one there), so it is
-        pricing data whatever kind the classifier gave the document:
-        commercial validation prices every .xlsx until kinds are set by
-        people (B8). Any other chunk follows its document's kind: the file's
-        own text, or a library document's imported row.
+        pricing data whatever kind the document holds now: a person can
+        change a workbook's kind (PR 57), and the note written while it was
+        one is still about the bid's prices. Any other chunk follows its
+        document's kind: the file's own text, or a library document's
+        imported row.
         """
         if synthetic and on_bid:
             return ("full", None) if self.pricing_notes else ("withheld", "pricing")

@@ -32,6 +32,21 @@ CASES = [
     (("parsed", "pricing_workbook", 3, 3), "not_a_requirement_source"),
     (("parsed", "pricing_workbook", 0, 0), "not_a_requirement_source"),
     (("parsed", "pricing_workbook", 3, 0), "not_a_requirement_source"),
+    # PR 57: a kind is read because it is on the list of sources, so every
+    # other kind is skipped: the kinds a person can now give a bid's
+    # document, the library's own, and one this code does not know.
+    (("parsed", "resume", 2, 2), "not_a_requirement_source"),
+    (("parsed", "certification_documents", 2, 2), "not_a_requirement_source"),
+    (("parsed", "employee_master", 2, 0), "not_a_requirement_source"),
+    (("parsed", "capability_statement", 2, 2), "not_a_requirement_source"),
+    (("parsed", "bidder_document", 5, 5), "not_a_requirement_source"),
+    (("parsed", "bidder_document", 0, 0), "not_a_requirement_source"),
+    (("parsed", "a_kind_added_later", 4, 4), "not_a_requirement_source"),
+    # The two the list must not lose: a name that says nothing, and the
+    # client's answers.
+    (("parsed", "unclassified", 3, 3), "not_read"),
+    (("parsed", "clarification", 3, 0), "read"),
+    (("parsed", "annexure", 3, 2), "partly_read"),
     # Not parsed comes before everything: the kind and the counts say
     # nothing about text that is not there yet.
     (("uploaded", "rfp", 0, 0), "not_parsed"),
@@ -39,6 +54,7 @@ CASES = [
     (("failed", "rfp", 4, 0), "not_parsed"),
     (("failed", "pricing_workbook", 0, 0), "not_parsed"),
     (("uploaded", "pricing_workbook", 3, 3), "not_parsed"),
+    (("failed", "bidder_document", 0, 0), "not_parsed"),
 ]
 
 
@@ -65,4 +81,20 @@ def test_the_table_covers_every_state_and_the_skipped_kind():
         "partly_read",
         "read",
     }
-    assert frozenset({"pricing_workbook"}) == NOT_REQUIREMENT_SOURCES
+    # PR 57: written out. Before it this was the pricing workbook alone;
+    # every known kind that is not a source is skipped now.
+    assert (
+        frozenset(
+            {
+                "bidder_document",
+                "capability_statement",
+                "certification_documents",
+                "employee_master",
+                "pricing_workbook",
+                "resume",
+            }
+        )
+        == NOT_REQUIREMENT_SOURCES
+    )
+    skipped = {facts[1] for facts, state in CASES if state == "not_a_requirement_source"}
+    assert skipped == NOT_REQUIREMENT_SOURCES | {"a_kind_added_later"}

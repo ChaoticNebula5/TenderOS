@@ -359,9 +359,12 @@ async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<
 // Separate from apiFetch, not a variant of it: a multipart body must not
 // carry a JSON Content-Type header (the browser sets its own, including
 // the multipart boundary) and is never JSON.stringify'd.
-async function apiUpload<T>(path: string, file: File): Promise<T> {
+// `fields`: plain text form fields sent beside the file (PR 57: the bid
+// upload's `kind`).
+async function apiUpload<T>(path: string, file: File, fields?: Record<string, string>): Promise<T> {
   const formData = new FormData();
   formData.append("file", file);
+  for (const [name, value] of Object.entries(fields ?? {})) formData.append(name, value);
 
   return send<T>(path, "POST", {}, formData, true);
 }
@@ -763,6 +766,8 @@ export type HistoryActionKey =
   | "bid_reopened"
   | "bid_details_edited"
   | "document_added"
+  | "document_processed_again"
+  | "document_kind_changed"
   | "run_started"
   | "run_cancelled"
   | "run_stopped_worker_lost"
@@ -788,7 +793,8 @@ export type HistoryActionKey =
   | "proposal_section_edited"
   | "redteam_finding_resolved"
   | "review_decided"
-  | "pricing_finding_resolved";
+  | "pricing_finding_resolved"
+  | "pricing_unit_set";
 
 // What a label's fields hold, by kind: document (name: file name);
 // requirement and compliance_entry (code: the requirement's code, name: its
@@ -880,6 +886,14 @@ export interface DocumentResponse {
   // Who uploaded the file; both null when that account is gone.
   uploaded_by?: string | null;
   uploaded_by_name?: string | null;
+  // PR 57: who gave the document its kind, and when. All three null while
+  // the kind is TenderOS's guess from the file's name; the time alone is set
+  // when that account is gone. Optional: an answer cached before PR 57 lacks
+  // them. A workbook's unit is not here: it is pricing data
+  // (PricingDocumentResponse.amount_unit).
+  kind_set_by?: string | null;
+  kind_set_by_name?: string | null;
+  kind_set_at?: string | null;
   // Whether requirement extraction has read the document. Null for a
   // library document. parts_unread of parts_total are not read yet; both
   // null for a kind extraction never reads.
@@ -894,6 +908,23 @@ export interface DocumentResponse {
   failure_code?: IngestionFailureCode | null;
   failure_message?: string | null;
 }
+
+// PR 57: the kinds a person may give a bid's document
+// (core/document_kinds.BID_SETTABLE_KINDS; the same test holds the two
+// equal). doc_type itself stays a string: a document can hold a kind that is
+// not on this list (the library's capability_statement, or one this version
+// does not know). "pricing_workbook" is refused for a file that is not .xlsx.
+export type BidDocumentKind =
+  | "rfp"
+  | "amendment"
+  | "clarification"
+  | "annexure"
+  | "unclassified"
+  | "pricing_workbook"
+  | "resume"
+  | "certification_documents"
+  | "employee_master"
+  | "bidder_document";
 
 // PR 54: core/document_kinds.ExtractionState.
 // tests/unit/test_document_client_types.py holds the two equal.
@@ -1040,8 +1071,49 @@ export function listDocuments(tenderId: string): Promise<DocumentResponse[]> {
   return apiFetch<DocumentResponse[]>(`/tenders/${tenderId}/documents`);
 }
 
-export function uploadDocument(tenderId: string, file: File): Promise<DocumentResponse> {
-  return apiUpload<DocumentResponse>(`/tenders/${tenderId}/documents`, file);
+// PR 57: `kind` is the uploader's own choice of kind, recorded as theirs
+// (kind_set_by). Without it TenderOS guesses from the file's name. A kind the
+// file cannot be given is 422 DOCUMENT_KIND_INVALID and nothing is stored. A
+// file already on the bid is returned as it is, its kind unchanged.
+export function uploadDocument(
+  tenderId: string,
+  file: File,
+  kind?: BidDocumentKind,
+): Promise<DocumentResponse> {
+  return apiUpload<DocumentResponse>(
+    `/tenders/${tenderId}/documents`,
+    file,
+    kind === undefined ? undefined : { kind },
+  );
+}
+
+// PR 57: gives a bid's document its kind. The roles that upload may call it.
+// The kind it already has changes nothing and answers 200, so no
+// Idempotency-Key. Refused with an ApiError and nothing stored:
+// 403 DOCUMENT_RESTRICTED (documentRestrictedTo reads the word): the document
+// is of a kind this caller cannot open, and only someone who can may move it;
+// 422 DOCUMENT_KIND_INVALID: not a settable kind, or the pricing workbook for
+// a file that is not .xlsx; 409 DOCUMENT_BEING_READ: a requirement extraction
+// is reading it; 409 PRICING_CHECK_RUNNING: a pricing check is running and
+// the change is to or from a pricing workbook; 404.
+//
+// A change away from a kind that is read for requirements marks the
+// document's requirements (RequirementResponse.source_mark_reason) and
+// readiness blocks on them until each is confirmed, edited or set aside. A
+// change away from a pricing workbook clears its unit, and its sheets and
+// findings stop counting until the kind comes back. No screen calls it yet.
+export const DOCUMENT_KIND_INVALID = "DOCUMENT_KIND_INVALID";
+export const DOCUMENT_BEING_READ = "DOCUMENT_BEING_READ";
+export const PRICING_CHECK_RUNNING = "PRICING_CHECK_RUNNING";
+
+export function setDocumentKind(
+  documentId: string,
+  kind: BidDocumentKind,
+): Promise<DocumentResponse> {
+  return apiFetch<DocumentResponse>(`/documents/${documentId}`, {
+    method: "PATCH",
+    body: { doc_type: kind },
+  });
 }
 
 export function reprocessDocument(documentId: string): Promise<DocumentResponse> {
@@ -1437,6 +1509,15 @@ export interface RequirementResponse {
   // list until a new run checks it. Always sent; optional only so existing
   // test fixtures need no change.
   compliance_checked?: boolean;
+  // PR 57: set while the requirement needs a person's look because of where
+  // it was read from. The one reason today is "not_a_source": its document
+  // is now of a kind TenderOS does not read requirements from. Both null
+  // otherwise, and always null for a requirement that is set aside. A
+  // confirm, an edit or a set aside clears it; readiness blocks on the bid
+  // until none is left. Always sent; optional only so existing test fixtures
+  // need no change.
+  source_marked_at?: string | null;
+  source_mark_reason?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -2204,10 +2285,16 @@ export interface PricingDocumentResponse {
   grand_total?: string | null;
   // "cell" (the Total row's own number) or "sum_of_lines".
   grand_total_source?: "cell" | "sum_of_lines" | null;
-  // Rupees, lakhs or crores: null until a person sets it (B8). Compare the
-  // total with the bid's estimate only when currency is "INR", amount_unit
-  // is "rupees" and the bid has exactly one sheet with a total.
-  amount_unit?: string | null;
+  // Rupees, lakhs or crores: null until a person sets it on the workbook
+  // (PR 57, setWorkbookUnit). Every sheet of one workbook carries the same
+  // unit.
+  amount_unit?: AmountUnit | null;
+  // PR 57: the total multiplied out to rupees by the server, exactly, as a
+  // decimal string. Null unless currency is "INR", the unit is set and the
+  // sheet has a total. Compare THIS with the bid's estimated value, and only
+  // when the bid has exactly one sheet with a total; never multiply
+  // grand_total in a screen. Optional: older answers lack it.
+  grand_total_in_rupees?: string | null;
   // PR 54: the line rows the last validation's checks ran over, the Total
   // row not counted; null until the sheet is validated.
   rows_checked?: number | null;
@@ -2290,6 +2377,48 @@ export function listPricingDocuments(tenderId: string): Promise<PricingDocumentR
 export function validatePricingDocument(pricingDocumentId: string): Promise<OperationResponse> {
   return apiFetch<OperationResponse>(`/pricing-documents/${pricingDocumentId}/validate`, {
     method: "POST",
+  });
+}
+
+// PR 57: starts the bid's pricing check without naming a sheet (202, the
+// same commercial_validation operation as validatePricingDocument, one per
+// bid). A workbook has no sheet until its first check, so this is the only
+// way to check a document that has just been called a pricing workbook. It
+// prices whatever is a pricing workbook when the worker runs it.
+export function validatePricing(tenderId: string): Promise<OperationResponse> {
+  return apiFetch<OperationResponse>(`/tenders/${tenderId}/pricing/validate`, {
+    method: "POST",
+  });
+}
+
+// PR 57: how a pricing workbook's figures are read
+// (db/models/document.AMOUNT_UNITS; tests/unit/test_document_client_types.py
+// holds the two equal).
+export type AmountUnit = "rupees" | "lakhs" | "crores";
+
+// A workbook's unit, who set it and when; all null when no unit is set.
+export interface WorkbookUnitResponse {
+  document_id: string;
+  amount_unit: AmountUnit | null;
+  amount_unit_set_by: string | null;
+  amount_unit_set_by_name: string | null;
+  amount_unit_set_at: string | null;
+}
+
+// PR 57: sets a pricing workbook's unit, or clears it with null. The pricing
+// roles only. The same value again changes nothing and answers 200, so no
+// Idempotency-Key. Refused: 409 NOT_A_PRICING_WORKBOOK for any other
+// document; 404. Re-read listPricingDocuments afterwards for
+// grand_total_in_rupees. No screen calls it yet.
+export const NOT_A_PRICING_WORKBOOK = "NOT_A_PRICING_WORKBOOK";
+
+export function setWorkbookUnit(
+  documentId: string,
+  amountUnit: AmountUnit | null,
+): Promise<WorkbookUnitResponse> {
+  return apiFetch<WorkbookUnitResponse>(`/documents/${documentId}/amount-unit`, {
+    method: "PUT",
+    body: { amount_unit: amountUnit },
   });
 }
 
@@ -2567,6 +2696,10 @@ export interface ReadinessCounts {
   // PR 55: live requirements with no compliance entry, mandatory or not.
   // Null on a report stored before this count existed.
   requirements_not_checked?: number | null;
+  // PR 57: live requirements marked for a person's look because of where
+  // they were read from (RequirementResponse.source_mark_reason). Null on a
+  // report stored before this count existed.
+  requirements_source_needs_review?: number | null;
 }
 
 export interface ReadinessReportResponse {
@@ -2670,7 +2803,7 @@ export type TargetedOperationKind = "compliance_check" | "reanalysis_rerun";
 
 // PR 56: error_code values an operation of the two targeted kinds can end
 // "failed" with, beside the ones every kind shares. A compliance check:
-// REQUIREMENT_GONE (merged or split away meanwhile) or
+// REQUIREMENT_GONE (merged into another requirement meanwhile) or
 // REQUIREMENT_TEXT_CHANGED (the constant in the requirements section). A
 // reanalysis re-run: BID_KEPT_CHANGING or EVALUATION_FAILED.
 export const REQUIREMENT_GONE = "REQUIREMENT_GONE";

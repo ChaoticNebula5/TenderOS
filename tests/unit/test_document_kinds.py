@@ -3,10 +3,12 @@ file (tenderos_api.redaction.DOCUMENT_RULES) names every kind of document
 the code writes, and says what the plan says for each.
 
 - The table is total. The kinds the code writes are read from the source:
-  the classifier's values (a bid's documents) and every `doc_type="..."`
+  the classifier's values (a bid's documents), every `doc_type="..."`
   literal passed anywhere in the API, the worker and the backend (the
-  library's uploads). A kind written anywhere that the table lacks fails
-  here, so a new kind gets a rule before it ships.
+  library's uploads), and, since PR 57, the kinds a person may give a bid's
+  document (BID_SETTABLE_KINDS: a person's choice is written as it is, and
+  bidder_document is written no other way). A kind written anywhere that
+  the table lacks fails here, so a new kind gets a rule before it ships.
 - The need-to-know sets are written out by hand below, role by role, the way
   the read matrix writes its own, so a change to the table or to a
   permission's roles has to be made twice to pass.
@@ -25,7 +27,7 @@ from tenderos_api.redaction import (
     may_read_document,
     text_access,
 )
-from tenderos_backend.core.document_kinds import DOCUMENT_KINDS
+from tenderos_backend.core.document_kinds import BID_SETTABLE_KINDS, DOCUMENT_KINDS
 from tenderos_backend.core.enums import Role
 from tenderos_backend.ingestion import classify
 
@@ -47,6 +49,8 @@ EVERY_MEMBERS = {
     "unclassified",
     "certification_documents",
     "capability_statement",
+    # PR 57: the bidder's own file on a bid, set only by a person.
+    "bidder_document",
 }
 
 
@@ -54,6 +58,9 @@ def _kinds_the_code_writes() -> set[str]:
     kinds = {kind for _pattern, kind in classify._KEYWORD_TYPES}
     kinds |= set(classify._EXTENSION_DEFAULTS.values())
     kinds.add(classify.classify_document("no-extension", None))
+    # PR 57: PATCH /documents/{id} and the upload's `kind` field store the
+    # kind a person chose, from this list, as it is.
+    kinds |= set(BID_SETTABLE_KINDS)
     for root in SOURCE_ROOTS:
         for path in root.rglob("*.py"):
             if "migrations" in path.parts:
@@ -141,9 +148,10 @@ def test_a_kind_the_table_does_not_name_is_readable_by_no_role(role):
 @pytest.mark.parametrize("role", list(Role))
 @pytest.mark.parametrize("kind", ["pricing_workbook", "amendment", "a_kind_added_later"])
 def test_a_synthetic_chunk_on_a_bid_document_is_a_pricing_note(role, kind):
-    """Commercial validation prices every .xlsx until kinds are set by
-    people, so a note can sit on a document the classifier called an
-    amendment. Judged by kind it would be every member's."""
+    """A finding's note stays on its document when a person gives a pricing
+    workbook another kind (PR 57; before it, every .xlsx was priced whatever
+    its kind), so a note can sit on a document that is an amendment now.
+    Judged by kind it would be every member's."""
     expected = ("full", None) if role in PRICING_ROLES else ("withheld", "pricing")
     assert text_access(role).rule_for(kind, synthetic=True, on_bid=True) == expected
     assert text_access(role).pricing_notes is (role in PRICING_ROLES)

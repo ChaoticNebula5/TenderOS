@@ -593,7 +593,7 @@ async def test_a_requirement_merged_away_while_its_check_ran_ends_requirement_go
 
     assert (operation.status, operation.error_code) == ("failed", "REQUIREMENT_GONE")
     assert operation.error_message == (
-        "This requirement no longer exists. It was merged or split meanwhile."
+        "This requirement no longer exists. It was merged into another requirement."
     )
     assert await _entry(merged_away) is None
     assert await _entry(kept) is None, "nothing was written for the survivor either"

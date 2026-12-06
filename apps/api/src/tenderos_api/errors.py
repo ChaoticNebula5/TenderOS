@@ -86,6 +86,50 @@ class DocumentRestrictedError(APIError):
         )
 
 
+class DocumentKindInvalidAPIError(APIError):
+    # PR 57: the kind asked for is not one a person may give this file
+    # (document_service.DocumentKindInvalidError): not a kind settable on a
+    # bid, or the pricing workbook for a file that is not .xlsx.
+    def __init__(self) -> None:
+        super().__init__(
+            422,
+            "DOCUMENT_KIND_INVALID",
+            "This file cannot be given that kind. A pricing workbook must be an .xlsx file.",
+        )
+
+
+class DocumentBeingReadAPIError(APIError):
+    # PR 57: a requirement extraction is reading the document now.
+    def __init__(self) -> None:
+        super().__init__(
+            409,
+            "DOCUMENT_BEING_READ",
+            "TenderOS is reading this document now. Try again when that has finished.",
+        )
+
+
+class PricingCheckRunningAPIError(APIError):
+    # PR 57: a pricing check is running and the change is to or from a
+    # pricing workbook.
+    def __init__(self) -> None:
+        super().__init__(
+            409,
+            "PRICING_CHECK_RUNNING",
+            "TenderOS is checking this bid's pricing now. Try again when that has finished.",
+        )
+
+
+class NotAPricingWorkbookAPIError(APIError):
+    # PR 57: a unit was set on a document commercial validation does not
+    # price.
+    def __init__(self) -> None:
+        super().__init__(
+            409,
+            "NOT_A_PRICING_WORKBOOK",
+            "Only a pricing workbook has a unit.",
+        )
+
+
 class ReadinessNotWaivedError(APIError):
     # B12: routes/gates.py's own enforcement of the Build Guide's stop-gate
     # rule (paraphrased): approval is refused until every blocker is resolved
