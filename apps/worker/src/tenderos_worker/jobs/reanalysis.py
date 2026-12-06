@@ -30,6 +30,7 @@ from tenderos_backend.domain.services import (
     redteam_service,
 )
 from tenderos_backend.domain.services.compliance_service import (
+    RequirementNotFoundError,
     evaluate_compliance_for_requirement,
 )
 from tenderos_backend.domain.services.proposal_service import reground_claim
@@ -398,6 +399,14 @@ async def _reanalyze(
     failed when the count is not zero. The graph-check step keeps its own
     tolerance and is not counted.
 
+    A requirement that no longer exists (merged away while this ran) is not
+    a failure and is not counted: it is skipped with one info line. A
+    proposal claim gets no such branch because none can vanish: nothing
+    deletes a proposal_claims row (ProposalRepository has no delete, and a
+    re-draft reuses a claim or adds one), so reground_claim's
+    ProposalClaimNotFoundError here would be a graph node with no row, which
+    is a failure and is counted.
+
     PR 56: the two events are written insert-if-absent, and a re-run's keys
     carry its attempt. A delivery that takes over a lapsed claim repeats its
     own keys; with a plain insert that repeat was an IntegrityError, which
@@ -438,6 +447,24 @@ async def _reanalyze(
                     ),
                 )
                 await uow.commit()
+        except RequirementNotFoundError:
+            # It was deleted after the impact preview named it. Today only a
+            # merge deletes a requirement (a split keeps the original's id);
+            # the line below is worded as the run's compliance step words
+            # it. Plan item 126's rule, which that step and the check's
+            # REQUIREMENT_GONE follow: it is out of the bid, so nothing was
+            # there to evaluate and nothing failed. Not counted. Its
+            # survivor is the merge's to reopen (plan item 127), and the
+            # graph check below runs on the bid as it is by then. Only this
+            # error: every other one is counted below.
+            logger.info(
+                "reanalysis: requirement %s no longer exists (merged or split meanwhile); "
+                "evaluation skipped (tender=%s, knowledge_item=%s)",
+                requirement_id,
+                tid,
+                kid,
+            )
+            continue
         except Exception:
             # One requirement's reevaluation (or its own outbox write)
             # failing should not block reanalysis of the other affected

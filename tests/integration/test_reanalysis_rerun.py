@@ -13,7 +13,8 @@ operations worker runs the same work under a new attempt's claim
   attempt), is failed. A completed re-run clears it; a running one does not.
 - D7: a reanalysis in which any evaluation or regrounding failed ends its
   claim EVALUATION_FAILED, first delivery or re-run, after finishing every
-  other one.
+  other one. A requirement merged away while the job ran is not a failure:
+  it is skipped with one info line and not counted.
 - The two events a reanalysis writes are insert-if-absent, and a re-run's
   keys carry its attempt.
 - The reaper's RQ rule is for attempt 1 only; the lease rule is for all.
@@ -21,6 +22,9 @@ operations worker runs the same work under a new attempt's claim
 Real Postgres, real readiness. The graph and the model are replaced: the
 impact preview names the requirements and claims a test wants affected, and
 the evaluation and the regrounding are stand-ins that record their calls.
+The merged-away tests run the real evaluation instead (only its model call
+and its retrieval replaced) against a real merge, so the error the job must
+recognise is the one the evaluation raises, not one a stand-in was told to.
 """
 
 import logging
@@ -31,6 +35,7 @@ from datetime import timedelta
 import pytest
 from _helpers import register_org_and_tender
 from sqlalchemy import func, select, text, update
+from tenderos_backend.agents.schemas.compliance import ComplianceProposal
 from tenderos_backend.db.models.async_operation import AsyncOperation
 from tenderos_backend.db.models.audit import AuditEvent
 from tenderos_backend.db.models.knowledge import KnowledgeItem, TenderKnowledgeSelection
@@ -44,12 +49,14 @@ from tenderos_backend.domain.events.outbox_events import (
     EVENT_PROPOSAL_CHANGED,
 )
 from tenderos_backend.domain.services import (
+    compliance_service,
     graph_service,
     manual_analysis_service,
     operation_service,
     readiness_service,
     reanalysis_service,
     redteam_checks,
+    requirement_service,
 )
 from tenderos_backend.domain.services.proposal_service import RegroundingResult
 from tenderos_worker.jobs import reanalysis
@@ -95,6 +102,45 @@ async def _bid() -> dict:
         "tender": tender.id,
         "item": item_id,
     }
+
+
+async def _requirements(bid: dict, count: int) -> dict[uuid.UUID, str]:
+    """`count` requirements that exist in the bid, each with its wording,
+    citing one chunk. For the tests that run the real evaluation."""
+    async with UnitOfWork() as uow:
+        document = await uow.documents.create(
+            side="client",
+            doc_type="rfp",
+            filename="rfp.docx",
+            storage_key=f"test/{uuid.uuid4()}",
+            sha256=uuid.uuid4().hex,
+            mime_type="application/octet-stream",
+            file_size_bytes=10,
+            tender_id=bid["tender"],
+        )
+        chunk = await uow.documents.create_chunk(
+            document_id=document.id,
+            chunk_index=0,
+            chunk_text="The bidder shall hold the certificates listed below.",
+            normalized_text="the bidder shall hold the certificates listed below.",
+            content_hash=uuid.uuid4().hex,
+        )
+        wording: dict[uuid.UUID, str] = {}
+        for number in range(1, count + 1):
+            words = f"The bidder shall hold certificate number {number}."
+            requirement = await uow.requirements.create(
+                tender_id=bid["tender"],
+                display_code=f"ELIG-{number:03d}",
+                requirement_text=words,
+                normalized_text=words,
+                category="eligibility",
+                mandatory=True,
+                source_chunk_id=chunk.id,
+                content_fingerprint=uuid.uuid4().hex,
+            )
+            wording[requirement.id] = words
+        await uow.commit()
+    return wording
 
 
 async def _claim_row(
@@ -152,9 +198,16 @@ async def _set_claim(claim_id: uuid.UUID, **values) -> None:
 class _Work:
     """The job's work, replaced. `requirements` and `claims` are what the
     impact preview says the item affects; an id in `failing` raises when it
-    is evaluated or regrounded. Records every call."""
+    is evaluated or regrounded. Records every call.
 
-    def __init__(self, monkeypatch, requirements=(), claims=()) -> None:
+    `real_evaluation`: the requirements are rows of the bid and the real
+    evaluation runs for each (compliance_service's, which reads the
+    requirement, asks the model and writes the answer). Only the model's
+    answer and the retrieval are replaced, and `during_evaluation` runs
+    where the model is asked: after the evaluation read the requirement and
+    before it writes."""
+
+    def __init__(self, monkeypatch, requirements=(), claims=(), *, real_evaluation=False) -> None:
         self.requirements = list(requirements)
         self.claims = list(claims)
         self.failing: set[uuid.UUID] = set()
@@ -176,8 +229,27 @@ class _Work:
         async def no_contradictions(_tender_id):
             return []
 
-        async def evaluate(_client, _model, requirement_id, **owners):
+        really_evaluate = compliance_service.evaluate_compliance_for_requirement
+
+        async def model_answers(_client, _model, _words, _candidates, _tender_id, **_owners):
+            if self.during_evaluation is not None:
+                await self.during_evaluation()
+            return ComplianceProposal(
+                status="non_compliant",
+                evidence_refs=[],
+                confidence=0.5,
+                reasoning_summary="The reanalysis.",
+            )
+
+        async def no_knowledge(*_args, **_kwargs):
+            return []
+
+        async def evaluate(client, model, requirement_id, **owners):
             self.evaluated.append({"requirement": requirement_id, **owners})
+            if real_evaluation:
+                if requirement_id in self.failing:
+                    raise _ProviderDown("rate limited")
+                return await really_evaluate(client, model, requirement_id, **owners)
             if self.during_evaluation is not None:
                 await self.during_evaluation()
             if requirement_id in self.failing:
@@ -198,6 +270,9 @@ class _Work:
         monkeypatch.setattr(reanalysis, "_build_llm_client", lambda _organization_id: object())
         monkeypatch.setattr(reanalysis, "evaluate_compliance_for_requirement", evaluate)
         monkeypatch.setattr(reanalysis, "reground_claim", reground)
+        if real_evaluation:
+            monkeypatch.setattr(compliance_service, "propose_compliance", model_answers)
+            monkeypatch.setattr(compliance_service, "search_company_knowledge", no_knowledge)
 
     def entry_ids(self) -> list[uuid.UUID]:
         return list(self._entries.values())
@@ -482,6 +557,116 @@ async def test_a_first_delivery_in_which_everything_worked_completes(monkeypatch
     assert (claim.status, claim.error_code) == ("completed", None)
     assert len(work.evaluated) == 1 and len(work.regrounded) == 1
     assert await _not_applied(bid) == []
+
+
+# --- a requirement merged away while the job ran -------------------------------
+
+_SKIPPED = "no longer exists (merged or split meanwhile); evaluation skipped"
+
+
+def _merge_away_once(bid: dict, work: _Work, wording: dict, when: str, pair=None) -> dict:
+    """Sets `work.during_evaluation`: the first time the model is asked
+    about one of `pair`, a person merges the pair, and one of the two is
+    deleted. `when` says which: the one being evaluated at that moment
+    ("during-its-own-evaluation": its answer's write finds no requirement)
+    or the other one, whose turn is still to come ("before-its-turn": its
+    evaluation's first read finds none). The loop's order is a set's, so
+    which requirement is "the one being evaluated" is read from the calls.
+    The merged wording is the survivor's own, so its words do not change.
+    Returns a dict that holds `gone` and `kept` once the merge has run."""
+    pair = list(pair or wording)
+    merged: dict = {}
+
+    async def merge() -> None:
+        current = work.evaluated[-1]["requirement"]
+        if merged or current not in pair:
+            return
+        (other,) = [r for r in pair if r != current]
+        gone, kept = (current, other) if when == "during-its-own-evaluation" else (other, current)
+        await requirement_service.merge_requirements(
+            [kept, gone], wording[kept], "eligibility", True, bid["org"], uuid.uuid4()
+        )
+        merged.update(gone=gone, kept=kept)
+
+    work.during_evaluation = merge
+    return merged
+
+
+@pytest.mark.parametrize("when", ["during-its-own-evaluation", "before-its-turn"])
+async def test_a_requirement_merged_away_while_the_job_ran_is_skipped_and_the_claim_completes(
+    monkeypatch, caplog, when
+):
+    """PR 56's first commit counted it as a failed evaluation: the claim
+    ended EVALUATION_FAILED, readiness blocked until a person applied the
+    change again, and the alert pointed at the provider, all for a
+    requirement a person had merged into another. It is out of the bid
+    (plan item 126's rule, which the run's compliance step and the check's
+    REQUIREMENT_GONE follow), so the job skips it and counts nothing. The
+    real evaluation against a real merge, both places it can notice."""
+    bid = await _bid()
+    wording = await _requirements(bid, 2)
+    work = _Work(monkeypatch, requirements=list(wording), real_evaluation=True)
+    merged = _merge_away_once(bid, work, wording, when)
+
+    with caplog.at_level(logging.INFO, logger=_JOB_LOGGER):
+        await reanalysis.reanalyze_knowledge_selection_change(
+            str(bid["tender"]), str(bid["item"]), FAILED_VERSION
+        )
+
+    assert set(merged) == {"gone", "kept"}, "the merge ran"
+    (claim,) = await _claims(bid)
+    assert (claim.status, claim.error_code) == ("completed", None)
+    assert claim.completed_at is not None and claim.failed_at is None
+    assert len(work.evaluated) == 2, "the loop reached the merged-away requirement"
+    records = [r for r in caplog.records if r.name == _JOB_LOGGER]
+    (skipped,) = [r for r in records if _SKIPPED in r.getMessage()]
+    assert skipped.levelno == logging.INFO
+    assert f"requirement {merged['gone']} no longer exists" in skipped.getMessage()
+    assert not [r for r in records if r.levelno >= logging.WARNING], "not a failure"
+    (ran,) = [r for r in records if "reanalysis ran" in r.getMessage()]
+    assert "requirements=2" in ran.getMessage() and "failed=0" in ran.getMessage()
+    # The survivor has its answer and its event; the other one has no row.
+    async with UnitOfWork() as uow:
+        assert await uow.requirements.get(merged["gone"]) is None
+        assert await uow.compliance.get_compliance_entry_by_requirement(merged["gone"]) is None
+        entry = await uow.compliance.get_compliance_entry_by_requirement(merged["kept"])
+    assert entry is not None
+    assert len(await _event_keys(EVENT_COMPLIANCE_CHANGED, [entry.id])) == 1
+    assert await _not_applied(bid) == []
+
+
+async def test_a_real_failure_beside_a_merged_away_requirement_still_ends_evaluation_failed(
+    monkeypatch, caplog
+):
+    """Only the requirement that is gone is let through. The provider
+    failing for another requirement in the same job is counted, once, and
+    ends the claim as D7 decided; the one that worked keeps its answer."""
+    bid = await _bid()
+    wording = await _requirements(bid, 3)
+    *pair, provider_fails = list(wording)
+    work = _Work(monkeypatch, requirements=list(wording), real_evaluation=True)
+    work.failing = {provider_fails}
+    merged = _merge_away_once(bid, work, wording, "during-its-own-evaluation", pair=pair)
+
+    with caplog.at_level(logging.INFO, logger=_JOB_LOGGER):
+        await reanalysis.reanalyze_knowledge_selection_change(
+            str(bid["tender"]), str(bid["item"]), FAILED_VERSION
+        )
+
+    assert set(merged) == {"gone", "kept"}, "the merge ran"
+    (claim,) = await _claims(bid)
+    assert (claim.status, claim.error_code) == ("failed", "EVALUATION_FAILED")
+    assert len(work.evaluated) == 3, "neither ending stopped the loop"
+    records = [r for r in caplog.records if r.name == _JOB_LOGGER]
+    (skipped,) = [r for r in records if _SKIPPED in r.getMessage()]
+    assert f"requirement {merged['gone']} no longer exists" in skipped.getMessage()
+    (failure,) = [r for r in records if r.levelno == logging.ERROR]
+    assert f"compliance evaluation failed for requirement {provider_fails}" in failure.getMessage()
+    (warning,) = [r for r in records if "reanalysis failed" in r.getMessage()]
+    assert "1 evaluation(s) or regrounding(s) failed" in warning.getMessage()
+    async with UnitOfWork() as uow:
+        assert await uow.compliance.get_compliance_entry_by_requirement(merged["kept"]) is not None
+    assert [b["target_id"] for b in await _not_applied(bid)] == [str(bid["item"])]
 
 
 # --- the other two endings of a re-run -----------------------------------------
