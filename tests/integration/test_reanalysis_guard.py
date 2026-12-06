@@ -243,19 +243,25 @@ async def test_only_the_current_holder_can_complete_a_taken_over_claim():
 
 
 class _Neo4jDown(Exception):
-    """A projection's failure, named so its class name is the claim's code."""
+    """A projection's failure, named so its class name can be looked for:
+    in the job's log line, and never in the claim's row."""
 
 
 @pytest.mark.parametrize("failing_call", [1, 2], ids=["first projection", "second projection"])
 async def test_a_job_that_raises_fails_its_claim_and_a_later_delivery_does_nothing(
-    monkeypatch, failing_call
+    monkeypatch, caplog, failing_call
 ):
     """Plan item 124 (J3; replaces the accepted limit of plan item 18, "a
     job that raises keeps its claim until the lease lapses"). The first
     projection (step 1) or the second (step 5, after the compliance work)
-    raising ends the claim failed with the exception's class name, and the
-    exception still propagates, so RQ files the job as failed. A failed
-    claim is never taken over, lease lapsed or not."""
+    raising ends the claim failed, and the exception still propagates, so
+    RQ files the job as failed. A failed claim is never taken over, lease
+    lapsed or not.
+
+    PR 56: the code stored is INTERNAL_ERROR, one of four fixed codes (the
+    table's check refuses anything else). Until then it was the exception's
+    class name, which the claims read would have served. The class name is
+    in the job's log line."""
     tender_id = await _tender_id("reanalysis-raises")
     knowledge_item_id = uuid.uuid4()
     calls = []
@@ -271,13 +277,18 @@ async def test_a_job_that_raises_fails_its_claim_and_a_later_delivery_does_nothi
     monkeypatch.setattr(graph_service, "project_tender", projection)
     monkeypatch.setattr(graph_service, "preview_impact", no_impact)
     monkeypatch.setattr(reanalysis, "_build_llm_client", lambda _organization_id: object())
-    with pytest.raises(_Neo4jDown):
+    with (
+        caplog.at_level(logging.ERROR, logger="tenderos_worker.jobs.reanalysis"),
+        pytest.raises(_Neo4jDown),
+    ):
         await reanalysis.reanalyze_knowledge_selection_change(
             str(tender_id), str(knowledge_item_id), 2
         )
 
     [claim] = await _claims(tender_id)
-    assert (claim.status, claim.error_code, claim.reaped_rule) == ("failed", "_Neo4jDown", None)
+    assert (claim.status, claim.error_code, claim.reaped_rule) == ("failed", "INTERNAL_ERROR", None)
+    [line] = [r.getMessage() for r in caplog.records if "reanalysis failed" in r.getMessage()]
+    assert "_Neo4jDown" in line and "claim ended as INTERNAL_ERROR" in line
     assert claim.failed_at is not None and claim.completed_at is None
     assert await reanalysis_service.claim_reanalysis(tender_id, knowledge_item_id, 2) is None
     await _lapse(tender_id)

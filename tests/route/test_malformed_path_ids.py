@@ -43,6 +43,9 @@ _EXPECTED_PARAMETER_NAMES = {
     "org_id",
     "pricing_document_id",
     "pricing_finding_id",
+    # PR 56: POST /reanalysis-claims/{reanalysis_claim_id}/rerun. Its own
+    # name because claim_id is the proposal claim's.
+    "reanalysis_claim_id",
     "requirement_id",
     "role_id",
     "run_id",

@@ -130,11 +130,19 @@ HISTORY_ACTIONS: dict[str, Shown] = {
     "compliance_approval_cleared_on_requirement_edit": Shown(
         "compliance_approval_cleared_on_requirement_edit", "compliance"
     ),
+    # PR 56: a person asked for one requirement's compliance to be checked
+    # again. The request, not its result: a cleared approval has its own
+    # row above, and an answer that changes nothing has nothing to say.
+    "compliance_check_request": Shown("compliance_check_requested", "compliance"),
     # The team and the bid's knowledge: names and titles every member reads.
     "role_select": Shown("candidate_selected", "team"),
     "role_deselect": Shown("candidate_deselected", "team"),
     KNOWLEDGE_SELECT: Shown("knowledge_selected", "knowledge"),
     KNOWLEDGE_DESELECT: Shown("knowledge_deselected", "knowledge"),
+    # PR 56: a person asked for a failed knowledge change to be applied
+    # again. The shown key says what the person did; whether it worked is
+    # the new attempt's status on the claims read.
+    "reanalysis_rerun_request": Shown("knowledge_change_reapply_requested", "knowledge"),
     # The proposal and the red team
     "proposal_section_edit": Shown("proposal_section_edited", "proposal"),
     "redteam_finding_resolve": Shown("redteam_finding_resolved", "red_team"),

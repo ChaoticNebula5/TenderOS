@@ -48,6 +48,10 @@ class ReadWorld:
     redteam_operation_id: str
     proposal_operation_id: str
     commercial_operation_id: str
+    # PR 56: a queued check of the requirement and a queued re-run for the
+    # capability, the two kinds of operation that have a target.
+    compliance_check_operation_id: str
+    reanalysis_rerun_operation_id: str
     employee_id: str
     resume_project_id: str
     capability_id: str
@@ -276,6 +280,15 @@ async def build_read_world(client: TestClient, register_actor, add_member_with_r
             )
             assert operation is not None
             operations[kind] = str(operation.id)
+        for kind, target_id in (
+            ("compliance_check", requirement.id),
+            ("reanalysis_rerun", capability.id),
+        ):
+            operation = await uow.operations.create_queued(
+                org, tender_uuid, kind, uuid.UUID(admin_user_id), target_id
+            )
+            assert operation is not None
+            operations[kind] = str(operation.id)
 
         await uow.knowledge.upsert_selection(
             tender_uuid, capability.id, True, uuid.UUID(admin_user_id)
@@ -305,6 +318,8 @@ async def build_read_world(client: TestClient, register_actor, add_member_with_r
         redteam_operation_id=operations["redteam_run"],
         proposal_operation_id=operations["proposal_generation"],
         commercial_operation_id=operations["commercial_validation"],
+        compliance_check_operation_id=operations["compliance_check"],
+        reanalysis_rerun_operation_id=operations["reanalysis_rerun"],
         employee_id=str(employee_item.id),
         resume_project_id=str(resume_project.id),
         capability_id=str(capability.id),

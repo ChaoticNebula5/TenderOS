@@ -68,35 +68,55 @@ def test_a_run_ending_with_a_rule_the_list_does_not_know_still_shows():
     assert samples[(("action", ACTION_RUN_REAPED), ("rule", "brand_new"))] == 1
 
 
-def test_every_claim_status_and_all_three_failure_labels_are_emitted_at_zero():
+def test_every_claim_status_and_all_four_failure_codes_are_emitted_at_zero():
     """Plan item 124: ReanalysisFailed is a rise from the hour's minimum, so
-    a failure label's series must exist at 0 before its first failure."""
+    a failure code's series must exist at 0 before its first failure. The
+    four are written out here, not read from the model: a fifth code is a
+    decision about the alert too."""
     assert _samples(_empty_state(), "tenderos_reanalysis_claims") == {
         (("status", s),): 0 for s in ("running", "completed", "failed")
     }
     assert _samples(_empty_state(), "tenderos_reanalysis_claims_failed") == {
+        (("error_code", "EVALUATION_FAILED"),): 0,
         (("error_code", "GRAPH_STALE"),): 0,
+        (("error_code", "INTERNAL_ERROR"),): 0,
         (("error_code", "WORKER_LOST"),): 0,
-        (("error_code", "JOB_ERROR"),): 0,
     }
     assert _samples(_empty_state(), "tenderos_reanalysis_claims_orphaned") == {(): 0}
 
 
-def test_an_exception_class_name_counts_under_job_error():
-    """PR 40's review: the job ends a claim with its exception's class name.
-    As its own label it would first appear at its value, which a rise from
-    the hour's minimum never sees, so every such code is JOB_ERROR."""
+def test_each_stored_code_is_its_own_label_so_an_outage_reads_apart_from_a_bug():
+    """PR 56: the table's check holds the stored code to four (migration
+    058), so the label is the code. Until then every code but two was one
+    label, and a provider outage looked like a bug."""
     samples = _samples(
-        _empty_state(claims_failed={"GRAPH_STALE": 2, "ServiceUnavailable": 1, "TimeoutError": 2}),
+        _empty_state(claims_failed={"EVALUATION_FAILED": 4, "GRAPH_STALE": 2, "INTERNAL_ERROR": 1}),
         "tenderos_reanalysis_claims_failed",
     )
     assert samples == {
+        (("error_code", "EVALUATION_FAILED"),): 4,
         (("error_code", "GRAPH_STALE"),): 2,
+        (("error_code", "INTERNAL_ERROR"),): 1,
         (("error_code", "WORKER_LOST"),): 0,
-        (("error_code", "JOB_ERROR"),): 3,
     }
     orphaned = _samples(_empty_state(claims_orphaned=3), "tenderos_reanalysis_claims_orphaned")
     assert orphaned == {(): 3}
+
+
+def test_a_value_outside_the_four_never_becomes_a_label():
+    """The check constraint refuses such a row. Were one read anyway, it is
+    counted as INTERNAL_ERROR: a new label would first appear at its value,
+    which a rise from the hour's minimum never sees (PR 40's review)."""
+    samples = _samples(
+        _empty_state(claims_failed={"INTERNAL_ERROR": 1, "ServiceUnavailable": 2}),
+        "tenderos_reanalysis_claims_failed",
+    )
+    assert samples == {
+        (("error_code", "EVALUATION_FAILED"),): 0,
+        (("error_code", "GRAPH_STALE"),): 0,
+        (("error_code", "INTERNAL_ERROR"),): 3,
+        (("error_code", "WORKER_LOST"),): 0,
+    }
 
 
 def test_the_known_rules_are_the_reapers_own():

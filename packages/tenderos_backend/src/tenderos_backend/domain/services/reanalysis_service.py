@@ -23,7 +23,7 @@ from tenderos_backend.db.models.reanalysis_claim import (
     REANALYSIS_RULE_LEASE,
     REANALYSIS_WORKER_LOST,
 )
-from tenderos_backend.db.repositories.reanalysis_claims import RunningClaim
+from tenderos_backend.db.repositories.reanalysis_claims import FIRST_ATTEMPT, RunningClaim
 from tenderos_backend.db.unit_of_work import UnitOfWork
 
 # Design number, not measured. The reanalysis job runs on the workflow
@@ -98,6 +98,46 @@ async def fail_reanalysis(claim_token: uuid.UUID, error_code: str) -> bool:
     return failed
 
 
+@dataclass(frozen=True)
+class RerunClaim:
+    """PR 56: the claim a re-run runs under: the new attempt's row."""
+
+    claim_id: uuid.UUID
+    claim_token: uuid.UUID
+    state_version: int
+    attempt: int
+
+
+async def claim_rerun(
+    tender_id: uuid.UUID, knowledge_item_id: uuid.UUID, operation_id: uuid.UUID
+) -> RerunClaim | None:
+    """PR 56: claim the re-run of this item's blocking claim for the calling
+    operation, in its own committed transaction, as claim_reanalysis does
+    for a first delivery.
+
+    The blocking claim is read again here, not taken from the request: it
+    is the item's last ended claim, by (state_version, attempt), when that
+    claim is failed. The re-run is a new running row with its tender, item
+    and state version, the next attempt, this operation's id and the
+    reanalysis lease; the failed row stays ended (a failed claim is final).
+
+    None, with nothing written, when there is nothing to re-run: the item's
+    last ended claim is completed (the change was applied meanwhile) or it
+    has none, or that attempt's row already exists."""
+    async with UnitOfWork() as uow:
+        failed = await uow.reanalysis_claims.last_ended(tender_id, knowledge_item_id)
+        if failed is None or failed.status != "failed":
+            return None
+        claimed = await uow.reanalysis_claims.claim_next_attempt(
+            failed, operation_id, REANALYSIS_LEASE
+        )
+        if claimed is None:
+            return None
+        rerun = RerunClaim(claimed[0], claimed[1], failed.state_version, failed.attempt + 1)
+        await uow.commit()
+    return rerun
+
+
 def reanalysis_job_id(tender_id: uuid.UUID | str, state_version: int) -> str:
     """The RQ job id of a selection change's reanalysis job: the dispatcher
     enqueues it under this id (outbox_dispatcher's route), and the reaper
@@ -116,9 +156,10 @@ def reanalysis_job_id(tender_id: uuid.UUID | str, state_version: int) -> str:
 # (RQ kills a job by its timeout, and the lease is that plus a margin from
 # after the job started: no Redis needed). No grace for "unknown": the job
 # inserts its own claim while it runs, so its job hash exists for as long as
-# the claim can legitimately be running. Nothing is re-run: that would repeat
-# paid compliance calls; the person re-runs it with two selection changes, as
-# readiness's reanalysis_not_applied blocker says.
+# the claim can legitimately be running. Nothing is re-run here: that would
+# repeat paid compliance calls. A person applies the change again (PR 56:
+# the re-run, claim_rerun above), as readiness's reanalysis_not_applied
+# blocker says.
 
 JobVerdict = Callable[[str], Awaitable[str | None]]
 
@@ -147,11 +188,19 @@ async def reap_lost_reanalyses(batch_size: int, job_verdict: JobVerdict) -> list
     """Fail running claims whose job RQ says will never finish them, at
     most batch_size, oldest first, each in its own transaction. Any error
     from job_verdict (Redis unreachable) propagates: nothing is failed on
-    that pass, and reap_lapsed_reanalyses still runs."""
+    that pass, and reap_lapsed_reanalyses still runs.
+
+    PR 56: attempt 1 only. reanalysis_job_id names the first delivery's
+    job, which for a claim being re-run was filed as failed long ago; asked
+    about a re-run's claim, this rule would end it the moment it started. A
+    re-run runs inside an operation's job, which has its own reaper, and
+    its claim is covered by the lease rule below."""
     async with UnitOfWork() as uow:
         claims = await uow.reanalysis_claims.list_running(batch_size)
     reaped: list[ReapedClaim] = []
     for claim in claims:
+        if claim.attempt != FIRST_ATTEMPT:
+            continue
         verdict = await job_verdict(reanalysis_job_id(claim.tender_id, claim.state_version))
         if verdict is None:
             continue

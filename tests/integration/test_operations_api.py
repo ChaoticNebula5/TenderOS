@@ -15,12 +15,13 @@ outbox dispatcher once, with a failing enqueue, to dead-letter a request.
 
 import json
 import uuid
+from datetime import timedelta
 from typing import get_args
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from rq import Queue
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from stream_facts import member_of
 from tenderos_api.main import app
 from tenderos_api.outbox_stream import open_outbox_event_stream
@@ -31,7 +32,11 @@ from tenderos_api.sse_tickets import (
     consume_sse_ticket_with_scope,
     mint_sse_ticket,
 )
-from tenderos_backend.db.models.async_operation import OPERATION_KINDS
+from tenderos_backend.db.models.async_operation import (
+    OPERATION_KINDS,
+    TARGETED_OPERATION_KINDS,
+    AsyncOperation,
+)
 from tenderos_backend.db.models.outbox import OutboxEvent
 from tenderos_backend.db.repositories.async_operations import DISPATCH_FAILED
 from tenderos_backend.db.unit_of_work import UnitOfWork
@@ -200,10 +205,23 @@ async def test_another_organizations_operation_is_a_404_like_a_missing_one():
         assert cross_org_ticket.status_code == 404, cross_org_ticket.text
 
 
-async def _active(client: AsyncClient, headers: dict[str, str], tender_id: str, kind: str):
+async def _active(
+    client: AsyncClient,
+    headers: dict[str, str],
+    tender_id: str,
+    kind: str,
+    target_id: str | None = None,
+):
+    params = {"kind": kind}
+    if target_id is not None:
+        params["target_id"] = target_id
     return await client.get(
-        f"/tenders/{tender_id}/operations/active", params={"kind": kind}, headers=headers
+        f"/tenders/{tender_id}/operations/active", params=params, headers=headers
     )
+
+
+async def _listed(client: AsyncClient, headers: dict[str, str], tender_id: str, **params: str):
+    return await client.get(f"/tenders/{tender_id}/operations", params=params, headers=headers)
 
 
 async def test_the_active_operation_is_returned_while_running_and_null_when_idle():
@@ -213,7 +231,10 @@ async def test_the_active_operation_is_returned_while_running_and_null_when_idle
         tender_id = await _tender(client, headers, org_id)
 
         for kind in OPERATION_KINDS:
-            idle = await _active(client, headers, tender_id, kind)
+            # PR 56: the two kinds that act on one row are asked about by
+            # that row's id.
+            target_id = str(uuid.uuid4()) if kind in TARGETED_OPERATION_KINDS else None
+            idle = await _active(client, headers, tender_id, kind, target_id)
             assert idle.status_code == 200, idle.text
             assert idle.json() is None
 
@@ -274,6 +295,150 @@ async def test_the_active_operation_needs_a_known_kind():
         assert no_kind.status_code == 422, no_kind.text
     # The route's accepted kinds are the model's kinds, no more, no fewer.
     assert set(get_args(OperationKind)) == set(OPERATION_KINDS)
+
+
+async def test_a_targeted_kinds_active_operation_is_its_targets_and_no_other_rows():
+    """PR 56: a bid has one active check per requirement. The active read
+    names the requirement, so a second requirement's check, or none, is not
+    answered with the first's."""
+    async with await _client() as client:
+        headers, user_id, org_id = await _register(client, "ops-api-target@example.com")
+        tender_id = await _tender(client, headers, org_id)
+        first_target, second_target, idle_target = (uuid.uuid4() for _ in range(3))
+        operations = {}
+        for target in (first_target, second_target):
+            requested = await operation_service.request_operation(
+                uuid.UUID(org_id),
+                uuid.UUID(tender_id),
+                "compliance_check",
+                uuid.UUID(user_id),
+                target_id=target,
+            )
+            assert requested.created is True
+            operations[target] = str(requested.operation.id)
+
+        for target in (first_target, second_target):
+            active = await _active(client, headers, tender_id, "compliance_check", str(target))
+            assert active.status_code == 200, active.text
+            assert active.json()["operation_id"] == operations[target]
+            assert active.json()["target_id"] == str(target)
+        idle = await _active(client, headers, tender_id, "compliance_check", str(idle_target))
+        assert idle.status_code == 200, idle.text
+        assert idle.json() is None
+        # The same id asked of the other targeted kind: a different row.
+        other_kind = await _active(
+            client, headers, tender_id, "reanalysis_rerun", str(first_target)
+        )
+        assert other_kind.json() is None
+
+
+async def test_the_active_read_needs_a_target_for_a_targeted_kind_and_refuses_one_otherwise():
+    """Without a target "the active check" names no one row; with one, a
+    bid-wide kind would silently answer null. 422 either way."""
+    async with await _client() as client:
+        headers, _, org_id = await _register(client, "ops-api-target-rule@example.com")
+        tender_id = await _tender(client, headers, org_id)
+        await _start_red_team(client, headers, tender_id)
+
+        for kind in TARGETED_OPERATION_KINDS:
+            missing = await _active(client, headers, tender_id, kind)
+            assert missing.status_code == 422, f"{kind}: {missing.text}"
+        for kind in set(OPERATION_KINDS) - set(TARGETED_OPERATION_KINDS):
+            extra = await _active(client, headers, tender_id, kind, str(uuid.uuid4()))
+            assert extra.status_code == 422, f"{kind}: {extra.text}"
+        not_an_id = await _active(client, headers, tender_id, "compliance_check", "not-an-id")
+        assert not_an_id.status_code == 422, not_an_id.text
+
+
+async def test_the_list_read_returns_every_active_operation_of_one_kind_oldest_first():
+    """PR 56: what a screen with a row per requirement reads once on load."""
+    async with await _client() as client:
+        headers, user_id, org_id = await _register(client, "ops-api-list@example.com")
+        tender_id = await _tender(client, headers, org_id)
+        other_tender = await _tender(client, headers, org_id)
+        targets = [uuid.uuid4() for _ in range(3)]
+        created = []
+        for target in targets:
+            requested = await operation_service.request_operation(
+                uuid.UUID(org_id),
+                uuid.UUID(tender_id),
+                "compliance_check",
+                uuid.UUID(user_id),
+                target_id=target,
+            )
+            created.append(requested.operation)
+        # Not listed: another kind on this bid, the same kind on another bid.
+        await _start_red_team(client, headers, tender_id)
+        await operation_service.request_operation(
+            uuid.UUID(org_id),
+            uuid.UUID(other_tender),
+            "compliance_check",
+            uuid.UUID(user_id),
+            target_id=targets[0],
+        )
+        # The second one finishes: no longer active.
+        claimed = await operation_service.claim_operation(
+            created[1].id, operation_service.lease_for("compliance_check")
+        )
+        assert claimed is not None and claimed.claim_token is not None
+        assert await operation_service.finish_operation(
+            created[1].id, claimed.claim_token, "succeeded"
+        )
+        # The third is running: still active.
+        assert await operation_service.claim_operation(
+            created[2].id, operation_service.lease_for("compliance_check")
+        )
+        # Creation times set apart by hand, so the order asserted below does
+        # not rest on three inserts a millisecond apart (the dev host's
+        # clock can step back between transactions, KNOWN_LIMITATIONS.md).
+        async with UnitOfWork() as uow:
+            for minutes_ago, operation in ((3, created[0]), (2, created[1]), (1, created[2])):
+                await uow.session.execute(
+                    update(AsyncOperation)
+                    .where(AsyncOperation.id == operation.id)
+                    .values(created_at=func.now() - timedelta(minutes=minutes_ago))
+                )
+            await uow.commit()
+
+        listed = await _listed(client, headers, tender_id, kind="compliance_check", status="active")
+
+        assert listed.status_code == 200, listed.text
+        assert [(o["operation_id"], o["target_id"], o["status"]) for o in listed.json()] == [
+            (str(created[0].id), str(targets[0]), "queued"),
+            (str(created[2].id), str(targets[2]), "running"),
+        ]
+        bid_wide = await _listed(client, headers, tender_id, kind="redteam_run", status="active")
+        assert [o["kind"] for o in bid_wide.json()] == ["redteam_run"]
+        assert bid_wide.json()[0]["target_id"] is None
+        none = await _listed(client, headers, tender_id, kind="reanalysis_rerun", status="active")
+        assert none.json() == []
+
+
+async def test_the_list_read_needs_a_kind_and_the_one_status_it_serves():
+    async with await _client() as client:
+        headers, _, org_id = await _register(client, "ops-api-list-rule@example.com")
+        tender_id = await _tender(client, headers, org_id)
+        outsider_headers, _, _ = await _register(client, "ops-api-list-outsider@example.com")
+
+        no_status = await _listed(client, headers, tender_id, kind="compliance_check")
+        other_status = await _listed(
+            client, headers, tender_id, kind="compliance_check", status="failed"
+        )
+        no_kind = await _listed(client, headers, tender_id, status="active")
+        unknown_kind = await _listed(client, headers, tender_id, kind="not_a_kind", status="active")
+        cross_org = await _listed(
+            client, outsider_headers, tender_id, kind="compliance_check", status="active"
+        )
+        missing = await _listed(
+            client, headers, str(uuid.uuid4()), kind="compliance_check", status="active"
+        )
+
+        assert [r.status_code for r in (no_status, other_status, no_kind, unknown_kind)] == [
+            422
+        ] * 4
+        assert cross_org.status_code == 403, cross_org.text
+        assert cross_org.json()["error"]["code"] == "ORG_ACCESS_DENIED"
+        assert missing.status_code == 404, missing.text
 
 
 async def test_a_minted_operation_ticket_is_scoped_to_its_operation_and_single_use():

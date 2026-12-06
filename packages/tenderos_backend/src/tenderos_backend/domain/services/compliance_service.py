@@ -1,7 +1,10 @@
+import logging
 import struct
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+
+from sqlalchemy.exc import IntegrityError
 
 from tenderos_backend.agents.compliance.propose import EvidenceCandidateRef, propose_compliance
 from tenderos_backend.agents.knowledge.retrieval import (
@@ -13,13 +16,23 @@ from tenderos_backend.agents.schemas.compliance import ComplianceProposal
 from tenderos_backend.core.document_kinds import TextAccess
 from tenderos_backend.core.evidence_validity import today_utc
 from tenderos_backend.core.hashing import sha256_hex
+from tenderos_backend.db.integrity import violated_constraint
 from tenderos_backend.db.models.compliance import ComplianceEntry
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services.cited_sources import EvidenceSource, evidence_sources_in_uow
 from tenderos_backend.domain.services.requirement_service import (
     _mark_decision_predates_edit,
     _text_changed,
+    wording_hash,
 )
+
+logger = logging.getLogger(__name__)
+
+# compliance_entries.requirement_id's unique key, by the name the database
+# gives it (the column is declared unique=True, so the name is Postgres's
+# own; tests/integration/test_compliance_check_races.py reads it back from
+# the catalog).
+_ONE_ENTRY_PER_REQUIREMENT = "compliance_entries_requirement_id_key"
 
 
 class RequirementNotFoundError(Exception):
@@ -318,6 +331,11 @@ async def persist_compliance_decision(
     _text_changed), the entry is marked as an edit marks it, new or existing
     (plan item 127, user review 2026-11-29). None, as a caller that wrote the
     decision itself passes, compares nothing.
+
+    PR 56 (D6): the same text's hash is stored as analysed_text_hash on
+    every call (null without text), so the entry says which wording the
+    analysis's answer is for. tests/unit/test_persist_callers_pass_text.py
+    holds every caller outside tests to passing the text.
     """
     async with UnitOfWork() as uow:
         # Plan item 59: locked, so an approval or override committing while
@@ -344,6 +362,18 @@ async def persist_compliance_decision(
         # is itself an ON CONFLICT DO NOTHING upsert, so re-attaching
         # already-linked evidence is a legitimate no-op, not new evidence).
         materially_changed = existing is None
+        # PR 56 (D6): which wording this answer is for, written on every
+        # call, on a new entry and an existing one, whether or not anything
+        # else changes: an edit followed by a check that gives the same
+        # status must still record that the new wording was analysed. None
+        # when the caller gave no text, so an older hash never stays beside
+        # a newer answer. It is not a material change and does not move the
+        # bid's state version: no graph node carries it, and nothing reads
+        # the version to decide whether readiness is recomputed (every
+        # generate computes afresh, readiness_service.evaluate_readiness),
+        # while a bump would make the red-team pass read as older than the
+        # bid for a change no finding depends on.
+        analysed_text_hash = wording_hash(evaluated_text) if evaluated_text is not None else None
         if existing is not None:
             already_linked_ids = {
                 e.id for e in await uow.compliance.list_evidence_for_compliance_entry(existing.id)
@@ -367,6 +397,7 @@ async def persist_compliance_decision(
                 status=sufficiency.status,
                 reasoning_summary=proposal.reasoning_summary,
                 confidence=proposal.confidence,
+                analysed_text_hash=analysed_text_hash,
             )
         else:
             update_fields: dict[str, object] = {
@@ -374,6 +405,7 @@ async def persist_compliance_decision(
                 "automated_reasoning_summary": proposal.reasoning_summary,
                 "confidence": proposal.confidence,
                 "last_evaluated_at": datetime.now(UTC),
+                "analysed_text_hash": analysed_text_hash,
             }
             if not reviewer_decided:
                 update_fields["status"] = sufficiency.status
@@ -510,6 +542,7 @@ async def evaluate_compliance_for_requirement(
     task_id: uuid.UUID | None = None,
     reanalysis_claim_id: uuid.UUID | None = None,
     today: date | None = None,
+    operation_id: uuid.UUID | None = None,
 ) -> ComplianceEntry:
     """The full per-requirement pipeline (retrieve -> propose -> materialize
     -> enforce -> persist) - what compliance_analysis_node calls once per
@@ -518,6 +551,22 @@ async def evaluate_compliance_for_requirement(
     from a test or an on-demand re-evaluation route without duplicating the
     wiring between propose_compliance, materialize_evidence,
     enforce_evidence_sufficiency, and persist_compliance_decision.
+
+    PR 56: operation_id is the model call's owner when an operation checks
+    one requirement (jobs/operations.py), as workflow_run_id and
+    reanalysis_claim_id are for the other two callers.
+
+    PR 56 (change A): two first answers for one requirement at once. Both
+    writers read "no entry" and both insert; the second breaks the entry's
+    one-per-requirement key. Its transaction is already rolled back when the
+    error arrives here (persist_compliance_decision owns it), so the same
+    answer is persisted once more: a new transaction that finds the other
+    writer's entry, locks it, then the requirement, then the bid, and is
+    judged like any re-evaluation. No second model call and no second
+    retrieval; the evidence links were committed before the first attempt
+    (materialize_evidence). Any other integrity error, and a second failure,
+    are raised. Until PR 56 only the workflow queue's one worker reached
+    this insert, one job at a time; an operation now runs beside it.
     """
     async with UnitOfWork() as uow:
         requirement = await uow.requirements.get(requirement_id)
@@ -552,11 +601,24 @@ async def evaluate_compliance_for_requirement(
         workflow_run_id=workflow_run_id,
         task_id=task_id,
         reanalysis_claim_id=reanalysis_claim_id,
+        operation_id=operation_id,
     )
 
     materialized = await materialize_evidence(tender_id, prepared, proposal.evidence_refs)
     sufficiency = enforce_evidence_sufficiency(proposal, materialized)
 
+    try:
+        return await persist_compliance_decision(
+            requirement_id, proposal, sufficiency, materialized, evaluated_text=requirement_text
+        )
+    except IntegrityError as exc:
+        if violated_constraint(exc) != _ONE_ENTRY_PER_REQUIREMENT:
+            raise
+        logger.info(
+            "compliance: another writer created requirement %s's first entry at the same "
+            "moment; persisting this answer again as a re-evaluation",
+            requirement_id,
+        )
     return await persist_compliance_decision(
         requirement_id, proposal, sufficiency, materialized, evaluated_text=requirement_text
     )
@@ -740,6 +802,52 @@ async def get_compliance_entry(compliance_entry_id: uuid.UUID) -> ComplianceEntr
 async def list_compliance_entries_for_tender(tender_id: uuid.UUID) -> list[ComplianceEntry]:
     async with UnitOfWork() as uow:
         return await uow.compliance.list_compliance_entries_for_tender(tender_id)
+
+
+def analysed_current_wording(entry: ComplianceEntry, current_text: str | None) -> bool:
+    """PR 56 (D6): whether the analysis's answer on this entry is for the
+    wording its requirement has now.
+
+    An entry that is not marked "wording changed" is: an answer written for
+    other words marks its own entry (persist_compliance_decision), and an
+    edit marks the entry it finds. A marked entry is only when its stored
+    hash is the current wording's. A marked entry with no hash (an answer
+    from before the column, or a write that gave no text) reads False:
+    nothing says which wording it was for. One rule for the compliance
+    responses and for readiness's blocker fact."""
+    if entry.requirement_changed_at is None:
+        return True
+    if entry.analysed_text_hash is None or current_text is None:
+        return False
+    return entry.analysed_text_hash == wording_hash(current_text)
+
+
+async def answer_is_for_current_wording(requirement_id: uuid.UUID) -> bool:
+    """PR 56 (D6), for the check's operation, just after its write: whether
+    the stored analysis answer is for the wording the requirement has at
+    this moment. Both rows are read afresh and the two hashes compared, with
+    no shortcut for an unmarked entry: the question here is about now, and
+    an edit can land between the write and this read. False when the entry
+    has no hash. RequirementNotFoundError when the requirement (and with it
+    the entry) is gone."""
+    async with UnitOfWork() as uow:
+        requirement = await uow.requirements.get(requirement_id)
+        entry = await uow.compliance.get_compliance_entry_by_requirement(requirement_id)
+    if requirement is None or entry is None:
+        raise RequirementNotFoundError()
+    return entry.analysed_text_hash == wording_hash(requirement.requirement_text)
+
+
+async def analysis_for_current_wording(entries: list[ComplianceEntry]) -> dict[uuid.UUID, bool]:
+    """analysed_current_wording for each of these entries, keyed by entry
+    id. The requirements' wording is read only for the marked ones, in one
+    statement, so a bid with no marked entry costs no query."""
+    marked = [e.requirement_id for e in entries if e.requirement_changed_at is not None]
+    texts: dict[uuid.UUID, str] = {}
+    if marked:
+        async with UnitOfWork() as uow:
+            texts = await uow.requirements.texts_by_id(marked)
+    return {e.id: analysed_current_wording(e, texts.get(e.requirement_id)) for e in entries}
 
 
 # ----------------------------------------------------------------------

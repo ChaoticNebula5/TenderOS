@@ -145,7 +145,9 @@ async def test_a_mandatory_requirement_with_no_answer_says_which_of_four_causes(
         assert answered["decided_by"] is None, status
     assert result.counts["mandatory_requirements_unresolved"] == 4
     assert sorted(sentences(result, rb.UNRESOLVED_MANDATORY_REQUIREMENT)) == [
-        "ELIG-001 is mandatory and has not been checked for compliance yet. A new run checks it.",
+        # PR 56: one requirement can be checked by itself.
+        "ELIG-001 is mandatory and has not been checked for compliance yet. Check it on the "
+        "Requirements page, or start a new run.",
         "ELIG-002 is mandatory and has no compliance answer yet. Decide it on the Compliance page.",
         "ELIG-003 is mandatory and is waiting on a clarification. Decide it on the Compliance "
         "page when the answer is in.",

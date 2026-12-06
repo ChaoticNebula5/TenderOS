@@ -280,10 +280,68 @@ READ_MATRIX: tuple[Read, ...] = (
         PRICING,
         params=lambda w: {"kind": "commercial_validation"},
     ),
+    # PR 56: the two kinds with a target (a requirement's check, a knowledge
+    # item's re-run) are every member's to follow, as what they write is.
+    Read(
+        "GET",
+        "/tenders/{tender_id}/operations/active",
+        lambda w: f"/tenders/{w.tender_id}/operations/active",
+        ALL_ROLES,
+        params=lambda w: {"kind": "compliance_check", "target_id": w.requirement_id},
+    ),
+    Read(
+        "GET",
+        "/tenders/{tender_id}/operations/active",
+        lambda w: f"/tenders/{w.tender_id}/operations/active",
+        ALL_ROLES,
+        params=lambda w: {"kind": "reanalysis_rerun", "target_id": w.capability_id},
+    ),
+    # PR 56: the list of a kind's active operations, by the same rule.
+    Read(
+        "GET",
+        "/tenders/{tender_id}/operations",
+        lambda w: f"/tenders/{w.tender_id}/operations",
+        ALL_ROLES,
+        params=lambda w: {"kind": "compliance_check", "status": "active"},
+    ),
+    Read(
+        "GET",
+        "/tenders/{tender_id}/operations",
+        lambda w: f"/tenders/{w.tender_id}/operations",
+        ALL_ROLES,
+        params=lambda w: {"kind": "reanalysis_rerun", "status": "active"},
+    ),
+    Read(
+        "GET",
+        "/tenders/{tender_id}/operations",
+        lambda w: f"/tenders/{w.tender_id}/operations",
+        PRICING,
+        params=lambda w: {"kind": "commercial_validation", "status": "active"},
+    ),
     Read(
         "GET",
         "/operations/{operation_id}",
         lambda w: f"/operations/{w.redteam_operation_id}",
+        ALL_ROLES,
+    ),
+    Read(
+        "GET",
+        "/operations/{operation_id}",
+        lambda w: f"/operations/{w.compliance_check_operation_id}",
+        ALL_ROLES,
+    ),
+    Read(
+        "GET",
+        "/operations/{operation_id}",
+        lambda w: f"/operations/{w.reanalysis_rerun_operation_id}",
+        ALL_ROLES,
+    ),
+    # PR 56: the bid's reanalysis claims. Every member reads them; who may
+    # apply one again is the POST's own check (can_rerun says it per row).
+    Read(
+        "GET",
+        "/tenders/{tender_id}/reanalysis-claims",
+        lambda w: f"/tenders/{w.tender_id}/reanalysis-claims",
         ALL_ROLES,
     ),
     Read(
@@ -423,6 +481,7 @@ CHECKED_IN_ROUTE: dict[tuple[str, str], str] = {
     ("GET", "/health/ready"): "no organization to check",
     ("GET", "/metrics"): "no organization to check",
     ("GET", "/tenders/{tender_id}/operations/active"): "operations._KIND_ACTIONS, checked below",
+    ("GET", "/tenders/{tender_id}/operations"): "operations._KIND_ACTIONS, checked below",
     ("GET", "/operations/{operation_id}"): "operations._KIND_ACTIONS, checked below",
     ("POST", "/operations/{operation_id}/events/ticket"): "operations._KIND_ACTIONS, checked below",
     ("GET", "/operations/{operation_id}/events/stream"): "operations._KIND_ACTIONS, checked below",

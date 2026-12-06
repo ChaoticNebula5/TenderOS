@@ -8,7 +8,11 @@ screen can keep its button busy until the operation is finished.
 GET /tenders/{tender_id}/operations/active?kind=... returns the tender's
 queued or running operation of that kind, or null: a screen asks it on
 load, so after a reload it can show its button busy and follow the
-operation it started before (Phase 4 Stage 2).
+operation it started before (Phase 4 Stage 2). PR 56: two kinds act on one
+row of the bid (a check on a requirement, a re-run on a knowledge item), so
+that read takes the row's id as target_id for them, and
+GET /tenders/{tender_id}/operations?kind=...&status=active lists every
+active operation of a kind.
 
 Access follows the operation's (or tender's) own organization, with the
 read action for what that kind of operation produces (PR 47, decision 0142:
@@ -30,7 +34,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from tenderos_backend.core.enums import Role
-from tenderos_backend.db.models.async_operation import AsyncOperation
+from tenderos_backend.db.models.async_operation import TARGETED_OPERATION_KINDS, AsyncOperation
 from tenderos_backend.db.models.outbox import OutboxEvent
 from tenderos_backend.db.models.user import User
 from tenderos_backend.db.unit_of_work import UnitOfWork
@@ -56,13 +60,24 @@ _KIND_ACTIONS = {
     "redteam_run": "view_bid",
     "proposal_generation": "view_bid",
     "commercial_validation": "view_pricing",
+    # PR 56: a check writes a compliance answer and a re-run rewrites
+    # compliance answers and the proposal's support, all of which every
+    # member reads, so every member may follow one.
+    "compliance_check": "view_bid",
+    "reanalysis_rerun": "view_bid",
 }
 
 
 # The ?kind= values the active-operation route accepts (anything else is
 # 422): async_operation.OPERATION_KINDS as a type, so FastAPI validates it.
 # test_operations_api.py checks the two lists stay equal.
-OperationKind = Literal["redteam_run", "proposal_generation", "commercial_validation"]
+OperationKind = Literal[
+    "redteam_run",
+    "proposal_generation",
+    "commercial_validation",
+    "compliance_check",
+    "reanalysis_rerun",
+]
 
 
 async def _authorize(organization_id: UUID, kind: str, user: User, not_found: str | None) -> None:
@@ -89,22 +104,64 @@ async def _authorized_operation(operation_id: UUID, user: User) -> AsyncOperatio
     return operation
 
 
-@router.get("/tenders/{tender_id}/operations/active", response_model=OperationResponse | None)
-async def get_active_operation(
-    tender_id: UUID,
-    kind: OperationKind = Query(...),
-    current_user: User = Depends(get_current_user),
-) -> OperationResponse | None:
-    """The tender's queued or running operation of this kind, or null when
-    there is none. Read on a screen's load, so a reload does not lose track
-    of a run started before it."""
+async def _authorized_tender(tender_id: UUID, kind: str, user: User) -> None:
     tender = await tender_service.get_tender(tender_id)
     if tender is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found")
     # Another organization's tender: 403, like every other tender-scoped route.
-    await _authorize(tender.organization_id, kind, current_user, None)
-    active = await operation_service.get_active_operation(tender_id, kind)
+    await _authorize(tender.organization_id, kind, user, None)
+
+
+@router.get("/tenders/{tender_id}/operations/active", response_model=OperationResponse | None)
+async def get_active_operation(
+    tender_id: UUID,
+    kind: OperationKind = Query(...),
+    target_id: UUID | None = Query(default=None),
+    current_user: User = Depends(get_current_user),
+) -> OperationResponse | None:
+    """The tender's queued or running operation of this kind, or null when
+    there is none. Read on a screen's load, so a reload does not lose track
+    of a run started before it.
+
+    PR 56: a bid has one active operation of a bid-wide kind, and one per
+    target of a targeted kind (a check per requirement, a re-run per
+    knowledge item). So `target_id` is required for the two targeted kinds
+    and refused for the other three, 422 either way: without it "the active
+    check" names no one row, and with it a bid-wide kind would silently
+    answer null."""
+    targeted = kind in TARGETED_OPERATION_KINDS
+    if targeted and target_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"target_id is required for kind {kind}",
+        )
+    if not targeted and target_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"kind {kind} takes no target_id",
+        )
+    await _authorized_tender(tender_id, kind, current_user)
+    active = await operation_service.get_active_operation(tender_id, kind, target_id)
     return OperationResponse.from_operation(active) if active is not None else None
+
+
+@router.get("/tenders/{tender_id}/operations", response_model=list[OperationResponse])
+async def list_operations(
+    tender_id: UUID,
+    kind: OperationKind = Query(...),
+    # Required and with one value: the only list there is today is the
+    # active one, and a call that names it keeps meaning the same thing if
+    # another is added.
+    status_filter: Literal["active"] = Query(..., alias="status"),
+    current_user: User = Depends(get_current_user),
+) -> list[OperationResponse]:
+    """PR 56: every queued or running operation of this kind on the tender,
+    oldest first. A screen with a row per requirement (or per knowledge
+    item) reads this once on load and marks each row whose operation is
+    still going, by its target_id. Access is the active read's."""
+    await _authorized_tender(tender_id, kind, current_user)
+    operations = await operation_service.list_active_operations(tender_id, kind)
+    return [OperationResponse.from_operation(operation) for operation in operations]
 
 
 @router.get("/operations/{operation_id}", response_model=OperationResponse)

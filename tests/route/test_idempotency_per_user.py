@@ -26,7 +26,9 @@ IDEMPOTENCY_CONFLICT, the answer a different body gets, and nothing runs.
 
 Who may call what is written by hand below (rbac.py as it stands on
 2026-12-05), never read from the role table: bid_manager and admin are the
-two roles allowed all seven routes, and commercial_reviewer is allowed none.
+two roles allowed all nine routes (PR 56 added a requirement's compliance
+check and a failed reanalysis applied again), and commercial_reviewer is
+allowed none.
 Rows are made through the repositories, as the other route tests seed
 theirs. Every value is fake.
 """
@@ -49,6 +51,7 @@ from tenderos_api.idempotency import request_hash
 from tenderos_backend.db import session as db_session
 from tenderos_backend.db.models import Base
 from tenderos_backend.db.models.idempotency import IdempotencyRecord
+from tenderos_backend.db.models.reanalysis_claim import ReanalysisClaim
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.orchestration.gates import build_gate_payload, derive_gate_key
 from tenderos_worker.jobs.ingestion import parse_and_embed_document
@@ -256,13 +259,77 @@ async def _resource_selection(client: TestClient, members: Members) -> Call:
     )
 
 
+async def _compliance_check(client: TestClient, members: Members) -> Call:
+    """PR 56. The route records an operation for the worker and answers 202:
+    no model is called inside the request."""
+    tender_id = uuid.UUID(_new_tender(client, members))
+    async with UnitOfWork() as uow:
+        document = await uow.documents.create(
+            side="client",
+            doc_type="rfp",
+            filename="rfp.txt",
+            storage_key=f"test/{uuid.uuid4().hex}",
+            sha256=uuid.uuid4().hex,
+            mime_type="text/plain",
+            file_size_bytes=10,
+            tender_id=tender_id,
+        )
+        chunk = await uow.documents.create_chunk(
+            document_id=document.id,
+            chunk_index=0,
+            chunk_text="Sample requirement text.",
+            normalized_text="sample requirement text.",
+            content_hash=uuid.uuid4().hex,
+        )
+        requirement = await uow.requirements.create(
+            tender_id=tender_id,
+            display_code="REQ-001",
+            requirement_text="Sample requirement text.",
+            normalized_text="sample requirement text.",
+            category="experience",
+            mandatory=True,
+            source_chunk_id=chunk.id,
+            content_fingerprint=uuid.uuid4().hex,
+        )
+        await uow.commit()
+    return Call("POST", f"/requirements/{requirement.id}/compliance-check", None, 202)
+
+
+async def _reanalysis_rerun(client: TestClient, members: Members) -> Call:
+    """PR 56. A failed reanalysis claim of a knowledge item that exists: the
+    item's blocking claim, so the route accepts it."""
+    tender_id = uuid.UUID(_new_tender(client, members))
+    async with UnitOfWork() as uow:
+        item, _capability = await uow.knowledge.create_capability(
+            organization_id=uuid.UUID(members.org_id),
+            title="Tunnel ventilation",
+            content_fingerprint=uuid.uuid4().hex,
+        )
+        claim = ReanalysisClaim(
+            tender_id=tender_id,
+            knowledge_item_id=item.id,
+            state_version=1,
+            status="failed",
+            claim_token=uuid.uuid4(),
+            locked_until=func.now(),
+            failed_at=func.now(),
+            error_code="WORKER_LOST",
+        )
+        uow.session.add(claim)
+        await uow.session.flush()
+        await uow.commit()
+    return Call("POST", f"/reanalysis-claims/{claim.id}/rerun", None, 202)
+
+
 _CASES: dict[str, Callable[[TestClient, Members], Awaitable[Call]]] = {
+    "compliance_check": _compliance_check,
     "create_tender": _create_tender,
     "create_workflow_run": _create_workflow_run,
     "gate_decision": _gate_decision,
     "graph_projection_trigger": _graph_projection_trigger,
     "knowledge_selection_change": _knowledge_selection_change,
     "proposal_generation": _proposal_generation,
+    "reanalysis_rerun": _reanalysis_rerun,
     "resource_selection": _resource_selection,
 }
 

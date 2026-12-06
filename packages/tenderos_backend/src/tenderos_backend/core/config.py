@@ -173,6 +173,18 @@ class Settings(BaseSettings):
     # pass is a paid compliance or drafting pass and another red team.
     max_revisions: int = Field(default=2, ge=0, le=5)
 
+    # PR 56: how many manual analysis operations (a compliance check of one
+    # requirement, a re-run of a failed reanalysis) one bid may have created
+    # in any 24 hours; the next request is refused with 429
+    # MANUAL_ANALYSIS_LIMIT_REACHED (manual_analysis_service). A design
+    # number, not measured: the largest development bid has 98 live
+    # requirements, so every one can be checked twice a day. It counts
+    # operations and not money, because a call's cost is known only after
+    # it, is null for a model outside the price table and is 0 on the fake
+    # provider. A ceiling against a loop, not a meter: two requests arriving
+    # together at the limit can both pass.
+    manual_analysis_daily_limit: int = Field(default=200, ge=1)
+
 
 def _reject_fake_provider_in_production(llm_provider: str, app_env: str) -> None:
     """B17's hard guard, not a preference: a public single-VM demo (Phase 4)

@@ -194,6 +194,16 @@ def _text_changed(before: str, after: str) -> bool:
     return _comparable(before) != _comparable(after)
 
 
+def wording_hash(text: str) -> str:
+    """PR 56 (D6): the identity of a requirement's wording, as stored in
+    compliance_entries.analysed_text_hash: SHA-256 of the same normalised
+    form _text_changed compares, 64 lower-case hex characters. So two
+    wordings have one hash exactly when _text_changed says they are the
+    same, and "the analysis answered this wording" can never disagree with
+    "the wording changed"."""
+    return sha256_hex(_comparable(text).encode("utf-8"))
+
+
 def _overlapping_neighbours(a: DocumentChunk, b: DocumentChunk) -> bool:
     """Two chunks _pack_units could have carried text between: parsed chunks
     of one document, one index apart, with the same parent and the same

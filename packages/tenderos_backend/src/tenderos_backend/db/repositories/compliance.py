@@ -142,10 +142,13 @@ class ComplianceRepository:
         status: str,
         reasoning_summary: str | None = None,
         confidence: float | None = None,
+        analysed_text_hash: str | None = None,
     ) -> ComplianceEntry:
         # A new entry is always the analysis's answer (an override edits an
         # existing one), so its automated_* columns start as its own values
         # and decided_by as 'analysis' (plan item 121).
+        # analysed_text_hash (PR 56): the wording that answer was made for,
+        # or None when the caller did not say.
         entry = ComplianceEntry(
             requirement_id=requirement_id,
             status=status,
@@ -154,6 +157,7 @@ class ComplianceRepository:
             automated_reasoning_summary=reasoning_summary,
             decided_by="analysis",
             confidence=confidence,
+            analysed_text_hash=analysed_text_hash,
         )
         self._session.add(entry)
         await self._session.flush()

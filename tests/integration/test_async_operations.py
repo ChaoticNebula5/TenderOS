@@ -33,7 +33,11 @@ from tenderos_backend.agents.llm.fake_client import FakeLLMClient
 from tenderos_backend.agents.schemas.commercial import FindingExplanation
 from tenderos_backend.agents.schemas.proposal import ProposalSectionDraft
 from tenderos_backend.agents.schemas.redteam import RedteamCritique
-from tenderos_backend.db.models.async_operation import OPERATION_KINDS, AsyncOperation
+from tenderos_backend.db.models.async_operation import (
+    OPERATION_KINDS,
+    TARGETED_OPERATION_KINDS,
+    AsyncOperation,
+)
 from tenderos_backend.db.models.outbox import OutboxEvent
 from tenderos_backend.db.repositories.async_operations import (
     DISPATCH_FAILED,
@@ -89,8 +93,12 @@ def _replace_redteam_handler(monkeypatch: pytest.MonkeyPatch, handler) -> None:
 
 async def _request(email: str, kind: str = "redteam_run") -> operation_service.OperationRequest:
     registered, tender = await register_org_and_tender(email, f"{email} org", f"{email} tender")
+    # PR 56: the two kinds that act on one row of the bid need its id
+    # (ck_async_operation_target). No such row has to exist: the column has
+    # no foreign key, and these tests replace the handler.
+    target_id = uuid.uuid4() if kind in TARGETED_OPERATION_KINDS else None
     return await operation_service.request_operation(
-        registered.organization.id, tender.id, kind, registered.user.id
+        registered.organization.id, tender.id, kind, registered.user.id, target_id=target_id
     )
 
 

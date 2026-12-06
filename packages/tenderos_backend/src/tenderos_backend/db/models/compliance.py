@@ -97,6 +97,11 @@ class ComplianceEntry(UUIDPrimaryKeyMixin, Base):
             "decided_by IN ('analysis','reviewer')",
             name="ck_compliance_entry_decided_by",
         ),
+        # PR 56 (migration 058): a SHA-256 in lower-case hex, or nothing.
+        CheckConstraint(
+            "analysed_text_hash IS NULL OR analysed_text_hash ~ '^[0-9a-f]{64}$'",
+            name="ck_compliance_entry_analysed_text_hash",
+        ),
     )
 
     requirement_id: Mapped[uuid.UUID] = mapped_column(
@@ -131,6 +136,14 @@ class ComplianceEntry(UUIDPrimaryKeyMixin, Base):
     last_evaluated_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), nullable=False, server_default=func.now()
     )
+    # PR 56 (migration 058): the hash of the wording the analysis's last
+    # answer was made for, after the same normalisation an edit is compared
+    # with (requirement_service._comparable). Null on an entry written
+    # before 058, and after any write that was given no wording: unknown,
+    # never an older answer's hash. requirement_changed_at says a person has
+    # not decided for the current words; this says whether the analysis has
+    # answered them.
+    analysed_text_hash: Mapped[str | None] = mapped_column(nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True),
         nullable=False,

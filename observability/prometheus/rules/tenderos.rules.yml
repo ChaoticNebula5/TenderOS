@@ -211,7 +211,8 @@ groups:
       # change (readiness blocks it as reanalysis_not_applied). Any one is
       # worth a look. The count falls when a tender is deleted (its claims
       # cascade), so a rise from the hour's minimum, not increase(). The
-      # exporter emits error_code as one of three labels, each at 0 when
+      # exporter emits error_code as the claim's stored code, one of four
+      # (PR 56; the table's check holds the column to them), each at 0 when
       # none, so the first failure of any kind is a rise (PR 40's review).
       - alert: ReanalysisFailed
         expr: tenderos_reanalysis_claims_failed - min_over_time(tenderos_reanalysis_claims_failed[1h]) > 0
@@ -219,7 +220,7 @@ groups:
           severity: warning
         annotations:
           summary: "A knowledge-selection reanalysis failed within the last hour ({{ $labels.error_code }})."
-          first_check: "GRAPH_STALE: the workflow worker's 'reanalysis failed' WARNING (the bid kept moving through every attempt). WORKER_LOST: the dispatcher's 'ended ... reanalysis claim(s)' WARNING (RQ's verdict or the lease). JOB_ERROR: the job's traceback, in the workflow worker's log and RQ's failed registry, names the exception (the claim's error_code holds its class name). Readiness's reanalysis_not_applied blocker tells the person how to re-run it."
+          first_check: "EVALUATION_FAILED: the 'compliance evaluation failed' or 'regrounding failed' ERROR lines before the job's 'reanalysis failed' WARNING name what could not be worked out; many at once is usually the AI provider (the LLM dashboard's calls by status and error_code). GRAPH_STALE: the 'reanalysis failed' WARNING (the bid kept moving through every attempt). INTERNAL_ERROR: the 'reanalysis failed' ERROR names the exception's class, and the job's traceback is in the worker's log and RQ's failed registry. WORKER_LOST: the dispatcher's 'ended ... reanalysis claim(s)' WARNING (RQ's verdict or the lease). A first attempt runs on the workflow worker, a re-run on the operations worker. Readiness's reanalysis_not_applied blocker tells the person to apply the change again."
           estimate: "The 1 hour window is an estimate; revisit with the Gemini run and at hosting."
 
   - name: tenderos.api

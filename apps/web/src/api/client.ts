@@ -779,10 +779,12 @@ export type HistoryActionKey =
   | "compliance_overridden"
   | "compliance_approval_cleared_on_reevaluation"
   | "compliance_approval_cleared_on_requirement_edit"
+  | "compliance_check_requested"
   | "candidate_selected"
   | "candidate_deselected"
   | "knowledge_selected"
   | "knowledge_deselected"
+  | "knowledge_change_reapply_requested"
   | "proposal_section_edited"
   | "redteam_finding_resolved"
   | "review_decided"
@@ -1499,6 +1501,8 @@ export interface SplitRequirementRequest {
 }
 
 // The code of a split's 409 when the wording changed since it was read.
+// PR 56: also a compliance check's error_code when the wording changed while
+// the check ran (OperationResponse.error_code); see the operations section.
 export const REQUIREMENT_TEXT_CHANGED = "REQUIREMENT_TEXT_CHANGED";
 
 // Answers with every part, the first being the original under its new words.
@@ -1942,6 +1946,14 @@ export interface ComplianceResponse {
   // Plan item 127: when the requirement's words changed after this decision
   // was made; null otherwise. Cleared by an approve or an override.
   requirement_changed_at: string | null;
+  // PR 56: whether TenderOS's analysis was made for the requirement's
+  // wording as it is now. True on an entry whose wording has not changed
+  // since its decision (requirement_changed_at null). On one marked "text
+  // changed": true once a check has analysed the new wording (a person still
+  // approves or changes the answer), false while the answer is for the old
+  // wording. Always sent; optional only so existing test fixtures need no
+  // change.
+  analysis_for_current_wording?: boolean;
   last_evaluated_at: string;
   updated_at: string;
 }
@@ -1977,6 +1989,145 @@ export function approveCompliance(
     method: "POST",
     body: { status: shownStatus },
   });
+}
+
+// PR 56: check one requirement's compliance again
+// (POST /requirements/{id}/compliance-check). Answers 202 with a
+// compliance_check operation whose target_id is the requirement; follow it
+// with getOperation or its event stream, then re-read the compliance list. A
+// second request while the requirement's check is queued or running answers
+// with that same operation. An approved answer stays approved when the
+// analysis agrees with it, and is reopened when it does not.
+//
+// Refused with an ApiError and nothing stored: 404; 409
+// REQUIREMENT_SET_ASIDE; 409 COMPLIANCE_STEP_RUNNING; 409 COST_CHECK_PENDING;
+// 429 MANUAL_ANALYSIS_LIMIT_REACHED (the constants below). The operation
+// itself can end "failed" with REQUIREMENT_GONE or REQUIREMENT_TEXT_CHANGED
+// (the operations section). No screen calls it yet.
+export function checkCompliance(
+  requirementId: string,
+  idempotencyKey: string,
+): Promise<OperationResponse> {
+  return apiFetch<OperationResponse>(`/requirements/${requirementId}/compliance-check`, {
+    method: "POST",
+    idempotencyKey,
+  });
+}
+
+// The codes of the refusals a compliance check and a reanalysis re-run share.
+export const REQUIREMENT_SET_ASIDE = "REQUIREMENT_SET_ASIDE";
+export const COMPLIANCE_STEP_RUNNING = "COMPLIANCE_STEP_RUNNING";
+export const COST_CHECK_PENDING = "COST_CHECK_PENDING";
+// 429; error.details.limit is the bid's limit in 24 hours, as text.
+export const MANUAL_ANALYSIS_LIMIT_REACHED = "MANUAL_ANALYSIS_LIMIT_REACHED";
+
+// ----------------------------------------------------------------------
+// PR 56: reanalysis claims - mirrors apps/api/src/tenderos_api/schemas/
+// reanalysis.py. When a knowledge item is selected for a bid or deselected,
+// TenderOS works out again what that changes; each attempt is a claim. A
+// failed one blocks readiness until it is applied again.
+// ----------------------------------------------------------------------
+
+// db/models/reanalysis_claim.py's four codes
+// (tests/unit/test_reanalysis_failure_codes.py holds them equal).
+export type ReanalysisFailureCode =
+  "EVALUATION_FAILED" | "GRAPH_STALE" | "INTERNAL_ERROR" | "WORKER_LOST";
+
+export type ReanalysisClaimStatus = "running" | "completed" | "failed";
+
+export interface ReanalysisClaim {
+  id: string;
+  knowledge_item_id: string;
+  // Null when the knowledge item no longer exists.
+  item_title: string | null;
+  // The bid's state version at the selection change: the same on every
+  // attempt at one change.
+  state_version: number;
+  // 1 is TenderOS's own attempt; 2 and up a person's re-run.
+  attempt: number;
+  status: ReanalysisClaimStatus;
+  started_at: string;
+  completed_at: string | null;
+  failed_at: string | null;
+  // Both null unless status is "failed". The message is safe to show as is.
+  failure_code: ReanalysisFailureCode | null;
+  failure_message: string | null;
+  // This row is what readiness's "knowledge change not applied" blocker is
+  // about.
+  blocks_readiness: boolean;
+  // The caller may apply this row again now (rerunReanalysis).
+  can_rerun: boolean;
+  // The item's queued or running re-run, on the blocking row; null otherwise.
+  rerun_operation_id: string | null;
+}
+
+export interface ReanalysisClaimPage {
+  claims: ReanalysisClaim[];
+  next_cursor: string | null;
+}
+
+// Newest first, one row per attempt; pass a page's next_cursor for the older
+// page. limit 1 to 200 (50 when left out).
+export function listReanalysisClaims(
+  tenderId: string,
+  cursor?: string,
+  limit?: number,
+): Promise<ReanalysisClaimPage> {
+  const params = new URLSearchParams();
+  if (cursor !== undefined) params.set("cursor", cursor);
+  if (limit !== undefined) params.set("limit", String(limit));
+  const query = params.toString();
+  return apiFetch<ReanalysisClaimPage>(
+    `/tenders/${tenderId}/reanalysis-claims${query ? `?${query}` : ""}`,
+  );
+}
+
+// Apply a failed knowledge change again
+// (POST /reanalysis-claims/{id}/rerun). Answers 202 with a reanalysis_rerun
+// operation whose target_id is the knowledge item; a second request while
+// that item's re-run is queued or running answers with the same operation.
+//
+// Refused with an ApiError and nothing stored: 404; 409
+// REANALYSIS_NOT_RERUNNABLE (see reanalysisNotRerunnableReason); 409
+// COMPLIANCE_STEP_RUNNING; 409 COST_CHECK_PENDING; 429
+// MANUAL_ANALYSIS_LIMIT_REACHED. The operation itself can end "failed" with
+// BID_KEPT_CHANGING or EVALUATION_FAILED. No screen calls it yet.
+export function rerunReanalysis(
+  claimId: string,
+  idempotencyKey: string,
+): Promise<OperationResponse> {
+  return apiFetch<OperationResponse>(`/reanalysis-claims/${claimId}/rerun`, {
+    method: "POST",
+    idempotencyKey,
+  });
+}
+
+export const REANALYSIS_NOT_RERUNNABLE = "REANALYSIS_NOT_RERUNNABLE";
+
+// Why a claim cannot be applied again: it is running or completed
+// (not_failed), its change was applied by a later attempt (already_applied),
+// a later attempt at it failed and is the one to apply (superseded), or its
+// knowledge item no longer exists (item_gone: only a waiver clears it).
+export type ReanalysisNotRerunnableReason =
+  "not_failed" | "already_applied" | "superseded" | "item_gone";
+
+const NOT_RERUNNABLE_REASONS: readonly string[] = [
+  "not_failed",
+  "already_applied",
+  "superseded",
+  "item_gone",
+];
+
+// The reason a 409 REANALYSIS_NOT_RERUNNABLE carries; null for any other
+// error, or for a reason this client does not know.
+export function reanalysisNotRerunnableReason(err: unknown): ReanalysisNotRerunnableReason | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  const error = (err.body as { error?: { code?: string; details?: { reason?: unknown } } })?.error;
+  if (error?.code !== REANALYSIS_NOT_RERUNNABLE) return null;
+  const reason = error.details?.reason;
+  return typeof reason === "string" && NOT_RERUNNABLE_REASONS.includes(reason)
+    ? (reason as ReanalysisNotRerunnableReason)
+    : null;
 }
 
 // ----------------------------------------------------------------------
@@ -2505,12 +2656,35 @@ export function getGraphTrace(
 
 export type OperationStatus = "queued" | "running" | "succeeded" | "failed";
 
-export type OperationKind = "redteam_run" | "proposal_generation" | "commercial_validation";
+// PR 56: the last two act on one row of the bid (TargetedOperationKind); a
+// bid can have one active operation of each of the first three, and one per
+// target of the last two.
+export type OperationKind =
+  | "redteam_run"
+  | "proposal_generation"
+  | "commercial_validation"
+  | "compliance_check"
+  | "reanalysis_rerun";
+
+export type TargetedOperationKind = "compliance_check" | "reanalysis_rerun";
+
+// PR 56: error_code values an operation of the two targeted kinds can end
+// "failed" with, beside the ones every kind shares. A compliance check:
+// REQUIREMENT_GONE (merged or split away meanwhile) or
+// REQUIREMENT_TEXT_CHANGED (the constant in the requirements section). A
+// reanalysis re-run: BID_KEPT_CHANGING or EVALUATION_FAILED.
+export const REQUIREMENT_GONE = "REQUIREMENT_GONE";
+export const BID_KEPT_CHANGING = "BID_KEPT_CHANGING";
+export const EVALUATION_FAILED = "EVALUATION_FAILED";
 
 export interface OperationResponse {
   operation_id: string;
   tender_id: string;
   kind: OperationKind;
+  // PR 56: the row a targeted kind acts on (a compliance_check's
+  // requirement, a reanalysis_rerun's knowledge item); null for the three
+  // bid-wide kinds. Optional: an answer replayed from before PR 56 lacks it.
+  target_id?: string | null;
   status: OperationStatus;
   // Set when status is "failed"; safe to show as is.
   error_code: string | null;
@@ -2531,13 +2705,30 @@ export function getOperation(operationId: string): Promise<OperationResponse> {
 // Stage 2: the tender's queued or running operation of this kind, or null.
 // A screen asks on load, so after a reload it can show its button busy and
 // follow the run it started before.
+//
+// PR 56: a targeted kind needs targetId (the requirement, or the knowledge
+// item) and a bid-wide kind takes none; the API answers 422 otherwise.
 export function getActiveOperation(
   tenderId: string,
   kind: OperationKind,
+  targetId?: string,
 ): Promise<OperationResponse | null> {
+  const params = new URLSearchParams({ kind });
+  if (targetId !== undefined) params.set("target_id", targetId);
   return apiFetch<OperationResponse | null>(
-    `/tenders/${tenderId}/operations/active?kind=${encodeURIComponent(kind)}`,
+    `/tenders/${tenderId}/operations/active?${params.toString()}`,
   );
+}
+
+// PR 56: every queued or running operation of a kind on the bid, oldest
+// first. A screen with a row per requirement (or per knowledge item) reads
+// it once on load and marks each row by target_id.
+export function listActiveOperations(
+  tenderId: string,
+  kind: OperationKind,
+): Promise<OperationResponse[]> {
+  const params = new URLSearchParams({ kind, status: "active" });
+  return apiFetch<OperationResponse[]>(`/tenders/${tenderId}/operations?${params.toString()}`);
 }
 
 export function mintOperationEventsTicket(operationId: string): Promise<SSETicketResponse> {

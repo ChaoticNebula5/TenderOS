@@ -1,15 +1,23 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from tenderos_backend.db.models.compliance import ComplianceEntry
 from tenderos_backend.db.models.user import User
-from tenderos_backend.domain.services import compliance_service
+from tenderos_backend.domain.services import compliance_service, manual_analysis_service
 
 from tenderos_api.dependencies import (
     AuthorizedActor,
     require_permission,
     require_permission_with_org,
 )
-from tenderos_api.errors import ComplianceEntryChangedAPIError
+from tenderos_api.errors import (
+    ComplianceEntryChangedAPIError,
+    ComplianceStepRunningAPIError,
+    CostCheckPendingAPIError,
+    ManualAnalysisLimitReachedAPIError,
+    RequirementSetAsideAPIError,
+)
+from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
 from tenderos_api.redaction import text_access
 from tenderos_api.schemas.compliance import (
     ApproveComplianceRequest,
@@ -17,6 +25,7 @@ from tenderos_api.schemas.compliance import (
     ComplianceTraceResponse,
     PatchComplianceRequest,
 )
+from tenderos_api.schemas.operations import OperationResponse
 
 router = APIRouter(tags=["compliance"])
 
@@ -30,7 +39,9 @@ async def list_compliance(
     # reviewer and proposal writer could not); PATCH and approve stay
     # approve_compliance.
     entries = await compliance_service.list_compliance_entries_for_tender(tender_id)
-    return [ComplianceResponse.model_validate(e, from_attributes=True) for e in entries]
+    # PR 56 (D6): one more statement only when an entry is marked.
+    current = await compliance_service.analysis_for_current_wording(entries)
+    return [ComplianceResponse.from_entry(e, current[e.id]) for e in entries]
 
 
 @router.get("/compliance/{compliance_id}", response_model=ComplianceResponse)
@@ -43,7 +54,72 @@ async def get_compliance(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Compliance entry not found"
         )
-    return ComplianceResponse.model_validate(entry, from_attributes=True)
+    return await _response(entry)
+
+
+async def _response(entry: ComplianceEntry) -> ComplianceResponse:
+    """One entry as served, with whether its analysis answer is for the
+    requirement's current wording (PR 56, D6). An approve or an override
+    clears the entry's mark, so after either this reads no wording."""
+    current = await compliance_service.analysis_for_current_wording([entry])
+    return ComplianceResponse.from_entry(entry, current[entry.id])
+
+
+@router.post(
+    "/requirements/{requirement_id}/compliance-check",
+    response_model=OperationResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def check_compliance(
+    requirement_id: UUID,
+    actor: AuthorizedActor = Depends(require_permission_with_org("approve_compliance")),
+    idempotency: IdempotencyContext = Depends(
+        get_idempotency_context("compliance_check", required=True)
+    ),
+) -> OperationResponse:
+    """PR 56: check compliance again for one requirement (also its first
+    check, and "Analyse again" after its wording was edited). No model call
+    runs in the request: it records a compliance_check operation for the
+    requirement and answers 202 with it; the worker runs the same
+    evaluation the run's compliance step runs, and the screen follows
+    GET /operations/{operation_id}, then re-reads the compliance entry.
+
+    No body: the worker reads the requirement's wording when it starts. A
+    second request while the requirement's check is queued or running gets
+    that same operation and writes no second history row.
+
+    Refused, with nothing stored and the key released: 404; 409
+    REQUIREMENT_SET_ASIDE; 409 COMPLIANCE_STEP_RUNNING (the run is answering
+    every requirement itself); 409 COST_CHECK_PENDING; 429
+    MANUAL_ANALYSIS_LIMIT_REACHED. Those who may approve a compliance answer
+    may ask for one.
+
+    The key is allowed here (decision 0149's rule: no key on a route that
+    serves text by role): an operation's body is ids, a kind, a status and
+    fixed sentences, the same for every caller."""
+    if idempotency.replay_response is not None:
+        _, cached_body = idempotency.replay_response
+        return OperationResponse.model_validate(cached_body)
+
+    try:
+        requested = await manual_analysis_service.request_compliance_check(
+            requirement_id, actor.organization_id, actor.user.id
+        )
+    except manual_analysis_service.RequirementNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Requirement not found"
+        ) from exc
+    except manual_analysis_service.RequirementSetAsideError as exc:
+        raise RequirementSetAsideAPIError() from exc
+    except manual_analysis_service.ComplianceStepRunningError as exc:
+        raise ComplianceStepRunningAPIError() from exc
+    except manual_analysis_service.CostCheckPendingError as exc:
+        raise CostCheckPendingAPIError() from exc
+    except manual_analysis_service.ManualAnalysisLimitReachedError as exc:
+        raise ManualAnalysisLimitReachedAPIError(exc.limit) from exc
+    response = OperationResponse.from_operation(requested.operation)
+    await idempotency.finalize(202, response.model_dump(mode="json"))
+    return response
 
 
 @router.patch("/compliance/{compliance_id}", response_model=ComplianceResponse)
@@ -72,7 +148,7 @@ async def patch_compliance(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Compliance entry not found"
         ) from exc
-    return ComplianceResponse.model_validate(updated, from_attributes=True)
+    return await _response(updated)
 
 
 @router.post("/compliance/{compliance_id}/approve", response_model=ComplianceResponse)
@@ -91,7 +167,7 @@ async def approve_compliance(
         ) from exc
     except compliance_service.ComplianceEntryChangedError as exc:
         raise ComplianceEntryChangedAPIError(exc.current_status) from exc
-    return ComplianceResponse.model_validate(updated, from_attributes=True)
+    return await _response(updated)
 
 
 @router.get("/compliance/{compliance_id}/trace", response_model=ComplianceTraceResponse)

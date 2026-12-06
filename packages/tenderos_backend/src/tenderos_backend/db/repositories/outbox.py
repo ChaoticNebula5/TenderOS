@@ -2,6 +2,7 @@ import uuid
 from datetime import timedelta
 
 from sqlalchemy import and_, delete, exists, func, select, tuple_, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -51,6 +52,43 @@ class OutboxRepository:
         self._session.add(event)
         await self._session.flush()
         return event
+
+    async def create_if_absent(
+        self,
+        aggregate_type: str,
+        aggregate_id: uuid.UUID,
+        event_type: str,
+        payload: dict,
+        idempotency_key: str,
+    ) -> bool:
+        """PR 56: create, or nothing when an event with this idempotency key
+        exists (INSERT ... ON CONFLICT DO NOTHING on the key's unique index).
+        Returns whether a row was written.
+
+        For a writer that may legitimately run twice for one key and must
+        not fail the second time: the reanalysis job's ComplianceChanged and
+        ProposalChanged events, which a delivery that takes over a lapsed
+        claim writes again. With create, the repeat was an IntegrityError
+        that rolled back the transaction it shared (a regrounding) and was
+        logged as a failed evaluation.
+
+        The first event's payload stands and the second's is dropped, so a
+        consumer of an event written this way must read the current rows by
+        the ids in the payload, never act on the payload's values."""
+        result = await self._session.execute(
+            pg_insert(OutboxEvent)
+            .values(
+                aggregate_type=aggregate_type,
+                aggregate_id=aggregate_id,
+                event_type=event_type,
+                payload=payload,
+                idempotency_key=idempotency_key,
+                request_id=current_log_context().get("request_id"),
+            )
+            .on_conflict_do_nothing(index_elements=[OutboxEvent.idempotency_key])
+            .returning(OutboxEvent.id)
+        )
+        return result.scalar_one_or_none() is not None
 
     async def get(self, event_id: uuid.UUID) -> OutboxEvent | None:
         return await self._session.get(OutboxEvent, event_id)
