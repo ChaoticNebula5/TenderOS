@@ -95,14 +95,17 @@ jobs:
   # 2026-12-06 the three shards collected 1,697 + 711 + 1,466 = 3,874 tests,
   # the same ids as the whole suite, none twice.
   #
-  # 25 minutes, under item 51's rule above (twice the slowest run would be
-  # 35): from the per-file times of PR 57's run, with setup, the shards take
-  # about 13 to 16 minutes, and a shard growing toward its limit should be a
-  # decision to split again, not room quietly used up.
+  # 35 minutes, by item 51's rule above: twice the slowest successful run,
+  # rounded up to the next 5 minutes, never under 10. No shard had run on CI
+  # when this was set, so the slowest is estimated from PR 57's run: the
+  # integration tier's 14.6 minutes of pytest plus the 1.7 minutes from job
+  # start to pytest, about 16.3; twice that is 32.6, so 35. Apply the rule
+  # again from the shards' own runs when one outgrows it. A hang does not
+  # wait for this limit: --timeout below fails a test after 300 s.
   test:
     name: test (${{ matrix.tier }})
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy:
       # Every shard runs to its end, so one failure does not hide another.
       fail-fast: false
