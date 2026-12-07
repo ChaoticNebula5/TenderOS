@@ -96,11 +96,11 @@ jobs:
   # the same ids as the whole suite, none twice.
   #
   # 35 minutes, by item 51's rule above: twice the slowest successful run,
-  # rounded up to the next 5 minutes, never under 10. No shard had run on CI
-  # when this was set, so the slowest is estimated from PR 57's run: the
-  # integration tier's 14.6 minutes of pytest plus the 1.7 minutes from job
-  # start to pytest, about 16.3; twice that is 32.6, so 35. Apply the rule
-  # again from the shards' own runs when one outgrows it. A hang does not
+  # rounded up to the next 5 minutes, never under 10. On the shards' first
+  # three CI runs (2026-12-06) the slowest was the integration shard on PR
+  # 57's run, 16 min 59 s from job start to end; twice that is 34.0, so 35.
+  # Those runs predate the import tests/conftest.py now makes before its
+  # freeze. Apply the rule again when a shard outgrows it. A hang does not
   # wait for this limit: --timeout below fails a test after 300 s.
   test:
     name: test (${{ matrix.tier }})

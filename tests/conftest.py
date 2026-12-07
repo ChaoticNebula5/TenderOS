@@ -42,6 +42,15 @@ from pathlib import Path
 import greenlet
 import pytest
 import pytest_asyncio
+
+# Imported here, while the conftests load, so torch, transformers and scipy
+# (about 425,000 objects) are in the heap the guard below freezes. The app
+# imports this library lazily (embed.py and rerank.py), so before this line
+# the first test that built a model imported it after the freeze, and every
+# later full collection walked it again: 0.13 s per test. The laziness is
+# checked in subprocesses (test_lazy_model_imports.py and
+# test_pricing_grounding_without_vector.py), which this import does not reach.
+import sentence_transformers  # noqa: F401
 from models_schema import rebuild_from_models
 from neo4j_guard import refuse_unless_test_graph
 from sqlalchemy import event
