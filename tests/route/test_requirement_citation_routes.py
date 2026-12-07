@@ -33,6 +33,10 @@ LOCATION_FIELDS = {
     "heading_path",
     "text_withheld",
     "text_restricted_to",
+    # PR 57b: the chunk is not in its file as it now reads; its document was
+    # replaced.
+    "no_longer_in_file",
+    "document_superseded",
 }
 CITATION_FIELDS = LOCATION_FIELDS | {"contact_details_masked", "text"}
 

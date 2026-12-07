@@ -60,6 +60,15 @@ class ObjectStorage:
         response = await asyncio.to_thread(self._client.get_object, Bucket=self._bucket, Key=key)
         return await asyncio.to_thread(response["Body"].read)
 
+    async def delete(self, key: str) -> None:
+        """PR 57b: removes a stored file, a removed document's once no row
+        names its key any more. Called after the row's delete has
+        committed, so a failure here leaves a file no row names, never a row
+        without its file. S3 answers a delete of a missing key with success,
+        so a repeat is harmless."""
+        await self._ensure_bucket()
+        await asyncio.to_thread(self._client.delete_object, Bucket=self._bucket, Key=key)
+
     async def open(self, key: str) -> "StoredObject":
         """The object as a stream (PR 54, the file route): its length, and
         its bytes a piece at a time, so serving a 50 MB file holds one piece

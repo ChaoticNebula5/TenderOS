@@ -11,9 +11,12 @@ import asyncio
 import uuid
 
 import pytest
+import review_world
+from tenderos_backend.core.hashing import sha256_hex
 from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.session import get_session
+from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import document_service
 
 pytestmark = pytest.mark.asyncio
@@ -68,3 +71,48 @@ async def test_concurrent_identical_uploads_converge_to_one_document_not_a_500()
     assert sorted(is_new_flags) == [False, True], (
         "exactly one call created the row (is_new=True); the other read it back (is_new=False)"
     )
+
+
+async def test_the_hash_lookup_finds_current_documents_only():
+    """PR 57b: an upload is the bid's own document again only while that
+    document is current. A replaced version's bytes uploaded again are a new
+    document (uq_tender_document_hash holds for current rows only, D9);
+    the replacement's bytes are still the replacement."""
+    world = await review_world.bid()
+    first = b"%PDF-1.7\nfirst version\n%%EOF\n"
+    second = b"%PDF-1.7\nsecond version\n%%EOF\n"
+
+    async def upload(content: bytes):
+        return await document_service.create_document(
+            organization_id=world["org"],
+            actor_user_id=world["actor"],
+            filename="rfp.pdf",
+            content=content,
+            mime_type="application/pdf",
+            tender_id=world["tender"],
+        )
+
+    async def by_hash(content: bytes):
+        async with UnitOfWork() as uow:
+            return await uow.documents.get_by_tender_and_hash(world["tender"], sha256_hex(content))
+
+    v1, _ = await upload(first)
+    assert (await by_hash(first)).id == v1.id
+    v2, _ = await document_service.replace_document(
+        v1.id,
+        world["org"],
+        world["actor"],
+        filename="rfp.pdf",
+        content=second,
+        mime_type="application/pdf",
+        kind=None,
+        may_leave=lambda _kind: True,
+    )
+
+    assert await by_hash(first) is None, "a superseded version is not the bid's document"
+    assert (await by_hash(second)).id == v2.id
+    again, is_new = await upload(second)
+    assert (again.id, is_new) == (v2.id, False)
+    back, is_new = await upload(first)
+    assert is_new and back.id not in {v1.id, v2.id}
+    assert (await by_hash(first)).id == back.id

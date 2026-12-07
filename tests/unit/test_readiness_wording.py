@@ -296,6 +296,7 @@ ROWS = {
         "give the reason.",
     ),
     # PR 57: requirements whose document is of a kind that is not read.
+    # PR 57b: and the two reasons migration 060 made true.
     (rb.REQUIREMENT_SOURCE_NEEDS_REVIEW, "not_a_source"): (
         _b(
             rb.REQUIREMENT_SOURCE_NEEDS_REVIEW,
@@ -304,9 +305,34 @@ ROWS = {
             {"requirement_count": 3, "document_kind": "pricing_workbook"},
             _FILE,
         ),
-        "Requirements from a document that is not read",
-        "3 requirements were read from 'Tender notice.pdf'. It is a pricing workbook, which "
-        "TenderOS does not read requirements from. Confirm, edit or set aside each one.",
+        "Requirements to check against their file",
+        "TenderOS took 3 requirements from 'Tender notice.pdf', which is a pricing workbook. "
+        "Requirements are not taken from that kind of file. Confirm, edit or set aside each one.",
+    ),
+    (rb.REQUIREMENT_SOURCE_NEEDS_REVIEW, "replaced"): (
+        _b(
+            rb.REQUIREMENT_SOURCE_NEEDS_REVIEW,
+            "document",
+            "replaced",
+            {"requirement_count": 38, "document_kind": None},
+            _FILE,
+        ),
+        "Requirements to check against their file",
+        "TenderOS took 38 requirements from 'Tender notice.pdf', which has been replaced by a "
+        "newer version. A new run keeps any it finds again in the newer version, word for "
+        "word. Confirm, edit or set aside the others.",
+    ),
+    (rb.REQUIREMENT_SOURCE_NEEDS_REVIEW, "text_gone"): (
+        _b(
+            rb.REQUIREMENT_SOURCE_NEEDS_REVIEW,
+            "document",
+            "text_gone",
+            {"requirement_count": 4, "document_kind": None},
+            _FILE,
+        ),
+        "Requirements to check against their file",
+        "TenderOS took 4 requirements from text it no longer finds in 'Tender notice.pdf'. "
+        "Confirm, edit or set aside each one.",
     ),
     (rb.STALE_GRAPH_PROJECTION, "behind"): (
         _b(rb.STALE_GRAPH_PROJECTION, "tender", "behind"),
@@ -328,7 +354,8 @@ def test_the_table_covers_exactly_what_can_be_stored():
     allowed = {(category, reason) for category, reasons in rb.REASONS.items() for reason in reasons}
     assert set(ROWS) == allowed
     # PR 57: one more category with one reason (31 and 15 before it).
-    assert len(ROWS) == 32
+    # PR 57b: two more reasons for it.
+    assert len(ROWS) == 34
     assert set(TITLES) == set(rb.REASONS), "a title per category"
     assert len(rb.REASONS) == 16
 
@@ -411,15 +438,10 @@ def test_a_blocker_with_no_labels_still_reads_as_a_sentence(key):
     stored, _, _ = ROWS[key]
     message = render({**stored, "labels": {}}).message
     assert message and message.endswith(".")
-    # A sentence opens with a capital letter. PR 57: the one sentence that
-    # opens with a number opens with exactly the blocker's own count of
-    # requirements, and no other row may open with anything but a capital.
-    count = stored["facts"].get("requirement_count")
-    if count is None:
-        assert message[0].isupper(), message
-    else:
-        assert key[0] == rb.REQUIREMENT_SOURCE_NEEDS_REVIEW
-        assert message.startswith(f"{count} requirements were read from a document. It is ")
+    # A sentence opens with a capital letter, every one (PR 57b: the
+    # source-mark sentences open with "TenderOS" again, so PR 57's one
+    # exception is gone).
+    assert message[0].isupper(), message
     assert not _UUID.search(message) and "None" not in message and "''" not in message
 
 
@@ -473,14 +495,14 @@ def test_every_pricing_finding_type_has_words():
     assert set(PRICING_WORDS) == allowed
 
 
-def _source_sentence(count, kind) -> str:
+def _source_sentence(count, kind, reason="not_a_source", labels=_FILE) -> str:
     return render(
         _b(
             rb.REQUIREMENT_SOURCE_NEEDS_REVIEW,
             "document",
-            "not_a_source",
+            reason,
             {"requirement_count": count, "document_kind": kind},
-            _FILE,
+            labels,
         )
     ).message
 
@@ -500,8 +522,9 @@ def test_every_kind_that_is_not_read_has_words():
     for kind, words in KIND_WORDS.items():
         sentence = _source_sentence(2, kind)
         assert sentence == (
-            f"2 requirements were read from 'Tender notice.pdf'. It is {words}, which TenderOS "
-            "does not read requirements from. Confirm, edit or set aside each one."
+            f"TenderOS took 2 requirements from 'Tender notice.pdf', which is {words}. "
+            "Requirements are not taken from that kind of file. Confirm, edit or set aside "
+            "each one."
         )
         assert not _SNAKE.search(sentence), sentence
 
@@ -514,8 +537,8 @@ def test_a_kind_the_code_does_not_know_reads_as_plain_words(kind):
     readiness_blockers.blocker refuses it."""
     sentence = _source_sentence(4, kind)
     assert sentence == (
-        f"4 requirements were read from 'Tender notice.pdf'. It is {UNKNOWN_KIND}, which "
-        "TenderOS does not read requirements from. Confirm, edit or set aside each one."
+        f"TenderOS took 4 requirements from 'Tender notice.pdf', which is {UNKNOWN_KIND}. "
+        "Requirements are not taken from that kind of file. Confirm, edit or set aside each one."
     )
     if kind:
         assert kind not in sentence
@@ -524,8 +547,19 @@ def test_a_kind_the_code_does_not_know_reads_as_plain_words(kind):
 
 def test_one_requirement_reads_in_the_singular():
     assert _source_sentence(1, "bidder_document") == (
-        "1 requirement was read from 'Tender notice.pdf'. It is one of your own documents, "
-        "which TenderOS does not read requirements from. Confirm, edit or set it aside."
+        "TenderOS took 1 requirement from 'Tender notice.pdf', which is one of your own "
+        "documents. Requirements are not taken from that kind of file. Confirm, edit or set "
+        "it aside."
+    )
+    # PR 57b: the two new reasons, each in the singular.
+    assert _source_sentence(1, None, "replaced") == (
+        "TenderOS took 1 requirement from 'Tender notice.pdf', which has been replaced by a "
+        "newer version. A new run keeps it if it finds it again in the newer version, word "
+        "for word. Otherwise confirm, edit or set it aside."
+    )
+    assert _source_sentence(1, None, "text_gone") == (
+        "TenderOS took 1 requirement from text it no longer finds in 'Tender notice.pdf'. "
+        "Confirm, edit or set it aside."
     )
     # No word in either form says anything changed: a requirement can hold
     # the mark with nobody having changed a kind (migration 059's rows).
@@ -656,3 +690,16 @@ def test_the_added_line_is_not_a_decision():
     assert added_line(stored, "Asha Rao") == "Added by Asha Rao on 3 Dec 2026, 14:05 IST."
     assert added_line(stored, None) == "Added on 3 Dec 2026, 14:05 IST."
     assert decision_line(stored, "Asha Rao") is None
+
+
+@pytest.mark.parametrize("reason", ["replaced", "text_gone"])
+def test_the_new_reasons_never_name_the_kind_and_read_without_a_file_name(reason):
+    """PR 57b: replaced and text_gone are about the file's text and
+    versions, not its kind, so no kind's words are in them whatever kind is
+    stored; and with the file name gone the sentence still reads."""
+    for kind in [*KIND_WORDS, None]:
+        sentence = _source_sentence(2, kind, reason)
+        for words in KIND_WORDS.values():
+            assert words not in sentence, (kind, sentence)
+    plain = _source_sentence(2, None, reason, labels={})
+    assert plain.startswith("TenderOS took 2 requirements ") and "a document" in plain

@@ -76,12 +76,14 @@ class Document(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
         # upload race (document_service.py) that depends on this exact
         # constraint firing - the test silently couldn't reproduce the race
         # at all under create_all()'s own (until now, incomplete) schema.
+        # PR 57b (migration 060): current documents only, so the bytes of an
+        # earlier version can come back as a newer one (D9). The same name.
         Index(
             "uq_tender_document_hash",
             "tender_id",
             "sha256",
             unique=True,
-            postgresql_where="tender_id IS NOT NULL",
+            postgresql_where="tender_id IS NOT NULL AND superseded_at IS NULL",
         ),
         Index(
             "uq_org_document_hash",
@@ -89,6 +91,27 @@ class Document(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
             "sha256",
             unique=True,
             postgresql_where="organization_id IS NOT NULL",
+        ),
+        # PR 57b (migration 060): a bid document's versions. Only a bid
+        # document is superseded; a bid document has a version above 1
+        # exactly when it has a predecessor; and one predecessor has one
+        # successor, so two replacements of one document cannot both win.
+        # The library's resume chain is its own and is not held to these: its
+        # replacement writes version 2 with no predecessor when an employee
+        # had no resume before.
+        CheckConstraint(
+            "superseded_at IS NULL OR tender_id IS NOT NULL",
+            name="ck_document_superseded_on_bid",
+        ),
+        CheckConstraint(
+            "tender_id IS NULL OR ((version > 1) = (supersedes_document_id IS NOT NULL))",
+            name="ck_document_version_chain",
+        ),
+        Index(
+            "uq_document_successor",
+            "supersedes_document_id",
+            unique=True,
+            postgresql_where=text("supersedes_document_id IS NOT NULL AND tender_id IS NOT NULL"),
         ),
     )
 
@@ -149,13 +172,21 @@ class Document(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     amount_unit_set_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP(timezone=True), nullable=True
     )
+    # PR 57b (migration 060): when a newer version of this bid document was
+    # uploaded in its place. Every bid-wide reader takes current documents
+    # only (superseded_at IS NULL). The row, its chunks and its file stay:
+    # they are what the bid's requirements were read from.
+    superseded_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
 
 
 # PR 54 (migration 057): why a parse failed, as a closed set. The sentence a
 # person reads for each is in domain/ingestion_failures.py; only the code is
 # stored, and only on a failed run (both held by check constraints below).
 # Sorted, as in migration 057.
+# PR 57b (migration 060) adds BEING_READ: a re-parse that found its document
+# on a running requirement extraction's list and wrote nothing.
 INGESTION_FAILURE_CODES: tuple[str, ...] = (
+    "BEING_READ",
     "FILE_PROTECTED",
     "FILE_UNREADABLE",
     "INTERNAL_ERROR",
@@ -200,11 +231,12 @@ class DocumentIngestionRun(UUIDPrimaryKeyMixin, Base):
 
 # Who made a chunk (plan item 83, migration 031). The ingestion job's parser
 # makes "parsed" chunks from the file's own text, and owns them: a re-parse
-# reconciles them against the new parse and deletes the ones it no longer
-# produces. Other code adds "synthetic" chunks to an already-uploaded
-# document (document_service.create_synthetic_chunk: a resolved pricing
-# finding's note, an imported certification row), whose text was never in
-# the file, so a re-parse must leave them alone.
+# reconciles them against the new parse and retires the ones it no longer
+# produces (PR 57b; before, it deleted them). Other code adds "synthetic"
+# chunks to an already-uploaded document
+# (document_service.create_synthetic_chunk: a resolved pricing finding's
+# note, an imported certification row), whose text was never in the file,
+# so a re-parse must leave them alone.
 CHUNK_ORIGIN_PARSED = "parsed"
 CHUNK_ORIGIN_SYNTHETIC = "synthetic"
 
@@ -233,11 +265,25 @@ class DocumentChunk(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
             postgresql_ops={"embedding": "vector_cosine_ops"},
         ),
         # Plan item 104 (migration 033): readiness asks which parsed chunks
-        # no extraction has read. Only those rows are in this index.
+        # no extraction has read. Only those rows are in this index. PR 57b
+        # (migration 060): a retired chunk is not text to read.
         Index(
             "idx_document_chunks_unextracted",
             "document_id",
-            postgresql_where=text("extracted_by_task_id IS NULL AND origin = 'parsed'"),
+            postgresql_where=text(
+                "extracted_by_task_id IS NULL AND origin = 'parsed' AND retired_at IS NULL"
+            ),
+        ),
+        # PR 57b (migration 060): only the parser's own chunks are retired,
+        # and a retired chunk has no vector, so no search can find it. No
+        # check holds chunk_index at 0 or above: the reconcile parks every
+        # parsed row at -(index + 1) in one statement before numbering them
+        # again, and a check is tested row by row.
+        CheckConstraint(
+            "retired_at IS NULL OR origin = 'parsed'", name="ck_document_chunk_retired_parsed"
+        ),
+        CheckConstraint(
+            "retired_at IS NULL OR embedding IS NULL", name="ck_document_chunk_retired_no_vector"
         ),
     )
 
@@ -274,3 +320,8 @@ class DocumentChunk(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     extracted_by_task_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("workflow_tasks.id", ondelete="SET NULL"), nullable=True
     )
+    # PR 57b (migration 060): when a re-parse stopped producing this parsed
+    # chunk. It is never deleted, so every citation, evidence link, role
+    # and submission item that names it still does. A later parse that
+    # produces the same text brings the same row back (retired_at cleared).
+    retired_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)

@@ -1,8 +1,19 @@
 import io
 import zipfile
+from collections.abc import Callable
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
 from tenderos_backend.core.config import settings
 from tenderos_backend.db.models.user import User
 from tenderos_backend.domain.services import document_service, tender_service
@@ -14,8 +25,11 @@ from tenderos_api.dependencies import (
 )
 from tenderos_api.errors import (
     DocumentBeingReadAPIError,
+    DocumentDuplicateAPIError,
+    DocumentInUseAPIError,
     DocumentKindInvalidAPIError,
     DocumentRestrictedError,
+    DocumentSupersededAPIError,
     PricingCheckRunningAPIError,
 )
 from tenderos_api.redaction import document_restricted_to, may_read_document
@@ -274,6 +288,19 @@ async def _one(document_id: UUID) -> DocumentResponse | None:
     return response
 
 
+def _may_leave_for(actor: AuthorizedActor) -> Callable[[str], bool]:
+    """Whether the caller may leave a document of this kind behind (give it
+    another kind, replace it, remove it): the kind opens to every member,
+    or the caller's role may open it now. The file route's own rule
+    (redaction.may_read_document), asked by the service about the kind as
+    stored under the row's lock."""
+
+    def may_leave(kind: str) -> bool:
+        return document_restricted_to(kind) is None or may_read_document(kind, actor.role)
+
+    return may_leave
+
+
 @router.post(
     "/tenders/{tender_id}/documents",
     response_model=DocumentResponse,
@@ -340,6 +367,9 @@ async def upload_document(
 @router.get("/tenders/{tender_id}/documents", response_model=list[DocumentResponse])
 async def list_documents(
     tender_id: UUID,
+    # PR 57b: the bid's current documents; true adds the versions they
+    # replaced, each with is_current false.
+    include_superseded: bool = Query(default=False),
     current_user: User = Depends(require_permission("view_bid")),
 ) -> list[DocumentResponse]:
     # PR 47: reading the bid's documents is view_bid (talent reviewer and
@@ -348,7 +378,9 @@ async def list_documents(
     # uploader). The records stay every member's, a workbook's and a
     # resume's included (decision 10): they hold no content. The file is
     # the control (routes/document_files.py).
-    documents = await document_service.list_documents_with_facts(tender_id)
+    documents = await document_service.list_documents_with_facts(
+        tender_id, include_superseded=include_superseded
+    )
     return await add_names(
         [document_response(document, facts) for document, facts in documents],
         _UPLOADER_NAME,
@@ -387,14 +419,11 @@ async def set_document_kind(
     words, otherwise.
 
     The kind it already has writes nothing and answers 200, so no
-    Idempotency-Key. 422 DOCUMENT_KIND_INVALID; 409 DOCUMENT_BEING_READ and
-    PRICING_CHECK_RUNNING; 404 for a document that does not exist or is the
-    library's.
+    Idempotency-Key. 422 DOCUMENT_KIND_INVALID; 409 DOCUMENT_BEING_READ,
+    PRICING_CHECK_RUNNING and (PR 57b) DOCUMENT_SUPERSEDED; 404 for a
+    document that does not exist or is the library's.
     """
-
-    def may_leave(kind: str) -> bool:
-        return document_restricted_to(kind) is None or may_read_document(kind, actor.role)
-
+    may_leave = _may_leave_for(actor)
     try:
         changed = await document_service.set_document_kind(
             document_id,
@@ -411,6 +440,8 @@ async def set_document_kind(
         raise DocumentBeingReadAPIError() from exc
     except document_service.PricingCheckRunningError as exc:
         raise PricingCheckRunningAPIError() from exc
+    except document_service.DocumentSupersededError as exc:
+        raise DocumentSupersededAPIError(str(exc.current_document_id)) from exc
     served = await _one(document_id) if changed is not None else None
     if served is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
@@ -433,10 +464,123 @@ async def reprocess_document(
     if tender is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found")
 
-    reprocessed = await document_service.reprocess_document(
-        document_id, tender.organization_id, current_user.id
-    )
+    try:
+        reprocessed = await document_service.reprocess_document(
+            document_id, tender.organization_id, current_user.id
+        )
+    except document_service.DocumentSupersededError as exc:
+        raise DocumentSupersededAPIError(str(exc.current_document_id)) from exc
+    except document_service.DocumentBeingReadError as exc:
+        raise DocumentBeingReadAPIError() from exc
     served = await _one(document_id) if reprocessed is not None else None
     if served is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
     return served
+
+
+@router.post(
+    "/documents/{document_id}/replacement",
+    response_model=DocumentResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def replace_document(
+    document_id: UUID,
+    response: Response,
+    file: UploadFile = File(...),
+    # The kind the new version takes. Left out (or ""), it keeps the kind
+    # the document has, with who chose it.
+    kind: str | None = Form(default=None),
+    actor: AuthorizedActor = Depends(require_permission_with_org("upload_client_docs")),
+) -> DocumentResponse:
+    """PR 57b: a newer version of a bid's document. The file is validated
+    exactly as an upload is; the new version is parsed like any upload, and
+    202 answers as soon as it is stored. The old version is kept, marked
+    superseded, and stops counting anywhere on the bid; what was read from
+    it is flagged where it is, not moved.
+
+    No Idempotency-Key, as upload: a retry converges on the file's bytes.
+    The same bytes as the document's own answer 200 with it, and a retry of
+    a replacement that has already happened answers 200 with that version.
+
+    403 DOCUMENT_RESTRICTED when the caller may not open a document of the
+    kind it has (or of `kind`); 404 for a document that does not exist or
+    is the library's; 409 DOCUMENT_SUPERSEDED (details.current_document_id),
+    DOCUMENT_DUPLICATE (details.document_id: these bytes are another
+    document of the bid), DOCUMENT_BEING_READ, PRICING_CHECK_RUNNING; 413;
+    415; 422 DOCUMENT_KIND_INVALID.
+    """
+    filename = file.filename or "upload"
+    content = await _read_and_validate_upload(file, filename, file.content_type)
+    try:
+        replaced = await document_service.replace_document(
+            document_id,
+            actor.organization_id,
+            actor.user.id,
+            filename=filename,
+            content=content,
+            mime_type=validated_content_type(filename),
+            kind=kind or None,
+            may_leave=_may_leave_for(actor),
+        )
+    except document_service.DocumentKindInvalidError as exc:
+        raise DocumentKindInvalidAPIError() from exc
+    except document_service.DocumentKindRestrictedError as exc:
+        raise DocumentRestrictedError(document_restricted_to(exc.kind) or "nobody") from exc
+    except document_service.DocumentSupersededError as exc:
+        raise DocumentSupersededAPIError(str(exc.current_document_id)) from exc
+    except document_service.DocumentDuplicateError as exc:
+        raise DocumentDuplicateAPIError(str(exc.document_id)) from exc
+    except document_service.DocumentBeingReadError as exc:
+        raise DocumentBeingReadAPIError() from exc
+    except document_service.PricingCheckRunningError as exc:
+        raise PricingCheckRunningAPIError() from exc
+    if replaced is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    document, is_new = replaced
+    if not is_new:
+        response.status_code = status.HTTP_200_OK
+    served = await _one(document.id)
+    if served is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    return served
+
+
+@router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_document(
+    document_id: UUID,
+    actor: AuthorizedActor = Depends(require_permission_with_org("upload_client_docs")),
+) -> Response:
+    """PR 57b: removes a bid's current document while nothing on the bid
+    rests on it. Removing a replacement makes the version it replaced
+    current again.
+
+    No Idempotency-Key: a repeat finds no document and answers 404.
+
+    403 DOCUMENT_RESTRICTED as replace; 404; 409 DOCUMENT_IN_USE
+    (details.used_by counts each kind of pointer), DOCUMENT_SUPERSEDED,
+    DOCUMENT_DUPLICATE (removing a replacement whose previous version's
+    bytes are now another document of the bid), DOCUMENT_BEING_READ,
+    PRICING_CHECK_RUNNING.
+    """
+    try:
+        removed = await document_service.remove_document(
+            document_id,
+            actor.organization_id,
+            actor.user.id,
+            may_leave=_may_leave_for(actor),
+        )
+    except document_service.DocumentKindRestrictedError as exc:
+        raise DocumentRestrictedError(document_restricted_to(exc.kind) or "nobody") from exc
+    except document_service.DocumentSupersededError as exc:
+        raise DocumentSupersededAPIError(str(exc.current_document_id)) from exc
+    except document_service.DocumentInUseError as exc:
+        raise DocumentInUseAPIError(exc.used_by) from exc
+    except document_service.DocumentDuplicateError as exc:
+        raise DocumentDuplicateAPIError(str(exc.document_id)) from exc
+    except document_service.DocumentBeingReadError as exc:
+        raise DocumentBeingReadAPIError() from exc
+    except document_service.PricingCheckRunningError as exc:
+        raise PricingCheckRunningAPIError() from exc
+    if not removed:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

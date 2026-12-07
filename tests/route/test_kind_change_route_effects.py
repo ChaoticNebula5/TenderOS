@@ -118,10 +118,11 @@ async def test_a_kind_change_is_seen_by_the_requirement_reads_and_by_readiness(
     assert body["ready"] is False
     assert body["counts"]["requirements_source_needs_review"] == 2
     (blocker,) = blockers
-    assert blocker["title"] == "Requirements from a document that is not read"
+    assert blocker["title"] == "Requirements to check against their file"
     assert blocker["message"] == (
-        "2 requirements were read from 'site annex.docx'. It is one of your own documents, "
-        "which TenderOS does not read requirements from. Confirm, edit or set aside each one."
+        "TenderOS took 2 requirements from 'site annex.docx', which is one of your own "
+        "documents. Requirements are not taken from that kind of file. Confirm, edit or set "
+        "aside each one."
     )
     assert (blocker["reason"], blocker["target_type"], blocker["target_id"]) == (
         "not_a_source",
@@ -145,7 +146,7 @@ async def test_a_kind_change_is_seen_by_the_requirement_reads_and_by_readiness(
     assert marks(admin) == {one: (None, False), two: ("not_a_source", True)}
     blockers, body = _review_blockers(client, tender_id, admin)
     assert body["counts"]["requirements_source_needs_review"] == 1
-    assert blockers[0]["message"].startswith("1 requirement was read from 'site annex.docx'.")
+    assert blockers[0]["message"].startswith("TenderOS took 1 requirement from 'site annex.docx',")
 
     # The other is set aside: nothing is left to review, and the blocker
     # goes. The document's kind has not moved.

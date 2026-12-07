@@ -145,6 +145,9 @@ PROJECTED_WRITERS = frozenset(
         # Plan item 126: merge's evidence union and dropped entries.
         "ComplianceRepository.copy_evidence",
         "ComplianceRepository.delete_compliance_entry",
+        # PR 57b: a replace and its undoing set a pricing note's link invalid
+        # and valid again; the Evidence node carries both values.
+        "ComplianceRepository.set_item_less_links_on_document",
         "KnowledgeRepository.update_knowledge_item",
         "KnowledgeRepository.create_employee",
         "KnowledgeRepository.update_employee",
@@ -196,6 +199,10 @@ NOT_PROJECTED_WRITES: dict[str, str] = {
         "writes only source_marked_at and source_mark_reason (PR 57), which are not on the "
         "Requirement node (PROJECTED_PROPERTIES above) and do not decide whether it exists: a "
         "marked requirement is in the graph exactly as before"
+    ),
+    "RequirementRepository.move_source_chunk": (
+        "writes only source_chunk_id (PR 57b, adoption), which is not on the Requirement node "
+        "(PROJECTED_PROPERTIES above) and decides no edge: the graph has no chunk nodes"
     ),
 }
 

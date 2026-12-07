@@ -46,6 +46,10 @@ EVIDENCE_FIELDS = {
     "text_withheld",
     "text_restricted_to",
     "contact_details_masked",
+    # PR 57b: the chunk is not in its file as it now reads; its document was
+    # replaced.
+    "no_longer_in_file",
+    "document_superseded",
 }
 
 

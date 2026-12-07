@@ -50,7 +50,7 @@ TITLES: dict[str, str] = {
     rb.DOCUMENT_NOT_PARSED: "Document not read",
     rb.DOCUMENT_NOT_EXTRACTED: "Requirements not taken from a document",
     rb.REANALYSIS_NOT_APPLIED: "Knowledge change not applied",
-    rb.REQUIREMENT_SOURCE_NEEDS_REVIEW: "Requirements from a document that is not read",
+    rb.REQUIREMENT_SOURCE_NEEDS_REVIEW: "Requirements to check against their file",
     rb.STALE_GRAPH_PROJECTION: "Links out of date",
 }
 
@@ -292,19 +292,37 @@ def _sentence(stored: Mapping[str, Any]) -> str:
             return f"{failed} It is selected for this bid. {again}"
         return f"{failed} It is not selected for this bid. {again}"
     if category == rb.REQUIREMENT_SOURCE_NEEDS_REVIEW:
-        # PR 57. The sentence says what is true of the source NOW, and has
-        # no word about a change: a requirement can hold this mark without
-        # anybody having changed anything (one read from a workbook before
-        # workbooks stopped being read). The kind is the document's own at
-        # the time readiness was generated.
+        # PR 57, PR 57b. Each sentence says what is true of the source NOW,
+        # and none says how it came to be: a requirement can hold the mark
+        # from the event itself, from being written after it, from a
+        # restore, as a split's later part, or because its mark moved from
+        # another cause. "Took" holds for a split's later part too: its
+        # source is the extraction's. The kind is the document's own at the
+        # time readiness was generated.
         count = facts.get("requirement_count")
         one = count == 1
-        read = "1 requirement was" if one else f"{count} requirements were"
-        kind = KIND_WORDS.get(str(facts.get("document_kind")), UNKNOWN_KIND)
+        took = "TenderOS took 1 requirement" if one else f"TenderOS took {count} requirements"
+        if reason == "replaced":
+            # "Word for word": only a requirement adoption can match is kept
+            # by a new run.
+            if one:
+                return (
+                    f"{took} from {file_inline}, which has been replaced by a newer version. "
+                    "A new run keeps it if it finds it again in the newer version, word for "
+                    "word. Otherwise confirm, edit or set it aside."
+                )
+            return (
+                f"{took} from {file_inline}, which has been replaced by a newer version. A new "
+                "run keeps any it finds again in the newer version, word for word. Confirm, "
+                "edit or set aside the others."
+            )
         act = "Confirm, edit or set it aside." if one else "Confirm, edit or set aside each one."
+        if reason == "text_gone":
+            return f"{took} from text it no longer finds in {file_inline}. {act}"
+        kind = KIND_WORDS.get(str(facts.get("document_kind")), UNKNOWN_KIND)
         return (
-            f"{read} read from {file_inline}. It is {kind}, which TenderOS does not read "
-            f"requirements from. {act}"
+            f"{took} from {file_inline}, which is {kind}. Requirements are not taken from that "
+            f"kind of file. {act}"
         )
     if category == rb.STALE_GRAPH_PROJECTION:
         if reason == "unreachable":

@@ -21,6 +21,13 @@ from typing import Literal
 
 from tenderos_backend.db.models.document import INGESTION_FAILURE_CODES
 
+# PR 57b (D20): not a failure of the file. The document was on a running
+# requirement extraction's list when its re-parse came to write, so the
+# re-parse wrote nothing: the extraction, and a retry of it, must read the
+# chunks it began with. The document keeps its chunks and its parse status
+# stays "parsed", so nothing shows it as failed; this code is on the run
+# only, for the record and the log.
+BEING_READ = "BEING_READ"
 FILE_PROTECTED = "FILE_PROTECTED"
 FILE_UNREADABLE = "FILE_UNREADABLE"
 INTERNAL_ERROR = "INTERNAL_ERROR"
@@ -29,6 +36,10 @@ TEXT_RECOGNITION_FAILED = "TEXT_RECOGNITION_FAILED"
 UNSUPPORTED_TYPE = "UNSUPPORTED_TYPE"
 
 MESSAGES: dict[str, str] = {
+    BEING_READ: (
+        "This file was being read by a requirement extraction, so it was not processed "
+        "again. Process it again once the run has moved on."
+    ),
     FILE_PROTECTED: "The file is password-protected. Upload a copy without a password.",
     FILE_UNREADABLE: ("The file could not be opened. It may be damaged. Upload a different copy."),
     INTERNAL_ERROR: (
@@ -42,12 +53,19 @@ MESSAGES: dict[str, str] = {
     UNSUPPORTED_TYPE: ("TenderOS cannot read this type of file. Upload it as PDF, Word or Excel."),
 }
 
-# The same six the check constraint allows (the model's tuple, which
-# migration 057 copies); tests/unit/test_ingestion_failures.py compares all
-# three.
+# The same seven the check constraint allows (the model's tuple, which
+# migration 060 copies; 057 copied the first six); tests/unit/
+# test_ingestion_failures.py compares them.
 CODES: frozenset[str] = frozenset(INGESTION_FAILURE_CODES)
 
 Stage = Literal["fetch", "read", "process"]
+
+
+class ReparseWhileBeingReadError(RuntimeError):
+    """PR 57b (D20): raised by the parse job's reconcile when, under the
+    bid's requirement-set lock, it finds its document on a running
+    requirement extraction's list. Nothing was written; the job ends the
+    run with BEING_READ and puts the document back to "parsed"."""
 
 
 class UnsupportedDocumentTypeError(ValueError):

@@ -27,9 +27,11 @@ class RequirementCitation(Base):
     (ingestion/chunk.py, OVERLAP_CHARS), so a short requirement there is found
     whole in both. Extraction keeps one row for it and records both chunks
     here. The primary citation is here too and stays in
-    requirements.source_chunk_id. A pure association, as knowledge_item_chunks:
-    a composite key, both foreign keys cascading, so a re-parse that removes a
-    chunk can only fail on the primary citation (plan item 108), never here.
+    requirements.source_chunk_id. A composite key. Deleting the requirement
+    deletes its citations; the chunk cannot be deleted while it is cited
+    (PR 57b, migration 060: before, the citation went with the chunk). A
+    re-parse never deletes a chunk now, it retires it, so a citation always
+    names the text the requirement was read from.
     """
 
     __tablename__ = "requirement_citations"
@@ -45,7 +47,7 @@ class RequirementCitation(Base):
     )
     chunk_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("document_chunks.id", ondelete="CASCADE"),
+        ForeignKey("document_chunks.id"),
         primary_key=True,
     )
     created_at: Mapped[datetime] = mapped_column(
@@ -99,13 +101,24 @@ class RequirementCodeCounter(Base):
 # PR 57 (migration 059): why a requirement's source is marked. A reason
 # names what is true of the requirement's primary source now, never what
 # somebody did:
+# - replaced: the source's document has a newer version (PR 57b);
 # - not_a_source: the source's document is of a kind requirement extraction
 #   does not read (core.document_kinds.REQUIREMENT_SOURCES), whether a
-#   person set that kind or it was guessed from the file name.
+#   person set that kind or it was guessed from the file name;
+# - text_gone: the file, as it now reads, no longer holds the source's text
+#   (its chunk is retired, PR 57b).
 # Only the reasons this schema can read from the source are allowed: a
 # stored reason nothing can check would be cleared as "no longer true".
+# Migration 060 added the two whose columns it added. In
+# domain/requirement_source.py's order, widest first.
+SOURCE_MARK_REPLACED = "replaced"
 SOURCE_MARK_NOT_A_SOURCE = "not_a_source"
-SOURCE_MARK_REASONS: tuple[str, ...] = (SOURCE_MARK_NOT_A_SOURCE,)
+SOURCE_MARK_TEXT_GONE = "text_gone"
+SOURCE_MARK_REASONS: tuple[str, ...] = (
+    SOURCE_MARK_REPLACED,
+    SOURCE_MARK_NOT_A_SOURCE,
+    SOURCE_MARK_TEXT_GONE,
+)
 
 
 class Requirement(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):

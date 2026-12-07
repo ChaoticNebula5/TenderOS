@@ -14,7 +14,11 @@ from tenderos_api.dependencies import (
     require_permission,
     require_permission_with_org,
 )
-from tenderos_api.errors import NotAPricingWorkbookAPIError
+from tenderos_api.errors import (
+    DocumentSupersededAPIError,
+    NotAPricingWorkbookAPIError,
+    PricingFindingSupersededAPIError,
+)
 from tenderos_api.schemas.commercial import (
     AmountUnitRequest,
     AmountUnitResponse,
@@ -89,8 +93,9 @@ async def set_amount_unit(
     does not carry it.
 
     The same value again writes nothing and answers 200, so no
-    Idempotency-Key. 409 NOT_A_PRICING_WORKBOOK for any other document; 404
-    for a document that does not exist or is the library's.
+    Idempotency-Key. 409 NOT_A_PRICING_WORKBOOK for any other document, and
+    (PR 57b) DOCUMENT_SUPERSEDED for a replaced one; 404 for a document that
+    does not exist or is the library's.
     """
     try:
         document = await document_service.set_amount_unit(
@@ -98,6 +103,8 @@ async def set_amount_unit(
         )
     except document_service.NotAPricingWorkbookError as exc:
         raise NotAPricingWorkbookAPIError() from exc
+    except document_service.DocumentSupersededError as exc:
+        raise DocumentSupersededAPIError(str(exc.current_document_id)) from exc
     if document is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
     (served,) = await add_names(
@@ -200,4 +207,6 @@ async def resolve_pricing_finding(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Pricing finding not found"
         ) from exc
+    except commercial_service.PricingFindingSupersededError as exc:
+        raise PricingFindingSupersededAPIError() from exc
     return PricingFindingResponse.model_validate(updated, from_attributes=True)

@@ -43,6 +43,8 @@ HistoryActionKey = Literal[
     "document_added",
     "document_processed_again",
     "document_kind_changed",
+    "document_replaced",
+    "document_removed",
     "run_started",
     "run_cancelled",
     "run_stopped_worker_lost",

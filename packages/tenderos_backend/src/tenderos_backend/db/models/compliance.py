@@ -18,6 +18,12 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from tenderos_backend.db.models.base import Base, CreatedAtMixin, UUIDPrimaryKeyMixin
 
+# The evidence a resolved pricing finding's note gives (commercial_service):
+# text copied from a bid document's chunk, with no knowledge item. PR 57b:
+# one that has lost its chunk is withheld from every role
+# (cited_sources.STRANDED_EXCERPT_RULE).
+DOCUMENT_EXCERPT = "document_excerpt"
+
 
 class EvidenceLink(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     __tablename__ = "evidence_links"
@@ -41,6 +47,14 @@ class EvidenceLink(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
         # 041_lookup_and_range_indexes.py (plan item 90): the knowledge reach
         # lookup (list_tender_ids_projecting) finds rows by item.
         Index("idx_evidence_links_knowledge_item", "knowledge_item_id"),
+        # PR 57b (migration 060): a chunk is not deleted while a link names
+        # it, and every deleted chunk looks its links up here, as removing a
+        # document does.
+        Index(
+            "idx_evidence_links_source_chunk",
+            "source_chunk_id",
+            postgresql_where=text("source_chunk_id IS NOT NULL"),
+        ),
     )
 
     tender_id: Mapped[uuid.UUID] = mapped_column(
@@ -49,8 +63,11 @@ class EvidenceLink(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     knowledge_item_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("knowledge_items.id", ondelete="SET NULL"), nullable=True
     )
+    # PR 57b (migration 060): no ON DELETE. A link never loses its chunk:
+    # the chunk cannot be deleted while the link names it (before, the link
+    # was left with no chunk, and a document excerpt with no text).
     source_chunk_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("document_chunks.id", ondelete="SET NULL"), nullable=True
+        UUID(as_uuid=True), ForeignKey("document_chunks.id"), nullable=True
     )
     source_kind: Mapped[str] = mapped_column(nullable=False)
     excerpt: Mapped[str | None] = mapped_column(nullable=True)

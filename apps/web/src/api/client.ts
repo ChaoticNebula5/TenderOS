@@ -768,6 +768,8 @@ export type HistoryActionKey =
   | "document_added"
   | "document_processed_again"
   | "document_kind_changed"
+  | "document_replaced"
+  | "document_removed"
   | "run_started"
   | "run_cancelled"
   | "run_stopped_worker_lost"
@@ -907,6 +909,15 @@ export interface DocumentResponse {
   // and its fixed sentence.
   failure_code?: IngestionFailureCode | null;
   failure_message?: string | null;
+  // PR 57b: the document's place among its file's versions. Only the
+  // current version counts on the bid; listDocuments leaves the others out
+  // unless asked. superseded_by_document_id is the version that replaced
+  // this one, null while it is current. Optional: an answer cached before
+  // PR 57b lacks them.
+  is_current?: boolean;
+  superseded_at?: string | null;
+  supersedes_document_id?: string | null;
+  superseded_by_document_id?: string | null;
 }
 
 // PR 57: the kinds a person may give a bid's document
@@ -932,7 +943,11 @@ export type ExtractionState =
   "no_text" | "not_a_requirement_source" | "not_parsed" | "not_read" | "partly_read" | "read";
 
 // PR 54: domain/ingestion_failures.py's six codes (the same test).
+// PR 57b: BEING_READ is on the ingestion run only. The re-parse met a
+// running requirement extraction and wrote nothing, and the document stays
+// parsed, so a document read never serves it as its failure.
 export type IngestionFailureCode =
+  | "BEING_READ"
   | "FILE_PROTECTED"
   | "FILE_UNREADABLE"
   | "INTERNAL_ERROR"
@@ -1067,8 +1082,14 @@ export function documentRestrictedTo(err: unknown): DocumentRestrictedTo | null 
   return word === "pricing" || word === "personal_details" || word === "nobody" ? word : "nobody";
 }
 
-export function listDocuments(tenderId: string): Promise<DocumentResponse[]> {
-  return apiFetch<DocumentResponse[]>(`/tenders/${tenderId}/documents`);
+// PR 57b: the bid's current documents; includeSuperseded adds the versions
+// they replaced (is_current false).
+export function listDocuments(
+  tenderId: string,
+  includeSuperseded = false,
+): Promise<DocumentResponse[]> {
+  const query = includeSuperseded ? "?include_superseded=true" : "";
+  return apiFetch<DocumentResponse[]>(`/tenders/${tenderId}/documents${query}`);
 }
 
 // PR 57: `kind` is the uploader's own choice of kind, recorded as theirs
@@ -1116,8 +1137,57 @@ export function setDocumentKind(
   });
 }
 
+// PR 57b: refused with 409 DOCUMENT_SUPERSEDED for a version that has been
+// replaced, and 409 DOCUMENT_BEING_READ while a requirement extraction is
+// reading it.
 export function reprocessDocument(documentId: string): Promise<DocumentResponse> {
   return apiFetch<DocumentResponse>(`/documents/${documentId}/reprocess`, { method: "POST" });
+}
+
+// PR 57b: the refusals of replace and remove, each an ApiError with nothing
+// stored. DOCUMENT_SUPERSEDED: the document has been replaced; only the
+// current version (details.current_document_id) is replaced, removed,
+// processed again or given a kind or a unit. DOCUMENT_DUPLICATE: these bytes
+// are already another document of the bid (details.document_id).
+// DOCUMENT_IN_USE: the bid rests on what was read from the document
+// (details.used_by counts each kind of pointer); replace it instead.
+// PRICING_FINDING_SUPERSEDED: resolving a finding on a replaced workbook.
+export const DOCUMENT_SUPERSEDED = "DOCUMENT_SUPERSEDED";
+export const DOCUMENT_DUPLICATE = "DOCUMENT_DUPLICATE";
+export const DOCUMENT_IN_USE = "DOCUMENT_IN_USE";
+export const PRICING_FINDING_SUPERSEDED = "PRICING_FINDING_SUPERSEDED";
+
+// PR 57b: a newer version of a bid's document. The roles that upload may
+// call it. The file is checked as an upload is, and the new version is
+// parsed like one (202). The same bytes as the document's own, or a retry of
+// a replacement already made, answer 200 with nothing written, so no
+// Idempotency-Key. `kind` gives the new version another kind; without it the
+// version keeps the document's kind. Requirements read from the old version
+// are marked "replaced" until the next run finds them again or a person
+// confirms, edits or sets them aside. Refused: 403 DOCUMENT_RESTRICTED, 404,
+// 409 DOCUMENT_SUPERSEDED, DOCUMENT_DUPLICATE, DOCUMENT_BEING_READ,
+// PRICING_CHECK_RUNNING, 413, 415, 422 DOCUMENT_KIND_INVALID. No screen calls
+// it yet.
+export function replaceDocument(
+  documentId: string,
+  file: File,
+  kind?: BidDocumentKind,
+): Promise<DocumentResponse> {
+  return apiUpload<DocumentResponse>(
+    `/documents/${documentId}/replacement`,
+    file,
+    kind === undefined ? undefined : { kind },
+  );
+}
+
+// PR 57b: removes a bid's current document while nothing on the bid rests on
+// it (204). Removing a replacement makes the version it replaced current
+// again. A repeat is 404, so no Idempotency-Key. Refused: 403
+// DOCUMENT_RESTRICTED, 404, 409 DOCUMENT_IN_USE, DOCUMENT_SUPERSEDED,
+// DOCUMENT_DUPLICATE, DOCUMENT_BEING_READ, PRICING_CHECK_RUNNING. No screen
+// calls it yet.
+export function removeDocument(documentId: string): Promise<void> {
+  return apiFetch<void>(`/documents/${documentId}`, { method: "DELETE" });
 }
 
 // ----------------------------------------------------------------------
@@ -1467,6 +1537,12 @@ export interface SourceLocation {
   heading_path: string[];
   text_withheld: boolean;
   text_restricted_to: TextRestrictedTo | null;
+  // PR 57b: the chunk is no longer in its file as the file now reads (a
+  // re-parse did not produce it again), and the chunk's document has been
+  // replaced by a newer version. Served either way, as what was read.
+  // Optional: an answer cached before PR 57b lacks them.
+  no_longer_in_file?: boolean;
+  document_superseded?: boolean;
 }
 
 // The place and the chunk's text. text is null exactly when text_withheld
@@ -1483,6 +1559,13 @@ export interface PastProjectFacts {
   start_date: string | null;
   end_date: string | null;
 }
+
+// PR 57b: why a requirement is marked for a person's look, also its
+// readiness blocker's reason. not_a_source: its document is of a kind
+// requirements are not taken from. replaced: its document has been replaced
+// by a newer version. text_gone: its text is no longer in the file as the
+// file now reads.
+export type SourceMarkReason = "not_a_source" | "replaced" | "text_gone";
 
 export interface RequirementResponse {
   id: string;
@@ -1510,14 +1593,13 @@ export interface RequirementResponse {
   // test fixtures need no change.
   compliance_checked?: boolean;
   // PR 57: set while the requirement needs a person's look because of where
-  // it was read from. The one reason today is "not_a_source": its document
-  // is now of a kind TenderOS does not read requirements from. Both null
-  // otherwise, and always null for a requirement that is set aside. A
+  // it was read from. PR 57b: one of three reasons (SourceMarkReason). Both
+  // null otherwise, and always null for a requirement that is set aside. A
   // confirm, an edit or a set aside clears it; readiness blocks on the bid
-  // until none is left. Always sent; optional only so existing test fixtures
-  // need no change.
+  // until none is left, with the reason as its blocker's reason. Always
+  // sent; optional only so existing test fixtures need no change.
   source_marked_at?: string | null;
-  source_mark_reason?: string | null;
+  source_mark_reason?: SourceMarkReason | null;
   created_at: string;
   updated_at: string;
 }
@@ -2560,6 +2642,9 @@ export interface ClaimEvidenceTraceResponse {
   text_withheld?: boolean;
   text_restricted_to?: TextRestrictedTo | null;
   contact_details_masked?: boolean;
+  // PR 57b: as SourceLocation's two flags.
+  no_longer_in_file?: boolean;
+  document_superseded?: boolean;
 }
 
 export interface ProposalClaimTraceResponse {

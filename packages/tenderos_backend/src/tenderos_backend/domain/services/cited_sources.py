@@ -21,8 +21,9 @@ from dataclasses import dataclass
 from datetime import date
 
 from tenderos_backend.core.contact_masking import mask_contact_details
-from tenderos_backend.core.document_kinds import RestrictedTo, TextAccess
+from tenderos_backend.core.document_kinds import RestrictedTo, TextAccess, TextRule
 from tenderos_backend.core.evidence_validity import today_utc
+from tenderos_backend.db.models.compliance import DOCUMENT_EXCERPT
 from tenderos_backend.db.unit_of_work import UnitOfWork
 
 
@@ -43,6 +44,11 @@ class CitedSource:
     text_restricted_to: RestrictedTo | None
     contact_details_masked: bool
     text: str | None
+    # PR 57b: the file as it now reads no longer holds this text (the chunk
+    # is retired), and the document has a newer version. The citation is
+    # still served: it is what the requirement was read from.
+    no_longer_in_file: bool = False
+    document_superseded: bool = False
 
 
 @dataclass(frozen=True)
@@ -76,6 +82,34 @@ class EvidenceSource:
     text_withheld: bool
     text_restricted_to: RestrictedTo | None
     contact_details_masked: bool
+    no_longer_in_file: bool = False
+    document_superseded: bool = False
+
+
+# PR 57b: the rule for a document excerpt that has lost its chunk. It is text
+# copied from a document nobody can name now, so no kind's rule can say who
+# may read it: nobody may. Migration 060 keeps a link's chunk from being
+# deleted; this is the second guard.
+STRANDED_EXCERPT_RULE: tuple[TextRule, RestrictedTo] = ("withheld", "nobody")
+
+
+def _evidence_rule(
+    access: TextAccess,
+    *,
+    source_kind: str,
+    document_kind: str | None,
+    synthetic: bool,
+    on_bid: bool,
+) -> tuple[TextRule, RestrictedTo | None]:
+    """The rule for one evidence link. A link with a chunk follows its
+    document's kind (TextAccess.rule_for). One with no chunk and a knowledge
+    item (a sentence talent_service wrote) is read as stored. A document
+    excerpt with no chunk is withheld from everyone."""
+    if document_kind is not None:
+        return access.rule_for(document_kind, synthetic=synthetic, on_bid=on_bid)
+    if source_kind == DOCUMENT_EXCERPT:
+        return STRANDED_EXCERPT_RULE
+    return "full", None
 
 
 async def cited_sources_in_uow(
@@ -123,6 +157,8 @@ async def cited_sources_in_uow(
             text_restricted_to=restricted_to,
             contact_details_masked=masked,
             text=None if rule == "withheld" else text,
+            no_longer_in_file=row.no_longer_in_file,
+            document_superseded=row.document_superseded,
         )
     return sources
 
@@ -145,12 +181,18 @@ async def evidence_sources_in_uow(
         (row.knowledge_item_id for row in rows.values() if row.knowledge_item_id is not None),
         today_utc(),
     )
-    # A link with no chunk has no document to judge it by and is shown as
-    # stored (see ComplianceRepository.evidence_sources).
+    # A link with no chunk has no document to judge it by: shown as stored
+    # when it has a knowledge item, withheld from everyone when it is a
+    # document excerpt (see ComplianceRepository.evidence_sources).
     rules = {
-        link_id: access.rule_for(row.document_kind, synthetic=row.synthetic, on_bid=row.on_bid)
+        link_id: _evidence_rule(
+            access,
+            source_kind=row.source_kind,
+            document_kind=row.document_kind,
+            synthetic=row.synthetic,
+            on_bid=row.on_bid,
+        )
         for link_id, row in rows.items()
-        if row.document_kind is not None
     }
     to_mask = [
         row
@@ -167,7 +209,7 @@ async def evidence_sources_in_uow(
     )
     sources: dict[uuid.UUID, EvidenceSource] = {}
     for link_id, row in rows.items():
-        rule, restricted_to = rules.get(link_id, ("full", None))
+        rule, restricted_to = rules[link_id]
         excerpt, masked = row.excerpt, False
         if rule == "masked" and excerpt:
             emails: set[str] = set()
@@ -209,5 +251,7 @@ async def evidence_sources_in_uow(
             text_withheld=withheld,
             text_restricted_to=restricted_to if withheld else None,
             contact_details_masked=masked,
+            no_longer_in_file=row.no_longer_in_file,
+            document_superseded=row.document_superseded,
         )
     return sources

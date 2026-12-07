@@ -94,28 +94,43 @@ class CommercialRepository:
         self, tender_id: uuid.UUID
     ) -> list[PricingDocument]:
         """The bid's pricing sheets that count: those whose document is a
-        pricing workbook now (PR 57). A sheet row is kept when its document
-        is given another kind, and counts again if the kind comes back;
-        nothing is written to it either way."""
+        pricing workbook now (PR 57) and the current version of its file
+        (PR 57b). A sheet row is kept when its document is given another
+        kind or replaced, and counts again if the kind comes back or the
+        replacement is removed; nothing is written to it either way."""
         result = await self._session.execute(
             select(PricingDocument)
             .join(Document, Document.id == PricingDocument.document_id)
             .where(
                 PricingDocument.tender_id == tender_id,
                 Document.doc_type == DOC_TYPE_PRICING_WORKBOOK,
+                Document.superseded_at.is_(None),
             )
         )
         return list(result.scalars().all())
 
+    async def superseded_sheet_ids(self, sheet_ids: set[uuid.UUID]) -> set[uuid.UUID]:
+        """PR 57b: those of these sheets whose workbook has been replaced.
+        A finding on one is history: it cannot be resolved."""
+        if not sheet_ids:
+            return set()
+        result = await self._session.execute(
+            select(PricingDocument.id)
+            .join(Document, Document.id == PricingDocument.document_id)
+            .where(PricingDocument.id.in_(sheet_ids), Document.superseded_at.is_not(None))
+        )
+        return set(result.scalars().all())
+
     async def workbook_units_for_tender(self, tender_id: uuid.UUID) -> dict[uuid.UUID, str | None]:
         """document id -> the unit a person set on it (rupees, lakhs, crores)
-        or None, for every pricing workbook of the bid (PR 57). The pricing
-        sheets' read serves each sheet its workbook's unit from this, in one
-        query for the whole list."""
+        or None, for every pricing workbook of the bid (PR 57), current
+        versions only (PR 57b). The pricing sheets' read serves each sheet
+        its workbook's unit from this, in one query for the whole list."""
         result = await self._session.execute(
             select(Document.id, Document.amount_unit).where(
                 Document.tender_id == tender_id,
                 Document.doc_type == DOC_TYPE_PRICING_WORKBOOK,
+                Document.superseded_at.is_(None),
             )
         )
         return {document_id: amount_unit for document_id, amount_unit in result.all()}
@@ -272,7 +287,8 @@ class CommercialRepository:
 
     async def list_pricing_findings_for_tender(self, tender_id: uuid.UUID) -> list[PricingFinding]:
         """The bid's pricing findings that count (PR 57): those whose every
-        sheet is on a document that is a pricing workbook now. Every reader
+        sheet is on a document that is a pricing workbook now and, since
+        PR 57b, the current version of its file. Every reader
         of a bid's findings comes through here (the pricing read, readiness,
         the review's counts, the final check, drafting), so a workbook given
         another kind stops counting for all of them at once, and counts
