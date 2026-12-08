@@ -741,12 +741,17 @@ async def replace_document(
     3. the outbox event that parses the new row, as any upload;
     4. the requirements whose primary source is on the old version are
        settled with the cause `replaced` beginning;
-    5. under the tender's row lock (the last lock, as every writer takes
-       it; a pricing finding's resolve takes it first, so a resolve either
-       commits before this and its link is set here with the others, or
-       sees the workbook replaced), the old version's evidence links with
-       no knowledge item are set invalid and unverified, and the state
-       version moves once if any changed (the graph projects both values);
+    5. under the tender's row lock, taken last here, the old version's
+       evidence links with no knowledge item are set invalid and
+       unverified, and the state version moves once if any changed (the
+       graph projects both values). A pricing finding's resolve takes the
+       tender's row first and then writes its note as a chunk of the
+       workbook. The document's row lock here lets that insert through
+       (DocumentRepository.get_for_update), so a resolve that holds the
+       tender's row when this reaches it finishes first: the finding is
+       resolved, and this then sets the resolve's new link invalid with
+       the others. A resolve that starts after this commits sees the
+       workbook replaced and is refused;
     6. the submission items matched to the old version go to review;
     7. one audit row, document_replace, on the new row, with counts only.
 

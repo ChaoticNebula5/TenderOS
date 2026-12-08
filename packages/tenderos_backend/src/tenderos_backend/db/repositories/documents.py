@@ -155,11 +155,28 @@ class DocumentRepository:
         """PR 57: the document's row, locked, read as it is stored now. A
         change of kind or unit judges the kind under this lock, so two
         changes of one document take their turn and neither is judged
-        against a kind the other has already replaced."""
+        against a kind the other has already replaced.
+
+        FOR NO KEY UPDATE, the lock an UPDATE of the row takes itself. Two
+        writers of one document still take turns, and the parse job's
+        status write still waits for the holder. What it does not block is
+        the KEY SHARE lock that every insert of a row naming the document
+        takes for its foreign key (a chunk, a sheet, an ingestion run).
+        FOR UPDATE blocked those too, and that made a deadlock: a replace
+        held the document and went on to the bid's row, while a pricing
+        finding's resolve held the bid's row and went on to insert its
+        note as a chunk of the same document. Now the resolve's insert
+        passes, the resolve commits, and the replace takes the bid's row
+        after it.
+
+        So this lock does not stop a row that names the document from being
+        written while it is held. No caller relies on that: a remove's
+        DELETE takes the full row lock itself, and counts again if a
+        pointer arrived in the meantime."""
         result = await self._session.execute(
             select(Document)
             .where(Document.id == document_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         )
         return result.scalar_one_or_none()

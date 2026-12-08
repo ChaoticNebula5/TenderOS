@@ -436,11 +436,16 @@ async def resolve_pricing_finding_in_uow(
     # committed while this one waited is seen (its evidence link too).
     await uow.session.refresh(finding)
     # PR 57b: a finding on a replaced workbook is not resolved. Read under
-    # the tender's lock, which a replace takes before it sets links on the
-    # old version invalid, so a resolve either commits first (and the
-    # replace then sets its link invalid with the others) or sees the
-    # workbook replaced. A finding whose workbook was only given another
-    # kind is resolved as before (PR 57): the kind can come back.
+    # the tender's lock, which a replace takes, after its other writes,
+    # before it sets links on the old version invalid. A replace that has
+    # not committed is not seen here, so this resolve goes on: its note's
+    # chunk is inserted on the workbook (the replace's lock on the document
+    # row lets a row naming the document through), it commits, and the
+    # replace, which was waiting for the tender, then sets this resolve's
+    # new link invalid with the others. Only a resolve that starts after
+    # the replace has committed sees the workbook replaced. A finding whose
+    # workbook was only given another kind is resolved as before (PR 57):
+    # the kind can come back.
     if await uow.commercial.superseded_sheet_ids(finding_sheet_ids(finding)):
         raise PricingFindingSupersededError()
 

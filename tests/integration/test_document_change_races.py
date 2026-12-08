@@ -21,15 +21,26 @@ connections at once.
   the locks, then finds the document superseded and is refused, naming the
   version that won. One successor, never two (uq_document_successor is the
   last word; its own test is the migration test's).
+- A replace of a pricing workbook against a resolve of a finding on it.
+  The replace holds the document's row and takes the bid's row last; the
+  resolve holds the bid's row and then writes its note as a chunk of the
+  workbook, an insert that takes a key-share lock on the document's row.
+  With FOR UPDATE on the document each waited on the other and Postgres
+  aborted one (a 500). The document's lock is FOR NO KEY UPDATE, which
+  lets the insert through: the replace is held just after it locks the
+  document, the resolve must finish while it is held, and the replace then
+  sets the resolve's new link invalid with the others.
 
 Every value is fake. The node runs on no model: the extraction itself is
-held, then stopped.
+held, then stopped. The pricing check's explanations are scripted.
 """
 
 import asyncio
 import contextlib
+import io
 import uuid
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import pytest
 import review_world
@@ -43,20 +54,39 @@ from document_versions import (
     remove,
     replace,
 )
+from openpyxl import Workbook
 from sqlalchemy import func, select
+from tenderos_backend.agents.llm.fake_client import FakeLLMClient
+from tenderos_backend.agents.schemas.commercial import FindingExplanation
+from tenderos_backend.db.models.audit import AuditEvent
+from tenderos_backend.db.models.commercial import PricingFinding
+from tenderos_backend.db.models.compliance import EvidenceLink
 from tenderos_backend.db.models.document import Document, DocumentIngestionRun
 from tenderos_backend.db.repositories.workflow import WorkflowRepository
 from tenderos_backend.db.session import get_session
 from tenderos_backend.db.storage import storage
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.ingestion_failures import BEING_READ
-from tenderos_backend.domain.services import document_service
+from tenderos_backend.domain.services import commercial_service, document_service
 from tenderos_backend.orchestration.nodes import requirement_extraction
 
 pytestmark = pytest.mark.asyncio
 
 # Long enough for a replace that is not held to finish several times over.
 NOT_HELD = 1.0
+# Far longer than a resolve takes when nothing holds it (well under a second).
+UNHELD_RESOLVE = 10.0
+
+WORKBOOK = (
+    Path(__file__).resolve().parent.parent.parent
+    / "data"
+    / "synthetic"
+    / "tender_a"
+    / "pricing_schedule_1.xlsx"
+)
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+# data/synthetic/tender_a's first workbook alone gives four findings.
+FINDINGS = 4
 
 
 class _Stopped(Exception):
@@ -240,3 +270,129 @@ async def test_two_replaces_of_one_document_make_one_version(monkeypatch):
             select(func.count()).select_from(Document).where(Document.supersedes_document_id == rfp)
         )
     assert successors == 1
+
+
+def _corrected_workbook() -> bytes:
+    """A small workbook with bytes of its own, as the corrected file."""
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Schedule"
+    sheet.append(["Item", "Unit Cost", "Quantity", "Line Total", "Currency"])
+    sheet.append([f"Supervision {uuid.uuid4().hex}", 10, 2, "=B2*C2", "INR"])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+async def _validated_workbook(world: dict) -> tuple[uuid.UUID, uuid.UUID]:
+    """A pricing workbook on the bid, checked, and one of its findings that
+    names a sheet of it and is not resolved: (document id, finding id)."""
+    document, _ = await document_service.create_document(
+        tender_id=world["tender"],
+        organization_id=world["org"],
+        actor_user_id=world["actor"],
+        filename=WORKBOOK.name,
+        content=WORKBOOK.read_bytes(),
+        mime_type=XLSX,
+    )
+    explainer = FakeLLMClient()
+    explainer.script(
+        "commercial_explanation",
+        FindingExplanation,
+        [
+            FindingExplanation(severity="major", explanation="A pricing check found this.")
+            for _ in range(FINDINGS)
+        ],
+    )
+    found = await commercial_service.evaluate_commercial_for_tender(
+        explainer, "fake-model", world["tender"]
+    )
+    assert len(found) == FINDINGS
+    finding = next(f for f in found if f.pricing_document_id is not None and not f.resolved)
+    return document.id, finding.id
+
+
+async def test_a_resolve_finishes_while_a_replace_holds_its_workbook(monkeypatch):
+    world = await review_world.bid()
+    workbook, finding_id = await _validated_workbook(world)
+    locked = asyncio.Event()
+    release = asyncio.Event()
+    put = storage.put
+
+    async def held_put(key, data, content_type=None):
+        # The replace stores its file just after it locks the document's
+        # row: every check has passed and nothing is written yet.
+        locked.set()
+        await release.wait()
+        await put(key, data, content_type=content_type)
+
+    monkeypatch.setattr(storage, "put", held_put)
+    change = asyncio.create_task(
+        document_service.replace_document(
+            workbook,
+            world["org"],
+            world["actor"],
+            filename=WORKBOOK.name,
+            content=_corrected_workbook(),
+            mime_type=XLSX,
+            kind=None,
+            may_leave=lambda _kind: True,
+        )
+    )
+    resolve: asyncio.Task | None = None
+    try:
+        await asyncio.wait_for(locked.wait(), timeout=10)
+        resolve = asyncio.create_task(
+            commercial_service.resolve_pricing_finding(finding_id, world["actor"])
+        )
+        done, _ = await asyncio.wait({resolve}, timeout=UNHELD_RESOLVE)
+        assert done, "the resolve waited for the replace's lock on the document's row"
+        assert resolve.result().resolved is True
+        assert not change.done(), "the replace is still held"
+
+        release.set()
+        replaced = await asyncio.wait_for(change, timeout=10)
+    finally:
+        release.set()
+        # Under FOR UPDATE the two are now in a deadlock; Postgres ends one
+        # after its deadlock timeout. Give both that long before cancelling
+        # whatever is left, so nothing outlives the test.
+        started = {change} if resolve is None else {change, resolve}
+        await asyncio.wait(started, timeout=15)
+        for task in started:
+            await _settled(task)
+
+    assert replaced is not None
+    (new, is_new) = replaced
+    assert is_new and new.version == 2 and new.supersedes_document_id == workbook
+    fingerprint = commercial_service.pricing_finding_evidence_fingerprint(finding_id)
+    async with get_session() as session:
+        finding = await session.get(PricingFinding, finding_id)
+        (link,) = (
+            (
+                await session.execute(
+                    select(EvidenceLink).where(
+                        EvidenceLink.tender_id == world["tender"],
+                        EvidenceLink.content_fingerprint == fingerprint,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        (audit,) = (
+            (
+                await session.execute(
+                    select(AuditEvent).where(
+                        AuditEvent.action == "document_replace", AuditEvent.target_id == new.id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert finding is not None and finding.resolved is True
+    # The resolve wrote the link valid; the replace, which took the bid's
+    # row after it, set it invalid with the old version's others.
+    assert (link.validity_status, link.verified) == ("invalid", False)
+    assert audit.event_metadata["links_set_invalid"] == 1
