@@ -17,18 +17,22 @@ The code comes from the stage the job was in, then from the exception:
   code; anything else a reader raises on a file means that file could not
   be read as its type, so FILE_UNREADABLE is the default here and not
   INTERNAL_ERROR.
-- "process": chunking, embedding, storing. Never the file's fault.
+- "process": chunking, embedding, storing. Never the file's fault. One
+  outcome is not a fault at all (PR 57b, D20): the reconcile found the
+  document on a running requirement extraction's list and wrote nothing.
 """
 
 import pytesseract
 from pdfminer.pdfdocument import PDFEncryptionError, PDFPasswordIncorrect
 from tenderos_backend.domain.ingestion_failures import (
+    BEING_READ,
     FILE_PROTECTED,
     FILE_UNREADABLE,
     INTERNAL_ERROR,
     STORAGE_UNAVAILABLE,
     TEXT_RECOGNITION_FAILED,
     UNSUPPORTED_TYPE,
+    ReparseWhileBeingReadError,
     Stage,
     UnsupportedDocumentTypeError,
 )
@@ -54,4 +58,6 @@ def failure_code(stage: Stage, exc: BaseException) -> str:
         if isinstance(exc, pytesseract.TesseractError | pytesseract.TesseractNotFoundError):
             return TEXT_RECOGNITION_FAILED
         return FILE_UNREADABLE
+    if isinstance(exc, ReparseWhileBeingReadError):
+        return BEING_READ
     return INTERNAL_ERROR

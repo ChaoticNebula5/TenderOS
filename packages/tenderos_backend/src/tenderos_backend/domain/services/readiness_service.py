@@ -736,15 +736,18 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
             )
 
         # ------------------------------------------------------------
-        # 9. Documents not parsed (plan item 99). Every tender document
-        # counts: tender documents are never superseded (only an employee's
-        # resume, an organization document, sets supersedes_document_id). A
-        # failed parse says how to retry it. Any other unfinished status is
-        # named as it is, never as "still being processed": a document left
+        # 9. Documents not parsed (plan item 99). Every current tender
+        # document counts. PR 57b: the bid's documents are read once, every
+        # version, and split here: blockers 9 and 10 are over the current
+        # ones, and blocker 16 labels a replaced document's requirements from
+        # its own (superseded) row. A failed parse says how to retry it.
+        # Any other unfinished status is named as it is, never as "still
+        # being processed": a document left
         # in uploaded or queued may be stuck. A bid with no documents is
         # blocked too, as a new run is (user decision, Q4).
         # ------------------------------------------------------------
-        documents = await uow.documents.list_for_tender(tender_id)
+        every_version = await uow.documents.list_for_tender(tender_id, include_superseded=True)
+        documents = [doc for doc in every_version if doc.superseded_at is None]
         if not documents:
             blockers.append(
                 _blocker(DOCUMENT_NOT_PARSED, "tender", tender_id, reason="no_documents")
@@ -868,7 +871,7 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         # Mandatory or not, reviewed before or not: every marked live
         # requirement counts. Set-aside requirements hold no mark.
         # ------------------------------------------------------------
-        documents_by_id = {doc.id: doc for doc in documents}
+        documents_by_id = {doc.id: doc for doc in every_version}
         source_needs_review = 0
         source_marks = await uow.requirements.source_marks_by_document(tender_id)
         for document_id, mark_reason, requirement_count in source_marks:

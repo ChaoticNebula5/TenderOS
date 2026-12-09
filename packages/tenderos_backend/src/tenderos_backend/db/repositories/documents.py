@@ -8,6 +8,7 @@ import sqlalchemy as sa
 from sqlalchemy import ColumnElement, func, select, text, update
 from sqlalchemy.dialects.postgresql import TSQUERY
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
 
 from tenderos_backend.core.document_kinds import REQUIREMENT_SOURCES, TextAccess
 from tenderos_backend.db.models.document import (
@@ -39,6 +40,10 @@ class CitedChunkRow:
     page_count: int | None
     on_bid: bool
     text: str | None
+    # PR 57b: the chunk is retired (the file as it now reads no longer holds
+    # it), and its document has a newer version.
+    no_longer_in_file: bool = False
+    document_superseded: bool = False
 
 
 def loadable_text(access: TextAccess, *, on_bid: ColumnElement[bool]) -> ColumnElement[bool]:
@@ -67,8 +72,16 @@ class DocumentRepository:
         self._session = session
 
     async def get_by_tender_and_hash(self, tender_id: uuid.UUID, sha256: str) -> Document | None:
+        """The bid's current document with these bytes, if any. PR 57b:
+        current only, the rows uq_tender_document_hash holds unique (D9). A
+        superseded version with the same bytes is history, and the same
+        bytes may come back as a new upload or a later version."""
         result = await self._session.execute(
-            select(Document).where(Document.tender_id == tender_id, Document.sha256 == sha256)
+            select(Document).where(
+                Document.tender_id == tender_id,
+                Document.sha256 == sha256,
+                Document.superseded_at.is_(None),
+            )
         )
         return result.scalar_one_or_none()
 
@@ -142,11 +155,28 @@ class DocumentRepository:
         """PR 57: the document's row, locked, read as it is stored now. A
         change of kind or unit judges the kind under this lock, so two
         changes of one document take their turn and neither is judged
-        against a kind the other has already replaced."""
+        against a kind the other has already replaced.
+
+        FOR NO KEY UPDATE, the lock an UPDATE of the row takes itself. Two
+        writers of one document still take turns, and the parse job's
+        status write still waits for the holder. What it does not block is
+        the KEY SHARE lock that every insert of a row naming the document
+        takes for its foreign key (a chunk, a sheet, an ingestion run).
+        FOR UPDATE blocked those too, and that made a deadlock: a replace
+        held the document and went on to the bid's row, while a pricing
+        finding's resolve held the bid's row and went on to insert its
+        note as a chunk of the same document. Now the resolve's insert
+        passes, the resolve commits, and the replace takes the bid's row
+        after it.
+
+        So this lock does not stop a row that names the document from being
+        written while it is held. No caller relies on that: a remove's
+        DELETE takes the full row lock itself, and counts again if a
+        pointer arrived in the meantime."""
         result = await self._session.execute(
             select(Document)
             .where(Document.id == document_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         )
         return result.scalar_one_or_none()
@@ -237,6 +267,8 @@ class DocumentRepository:
                 Document.page_count,
                 on_bid.label("on_bid"),
                 text_column.label("text"),
+                DocumentChunk.retired_at.is_not(None).label("retired"),
+                Document.superseded_at.is_not(None).label("superseded"),
             )
             .join(Document, Document.id == DocumentChunk.document_id)
             .where(DocumentChunk.id.in_(ids))
@@ -254,15 +286,95 @@ class DocumentRepository:
                 page_count=row.page_count,
                 on_bid=row.on_bid,
                 text=row.text,
+                no_longer_in_file=row.retired,
+                document_superseded=row.superseded,
             )
             for row in result
         }
 
-    async def list_for_tender(self, tender_id: uuid.UUID) -> list[Document]:
-        result = await self._session.execute(
-            select(Document).where(Document.tender_id == tender_id).order_by(Document.created_at)
-        )
+    async def list_for_tender(
+        self, tender_id: uuid.UUID, *, include_superseded: bool = False
+    ) -> list[Document]:
+        """The bid's documents, oldest first. PR 57b: current versions only
+        unless `include_superseded`, so every bid-wide reader (run start,
+        pricing, the documents list) follows the latest version without a
+        filter of its own. Readiness passes True once and splits the list
+        itself: it labels a replaced document's blocker from the old row."""
+        statement = select(Document).where(Document.tender_id == tender_id)
+        if not include_superseded:
+            statement = statement.where(Document.superseded_at.is_(None))
+        result = await self._session.execute(statement.order_by(Document.created_at))
         return list(result.scalars().all())
+
+    async def successor_ids(
+        self, document_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, uuid.UUID]:
+        """PR 57b: for each given document that has been replaced, the id
+        of the version that replaced it. One statement; uq_document_successor
+        keeps one successor per bid document."""
+        if not document_ids:
+            return {}
+        result = await self._session.execute(
+            select(Document.supersedes_document_id, Document.id).where(
+                Document.supersedes_document_id.in_(list(document_ids))
+            )
+        )
+        return {previous: successor for previous, successor in result.all() if previous}
+
+    async def get_successor(self, document_id: uuid.UUID) -> Document | None:
+        """PR 57b: the version that replaced this document, if any."""
+        result = await self._session.execute(
+            select(Document).where(Document.supersedes_document_id == document_id)
+        )
+        return result.scalar_one_or_none()
+
+    async def current_version_of(self, document: Document) -> Document:
+        """PR 57b: the bid's current version of the document's line,
+        followed from it through each successor. The line is short (one row
+        per replace) and each step is one indexed lookup."""
+        current = document
+        while current.superseded_at is not None:
+            successor = await self.get_successor(current.id)
+            if successor is None:
+                break
+            current = successor
+        return current
+
+    async def carry_kind_setter(self, document: Document, source: Document) -> None:
+        """PR 57b: a replacement that keeps its predecessor's kind keeps who
+        chose that kind and when, so the record does not say a person chose
+        a kind TenderOS guessed, or lose who did."""
+        document.kind_set_by = source.kind_set_by
+        document.kind_set_at = source.kind_set_at
+        await self._session.flush()
+
+    async def mark_superseded(self, document: Document, now: datetime) -> None:
+        """PR 57b: the version a replace has just replaced."""
+        document.superseded_at = now
+        await self._session.flush()
+
+    async def restore_current(self, document: Document) -> None:
+        """PR 57b (D8): the previous version, current again because the
+        replacement that superseded it was removed."""
+        document.superseded_at = None
+        await self._session.flush()
+
+    async def remove(self, document: Document) -> None:
+        """PR 57b: removes a bid document. Its chunks, ingestion runs,
+        pricing sheets and line items go with it by the database's cascade.
+        Every other pointer at it, its chunks or its sheets refuses the
+        delete (migration 060), so the caller counts them first
+        (document_usage) and answers a refusal that lands between the count
+        and this statement as in use."""
+        await self._session.execute(sa.delete(Document).where(Document.id == document.id))
+
+    async def storage_key_in_use(self, storage_key: str) -> bool:
+        """PR 57b: whether any document row still names this stored file.
+        A superseded version with the same bytes and name shares the key."""
+        found = await self._session.scalar(
+            select(Document.id).where(Document.storage_key == storage_key).limit(1)
+        )
+        return found is not None
 
     async def update_parse_status(
         self,
@@ -366,17 +478,28 @@ class DocumentRepository:
         await self._session.flush()
 
     async def list_chunks_for_document(
-        self, document_id: uuid.UUID, *, origin: str = CHUNK_ORIGIN_PARSED
+        self,
+        document_id: uuid.UUID,
+        *,
+        origin: str = CHUNK_ORIGIN_PARSED,
+        include_retired: bool = False,
     ) -> list[DocumentChunk]:
         """One origin's chunks, in index order. Parsed by default: the
         ingestion job's reconcile and the knowledge imports read the file's
         own text, and a synthetic chunk (a finding's note, a certification
-        row) is not part of it (plan item 83)."""
-        result = await self._session.execute(
+        row) is not part of it (plan item 83).
+
+        PR 57b: live chunks by default. A retired chunk is text the file no
+        longer holds, so the imports and every other reader leave it out;
+        only the reconcile, which may bring one back, asks for them too."""
+        query = (
             select(DocumentChunk)
             .where(DocumentChunk.document_id == document_id, DocumentChunk.origin == origin)
             .order_by(DocumentChunk.chunk_index)
         )
+        if not include_retired:
+            query = query.where(DocumentChunk.retired_at.is_(None))
+        result = await self._session.execute(query)
         return list(result.scalars().all())
 
     async def lock_document_for_synthetic_chunks(self, document_id: uuid.UUID) -> None:
@@ -437,12 +560,16 @@ class DocumentRepository:
         """The parsed chunks of this chunk's document one index before and
         after it (plan item 126): the only chunks the chunker can have carried
         text into or out of it. The caller still checks the rest of
-        requirement_service._overlapping_neighbours (parent and provenance)."""
+        requirement_service._overlapping_neighbours (parent and provenance).
+        PR 57b: live chunks only. Retired chunks are numbered after the live
+        ones, so the first of them sits next to the last live chunk without
+        ever having followed it in the file."""
         result = await self._session.execute(
             select(DocumentChunk)
             .where(
                 DocumentChunk.document_id == chunk.document_id,
                 DocumentChunk.origin == CHUNK_ORIGIN_PARSED,
+                DocumentChunk.retired_at.is_(None),
                 DocumentChunk.chunk_index.in_([chunk.chunk_index - 1, chunk.chunk_index + 1]),
             )
             .order_by(DocumentChunk.chunk_index)
@@ -473,6 +600,9 @@ class DocumentRepository:
         # REQUIREMENT_SOURCES, so a kind added later, or text the code does
         # not know, is skipped (and counted by readiness), never read by
         # accident. "Not in the skipped kinds" read every unknown kind.
+        # PR 57b: live chunks only (a retired chunk is text the file no
+        # longer holds), and current documents only unless the caller names
+        # its documents: a retry reads its own frozen list as it was.
         query = (
             select(DocumentChunk)
             .join(Document, DocumentChunk.document_id == Document.id)
@@ -480,11 +610,14 @@ class DocumentRepository:
                 Document.tender_id == tender_id,
                 Document.doc_type.in_(REQUIREMENT_SOURCES),
                 DocumentChunk.origin == CHUNK_ORIGIN_PARSED,
+                DocumentChunk.retired_at.is_(None),
             )
             .order_by(DocumentChunk.document_id, DocumentChunk.chunk_index)
         )
         if document_ids is not None:
             query = query.where(Document.id.in_(document_ids))
+        else:
+            query = query.where(Document.superseded_at.is_(None))
         result = await self._session.execute(query)
         return list(result.scalars().all())
 
@@ -494,12 +627,13 @@ class DocumentRepository:
         """PR 51, the Home read: each bid's documents by parse status, in one
         statement. Every document on the bid counts, whatever its kind: a
         run does not start until every one of them is parsed. A bid
-        with no documents has no entry."""
+        with no documents has no entry. PR 57b: current versions only, as
+        run start reads them."""
         if not tender_ids:
             return {}
         result = await self._session.execute(
             select(Document.tender_id, Document.parse_status, func.count())
-            .where(Document.tender_id.in_(tender_ids))
+            .where(Document.tender_id.in_(tender_ids), Document.superseded_at.is_(None))
             .group_by(Document.tender_id, Document.parse_status)
         )
         counts: dict[uuid.UUID, dict[str, int]] = {}
@@ -513,7 +647,7 @@ class DocumentRepository:
         these chunks. The caller passes exactly the chunks it listed, never
         "every chunk of the bid": a chunk a parse committed during the
         extraction was not read, and must stay unmarked. A chunk the
-        reconcile deleted since is simply not updated."""
+        reconcile retired since is marked all the same: it was read."""
         if not chunk_ids:
             return
         await self._session.execute(
@@ -533,7 +667,11 @@ class DocumentRepository:
         REQUIREMENT_SOURCES, PR 57) has none, the same filter as
         list_chunks_for_tender. Synthetic chunks are not counted: they are
         not the file's text, and extraction never reads them. One query for
-        the whole bid."""
+        the whole bid.
+
+        PR 57b: current documents only, and live chunks only: a retired
+        chunk nobody read is text the file no longer holds, and must not
+        hold the bid as "not read"."""
         unread = sa.func.count(DocumentChunk.id).filter(
             DocumentChunk.extracted_by_task_id.is_(None)
         )
@@ -544,11 +682,13 @@ class DocumentRepository:
                 sa.and_(
                     DocumentChunk.document_id == Document.id,
                     DocumentChunk.origin == CHUNK_ORIGIN_PARSED,
+                    DocumentChunk.retired_at.is_(None),
                 ),
             )
             .where(
                 Document.tender_id == tender_id,
                 Document.doc_type.in_(REQUIREMENT_SOURCES),
+                Document.superseded_at.is_(None),
             )
             .group_by(Document.id)
         )
@@ -575,7 +715,8 @@ class DocumentRepository:
         Both origins on purpose (plan item 83): an imported certification
         is found through its synthetic chunk, the only text it has. A
         pricing finding's synthetic chunk sits on a tender document, which
-        the organization filter already excludes.
+        the organization filter already excludes. PR 57b: never a retired
+        chunk, whose text the file no longer holds.
         """
         tsvector = sa.func.to_tsvector("english", DocumentChunk.normalized_text)
         tsquery = sa.cast(
@@ -588,7 +729,11 @@ class DocumentRepository:
         result = await self._session.execute(
             select(DocumentChunk, rank)
             .join(Document, DocumentChunk.document_id == Document.id)
-            .where(Document.organization_id == organization_id, tsvector.op("@@")(tsquery))
+            .where(
+                Document.organization_id == organization_id,
+                DocumentChunk.retired_at.is_(None),
+                tsvector.op("@@")(tsquery),
+            )
             .order_by(rank.desc())
             .limit(limit)
         )
@@ -614,14 +759,20 @@ class DocumentRepository:
         SET LOCAL ends with the transaction, so it cannot leak to a later
         query on a pooled connection.
 
-        Both origins on purpose, as in the lexical search above.
+        Both origins on purpose, as in the lexical search above. Never a
+        retired chunk (PR 57b): it has no vector (ck_document_chunk_retired_
+        no_vector), and the condition says so again.
         """
         await self._session.execute(sa.text("SET LOCAL hnsw.iterative_scan = relaxed_order"))
         distance = DocumentChunk.embedding.cosine_distance(query_embedding)
         result = await self._session.execute(
             select(DocumentChunk, distance)
             .join(Document, DocumentChunk.document_id == Document.id)
-            .where(Document.organization_id == organization_id, DocumentChunk.embedding.isnot(None))
+            .where(
+                Document.organization_id == organization_id,
+                DocumentChunk.embedding.isnot(None),
+                DocumentChunk.retired_at.is_(None),
+            )
             .order_by(distance)
             .limit(limit)
         )
@@ -679,58 +830,92 @@ class DocumentRepository:
         await self._session.flush()
         return chunk
 
-    async def update_chunk(
+    # ------------------------------------------------------------------
+    # The reconcile's own writes (PR 57b, apps/worker jobs/ingestion.py
+    # _persist_chunks). A parsed chunk is never deleted: one the new parse no
+    # longer produces is retired, so every pointer at it still names it.
+    # tests/unit/test_reconcile_never_deletes.py reads these and the
+    # reconcile and fails on a delete.
+    # ------------------------------------------------------------------
+
+    async def park_parsed_chunks(self, document_id: uuid.UUID) -> None:
+        """Move every parsed chunk of the document to -(index + 1), in one
+        statement, before the reconcile numbers them again.
+
+        uq_document_chunk_index is checked row by row and cannot be
+        deferred, so numbering rows one at a time can meet a row that still
+        holds the wanted index. The map 0, 1, 2 ... -> -1, -2, -3 ... gives
+        no two rows one value, and no row a value any unmoved row holds
+        (those are 0 or above). After it every index 0 and above is free.
+        No check holds an index at 0 or above, so this is allowed; the
+        reconcile leaves none negative when it commits."""
+        await self._session.execute(
+            update(DocumentChunk)
+            .where(
+                DocumentChunk.document_id == document_id,
+                DocumentChunk.origin == CHUNK_ORIGIN_PARSED,
+            )
+            .values(chunk_index=-(DocumentChunk.chunk_index + 1))
+            .execution_options(synchronize_session=False)
+        )
+
+    async def number_chunks(self, indexes: list[tuple[DocumentChunk, int]]) -> None:
+        """Give each chunk its index, in one statement, after
+        park_parsed_chunks. Every target is 0 or above and distinct, and
+        every row being numbered is parked below 0, so no row meets another
+        on the way. Each object takes its value without being marked
+        changed, so the session does not write it again."""
+        if not indexes:
+            return
+        values = sa.values(
+            sa.column("id", sa.Uuid), sa.column("chunk_index", sa.Integer), name="numbered"
+        ).data([(chunk.id, index) for chunk, index in indexes])
+        await self._session.execute(
+            update(DocumentChunk)
+            .where(DocumentChunk.id == values.c.id)
+            .values(chunk_index=values.c.chunk_index)
+            .execution_options(synchronize_session=False)
+        )
+        for chunk, index in indexes:
+            set_committed_value(chunk, "chunk_index", index)
+
+    async def revise_chunk(
         self,
-        chunk_id: uuid.UUID,
-        chunk_index: int,
+        chunk: DocumentChunk,
+        *,
         chunk_text: str,
         normalized_text: str,
+        content_hash: str,
         page_num: int | None,
         sheet_name: str | None,
         cell_range: str | None,
         heading_path: list | None,
         token_count: int | None,
         embedding: list[float] | None,
-    ) -> DocumentChunk:
-        """Major finding #9's real fix - update an EXISTING chunk row in
-        place (same id) rather than delete-then-reinsert, for a chunk
-        whose content_hash still matches a fresh re-parse. Preserving the
-        row's own id is what actually protects every FK pointing at it
-        (Requirement.source_chunk_id has no ondelete at all, NOT NULL -
-        a delete Postgres would outright block; KnowledgeItem/EvidenceLink
-        use SET NULL, silently losing the citation) - a plain re-chunk of
-        unchanged content no longer disturbs either. Every field except
-        document_id/content_hash is still refreshed, not just chunk_index -
-        the same underlying content_hash doesn't guarantee page_num/
-        heading_path/embedding are unchanged too (pagination can shift for
-        reasons unrelated to this one chunk's own text).
-        """
-        chunk = await self._session.get(DocumentChunk, chunk_id)
-        if chunk is None:
-            raise ValueError(f"DocumentChunk {chunk_id} not found")
-        chunk.chunk_index = chunk_index
+    ) -> None:
+        """Write a new parse's text, place and vector onto an existing chunk
+        row (major finding #9: the same row, so every pointer at it keeps
+        naming it). Its index is numbered separately (number_chunks). A
+        retired row the new parse produces again is brought back here. The
+        hash is the draft's: a row matched by its text alone moved, and its
+        hash covers its place."""
         chunk.chunk_text = chunk_text
         chunk.normalized_text = normalized_text
+        chunk.content_hash = content_hash
         chunk.page_num = page_num
         chunk.sheet_name = sheet_name
         chunk.cell_range = cell_range
         chunk.heading_path = heading_path
         chunk.token_count = token_count
         chunk.embedding = embedding
-        await self._session.flush()
-        return chunk
+        chunk.retired_at = None
 
-    async def delete_chunks(self, chunk_ids: list[uuid.UUID]) -> None:
-        """Deletes specific chunks by id - major finding #9's fix uses this
-        for only the chunks whose content is genuinely GONE from a fresh
-        re-parse, not every chunk the document ever had (delete_chunks_
-        for_document above is now dead - its one caller, _persist_chunks,
-        is rewritten to use update_chunk/create_chunk/this method instead;
-        removed rather than left as unused)."""
-        if not chunk_ids:
-            return
-        for chunk_id in chunk_ids:
-            chunk = await self._session.get(DocumentChunk, chunk_id)
-            if chunk is not None:
-                await self._session.delete(chunk)
-        await self._session.flush()
+    async def retire_chunks(self, chunks: list[DocumentChunk], now: datetime) -> None:
+        """Retire parsed chunks the new parse no longer produces: the time,
+        and no vector, so neither search can find them
+        (ck_document_chunk_retired_no_vector). A chunk already retired keeps
+        its first time. Never a delete."""
+        for chunk in chunks:
+            if chunk.retired_at is None:
+                chunk.retired_at = now
+            chunk.embedding = None

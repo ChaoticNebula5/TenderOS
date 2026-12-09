@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
@@ -44,17 +45,17 @@ class SourceState:
     RequirementRepository.source_states read it (PR 57): what
     domain.requirement_source.settle is asked about.
 
-    `superseded` and `retired` are always False here: the columns that say a
-    document has a newer version and a chunk's text is gone do not exist
-    yet. They are fields now so the rule and its caller are written once."""
+    PR 57b: `superseded` is whether the source's document has a newer
+    version (documents.superseded_at), `retired` whether the file as it now
+    reads no longer holds the source's text (document_chunks.retired_at)."""
 
     requirement_id: uuid.UUID
     stored_reason: str | None
     set_aside: bool
     document_id: uuid.UUID
     doc_type: str
-    superseded: bool = False
-    retired: bool = False
+    superseded: bool
+    retired: bool
 
 
 class RequirementRepository:
@@ -68,6 +69,19 @@ class RequirementRepository:
             select(Requirement.id)
             .join(DocumentChunk, DocumentChunk.id == Requirement.source_chunk_id)
             .where(DocumentChunk.document_id == document_id)
+            .order_by(Requirement.id)
+        )
+        return list(result.scalars().all())
+
+    async def ids_with_source_on_chunks(self, chunk_ids: Collection[uuid.UUID]) -> list[uuid.UUID]:
+        """PR 57b: the requirements whose primary source is one of these
+        chunks, set aside or not, through idx_requirements_source_chunk. The
+        reconcile asks for the chunks it retired and brought back."""
+        if not chunk_ids:
+            return []
+        result = await self._session.execute(
+            select(Requirement.id)
+            .where(Requirement.source_chunk_id.in_(list(chunk_ids)))
             .order_by(Requirement.id)
         )
         return list(result.scalars().all())
@@ -88,6 +102,8 @@ class RequirementRepository:
                 Requirement.rejected_at,
                 Document.id.label("document_id"),
                 Document.doc_type,
+                Document.superseded_at.is_not(None).label("superseded"),
+                DocumentChunk.retired_at.is_not(None).label("retired"),
             )
             .join(DocumentChunk, DocumentChunk.id == Requirement.source_chunk_id)
             .join(Document, Document.id == DocumentChunk.document_id)
@@ -102,6 +118,8 @@ class RequirementRepository:
                 set_aside=row.rejected_at is not None,
                 document_id=row.document_id,
                 doc_type=row.doc_type,
+                superseded=row.superseded,
+                retired=row.retired,
             )
             for row in result.all()
         ]
@@ -136,6 +154,19 @@ class RequirementRepository:
                 )
                 .execution_options(synchronize_session=False)
             )
+
+    async def move_source_chunk(self, requirement: Requirement, chunk_id: uuid.UUID) -> None:
+        """PR 57b: an adopted requirement's primary source moves to the
+        chunk the next extraction found it in, in the replacement. Its
+        words are unchanged and nobody edited it, so updated_at is left
+        alone, as for a source mark. The loaded object is refreshed."""
+        await self._session.execute(
+            update(Requirement)
+            .where(Requirement.id == requirement.id)
+            .values(source_chunk_id=chunk_id, updated_at=Requirement.updated_at)
+            .execution_options(synchronize_session=False)
+        )
+        await self._session.refresh(requirement)
 
     async def source_marks_by_document(
         self, tender_id: uuid.UUID
@@ -522,6 +553,21 @@ class RequirementRepository:
             with_for_update={"key_share": True},
             populate_existing=True,
         )
+
+    async def submission_items_matched_to_for_update(
+        self, document_id: uuid.UUID
+    ) -> list[SubmissionItem]:
+        """PR 57b: the submission items a person matched to this document,
+        each row locked as get_submission_item_for_update locks one, in id
+        order so two writers over the same items take them in one order."""
+        result = await self._session.execute(
+            select(SubmissionItem)
+            .where(SubmissionItem.matched_document_id == document_id)
+            .order_by(SubmissionItem.id)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+        return list(result.scalars().all())
 
     async def create_submission_item(
         self,

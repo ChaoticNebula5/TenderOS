@@ -295,6 +295,61 @@ async def _same_requirement(
     return None
 
 
+async def _earlier_versions(
+    uow: UnitOfWork, document_id: uuid.UUID, cache: dict[uuid.UUID, set[uuid.UUID]]
+) -> set[uuid.UUID]:
+    """PR 57b: the versions the document replaced, directly or through
+    others, read once per document per call through supersedes_document_id
+    (uq_document_successor keeps the versions of a bid's file one line)."""
+    if document_id not in cache:
+        earlier: set[uuid.UUID] = set()
+        document = await uow.documents.get(document_id)
+        while document is not None and document.supersedes_document_id is not None:
+            if document.supersedes_document_id in earlier:
+                break
+            earlier.add(document.supersedes_document_id)
+            document = await uow.documents.get(document.supersedes_document_id)
+        cache[document_id] = earlier
+    return cache[document_id]
+
+
+async def _adopted_requirement(
+    uow: UnitOfWork,
+    tender_id: uuid.UUID,
+    draft: RequirementDraft,
+    normalized: str,
+    versions: dict[uuid.UUID, set[uuid.UUID]],
+) -> Requirement | None:
+    """PR 57b (adoption), the rule after _same_requirement's three: a live
+    requirement read from an earlier version of the draft's document, with
+    exactly the draft's normalised text. A replaced RFP's next extraction
+    then keeps the requirements it finds again, word for word, instead of
+    making each again under a new key beside the old one.
+
+    Judged by state, not by the stored mark: the row's primary source is on
+    an earlier version now, whatever reason its mark reads (a mark's reason
+    can move to another cause, or a person can clear it while the source is
+    still the old version). Rejected rows are not adopted: a person set
+    them aside. An unreviewed row must agree on category and mandatory, as
+    the third rule asks; a reviewed row has the person's flags. Never a row
+    on an unrelated document with the same words: the draft's document must
+    have replaced the row's."""
+    earlier = await _earlier_versions(uow, draft.document_id, versions)
+    if not earlier:
+        return None
+    for row in await uow.requirements.list_by_normalized_text(tender_id, normalized):
+        if row.rejected_at is not None or row.source_chunk_id is None:
+            continue
+        if not row.human_reviewed and (
+            row.category != draft.category or row.mandatory != draft.mandatory
+        ):
+            continue
+        source = await uow.documents.get_chunk(row.source_chunk_id)
+        if source is not None and source.document_id in earlier:
+            return row
+    return None
+
+
 @dataclass(frozen=True)
 class SourceMarksSettled:
     """What settle_source_marks wrote: how many requirements it marked, and
@@ -388,11 +443,23 @@ async def persist_extraction_results(
     extraction that listed it is still running; the change takes the same
     requirement-set lock, so either it marked the rows already written or
     this marks the ones written after it. No order leaves one unmarked.
+
+    PR 57b: a draft no rule above matches may be adopted
+    (_adopted_requirement): a live requirement read from an earlier version
+    of the draft's document, with the same words. It takes the draft's chunk
+    as its primary source and gains a citation on it and the draft's key;
+    its other citations stay (served as from a superseded document). It is
+    then settled with no cause beginning, read against its new source, so
+    a `replaced` mark ends when nothing else holds. Nothing projected moves
+    (the graph does not read a requirement's source), so adoption alone
+    does not bump.
     """
     persisted: list[Requirement] = []
     async with UnitOfWork() as uow:
         await uow.requirements.lock_tender_requirements(tender_id)
         created_ids: list[uuid.UUID] = []
+        adopted_ids: list[uuid.UUID] = []
+        versions: dict[uuid.UUID, set[uuid.UUID]] = {}
         created_any = False
         for draft in drafts:
             normalized = normalize_text(draft.requirement_text)
@@ -411,6 +478,14 @@ async def persist_extraction_results(
                 await uow.requirements.add_citation(same.id, draft.source_chunk_id)
                 await uow.requirements.add_key(same.id, fingerprint)
                 persisted.append(same)
+                continue
+            adopted = await _adopted_requirement(uow, tender_id, draft, normalized, versions)
+            if adopted is not None:
+                await uow.requirements.move_source_chunk(adopted, draft.source_chunk_id)
+                await uow.requirements.add_citation(adopted.id, draft.source_chunk_id)
+                await uow.requirements.add_key(adopted.id, fingerprint)
+                adopted_ids.append(adopted.id)
+                persisted.append(adopted)
                 continue
 
             created = await uow.requirements.create(
@@ -439,6 +514,14 @@ async def persist_extraction_results(
             # Requirements are graph nodes: one bump for the whole batch
             # (plan item 95). It runs before the run's project_graph step.
             await uow.tenders.bump_state_version(tender_id)
+        if adopted_ids:
+            # Written by a statement, as above (a reason that moved to
+            # another cause is in neither count): read every adopted row
+            # again.
+            await settle_source_marks(uow, adopted_ids)
+            for requirement in persisted:
+                if requirement.id in adopted_ids:
+                    await uow.session.refresh(requirement)
         await uow.commit()
     unique: dict[uuid.UUID, Requirement] = {}
     for requirement in persisted:

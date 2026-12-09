@@ -76,6 +76,9 @@ async def test_each_role_carries_its_own_source(client: TestClient, register_act
         "heading_path": [],
         "text_withheld": False,
         "text_restricted_to": None,
+        # PR 57b: in the file as it reads, and its document current.
+        "no_longer_in_file": False,
+        "document_superseded": False,
         "contact_details_masked": False,
         "text": ENGINEER_TEXT,
     }
@@ -92,6 +95,9 @@ async def test_each_role_carries_its_own_source(client: TestClient, register_act
         "heading_path": ["Key personnel"],
         "text_withheld": False,
         "text_restricted_to": None,
+        # PR 57b: in the file as it reads, and its document current.
+        "no_longer_in_file": False,
+        "document_superseded": False,
         "contact_details_masked": False,
         "text": SURVEYOR_TEXT,
     }

@@ -74,6 +74,16 @@ async def requirement_extraction_node(state: TenderState) -> dict:
     task_key = f"requirement_extraction:{workflow_run_id}"
 
     async with UnitOfWork() as uow:
+        # PR 57b: the bid's requirement-set lock first, held until this
+        # transaction commits the frozen list. Replace, remove, a kind
+        # change, a reprocess and the parse job's reconcile take the same
+        # lock and then ask which documents are being read, so either this
+        # freeze commits first and they see the document frozen and refuse,
+        # or they commit first and this lists the bid as they left it. Set
+        # lock, then the task row: no holder of the set lock takes a task
+        # row lock, so the order makes no cycle. A retry takes it too, for
+        # the moment it reads its frozen ids, so every path keeps one order.
+        await uow.requirements.lock_tender_requirements(tender_id)
         task = await uow.workflow.get_task_by_key(workflow_run_id, task_key)
         if task is None:
             task = await uow.workflow.create_task(

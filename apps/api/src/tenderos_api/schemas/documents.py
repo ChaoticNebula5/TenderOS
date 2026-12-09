@@ -43,7 +43,7 @@ class DocumentResponse(BaseModel):
     # says "not_read" until that extraction completes.
     being_read: bool = False
     # PR 54: why the parse failed, only while parse_status is "failed": one
-    # of six fixed codes and its fixed sentence, never the exception's text.
+    # of the fixed codes and its fixed sentence, never the exception's text.
     failure_code: str | None = None
     failure_message: str | None = None
     # PR 57: the person who last set the document's kind, named beside the
@@ -53,6 +53,14 @@ class DocumentResponse(BaseModel):
     kind_set_by: UUID | None = None
     kind_set_by_name: str | None = None
     kind_set_at: datetime | None = None
+    # PR 57b: the document's place among its file's versions. A replace
+    # makes a new version and marks this one superseded; only the current
+    # version counts anywhere on the bid. superseded_by_document_id is the
+    # version that replaced this one, null while it is current.
+    is_current: bool = True
+    superseded_at: datetime | None = None
+    supersedes_document_id: UUID | None = None
+    superseded_by_document_id: UUID | None = None
 
     # A workbook's unit is deliberately absent: it says how to read the
     # bid's prices, and this record is every member's. The pricing reads
@@ -84,5 +92,7 @@ def document_response(document: Document, facts: DocumentFacts) -> DocumentRespo
             "being_read": facts.being_read,
             "failure_code": facts.failure_code,
             "failure_message": ingestion_failures.message_for(facts.failure_code),
+            "is_current": document.superseded_at is None,
+            "superseded_by_document_id": facts.superseded_by_document_id,
         }
     )

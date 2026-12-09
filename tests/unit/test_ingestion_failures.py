@@ -1,10 +1,11 @@
-"""PR 54 (decision 0150): why a parse failed is one of six fixed codes, each
-with one fixed sentence (domain/ingestion_failures.py; the mapping from an
+"""PR 54 (decision 0150): why a parse failed is one of seven fixed codes
+(six until PR 57b added BEING_READ), each with one fixed sentence (domain/ingestion_failures.py; the mapping from an
 exception to a code is the worker's, jobs/ingestion_failure_mapping.py).
 
-- The six codes are written in three places that cannot import each other's
-  list safely (the model, migration 057, the messages). They must be the
-  same six.
+- The codes are written in places that cannot import each other's list
+  safely (the model, migrations 057 and 060, the messages). The model, 060
+  and the messages name the same seven; 057, which is history, the first
+  six.
 - The code comes from the stage the job was in, then the exception. Each
   mapping is a row below, written by hand.
 - No sentence is built from the exception: a sentence is the same whatever
@@ -25,6 +26,7 @@ from tenderos_backend.domain import ingestion_failures
 from tenderos_backend.domain.ingestion_failures import (
     CODES,
     MESSAGES,
+    ReparseWhileBeingReadError,
     UnsupportedDocumentTypeError,
     message_for,
 )
@@ -34,14 +36,11 @@ from tenderos_backend.domain.ingestion_failures import (
 from tenderos_worker.jobs.ingestion_failure_mapping import failure_code
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-MIGRATION = (
-    REPO_ROOT
-    / "packages/tenderos_backend/src/tenderos_backend/db/migrations/versions"
-    / "057_document_files.py"
-)
+VERSIONS = REPO_ROOT / "packages/tenderos_backend/src/tenderos_backend/db/migrations/versions"
 
 # Written by hand, sorted.
-THE_SIX = (
+THE_SEVEN = (
+    "BEING_READ",
     "FILE_PROTECTED",
     "FILE_UNREADABLE",
     "INTERNAL_ERROR",
@@ -51,21 +50,29 @@ THE_SIX = (
 )
 
 
-def _migration():
-    spec = importlib.util.spec_from_file_location("migration_057", MIGRATION)
+def _migration(file_name: str):
+    spec = importlib.util.spec_from_file_location(file_name[:-3], VERSIONS / file_name)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def test_the_model_the_migration_and_the_messages_name_the_same_six():
-    assert INGESTION_FAILURE_CODES == THE_SIX
-    assert _migration()._FAILURE_CODES == THE_SIX
-    assert sorted(MESSAGES) == list(THE_SIX)
-    assert frozenset(THE_SIX) == CODES
+def test_the_model_the_migration_and_the_messages_name_the_same_seven():
+    assert INGESTION_FAILURE_CODES == THE_SEVEN
+    assert _migration("060_document_versions.py")._FAILURE_CODES == THE_SEVEN
+    assert sorted(MESSAGES) == list(THE_SEVEN)
+    assert frozenset(THE_SEVEN) == CODES
     # Each constant is its own name, so a typo in one cannot pass.
-    for code in THE_SIX:
+    for code in THE_SEVEN:
         assert getattr(ingestion_failures, code) == code
+
+
+def test_the_earlier_migrations_copy_is_the_first_six_and_060_restores_it():
+    """057 is history: it allowed the six that existed then, and 060's
+    downgrade gives the check back exactly those."""
+    six = tuple(code for code in THE_SEVEN if code != "BEING_READ")
+    assert _migration("057_document_files.py")._FAILURE_CODES == six
+    assert _migration("060_document_versions.py")._FAILURE_CODES_BEFORE == six
 
 
 _INTEGRITY = IntegrityError("DELETE FROM document_chunks", {"id": "secret"}, Exception("fk"))
@@ -98,6 +105,9 @@ MAPPINGS = [
     (("process", UnsupportedDocumentTypeError("x")), "INTERNAL_ERROR"),
     (("process", PDFPasswordIncorrect()), "INTERNAL_ERROR"),
     (("process", RuntimeError("embedding model")), "INTERNAL_ERROR"),
+    # PR 57b (D20): the reconcile found its document being read and wrote
+    # nothing. Only the reconcile raises it, in "process".
+    (("process", ReparseWhileBeingReadError()), "BEING_READ"),
 ]
 
 
@@ -108,7 +118,7 @@ def test_the_code_for_a_stage_and_an_exception(case, code):
 
 
 def test_every_code_is_reached_by_some_mapping():
-    assert {code for _, code in MAPPINGS} == set(THE_SIX)
+    assert {code for _, code in MAPPINGS} == set(THE_SEVEN)
 
 
 def test_an_unsupported_type_is_still_a_value_error():
@@ -131,6 +141,6 @@ def test_a_sentence_never_carries_the_exceptions_text():
 
 def test_no_code_has_no_sentence_and_an_unknown_one_has_the_internal_one():
     assert message_for(None) is None
-    for code in THE_SIX:
+    for code in THE_SEVEN:
         assert message_for(code) == MESSAGES[code]
     assert message_for("IntegrityError") == MESSAGES["INTERNAL_ERROR"]

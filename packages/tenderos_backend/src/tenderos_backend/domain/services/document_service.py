@@ -1,6 +1,8 @@
+import logging
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from sqlalchemy.exc import IntegrityError
 
@@ -11,10 +13,12 @@ from tenderos_backend.core.document_kinds import (
     ExtractionState,
     extraction_state,
     is_priced,
+    is_workbook_file,
     may_set_kind,
 )
 from tenderos_backend.core.hashing import sha256_hex
 from tenderos_backend.db.models.document import CHUNK_ORIGIN_SYNTHETIC, Document, DocumentChunk
+from tenderos_backend.db.repositories.document_usage import document_usage
 from tenderos_backend.db.storage import storage
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.events.outbox_events import (
@@ -23,7 +27,7 @@ from tenderos_backend.domain.events.outbox_events import (
     document_uploaded_idempotency_key,
     document_uploaded_payload,
 )
-from tenderos_backend.domain.requirement_source import NOT_A_SOURCE
+from tenderos_backend.domain.requirement_source import NOT_A_SOURCE, REPLACED
 from tenderos_backend.domain.services import requirement_service
 from tenderos_backend.ingestion.chunk import normalize_text
 from tenderos_backend.ingestion.classify import classify_document
@@ -34,6 +38,12 @@ from tenderos_backend.ingestion.embed import embed_texts
 ACTION_DOCUMENT_REPROCESS = "document_reprocess"
 ACTION_DOCUMENT_KIND_CHANGE = "document_kind_change"
 ACTION_PRICING_UNIT_SET = "pricing_unit_set"
+# PR 57b.
+ACTION_DOCUMENT_REPLACE = "document_replace"
+ACTION_DOCUMENT_REMOVE = "document_remove"
+ACTION_SUBMISSION_ITEM_STATUS_CHANGE = "submission_item_status_change"
+
+logger = logging.getLogger(__name__)
 
 # The run step and the operation that price a bid's workbooks: both list
 # them when they start.
@@ -69,6 +79,36 @@ class PricingCheckRunningError(Exception):
 
 class NotAPricingWorkbookError(Exception):
     """A unit was set on a document commercial validation does not price."""
+
+
+class DocumentSupersededError(Exception):
+    """PR 57b: the document has been replaced by a newer version. Only the
+    current version is replaced, removed, processed again or given a kind
+    or a unit. `current_document_id` is the bid's current version of the
+    file."""
+
+    def __init__(self, current_document_id: uuid.UUID) -> None:
+        super().__init__(str(current_document_id))
+        self.current_document_id = current_document_id
+
+
+class DocumentDuplicateError(Exception):
+    """PR 57b: these bytes are already on the bid as another current
+    document, `document_id` (uq_tender_document_hash holds one current row
+    per file)."""
+
+    def __init__(self, document_id: uuid.UUID) -> None:
+        super().__init__(str(document_id))
+        self.document_id = document_id
+
+
+class DocumentInUseError(Exception):
+    """PR 57b: something on the bid rests on the document, so it is not
+    removed. `used_by` counts each kind of pointer (document_usage)."""
+
+    def __init__(self, used_by: dict[str, int]) -> None:
+        super().__init__(used_by)
+        self.used_by = used_by
 
 
 async def create_synthetic_chunk(
@@ -309,6 +349,8 @@ class DocumentFacts:
     parts_unread: int | None
     being_read: bool
     failure_code: str | None
+    # PR 57b: the version that replaced this one; None while it is current.
+    superseded_by_document_id: uuid.UUID | None = None
 
 
 async def _facts_for(uow: UnitOfWork, documents: list[Document]) -> dict[uuid.UUID, DocumentFacts]:
@@ -324,6 +366,11 @@ async def _facts_for(uow: UnitOfWork, documents: list[Document]) -> dict[uuid.UU
         coverage |= await uow.documents.extraction_coverage_for_tender(tender_id)
         being_read |= await uow.workflow.documents_being_read(tender_id)
     failure_codes = await uow.documents.failure_codes_for([d.id for d in documents])
+    # PR 57b: only a superseded version has a successor, so a list of
+    # current documents asks nothing more here.
+    successors = await uow.documents.successor_ids(
+        [d.id for d in documents if d.superseded_at is not None]
+    )
 
     facts: dict[uuid.UUID, DocumentFacts] = {}
     for document in documents:
@@ -342,17 +389,21 @@ async def _facts_for(uow: UnitOfWork, documents: list[Document]) -> dict[uuid.UU
             failure_code=(
                 failure_codes.get(document.id) if document.parse_status == "failed" else None
             ),
+            superseded_by_document_id=successors.get(document.id),
         )
     return facts
 
 
 async def list_documents_with_facts(
-    tender_id: uuid.UUID,
+    tender_id: uuid.UUID, *, include_superseded: bool = False
 ) -> list[tuple[Document, DocumentFacts]]:
     """A bid's documents, oldest first, each with its facts: the read
-    behind GET /tenders/{id}/documents."""
+    behind GET /tenders/{id}/documents. PR 57b: current versions only,
+    unless `include_superseded` adds the versions they replaced."""
     async with UnitOfWork() as uow:
-        documents = await uow.documents.list_for_tender(tender_id)
+        documents = await uow.documents.list_for_tender(
+            tender_id, include_superseded=include_superseded
+        )
         facts = await _facts_for(uow, documents)
     return [(document, facts[document.id]) for document in documents]
 
@@ -386,11 +437,28 @@ async def reprocess_document(
     PR 57: its audit row is document_reprocess. Before, it wrote the upload's
     own action, so the bid's history said a document was added each time one
     was processed again. Rows written before this keep the old action.
+
+    PR 57b (D16): refused for a superseded version (DocumentSupersededError:
+    re-reading an old file would mark its requirements text_gone for
+    nothing) and while a requirement extraction is reading the document
+    (DocumentBeingReadError: a retry of that extraction must read the
+    chunks it began with). Both are judged under the bid's requirement-set
+    lock and the document's row lock, the order replace and the kind change
+    use, so a freeze that commits first is seen. A reprocess that passed
+    here before a freeze is caught by the parse job itself (D20).
     """
     async with UnitOfWork() as uow:
-        document = await uow.documents.get(document_id)
+        found = await uow.documents.get(document_id)
+        if found is None or found.tender_id is None:
+            return None
+        tender_id = found.tender_id
+        await uow.requirements.lock_tender_requirements(tender_id)
+        document = await uow.documents.get_for_update(document_id)
         if document is None or document.tender_id is None:
             return None
+        await _refuse_superseded(uow, document)
+        if document.id in await uow.workflow.documents_being_read(tender_id):
+            raise DocumentBeingReadError()
 
         await uow.documents.update_parse_status(document_id, "queued")
         # Phase 4: without this, the ingestion job's consumer guard would
@@ -414,6 +482,14 @@ async def reprocess_document(
         )
         await uow.commit()
         return await uow.documents.get(document_id)
+
+
+async def _refuse_superseded(uow: UnitOfWork, document: Document) -> None:
+    """PR 57b: DocumentSupersededError, naming the current version, when
+    the document has been replaced."""
+    if document.superseded_at is not None:
+        current = await uow.documents.current_version_of(document)
+        raise DocumentSupersededError(current.id)
 
 
 async def _refuse_while_in_use(
@@ -455,6 +531,7 @@ async def set_document_kind(
     library's: a library document's kind is the route it was imported by.
 
     The checks, in order, all under the document's row lock:
+    0. PR 57b: the document is current (DocumentSupersededError);
     1. the kind is one a person may set on a bid (DocumentKindInvalidError);
     2. the kind it already has: nothing is written and the document is the
        answer, so a second click records nothing;
@@ -496,6 +573,9 @@ async def set_document_kind(
         document = await uow.documents.get_for_update(document_id)
         if document is None:
             return None
+        # PR 57b: a superseded version keeps the kind it had, so a replaced
+        # workbook can never be re-kinded into the open.
+        await _refuse_superseded(uow, document)
         old_kind = document.doc_type
         if old_kind == doc_type:
             return document
@@ -543,10 +623,11 @@ async def set_amount_unit(
     (rupees, lakhs or crores), or clears that (None). None is returned for a
     document that does not exist or is the library's.
 
-    Only a document commercial validation prices has a unit
-    (NotAPricingWorkbookError). The unit it already has writes nothing and
-    records nothing. Otherwise: the unit, who set it and when, and one audit
-    row, pricing_unit_set, with the unit before and after.
+    Only a current document commercial validation prices has a unit
+    (DocumentSupersededError, then NotAPricingWorkbookError). The unit it
+    already has writes nothing and records nothing. Otherwise: the unit,
+    who set it and when, and one audit row, pricing_unit_set, with the unit
+    before and after.
 
     Nothing is recomputed and no state version moves: the unit is read when
     the pricing sheets are served (the total in rupees), stored nowhere
@@ -556,6 +637,8 @@ async def set_amount_unit(
         document = await uow.documents.get_for_update(document_id)
         if document is None or document.tender_id is None:
             return None
+        # PR 57b: a replaced workbook's unit is history, like its prices.
+        await _refuse_superseded(uow, document)
         if not is_priced(document.doc_type, document.filename):
             raise NotAPricingWorkbookError()
         before = document.amount_unit
@@ -575,3 +658,330 @@ async def set_amount_unit(
         )
         await uow.commit()
         return await uow.documents.get(document_id)
+
+
+async def _send_matched_items_to_review(
+    uow: UnitOfWork,
+    document_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+) -> int:
+    """PR 57b: the submission items a person matched to a version just
+    replaced go to needs_review, each with its own
+    submission_item_status_change row (the writer's shape in
+    requirement_service.update_submission_item_status). They stay matched
+    to the old version; a person matches them to the new one with the
+    existing PATCH. Returns how many changed. Not projected: no bump."""
+    changed = 0
+    for item in await uow.requirements.submission_items_matched_to_for_update(document_id):
+        if item.status == "needs_review":
+            continue
+        matched = str(item.matched_document_id) if item.matched_document_id else None
+        before = {"status": item.status, "matched_document_id": matched}
+        await uow.requirements.update_submission_item(item.id, status="needs_review")
+        await uow.audit.create(
+            organization_id=organization_id,
+            actor_type="user",
+            actor_id=str(actor_user_id),
+            action=ACTION_SUBMISSION_ITEM_STATUS_CHANGE,
+            tender_id=item.tender_id,
+            target_type="submission_item",
+            target_id=item.id,
+            before=before,
+            after={"status": "needs_review", "matched_document_id": matched},
+        )
+        changed += 1
+    return changed
+
+
+async def replace_document(
+    document_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    *,
+    filename: str,
+    content: bytes,
+    mime_type: str | None,
+    kind: str | None,
+    may_leave: Callable[[str], bool],
+) -> tuple[Document, bool] | None:
+    """PR 57b: a newer version of a bid's document (POST
+    /documents/{id}/replacement). Returns (document, is_new): the new
+    version and True when one was written; the document the request
+    already describes and False when nothing was. None for a document that
+    does not exist or is the library's.
+
+    The checks, in order, each before any write:
+    1. `kind`, when given, is one a person may give this file
+       (DocumentKindInvalidError), as upload checks it;
+    2. under the bid's requirement-set lock and then the document's row
+       lock (the kind change's order), the document is current. A
+       superseded one whose successor has these bytes is a retried request:
+       that successor, nothing written. Otherwise DocumentSupersededError
+       naming the current version;
+    3. the bytes are its own: the document, nothing written;
+    4. `may_leave(its kind)`, and with `kind` given `may_leave(kind)` too:
+       the caller may open a document of that kind
+       (DocumentKindRestrictedError). The rule is the API's, as for the kind
+       change;
+    5. the kind that results (`kind`, or the one it has) fits the new file:
+       a pricing workbook only for a file the pricing reader opens
+       (DocumentKindInvalidError);
+    6. the bytes are not another current document of the bid
+       (DocumentDuplicateError);
+    7. nothing is reading it (_refuse_while_in_use, with both kinds).
+
+    The writes, one transaction:
+    1. the file is stored first, at upload's key, so a failure after it
+       leaves a file no row names, never a row without its file;
+    2. the old row is marked superseded; the new row is version + 1,
+       supersedes the old one, is uploaded by the caller, and has the old
+       kind (with who set it and when) or `kind` set by the caller now. No
+       unit (D13): a new workbook's figures are read again;
+    3. the outbox event that parses the new row, as any upload;
+    4. the requirements whose primary source is on the old version are
+       settled with the cause `replaced` beginning;
+    5. under the tender's row lock, taken last here, the old version's
+       evidence links with no knowledge item are set invalid and
+       unverified, and the state version moves once if any changed (the
+       graph projects both values). A pricing finding's resolve takes the
+       tender's row first and then writes its note as a chunk of the
+       workbook. The document's row lock here lets that insert through
+       (DocumentRepository.get_for_update), so a resolve that holds the
+       tender's row when this reaches it finishes first: the finding is
+       resolved, and this then sets the resolve's new link invalid with
+       the others. A resolve that starts after this commits sees the
+       workbook replaced and is refused;
+    6. the submission items matched to the old version go to review;
+    7. one audit row, document_replace, on the new row, with counts only.
+
+    Nothing that points at the old version is moved: its chunks, citations,
+    sheets and findings stay where they are, and every bid-wide reader
+    stops counting them because they are no longer current. The next
+    extraction adopts the requirements it finds again, word for word.
+    """
+    kind_chosen = kind is not None
+    if kind is not None and not may_set_kind(kind, filename):
+        raise DocumentKindInvalidError()
+    sha256 = sha256_hex(content)
+
+    async with UnitOfWork() as uow:
+        found = await uow.documents.get(document_id)
+        if found is None or found.tender_id is None:
+            return None
+        tender_id = found.tender_id
+        await uow.requirements.lock_tender_requirements(tender_id)
+        document = await uow.documents.get_for_update(document_id)
+        if document is None or document.tender_id is None:
+            return None
+        if document.superseded_at is not None:
+            successor = await uow.documents.get_successor(document.id)
+            if successor is not None and successor.sha256 == sha256:
+                return successor, False
+            current = await uow.documents.current_version_of(document)
+            raise DocumentSupersededError(current.id)
+        if document.sha256 == sha256:
+            return document, False
+        old_kind = document.doc_type
+        if not may_leave(old_kind):
+            raise DocumentKindRestrictedError(old_kind)
+        if kind is not None and not may_leave(kind):
+            raise DocumentKindRestrictedError(kind)
+        new_kind = kind if kind is not None else old_kind
+        if new_kind == DOC_TYPE_PRICING_WORKBOOK and not is_workbook_file(filename):
+            raise DocumentKindInvalidError()
+        duplicate = await uow.documents.get_by_tender_and_hash(tender_id, sha256)
+        if duplicate is not None:
+            raise DocumentDuplicateError(duplicate.id)
+        await _refuse_while_in_use(uow, document, tender_id, {old_kind, new_kind})
+
+        storage_key = f"tenders/{tender_id}/{sha256}/{filename}"
+        await storage.put(storage_key, content, content_type=mime_type)
+
+        await uow.documents.mark_superseded(document, datetime.now(UTC))
+        try:
+            replacement = await uow.documents.create(
+                tender_id=tender_id,
+                side=document.side,
+                doc_type=new_kind,
+                filename=filename,
+                storage_key=storage_key,
+                sha256=sha256,
+                mime_type=mime_type,
+                file_size_bytes=len(content),
+                version=document.version + 1,
+                supersedes_document_id=document.id,
+                uploaded_by=actor_user_id,
+                kind_set_by=actor_user_id if kind_chosen else None,
+            )
+        except IntegrityError:
+            # These bytes landed on the bid as a new upload after check 6
+            # (uq_tender_document_hash refused the second current row).
+            await uow.rollback()
+            async with UnitOfWork() as reread:
+                landed = await reread.documents.get_by_tender_and_hash(tender_id, sha256)
+            if landed is None:
+                raise
+            raise DocumentDuplicateError(landed.id) from None
+        if not kind_chosen:
+            # The kind carried, with who chose it and when (null for
+            # TenderOS's guess from the file name).
+            await uow.documents.carry_kind_setter(replacement, document)
+
+        await uow.outbox.create(
+            aggregate_type=AGGREGATE_DOCUMENT,
+            aggregate_id=replacement.id,
+            event_type=EVENT_DOCUMENT_UPLOADED,
+            payload=document_uploaded_payload(replacement.id, tender_id=tender_id),
+            idempotency_key=document_uploaded_idempotency_key(replacement.id),
+        )
+        settled = await requirement_service.settle_source_marks(
+            uow,
+            await uow.requirements.ids_with_source_on_document(document.id),
+            began=REPLACED,
+        )
+        await uow.tenders.get_for_update(tender_id)
+        links_invalid = await uow.compliance.set_item_less_links_on_document(
+            document.id, valid=False
+        )
+        if links_invalid:
+            await uow.tenders.bump_state_version(tender_id)
+        items_to_review = await _send_matched_items_to_review(
+            uow, document.id, organization_id, actor_user_id
+        )
+        await uow.audit.create(
+            organization_id=organization_id,
+            actor_type="user",
+            actor_id=str(actor_user_id),
+            action=ACTION_DOCUMENT_REPLACE,
+            tender_id=tender_id,
+            target_type="document",
+            target_id=replacement.id,
+            metadata={
+                "requirements_marked": settled.marked,
+                "links_set_invalid": links_invalid,
+                "submission_items_to_review": items_to_review,
+            },
+        )
+        await uow.commit()
+        return replacement, True
+
+
+async def remove_document(
+    document_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    *,
+    may_leave: Callable[[str], bool],
+) -> bool:
+    """PR 57b: removes a bid's document (DELETE /documents/{id}). False for
+    a document that does not exist or is the library's; True once removed.
+
+    The checks, in order, each before any write, under the bid's
+    requirement-set lock and then the document's row lock:
+    1. the document is current (DocumentSupersededError);
+    2. `may_leave(its kind)` (DocumentKindRestrictedError), as replace;
+    3. nothing is reading it (_refuse_while_in_use);
+    4. nothing rests on it: every pointer document_usage counts is zero
+       (DocumentInUseError with the counts);
+    5. when it replaced a version (D8): that version can be current again.
+       If its bytes have since come back as another current document,
+       restoring it would make two current rows of one file, which
+       uq_tender_document_hash refuses, so DocumentDuplicateError names
+       that document.
+
+    Then, one transaction: the row is deleted (its chunks, ingestion runs,
+    sheets and line items go with it by cascade). A pointer written between
+    the count and the delete makes the database refuse the delete
+    (migration 060's foreign keys); that is rolled back and answered as in
+    use, counted again. When the document was a replacement, the version it
+    replaced is current again: its requirements are settled with no cause
+    beginning (replaced ends), and its evidence links with no knowledge item
+    are set valid and verified again, the state version moving once if any
+    changed. One audit row, document_remove, with the kind and no file
+    name (D7).
+
+    After the commit, the stored file is deleted when no row names its key
+    any more: a superseded version with the same bytes and name shares it.
+
+    A replacement that has been read or priced has pointers of its own, so
+    it is refused here (D19); the way back is to replace it again with the
+    old file.
+    """
+    async with UnitOfWork() as uow:
+        found = await uow.documents.get(document_id)
+        if found is None or found.tender_id is None:
+            return False
+        tender_id = found.tender_id
+        await uow.requirements.lock_tender_requirements(tender_id)
+        document = await uow.documents.get_for_update(document_id)
+        if document is None or document.tender_id is None:
+            return False
+        await _refuse_superseded(uow, document)
+        kind = document.doc_type
+        if not may_leave(kind):
+            raise DocumentKindRestrictedError(kind)
+        await _refuse_while_in_use(uow, document, tender_id, {kind})
+        used_by = await document_usage(uow.session, document.id)
+        if used_by:
+            raise DocumentInUseError(used_by)
+        previous: Document | None = None
+        if document.supersedes_document_id is not None:
+            previous = await uow.documents.get_for_update(document.supersedes_document_id)
+            if previous is not None:
+                same_bytes = await uow.documents.get_by_tender_and_hash(tender_id, previous.sha256)
+                if same_bytes is not None and same_bytes.id != document.id:
+                    raise DocumentDuplicateError(same_bytes.id)
+
+        storage_key = document.storage_key
+        try:
+            await uow.documents.remove(document)
+        except IntegrityError:
+            await uow.rollback()
+            async with UnitOfWork() as recount:
+                used_by = await document_usage(recount.session, document_id)
+            raise DocumentInUseError(used_by) from None
+
+        restored_cleared = 0
+        links_valid = 0
+        if previous is not None:
+            await uow.documents.restore_current(previous)
+            settled = await requirement_service.settle_source_marks(
+                uow,
+                await uow.requirements.ids_with_source_on_document(previous.id),
+                began=None,
+            )
+            restored_cleared = settled.cleared
+            await uow.tenders.get_for_update(tender_id)
+            links_valid = await uow.compliance.set_item_less_links_on_document(
+                previous.id, valid=True
+            )
+            if links_valid:
+                await uow.tenders.bump_state_version(tender_id)
+        await uow.audit.create(
+            organization_id=organization_id,
+            actor_type="user",
+            actor_id=str(actor_user_id),
+            action=ACTION_DOCUMENT_REMOVE,
+            tender_id=tender_id,
+            target_type="document",
+            target_id=document_id,
+            before={"doc_type": kind},
+            metadata={
+                "restored_document_id": str(previous.id) if previous is not None else None,
+                "requirements_cleared": restored_cleared,
+                "links_set_valid": links_valid,
+            },
+        )
+        await uow.commit()
+
+    async with UnitOfWork() as uow:
+        still_named = await uow.documents.storage_key_in_use(storage_key)
+    if not still_named:
+        try:
+            await storage.delete(storage_key)
+        except Exception:
+            # The row is gone and committed; a file no row names is
+            # harmless, and the removal has happened.
+            logger.warning("document_remove: stored file not deleted", exc_info=True)
+    return True

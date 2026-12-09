@@ -14,23 +14,32 @@ Before PR 57 every .xlsx on a bid was priced, whatever it was. Now:
   names two, so it goes when either workbook is re-kinded.
 
 The readers asserted here, each through its own function: the pricing read,
-readiness, the commercial gate's counts, the final check, and drafting. The
-commercial gate node builds its target list from the same repository method
-inside a graph interrupt; it is not driven here.
+readiness, the commercial gate's counts, the final check, and drafting.
+PR 57b adds the commercial gate node itself, which builds its target list
+from the same repository method before its graph interrupt (the interrupt
+is patched to answer at once, as test_orchestration_nodes.py does).
+
+PR 57b: a replaced workbook stops counting the same way. The two list
+methods ask that the sheet's document is current as well as a workbook, so
+every reader and the gate drop the old version's sheets and findings, and a
+finding on the old version can no longer be resolved.
 
 The two workbooks are data/synthetic/tender_a's: four findings on the first,
 three on the second, one across both. Every value is fake.
 """
 
+import io
 import uuid
 from pathlib import Path
 
 import pytest
 import review_world
+from openpyxl import Workbook
 from sqlalchemy import func, select
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
 from tenderos_backend.agents.schemas.commercial import FindingExplanation
 from tenderos_backend.db.models.commercial import PricingDocument, PricingFinding
+from tenderos_backend.db.models.workflow import ApprovalGate
 from tenderos_backend.db.session import get_session
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.readiness_blockers import UNAPPROVED_REQUIRED_COMMERCIAL_ITEM
@@ -42,6 +51,7 @@ from tenderos_backend.domain.services import (
     readiness_service,
     redteam_checks,
 )
+from tenderos_backend.orchestration.nodes import commercial
 
 pytestmark = pytest.mark.asyncio
 
@@ -293,3 +303,111 @@ async def test_a_sheet_that_no_longer_counts_is_still_read_by_its_own_id():
             .where(PricingFinding.pricing_document_id == ids["first_sheet"])
         )
     assert stored == ON_FIRST
+
+
+async def _gate_targets(world: dict, monkeypatch) -> set[uuid.UUID]:
+    """The commercial gate node's targets, as it persists them on its gate:
+    the node runs once on a fresh run of the bid, its interrupt answering
+    at once."""
+    monkeypatch.setattr(commercial, "interrupt", lambda payload: {"decision": "approve"})
+    async with UnitOfWork() as uow:
+        run = await uow.workflow.create_run(
+            tender_id=world["tender"], prompt_bundle_version="test", model_config={}
+        )
+        await uow.commit()
+    await commercial.commercial_approval_gate_node(
+        {
+            "tender_id": str(world["tender"]),
+            "organization_id": str(world["org"]),
+            "workflow_run_id": str(run.id),
+            "langgraph_thread_id": run.langgraph_thread_id,
+            "status": "awaiting_commercial_approval",
+            "plan_version": 0,
+        }
+    )
+    async with get_session() as session:
+        (payload,) = (
+            await session.execute(
+                select(ApprovalGate.request_payload).where(
+                    ApprovalGate.workflow_run_id == run.id,
+                    ApprovalGate.gate_type == "commercial_approval",
+                )
+            )
+        ).scalars()
+    # One active run per bid: this one ends, so the gate can be asked again.
+    async with UnitOfWork() as uow:
+        await uow.workflow.update_run_status(run.id, "cancelled")
+        await uow.commit()
+    assert {target["target_type"] for target in payload["targets"]} <= {"pricing_finding"}
+    return {uuid.UUID(target["target_id"]) for target in payload["targets"]}
+
+
+def _workbook(tag: str) -> bytes:
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Schedule"
+    sheet.append(["Item", "Unit Cost", "Quantity", "Line Total", "Currency"])
+    sheet.append([f"Supervision {tag}", 10, 2, "=B2*C2", "INR"])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+async def test_the_commercial_gate_lists_only_the_findings_that_count(monkeypatch):
+    world = await review_world.bid()
+    ids = await _two_workbooks_validated(world)
+    _, findings = await _stored(world["tender"])
+    assert await _gate_targets(world, monkeypatch) == {f.id for f in findings}
+
+    await _set_kind(world, ids["first"], "annexure")
+
+    on_second = {f.id for f in findings if f.pricing_document_id == ids["second_sheet"]}
+    assert len(on_second) == ON_SECOND
+    assert await _gate_targets(world, monkeypatch) == on_second
+
+
+async def test_a_replaced_workbook_stops_counting_for_every_reader_and_the_gate(monkeypatch):
+    world = await review_world.bid()
+    ids = await _two_workbooks_validated(world)
+    tender_id = world["tender"]
+    _, findings = await _stored(tender_id)
+    on_first = [f for f in findings if f.pricing_document_id == ids["first_sheet"]]
+    on_second = [f for f in findings if f.pricing_document_id == ids["second_sheet"]]
+    await commercial_service.resolve_pricing_finding(on_second[0].id, world["actor"])
+
+    # The corrected workbook, not yet validated: the old version's sheet and
+    # findings stop counting, and nothing of the new one counts yet.
+    new, is_new = await document_service.replace_document(
+        ids["first"],
+        world["org"],
+        world["actor"],
+        filename=FIRST,
+        content=_workbook(uuid.uuid4().hex),
+        mime_type=XLSX,
+        kind=None,
+        may_leave=lambda _kind: True,
+    )
+    assert is_new and new.doc_type == "pricing_workbook"
+
+    second_only = {f.id for f in on_second}
+    after = await _every_reader(tender_id)
+    assert after == {
+        "pricing read: sheets": {ids["second_sheet"]},
+        "pricing read: findings": second_only,
+        "readiness: open findings": 2,
+        "readiness: blocked on": after["readiness: blocked on"],
+        "gate: findings": 3,
+        "gate: pending": 2,
+        "final check: findings": second_only - {on_second[0].id},
+        "drafting: facts": 1,
+    }
+    assert after["readiness: blocked on"] <= {str(i) for i in second_only}
+    assert await _gate_targets(world, monkeypatch) == second_only
+
+    # A finding on the old version can no longer be resolved; it is stored,
+    # unchanged.
+    with pytest.raises(commercial_service.PricingFindingSupersededError):
+        await commercial_service.resolve_pricing_finding(on_first[0].id, world["actor"])
+    _, kept = await _stored(tender_id)
+    assert {f.id for f in kept} == {f.id for f in findings}
+    assert not next(f for f in kept if f.id == on_first[0].id).resolved

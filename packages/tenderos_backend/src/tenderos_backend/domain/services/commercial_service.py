@@ -14,6 +14,8 @@ from tenderos_backend.db.models.commercial import (
     PricingFinding,
     PricingLineItem,
 )
+from tenderos_backend.db.models.compliance import DOCUMENT_EXCERPT
+from tenderos_backend.db.repositories.commercial import finding_sheet_ids
 from tenderos_backend.db.storage import storage
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services.document_service import create_synthetic_chunk
@@ -43,6 +45,12 @@ class PricingDocumentNotFoundError(Exception):
 
 class PricingFindingNotFoundError(Exception):
     pass
+
+
+class PricingFindingSupersededError(Exception):
+    """PR 57b: the finding is on a workbook that has been replaced. It is
+    the record of the old file, not something to act on: the replacement's
+    own check finds what is still wrong."""
 
 
 def _fingerprint(*parts: str) -> str:
@@ -219,12 +227,18 @@ async def evaluate_commercial_for_tender(
     document given another kind is not priced by the next check; its stored
     sheets and findings stop counting through the repository's two list
     methods, and nothing is deleted.
+
+    PR 57b: list_for_tender answers current versions only, so a replaced
+    workbook is not priced. A finding on a later version's sheet has its
+    workbook in its identity (pricing_checks.finding_fingerprint).
     """
     async with UnitOfWork() as uow:
         documents = await uow.documents.list_for_tender(tender_id)
     workbooks = [d for d in documents if is_priced(d.doc_type, d.filename)]
 
     document_rows: list[_DocumentRows] = []
+    # sheet id -> (its workbook's document id, that document's version).
+    sheet_documents: dict[str, tuple[str, int]] = {}
     for document in workbooks:
         content = await storage.get(document.storage_key)
         cells = parse_pricing_workbook(content)
@@ -235,6 +249,7 @@ async def evaluate_commercial_for_tender(
             cells_by_sheet.setdefault(cell.sheet_name, []).append(cell)
 
         for pricing_document in pricing_documents:
+            sheet_documents[str(pricing_document.id)] = (str(document.id), document.version)
             sheet_cells = cells_by_sheet.get(pricing_document.sheet_name, [])
             rows, grand_total = group_rows(sheet_cells)
             document_rows.append(_DocumentRows(pricing_document.id, rows, grand_total))
@@ -249,7 +264,7 @@ async def evaluate_commercial_for_tender(
         # duplicate delivery of one) pays only for findings that are new.
         # The lookup runs in its own short transaction so no transaction is
         # held open across the LLM call below.
-        fingerprint = finding_fingerprint(str(tender_id), draft)
+        fingerprint = finding_fingerprint(str(tender_id), draft, sheet_documents)
         async with UnitOfWork() as uow:
             stored = await uow.commercial.get_pricing_finding_by_fingerprint(tender_id, fingerprint)
         if stored is not None:
@@ -331,7 +346,7 @@ async def _materialize_one_pricing_evidence_link(
     )
     await uow.compliance.create_evidence_link(
         tender_id=finding.tender_id,
-        source_kind="document_excerpt",
+        source_kind=DOCUMENT_EXCERPT,
         content_fingerprint=fingerprint,
         source_chunk_id=chunk.id,
         excerpt=finding.note,
@@ -420,6 +435,19 @@ async def resolve_pricing_finding_in_uow(
     # Read again under the tender's lock: a resolve of the same finding that
     # committed while this one waited is seen (its evidence link too).
     await uow.session.refresh(finding)
+    # PR 57b: a finding on a replaced workbook is not resolved. Read under
+    # the tender's lock, which a replace takes, after its other writes,
+    # before it sets links on the old version invalid. A replace that has
+    # not committed is not seen here, so this resolve goes on: its note's
+    # chunk is inserted on the workbook (the replace's lock on the document
+    # row lets a row naming the document through), it commits, and the
+    # replace, which was waiting for the tender, then sets this resolve's
+    # new link invalid with the others. Only a resolve that starts after
+    # the replace has committed sees the workbook replaced. A finding whose
+    # workbook was only given another kind is resolved as before (PR 57):
+    # the kind can come back.
+    if await uow.commercial.superseded_sheet_ids(finding_sheet_ids(finding)):
+        raise PricingFindingSupersededError()
 
     before = {"resolved": finding.resolved}
     updated = await uow.commercial.update_pricing_finding(pricing_finding_id, resolved=True)

@@ -5,7 +5,7 @@ state or a failure code added on one side fails here until the other has it.
 
 from typing import get_args
 
-from client_ts import client_field_union, client_union
+from client_ts import CLIENT_TS, client_field_union, client_union
 from tenderos_api.schemas.commercial import AmountUnit
 from tenderos_backend.core.document_kinds import (
     BID_SETTABLE_KINDS,
@@ -13,6 +13,7 @@ from tenderos_backend.core.document_kinds import (
     RestrictedTo,
 )
 from tenderos_backend.db.models.document import AMOUNT_UNITS
+from tenderos_backend.db.models.requirement import SOURCE_MARK_REASONS
 from tenderos_backend.domain.ingestion_failures import CODES
 
 
@@ -56,3 +57,37 @@ def test_the_clients_line_item_states_are_the_two_the_api_serves():
         "ready",
         "validate_again",
     ]
+
+
+def test_the_client_names_the_three_reasons_a_source_is_marked_for():
+    """PR 57b: a requirement's source_mark_reason, also its readiness
+    blocker's reason."""
+    assert sorted(client_union("SourceMarkReason")) == sorted(SOURCE_MARK_REASONS)
+    assert sorted(SOURCE_MARK_REASONS) == ["not_a_source", "replaced", "text_gone"]
+
+
+def test_the_client_has_the_replace_and_remove_types():
+    """PR 57b: the version fields on a document, the two flags on a cited
+    source and on evidence, the four refusal codes, and the two calls."""
+    source = CLIENT_TS.read_text(encoding="utf-8")
+    for field in (
+        "is_current?: boolean;",
+        "superseded_at?: string | null;",
+        "supersedes_document_id?: string | null;",
+        "superseded_by_document_id?: string | null;",
+    ):
+        assert field in source, field
+    assert source.count("no_longer_in_file?: boolean;") == 2
+    assert source.count("document_superseded?: boolean;") == 2
+    for code in (
+        "DOCUMENT_SUPERSEDED",
+        "DOCUMENT_DUPLICATE",
+        "DOCUMENT_IN_USE",
+        "PRICING_FINDING_SUPERSEDED",
+    ):
+        assert f'export const {code} = "{code}";' in source, code
+    assert "export function replaceDocument(" in source
+    assert "export function removeDocument(documentId: string): Promise<void>" in source
+    assert "`/documents/${documentId}/replacement`" in source
+    assert '{ method: "DELETE" }' in source
+    assert "?include_superseded=true" in source

@@ -10,7 +10,12 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tenderos_backend.core.document_kinds import TextAccess
-from tenderos_backend.db.models.compliance import ComplianceEntry, ComplianceEvidence, EvidenceLink
+from tenderos_backend.db.models.compliance import (
+    DOCUMENT_EXCERPT,
+    ComplianceEntry,
+    ComplianceEvidence,
+    EvidenceLink,
+)
 from tenderos_backend.db.models.document import CHUNK_ORIGIN_SYNTHETIC, Document, DocumentChunk
 from tenderos_backend.db.models.knowledge import KnowledgeItem, PastProject
 from tenderos_backend.db.models.requirement import Requirement
@@ -22,7 +27,10 @@ class EvidenceSourceRow:
     """One evidence link as ComplianceRepository.evidence_sources read it.
     `excerpt` is None when the link has none (has_excerpt False) or when the
     caller may not load it. The location and document fields are None for a
-    link with no chunk."""
+    link with no chunk. PR 57b: `no_longer_in_file` is whether the chunk is
+    retired (the file as it now reads no longer holds it), and
+    `document_superseded` whether its document has a newer version; both
+    False for a link with no chunk."""
 
     evidence_link_id: uuid.UUID
     source_kind: str
@@ -47,6 +55,8 @@ class EvidenceSourceRow:
     client_name: str | None
     start_date: date | None
     end_date: date | None
+    no_longer_in_file: bool = False
+    document_superseded: bool = False
 
 
 class ComplianceRepository:
@@ -83,6 +93,36 @@ class ComplianceRepository:
         self._session.add(link)
         await self._session.flush()
         return link
+
+    async def set_item_less_links_on_document(self, document_id: uuid.UUID, *, valid: bool) -> int:
+        """PR 57b: the evidence links on the document's chunks that have no
+        knowledge item (a resolved pricing finding's note is the only kind
+        on a bid document), set invalid and unverified when the document is
+        replaced, or valid and verified again when the replacement is
+        removed (D8). Those are the stored values every reader already
+        judges such a link by, so no reader changes.
+
+        Exact both ways because only _materialize_one_pricing_evidence_link
+        (which creates them valid and verified), the replace and the
+        restore write these two values on a link with no knowledge item
+        (tests/unit/test_item_less_link_writers.py). Links with a knowledge
+        item are the library's evidence and are never touched here. Returns
+        how many links changed, so the caller bumps the state version only
+        then (the graph projects both values)."""
+        status = "valid" if valid else "invalid"
+        chunks = select(DocumentChunk.id).where(DocumentChunk.document_id == document_id)
+        result = await self._session.execute(
+            update(EvidenceLink)
+            .where(
+                EvidenceLink.knowledge_item_id.is_(None),
+                EvidenceLink.source_chunk_id.in_(chunks),
+                or_(EvidenceLink.validity_status != status, EvidenceLink.verified != valid),
+            )
+            .values(validity_status=status, verified=valid)
+            .returning(EvidenceLink.id)
+            .execution_options(synchronize_session="fetch")
+        )
+        return len(result.all())
 
     async def get_evidence_link(self, evidence_link_id: uuid.UUID) -> EvidenceLink | None:
         return await self._session.get(EvidenceLink, evidence_link_id)
@@ -395,17 +435,30 @@ class ComplianceRepository:
         (documents.loadable_text): an excerpt this caller may not read comes
         back None and never leaves the database. The kind is read through
         the live chunk, at request time, so a document re-kinded later is
-        judged by its kind now. A link with no chunk (a sentence
-        talent_service wrote, or a chunk a re-parse removed) has no document
-        to judge it by and is read as stored.
+        judged by its kind now.
+
+        A link with no chunk has no document to judge it by. One with a
+        knowledge item (a sentence talent_service wrote) is read as stored.
+        PR 57b: a document excerpt with no chunk is withheld from every
+        role and its excerpt is never selected: it is text copied from a
+        document nobody can name, so no rule can say who may read it.
+        Migration 060 keeps a link's chunk from being deleted, so this is
+        the second guard, not the first.
         """
         ids = set(evidence_link_ids)
         if not ids:
             return {}
         on_bid = Document.tender_id.is_not(None)
         no_chunk = DocumentChunk.id.is_(None)
+        stranded = sa.and_(no_chunk, EvidenceLink.source_kind == DOCUMENT_EXCERPT)
         excerpt = sa.case(
-            (sa.or_(no_chunk, loadable_text(access, on_bid=on_bid)), EvidenceLink.excerpt),
+            (
+                sa.or_(
+                    sa.and_(no_chunk, sa.not_(stranded)),
+                    loadable_text(access, on_bid=on_bid),
+                ),
+                EvidenceLink.excerpt,
+            ),
             else_=None,
         )
         result = await self._session.execute(
@@ -427,6 +480,8 @@ class ComplianceRepository:
                 Document.doc_type,
                 Document.page_count,
                 on_bid.label("on_bid"),
+                DocumentChunk.retired_at.is_not(None).label("retired"),
+                Document.superseded_at.is_not(None).label("superseded"),
                 KnowledgeItem.title,
                 KnowledgeItem.valid_until,
                 PastProject.knowledge_item_id.label("past_project_id"),
@@ -466,6 +521,8 @@ class ComplianceRepository:
                 client_name=row.client_name,
                 start_date=row.start_date,
                 end_date=row.end_date,
+                no_longer_in_file=bool(row.retired),
+                document_superseded=bool(row.superseded),
             )
             for row in result
         }

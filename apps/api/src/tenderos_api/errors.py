@@ -1,3 +1,5 @@
+from collections.abc import Mapping
+
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import JSONResponse, Response
@@ -15,7 +17,7 @@ class APIError(Exception):
         message: str,
         *,
         headers: dict[str, str] | None = None,
-        details: dict[str, str | None] | None = None,
+        details: Mapping[str, object] | None = None,
     ) -> None:
         self.status_code = status_code
         self.code = code
@@ -26,7 +28,8 @@ class APIError(Exception):
         # Machine-readable facts a client acts on (the active run's id on
         # WORKFLOW_RUN_ACTIVE), sent as error.details only when set, so every
         # other error's body is unchanged. A value may be None where the fact
-        # is "nobody" (GATE_ALREADY_DECIDED on a gate a cancel closed).
+        # is "nobody" (GATE_ALREADY_DECIDED on a gate a cancel closed). PR
+        # 57b: a value may be an object of counts (DOCUMENT_IN_USE's used_by).
         self.details = details
 
 
@@ -105,6 +108,61 @@ class DocumentBeingReadAPIError(APIError):
             409,
             "DOCUMENT_BEING_READ",
             "TenderOS is reading this document now. Try again when that has finished.",
+        )
+
+
+class DocumentSupersededAPIError(APIError):
+    # PR 57b: the document has been replaced by a newer version, and only
+    # the current version can be replaced, removed, processed again or given
+    # a kind or a unit. details.current_document_id is the bid's current
+    # version of the file, when the route knows it.
+    def __init__(self, current_document_id: str | None = None) -> None:
+        super().__init__(
+            409,
+            "DOCUMENT_SUPERSEDED",
+            "This document has been replaced by a newer version. Use the current version.",
+            details=(
+                {"current_document_id": current_document_id}
+                if current_document_id is not None
+                else None
+            ),
+        )
+
+
+class DocumentDuplicateAPIError(APIError):
+    # PR 57b: the file is already on the bid as another current document.
+    # details.document_id is that document.
+    def __init__(self, document_id: str) -> None:
+        super().__init__(
+            409,
+            "DOCUMENT_DUPLICATE",
+            "This file is already on the bid as another document.",
+            details={"document_id": document_id},
+        )
+
+
+class DocumentInUseAPIError(APIError):
+    # PR 57b: something on the bid rests on this document (a requirement
+    # read from it, a citation, evidence, a pricing finding...), so it is
+    # not removed. details.used_by counts each kind of pointer.
+    def __init__(self, used_by: Mapping[str, int]) -> None:
+        super().__init__(
+            409,
+            "DOCUMENT_IN_USE",
+            "This document cannot be removed: the bid uses what TenderOS read from it. "
+            "Replace it with a newer version instead.",
+            details={"used_by": dict(used_by)},
+        )
+
+
+class PricingFindingSupersededAPIError(APIError):
+    # PR 57b: the finding is on a pricing workbook that has been replaced.
+    def __init__(self) -> None:
+        super().__init__(
+            409,
+            "PRICING_FINDING_SUPERSEDED",
+            "This finding is on a pricing workbook that has been replaced. "
+            "Check the current workbook instead.",
         )
 
 

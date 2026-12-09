@@ -91,9 +91,9 @@ REASONS: dict[str, tuple[str | None, ...]] = {
     REANALYSIS_NOT_APPLIED: ("item_selected", "item_deselected", "item_gone"),
     # PR 57: the reason is the requirement's stored source mark
     # (domain/requirement_source.py), a state of its source and never what
-    # somebody did. One reason is readable in PR 57; the other two arrive
-    # with the columns that make them true.
-    REQUIREMENT_SOURCE_NEEDS_REVIEW: ("not_a_source",),
+    # somebody did. PR 57b: all three, since migration 060 added the
+    # columns that make replaced and text_gone true.
+    REQUIREMENT_SOURCE_NEEDS_REVIEW: ("not_a_source", "replaced", "text_gone"),
     STALE_GRAPH_PROJECTION: ("behind", "unreachable"),
 }
 

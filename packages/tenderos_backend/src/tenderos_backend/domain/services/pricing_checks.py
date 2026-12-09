@@ -1,6 +1,7 @@
 import decimal
 import math
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -612,5 +613,41 @@ def check_cross_doc_mismatch(
     return findings
 
 
-def finding_fingerprint(tender_id: str, finding: PricingFindingDraft) -> str:
-    return _fingerprint(tender_id, finding.finding_type, ",".join(sorted(finding.cell_refs)))
+def draft_sheet_ids(finding: PricingFindingDraft) -> set[str]:
+    """Every sheet a draft is about, as the strings its references hold:
+    its own sheet, and for a cross-sheet draft the two its references name.
+    The draft's counterpart of the repository's finding_sheet_ids."""
+    sheets: set[str] = set()
+    if finding.pricing_document_id is not None:
+        sheets.add(str(finding.pricing_document_id))
+    for ref in (finding.item_a_ref, finding.item_b_ref):
+        named = ref.get("pricing_document_id") if isinstance(ref, dict) else None
+        if isinstance(named, str):
+            sheets.add(named)
+    return sheets
+
+
+def finding_fingerprint(
+    tender_id: str,
+    finding: PricingFindingDraft,
+    sheet_documents: Mapping[str, tuple[str, int]] | None = None,
+) -> str:
+    """A finding's identity on its bid: the same fault on the same cells is
+    the same finding at every re-validation, so its state and explanation
+    are kept and no model call is made again.
+
+    PR 57b: `sheet_documents` maps a sheet id to its workbook's document id
+    and version. When any sheet the draft names is on a later version (a
+    replacement), the sorted ids of the draft's workbooks join the hashed
+    text, so the corrected workbook's fault on the same cells is a new
+    finding and not the old one met again. A version 1 workbook hashes
+    exactly as before, so no finding stored before this moves."""
+    parts = [tender_id, finding.finding_type, ",".join(sorted(finding.cell_refs))]
+    named = [
+        sheet_documents[sheet]
+        for sheet in draft_sheet_ids(finding)
+        if sheet_documents is not None and sheet in sheet_documents
+    ]
+    if any(version > 1 for _, version in named):
+        parts.append(",".join(sorted({document_id for document_id, _ in named})))
+    return _fingerprint(*parts)

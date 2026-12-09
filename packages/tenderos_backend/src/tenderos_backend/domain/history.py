@@ -112,6 +112,12 @@ HISTORY_ACTIONS: dict[str, Shown] = {
     # the document's record, which every member reads. The two kinds are in
     # before and after, which this read never serves.
     "document_kind_change": Shown("document_kind_changed", "documents"),
+    # PR 57b: a newer version of a document, and a document removed. Not
+    # pricing for the same reason: a workbook's record is every member's.
+    # The row of a removal names a document that is gone, so its label is
+    # null, as for any target removed since (PR 52).
+    "document_replace": Shown("document_replaced", "documents"),
+    "document_remove": Shown("document_removed", "documents"),
     # The run
     "create_workflow_run": Shown("run_started", "run"),
     "cancel_workflow_run": Shown("run_cancelled", "run"),

@@ -121,6 +121,13 @@ class PricingFinding(UUIDPrimaryKeyMixin, Base):
             "severity IN ('critical','major','minor')", name="ck_pricing_finding_severity"
         ),
         UniqueConstraint("tender_id", "content_fingerprint", name="uq_pricing_finding_fingerprint"),
+        # PR 57b (migration 060): a sheet is not deleted while a finding
+        # names it, and every deleted sheet looks its findings up here.
+        Index(
+            "idx_pricing_findings_pricing_document",
+            "pricing_document_id",
+            postgresql_where=text("pricing_document_id IS NOT NULL"),
+        ),
     )
 
     tender_id: Mapped[uuid.UUID] = mapped_column(
@@ -133,9 +140,10 @@ class PricingFinding(UUIDPrimaryKeyMixin, Base):
     # below); set at creation time for every other finding type. See
     # migration 015's own docstring for why this is a real provenance
     # gap being closed, not only grounding enablement, and why it can't
-    # be backfilled for pre-existing rows.
+    # be backfilled for pre-existing rows. PR 57b (migration 060): no ON
+    # DELETE. The sheet cannot be deleted while a finding names it.
     pricing_document_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("pricing_documents.id", ondelete="SET NULL"), nullable=True
+        UUID(as_uuid=True), ForeignKey("pricing_documents.id"), nullable=True
     )
     item_a_ref: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     item_b_ref: Mapped[dict | None] = mapped_column(JSONB, nullable=True)

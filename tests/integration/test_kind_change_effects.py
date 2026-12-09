@@ -203,8 +203,8 @@ async def test_away_marks_the_documents_live_requirements_and_back_clears_them()
     assert blocker["facts"] == {"requirement_count": 2, "document_kind": "bidder_document"}
     assert blocker["labels"] == {"file_name": "annex.docx"}
     assert readiness_wording.render(blocker).message == (
-        "2 requirements were read from 'annex.docx'. It is one of your own documents, which "
-        "TenderOS does not read requirements from. Confirm, edit or set aside each one."
+        "TenderOS took 2 requirements from 'annex.docx', which is one of your own documents. "
+        "Requirements are not taken from that kind of file. Confirm, edit or set aside each one."
     )
 
     # Between two kinds that are both not sources: nothing begins, nothing
@@ -214,7 +214,7 @@ async def test_away_marks_the_documents_live_requirements_and_back_clears_them()
     assert (await _kind_row(annex)).event_metadata["requirements_marked"] == 0
     (blocker,) = (await _review_blockers(world["tender"]))[0]
     assert blocker["facts"]["document_kind"] == "resume"
-    assert "It is a resume, which" in readiness_wording.render(blocker).message
+    assert "which is a resume." in readiness_wording.render(blocker).message
 
     # Back to a source: the marks go, and so does the blocker.
     assert (await _set_kind(world, annex, "annexure")) is not None
@@ -235,8 +235,8 @@ async def test_one_requirement_reads_as_one():
     await _set_kind(world, workbook, "pricing_workbook")
     (blocker,) = (await _review_blockers(world["tender"]))[0]
     assert readiness_wording.render(blocker).message == (
-        "1 requirement was read from 'list.xlsx'. It is a pricing workbook, which TenderOS "
-        "does not read requirements from. Confirm, edit or set it aside."
+        "TenderOS took 1 requirement from 'list.xlsx', which is a pricing workbook. "
+        "Requirements are not taken from that kind of file. Confirm, edit or set it aside."
     )
 
 
@@ -267,9 +267,9 @@ async def test_a_kind_the_code_does_not_know_is_no_kind_in_the_blocker(stored_ki
     (blocker,) = [b for b in result.blockers if b["category"] == NEEDS_REVIEW]
     assert blocker["facts"] == {"requirement_count": 1, "document_kind": None}
     assert readiness_wording.render(blocker).message == (
-        "1 requirement was read from 'photos.pdf'. It is a document of a kind TenderOS does "
-        "not know, which TenderOS does not read requirements from. Confirm, edit or set it "
-        "aside."
+        "TenderOS took 1 requirement from 'photos.pdf', which is a document of a kind "
+        "TenderOS does not know. Requirements are not taken from that kind of file. Confirm, "
+        "edit or set it aside."
     )
     assert stored_kind not in json.dumps(result.blockers, default=str)
 

@@ -1,10 +1,18 @@
 import logging
 import uuid
+from datetime import UTC, datetime
 
-from tenderos_backend.db.models.document import CHUNK_ORIGIN_PARSED
+from tenderos_backend.db.models.document import CHUNK_ORIGIN_PARSED, DocumentChunk
 from tenderos_backend.db.storage import storage
 from tenderos_backend.db.unit_of_work import UnitOfWork
-from tenderos_backend.domain.ingestion_failures import Stage, UnsupportedDocumentTypeError
+from tenderos_backend.domain.ingestion_failures import (
+    BEING_READ,
+    ReparseWhileBeingReadError,
+    Stage,
+    UnsupportedDocumentTypeError,
+)
+from tenderos_backend.domain.requirement_source import TEXT_GONE
+from tenderos_backend.domain.services import requirement_service
 from tenderos_backend.ingestion.chunk import ChunkDraft, ExtractedBlock, build_chunks
 from tenderos_backend.ingestion.embed import embed_texts
 from tenderos_backend.ingestion.parse_docx import parse_docx
@@ -42,69 +50,88 @@ def _extract_blocks(
 async def _persist_chunks(
     uow: UnitOfWork, document_id: uuid.UUID, drafts: list[ChunkDraft], embeddings: list[list[float]]
 ) -> None:
-    """Major finding #9's real fix: reconcile by content_hash instead of a
-    blanket delete-then-reinsert. The old shape deleted every existing
-    chunk unconditionally, then recreated them all with fresh ids - safe
-    for the chunks THEMSELVES (delete+insert of the same key never trips
-    document_chunks' own UNIQUE constraints, within one transaction), but
-    real, reachable damage for every OTHER table that cites a chunk by id:
-    `Requirement.source_chunk_id` has no `ondelete` at all (NOT NULL, so
-    Postgres blocks the delete outright with a real FK violation -
-    reachable via the ALREADY-BUILT, already-tested POST /documents/{id}/
-    reprocess route, no guard anywhere stops reprocessing a document that
-    already has real extracted requirements); `KnowledgeItem`/
-    `EvidenceLink.source_chunk_id` use `SET NULL`, so THEIR reprocessing
-    silently succeeds while quietly severing every citation - two
-    different failure modes, confirmed by reading every FK to document_
-    chunks directly, not assumed from the entry's own original framing.
+    """Reconcile a new parse with the document's parsed chunks (PR 57b; major
+    finding #9 and plan item 83 before it).
 
-    document_chunks already carries a UNIQUE (document_id, content_hash)
-    constraint - a chunk whose content_hash still matches a fresh
-    re-parse IS the same chunk, by this project's own existing identity
-    rule, not a new one that happens to look similar. Reusing its row (via
-    update_chunk, same id) rather than deleting and reinserting means
-    every FK pointing at it - the NOT-NULL-blocked ones and the
-    SET-NULL-silenced ones alike - is simply never disturbed for
-    unchanged content, which is the overwhelmingly common real trigger
-    for reprocessing (a retry after a transient parse failure, not a
-    genuinely edited source document). Only chunks whose content is
-    genuinely NEW get inserted; only chunks whose content is genuinely
-    GONE get deleted - and a delete at that point is correct, not a
-    regression: a citation pointing at content no longer in the source
-    document SHOULD go stale (blocked for Requirement, nulled for
-    KnowledgeItem/EvidenceLink) exactly as it does today, since the fact
-    it cited may no longer be true. Real content changes that still hit
-    the Requirement block are a narrower, legitimate failure now, not
-    fixed further here - a stale requirement citation needs a human to
-    look at it, which is a real, separate re-extraction-cascade question,
-    not something this fix silently papers over.
+    A chunk row is never deleted. Every other table that names a chunk by id
+    (a requirement's source and citations, a submission item, a role, an
+    evidence link, a knowledge item) keeps naming the same row whatever the
+    new parse holds. Before PR 57b a chunk the new parse no longer produced
+    was deleted: that failed on a requirement's source for ever (PR 54's
+    known limitation) and silently took citations and evidence with it.
 
-    Plan item 83 corrects two things above. The reconcile covers only the
-    parser's own chunks (origin "parsed"): a synthetic chunk, added later
-    by pricing grounding or certification import, was never in the file,
-    so the new parse can never contain it, and deleting it was wrong. And
-    the evidence links' SET NULL does not always succeed silently: a
-    pricing link has no knowledge item, so losing its chunk broke
-    ck_evidence_link_has_source, which failed the parse on every retry and
-    left the bid unable to start a run (observed on the fake stack).
+    1. Read the document's parsed rows, retired ones too. Synthetic chunks
+       (a finding's note, a certification row) were never in the file, so
+       the parse never touches them.
+    2. Match each draft to a row by content_hash. A retired row matched here
+       is brought back: the same row, the same id.
+    3. Match what is left by text alone, each row once, in reading order.
+       content_hash covers the place as well as the text, so a paragraph
+       that only moved has a new hash; this keeps its row and every pointer
+       at it, and gives it the new place and hash.
+    4. Park every parsed row at -(index + 1) (park_parsed_chunks), then
+       write the matched rows' new text, retire the rows nothing matched
+       (a time, no vector), and insert the drafts nothing matched at their
+       final index.
+    5. Number them: live rows 0 to n-1 in the new reading order, retired
+       rows from n in their previous order. No row ever meets another's
+       index on the way, whatever moved.
+    6. For a bid's document, settle the source marks of the requirements
+       whose primary source was retired here (text_gone began) or brought
+       back (nothing began; a mark whose cause ended is cleared or moved).
+
+    A bid's document is reconciled under the bid's requirement-set lock,
+    the lock requirement extraction takes while it freezes the documents it
+    will read. Holding it, the reconcile refuses a document on a running
+    extraction's list (ReparseWhileBeingReadError, D20): a retry of that
+    extraction must read the chunks it began with. It refuses before it
+    writes anything.
     """
-    existing_by_hash = {
-        chunk.content_hash: chunk
-        for chunk in await uow.documents.list_chunks_for_document(
-            document_id, origin=CHUNK_ORIGIN_PARSED
-        )
-    }
-    reused_ids: set[uuid.UUID] = set()
+    document = await uow.documents.get(document_id)
+    tender_id = document.tender_id if document is not None else None
+    if tender_id is not None:
+        await uow.requirements.lock_tender_requirements(tender_id)
+        if document_id in await uow.workflow.documents_being_read(tender_id):
+            raise ReparseWhileBeingReadError()
 
-    for chunk_index, (draft, embedding) in enumerate(zip(drafts, embeddings, strict=True)):
-        existing = existing_by_hash.get(draft.content_hash)
-        if existing is not None:
-            reused_ids.add(existing.id)
-            await uow.documents.update_chunk(
-                existing.id,
-                chunk_index=chunk_index,
+    rows = await uow.documents.list_chunks_for_document(
+        document_id, origin=CHUNK_ORIGIN_PARSED, include_retired=True
+    )
+    was_retired = {row.id for row in rows if row.retired_at is not None}
+
+    # 2 and 3: which row each draft is.
+    matched: dict[int, DocumentChunk] = {}
+    used: set[uuid.UUID] = set()
+    by_hash = {row.content_hash: row for row in rows}
+    for position, draft in enumerate(drafts):
+        row = by_hash.get(draft.content_hash)
+        if row is not None and row.id not in used:
+            matched[position] = row
+            used.add(row.id)
+    by_text: dict[str, list[DocumentChunk]] = {}
+    for row in rows:  # index order: reading order of the parse that made them
+        if row.id not in used:
+            by_text.setdefault(row.normalized_text, []).append(row)
+    for position, draft in enumerate(drafts):
+        if position in matched:
+            continue
+        candidates = by_text.get(draft.normalized_text)
+        if candidates:
+            row = candidates.pop(0)
+            matched[position] = row
+            used.add(row.id)
+
+    # 4: park, write, retire, insert.
+    await uow.documents.park_parsed_chunks(document_id)
+    numbered: list[tuple[DocumentChunk, int]] = []
+    for position, (draft, embedding) in enumerate(zip(drafts, embeddings, strict=True)):
+        row = matched.get(position)
+        if row is not None:
+            await uow.documents.revise_chunk(
+                row,
                 chunk_text=draft.chunk_text,
                 normalized_text=draft.normalized_text,
+                content_hash=draft.content_hash,
                 page_num=draft.page_num,
                 sheet_name=draft.sheet_name,
                 cell_range=draft.cell_range,
@@ -112,10 +139,14 @@ async def _persist_chunks(
                 token_count=draft.token_count,
                 embedding=embedding,
             )
-        else:
+            numbered.append((row, position))
+    leftovers = [row for row in rows if row.id not in used]
+    await uow.documents.retire_chunks(leftovers, datetime.now(UTC))
+    for position, (draft, embedding) in enumerate(zip(drafts, embeddings, strict=True)):
+        if position not in matched:
             await uow.documents.create_chunk(
                 document_id=document_id,
-                chunk_index=chunk_index,
+                chunk_index=position,
                 chunk_text=draft.chunk_text,
                 normalized_text=draft.normalized_text,
                 content_hash=draft.content_hash,
@@ -127,8 +158,24 @@ async def _persist_chunks(
                 embedding=embedding,
             )
 
-    stale_ids = [chunk.id for chunk in existing_by_hash.values() if chunk.id not in reused_ids]
-    await uow.documents.delete_chunks(stale_ids)
+    # 5: retired rows after the live ones, in the order they had.
+    numbered.extend((row, len(drafts) + n) for n, row in enumerate(leftovers))
+    await uow.documents.number_chunks(numbered)
+
+    # 6: the requirements whose source changed state here.
+    if tender_id is not None:
+        newly_retired = {row.id for row in leftovers} - was_retired
+        brought_back = was_retired & used
+        if newly_retired:
+            await requirement_service.settle_source_marks(
+                uow,
+                await uow.requirements.ids_with_source_on_chunks(newly_retired),
+                began=TEXT_GONE,
+            )
+        if brought_back:
+            await requirement_service.settle_source_marks(
+                uow, await uow.requirements.ids_with_source_on_chunks(brought_back)
+            )
 
 
 async def parse_and_embed_document(document_id: str) -> None:
@@ -199,6 +246,20 @@ async def parse_and_embed_document(document_id: str) -> None:
         # line. The row keeps only a fixed code: the exception's own text
         # can quote a statement and its parameters, so it is not stored.
         code = failure_code(stage, exc)
+        if code == BEING_READ:
+            # PR 57b (D20): not a failure of the file. The reconcile wrote
+            # nothing; the document keeps the chunks a running extraction
+            # is reading, and stays "parsed", so nothing shows it as
+            # failed. The run records why this processing did not happen.
+            logger.info(
+                "document %s is being read by a requirement extraction; not processed again",
+                doc_id,
+            )
+            async with UnitOfWork() as uow:
+                await uow.documents.update_parse_status(doc_id, "parsed")
+                await uow.documents.mark_ingestion_run_status(run.id, "failed", error_code=code)
+                await uow.commit()
+            return
         logger.exception("ingestion failed for document %s (%s)", doc_id, code)
         async with UnitOfWork() as uow:
             await uow.documents.update_parse_status(doc_id, "failed")

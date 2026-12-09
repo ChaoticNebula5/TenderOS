@@ -16,6 +16,12 @@ not read is null with `text_withheld` true, and `text_restricted_to` says
 who can read it, so a screen writes its sentence without working the rule
 out from the kind. A resume's text is served to every role;
 `contact_details_masked` says contact details were replaced in it.
+
+PR 57b: `no_longer_in_file` says the file, as it now reads, no longer holds
+this text (a re-parse retired the chunk; it is still what was cited), and
+`document_superseded` says the document has a newer version. A document
+excerpt whose chunk is gone is withheld from every role
+(`text_restricted_to` "nobody").
 """
 
 from datetime import date
@@ -41,6 +47,8 @@ class SourceLocation(BaseModel):
     heading_path: list[str] = Field(default_factory=list)
     text_withheld: bool
     text_restricted_to: RestrictedTo | None
+    no_longer_in_file: bool = False
+    document_superseded: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -89,5 +97,7 @@ class EvidenceSourceFields(BaseModel):
     text_withheld: bool
     text_restricted_to: RestrictedTo | None
     contact_details_masked: bool
+    no_longer_in_file: bool = False
+    document_superseded: bool = False
 
     model_config = {"from_attributes": True}
