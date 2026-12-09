@@ -4,9 +4,9 @@
 # `pip install uv`, so Dependabot's docker entry, which reads FROM lines,
 # updates it too. apps/api/Dockerfile and apps/worker/Dockerfile use the
 # same two images; scripts/check_pins.py fails CI if they differ.
-FROM ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff AS uv
+FROM ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af AS uv
 
-FROM python:3.12.13-slim@sha256:229a2c5bfa27522db7815ea81f9bed70af17ccb9de9fc7ad142b1877b5830d36
+FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 COPY --from=uv /uv /uvx /bin/
 
