@@ -25,6 +25,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from neo4j import AsyncGraphDatabase
 from neo4j import AsyncSession as Neo4jSession
+from outbox_backdate import backdate_outbox_events
 from redis import Redis
 from rq import Queue, SimpleWorker, Worker
 from rq.job import Job
@@ -219,6 +220,7 @@ async def test_the_database_refuses_any_other_request_id(value):
 def test_the_dispatcher_hands_the_ids_to_the_job_in_its_meta(operations_queue, connection):
     operation_id, _ = _run(_request_red_team(_REQUEST_ID))
     event_id = _run(_requested_event_id(operation_id))
+    _run(backdate_outbox_events(ids=[event_id]))
     _run(outbox_dispatcher._dispatch_claimed_event({OPERATIONS_QUEUE: operations_queue}, event_id))
     job = Job.fetch(outbox_dispatcher.operation_job_id(operation_id), connection=connection)
     assert job.meta == {JOB_META_KEY: {"request_id": _REQUEST_ID, "operation_id": operation_id}}
@@ -280,6 +282,7 @@ def test_one_requests_lines_share_its_request_id_from_the_api_to_the_job(
     caplog.set_level(logging.INFO)
     operation_id, _ = _run(_request_red_team(_REQUEST_ID))
     event_id = _run(_requested_event_id(operation_id))
+    _run(backdate_outbox_events(ids=[event_id]))
     _run(outbox_dispatcher._dispatch_claimed_event({OPERATIONS_QUEUE: operations_queue}, event_id))
     worker = _InProcessWorker([operations_queue], connection=connection)
     _fresh_pools()

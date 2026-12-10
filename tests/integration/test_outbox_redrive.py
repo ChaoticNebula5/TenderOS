@@ -26,6 +26,7 @@ import docx
 import pytest
 import pytest_asyncio
 from _helpers import register_org_and_tender
+from outbox_backdate import backdate_outbox_events
 from redis import Redis
 from sqlalchemy import func, select, update
 from tenderos_backend.core.config import settings as backend_settings
@@ -241,6 +242,8 @@ async def test_apply_resets_a_failed_event_and_the_dispatcher_delivers_it_once(m
     assert result.redriven and result.line.startswith("re-driven: ")
     status, attempts, _available, _dispatched = await _row(event_id)
     assert (status, attempts) == ("pending", 0)
+    # The re-drive set available_at to now(); the dispatch below must find it.
+    await backdate_outbox_events(ids=[event_id])
 
     connection = Redis.from_url(settings.redis_url)
     queues = outbox_dispatcher._queues(connection)

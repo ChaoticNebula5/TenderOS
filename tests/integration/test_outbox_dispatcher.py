@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 
 import pytest
 from _helpers import make_ready_run_inputs
+from outbox_backdate import backdate_outbox_events
 from redis import Redis
 from redis.exceptions import ConnectionError as RedisConnectionError
 from rq import Queue
@@ -73,6 +74,7 @@ async def test_workflow_run_created_routes_to_the_workflow_queue():
         organization_id=registered.organization.id,
         created_by=registered.user.id,
     )
+    await backdate_outbox_events(aggregate_ids=[run.id])
 
     await _dispatch_once()
 
@@ -113,6 +115,7 @@ async def test_redis_unavailable_does_not_lose_the_event_or_touch_the_db_write(m
         organization_id=registered.organization.id,
         created_by=registered.user.id,
     )
+    await backdate_outbox_events(aggregate_ids=[run.id])
 
     async with UnitOfWork() as uow:
         before_event = await uow.session.execute(
@@ -185,6 +188,7 @@ async def test_two_concurrent_dispatchers_claim_each_event_exactly_once(monkeypa
         )
         for i in range(10)
     ]
+    await backdate_outbox_events(aggregate_ids=[t.id for t in tenders])
 
     enqueued_job_ids: list[str] = []
     real_enqueue = Queue.enqueue
@@ -346,6 +350,10 @@ async def test_eligibility_uses_the_database_clock(monkeypatch):
     monkeypatch.setattr(outbox_repository, "datetime", _HostClockBehind, raising=False)
     monkeypatch.setattr(outbox_dispatcher, "datetime", _HostClockBehind, raising=False)
     event = await _a_pending_event("clock-behind@example.com")
+    # 10 s, not the helper's minute: the event must stay newer than the
+    # host clock 30 s behind, or a host-clock comparison would find it too
+    # and this test would no longer tell the two clocks apart.
+    await backdate_outbox_events(ids=[event.id], by=timedelta(seconds=10))
 
     await _dispatch_once()
 
@@ -428,6 +436,7 @@ async def test_an_existing_job_id_is_treated_as_already_dispatched(monkeypatch):
     DuplicateJobError) and marks the event dispatched without a second
     job."""
     event = await _a_pending_event("dup-job@example.com")
+    await backdate_outbox_events(ids=[event.id])
     job_id = f"outbox-{event.id}"
 
     real_mark = OutboxRepository.mark_dispatched
@@ -576,6 +585,7 @@ async def test_an_event_written_during_a_long_outage_is_dispatched_when_redis_re
     attempts; the event keeps attempt_count 0 throughout and is dispatched
     on the first tick after Redis is back."""
     event = await _a_pending_event("long-outage@example.com")
+    await backdate_outbox_events(ids=[event.id])
     real_url = settings.redis_url
     monkeypatch.setattr(settings, "redis_url", _DEAD_PORT_URL)
 
@@ -598,6 +608,7 @@ async def test_a_connection_error_stops_the_tick_after_that_row(monkeypatch):
     the rest of the batch is not attempted (each would cost a full
     timeout). Every event is left pending with attempt_count 0."""
     events = [await _a_pending_event(f"fail-fast-{i}@example.com") for i in range(3)]
+    await backdate_outbox_events(ids=[e.id for e in events])
     enqueue_attempts: list[str] = []
     real_enqueue = Queue.enqueue
 
@@ -635,6 +646,7 @@ async def test_other_enqueue_errors_consume_attempts_with_growing_capped_delays(
 
     monkeypatch.setattr(Queue, "enqueue", broken_enqueue)
     event = await _a_pending_event("dead-letter@example.com")
+    await backdate_outbox_events(ids=[event.id])
 
     delays: list[float] = []
     for attempt in range(1, outbox_dispatcher.MAX_ATTEMPTS + 1):
@@ -651,16 +663,12 @@ async def test_other_enqueue_errors_consume_attempts_with_growing_capped_delays(
                 )
             ).one()
             assert row.attempt_count == attempt
-            if attempt < outbox_dispatcher.MAX_ATTEMPTS:
-                assert row.status == "pending"
-                delays.append(float(row.wait))
-                await uow.session.execute(
-                    text("UPDATE outbox_events SET available_at = now() WHERE id = :id"),
-                    {"id": event.id},
-                )
-                await uow.commit()
-            else:
-                assert row.status == "failed"
+        if attempt < outbox_dispatcher.MAX_ATTEMPTS:
+            assert row.status == "pending"
+            delays.append(float(row.wait))
+            await backdate_outbox_events(ids=[event.id])
+        else:
+            assert row.status == "failed"
 
     expected = [30.0, 60.0, 120.0, 240.0, 300.0, 300.0, 300.0]
     assert len(delays) == len(expected)
@@ -722,10 +730,12 @@ async def test_two_document_uploaded_events_for_one_document_enqueue_two_jobs():
         content=b"not parsed in this test",
         mime_type=None,
     )
+    await backdate_outbox_events(aggregate_ids=[document.id])
     await _dispatch_once()
     await document_service.reprocess_document(
         document.id, registered.organization.id, registered.user.id
     )
+    await backdate_outbox_events(aggregate_ids=[document.id])
     await _dispatch_once()
 
     jobs = _job_ids("ingestion", str(document.id))
@@ -750,10 +760,12 @@ async def test_two_knowledge_imports_for_one_document_enqueue_two_jobs():
     batch. Each must get its own import job."""
     document_id = uuid.uuid4()
     await knowledge_service.queue_knowledge_document_import(document_id, uuid.uuid4())
+    await backdate_outbox_events(aggregate_ids=[document_id])
     await _dispatch_once()
     await knowledge_service.queue_knowledge_document_import(
         document_id, uuid.uuid4(), request_id=uuid.uuid4()
     )
+    await backdate_outbox_events(aggregate_ids=[document_id])
     await _dispatch_once()
 
     jobs = _job_ids("workflow", f"knowledge_import_{document_id}")
@@ -790,6 +802,7 @@ async def test_operation_requested_routes_to_run_operation_with_its_kinds_timeou
     requested = await operation_service.request_operation(
         registered.organization.id, tender.id, "redteam_run", registered.user.id
     )
+    await backdate_outbox_events(aggregate_ids=[requested.operation.id])
 
     await _dispatch_once()
 

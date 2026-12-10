@@ -18,6 +18,7 @@ import uuid
 
 import pytest
 from _rq_registry import Clock, RqRegistry
+from outbox_backdate import backdate_outbox_events
 from redis import Redis
 from sqlalchemy import text, update
 from tenderos_backend.agents.schemas.knowledge import ExtractedEmployeeProfile
@@ -374,6 +375,7 @@ async def test_a_dead_lettered_merge_event_fails_its_links_as_dispatch_failed(mo
             .values(attempt_count=outbox_dispatcher.MAX_ATTEMPTS - 1)
         )
         await uow.commit()
+    await backdate_outbox_events(ids=[item.project_links_event_id])
 
     def broken_dispatch(event):
         raise RuntimeError("route builder broke")
