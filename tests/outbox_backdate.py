@@ -6,7 +6,7 @@ database clock on the local Docker VM can step back by more than the few
 milliseconds between a test's write and its dispatch; the event just written
 is then not yet eligible, the dispatch passes it by, and a test that asserts
 it was claimed or dispatched fails. Seen twice in a full integration shard
-(11 Nov and 9 Dec 2026) in test_operations_api.py's dead-letter test, and
+(11 Nov and 8 Dec 2026) in test_operations_api.py's dead-letter test, and
 shown by moving an event's available_at one second ahead.
 
 Each test that writes an event, dispatches it and asserts on its delivery
