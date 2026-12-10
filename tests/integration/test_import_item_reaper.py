@@ -18,6 +18,7 @@ import uuid
 
 import pytest
 from _rq_registry import Clock, RqRegistry
+from outbox_backdate import backdate_outbox_events
 from redis import Redis
 from sqlalchemy import delete, text, update
 from tenderos_backend.db.models.knowledge import KnowledgeImportItem
@@ -422,6 +423,7 @@ async def test_a_dead_lettered_event_fails_its_item_as_dispatch_failed(monkeypat
             .values(attempt_count=outbox_dispatcher.MAX_ATTEMPTS - 1)
         )
         await uow.commit()
+    await backdate_outbox_events(ids=[item.import_event_id])
 
     def broken_dispatch(event):
         raise RuntimeError("route builder broke")

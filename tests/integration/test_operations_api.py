@@ -144,7 +144,14 @@ async def test_a_dead_lettered_request_fails_its_operation_and_a_new_run_starts(
                     OutboxEvent.aggregate_id == uuid.UUID(stuck_id),
                     OutboxEvent.event_type == EVENT_OPERATION_REQUESTED,
                 )
-                .values(attempt_count=MAX_ATTEMPTS - 1)
+                # A minute in the past as well: the database clock on the
+                # local Docker VM can step back by more than the 15 to 22 ms
+                # between the POST and the dispatch, and the event just
+                # written is then not yet eligible (available_at <= now()),
+                # so the dispatch would leave it pending.
+                .values(
+                    attempt_count=MAX_ATTEMPTS - 1, available_at=func.now() - timedelta(minutes=1)
+                )
             )
             await uow.commit()
         monkeypatch.setattr(Queue, "enqueue", broken_enqueue)

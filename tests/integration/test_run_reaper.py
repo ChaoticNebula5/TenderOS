@@ -25,6 +25,7 @@ import pytest
 from _helpers import make_ready_run_inputs, register_org_and_tender
 from _rq_registry import Clock as _Clock
 from _rq_registry import RqRegistry as _Rq
+from outbox_backdate import backdate_outbox_events
 from redis import Redis
 from rq import Queue
 from sqlalchemy import func, select, update
@@ -555,6 +556,7 @@ async def _dispatch_failing(monkeypatch, event_id: uuid.UUID) -> None:
     def broken_enqueue(self, *args, **kwargs):
         raise ValueError("this job cannot be enqueued")
 
+    await backdate_outbox_events(ids=[event_id])
     connection = Redis.from_url(settings.redis_url)
     try:
         with monkeypatch.context() as patched:
