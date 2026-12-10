@@ -2,10 +2,11 @@ import asyncio
 
 import pytest
 from _helpers import make_ready_run_inputs
+from drafting_answers import narrative_answer
 from sqlalchemy import select
 from tenderos_backend.agents.llm.client import MalformedOutputError
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
-from tenderos_backend.agents.schemas.proposal import ProposalSectionDraft
+from tenderos_backend.agents.schemas.proposal import ProposalSectionAnswer
 from tenderos_backend.agents.schemas.redteam import RedteamCritique
 from tenderos_backend.agents.schemas.requirements import ExtractionOutput
 from tenderos_backend.core.config import settings
@@ -72,8 +73,8 @@ def _fake_extraction_llm(monkeypatch):
     proposal_fake_client = FakeLLMClient()
     proposal_fake_client.script(
         "proposal_drafting",
-        ProposalSectionDraft,
-        [ProposalSectionDraft(content="Drafted overview.", claims=[])] * 3,
+        ProposalSectionAnswer,
+        [narrative_answer("Drafted overview.")] * 3,
     )
     monkeypatch.setattr(
         proposal, "_build_llm_client", lambda _organization_id: proposal_fake_client

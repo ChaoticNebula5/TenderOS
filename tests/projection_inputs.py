@@ -160,6 +160,9 @@ PROJECTED_WRITERS = frozenset(
         "ProposalRepository.update_proposal_section",
         "ProposalRepository.create_proposal_claim",
         "ProposalRepository.update_proposal_claim",
+        # PR 58 (D6): a retired claim stops being current, so it leaves the
+        # graph; persist bumps when it retires any.
+        "ProposalRepository.retire_claims_not_in",
         "ProposalRepository.link_claim_evidence",
         "ProposalRepository.link_claim_requirement",
         # Plan item 126: merge and split copy claim links and role sources.

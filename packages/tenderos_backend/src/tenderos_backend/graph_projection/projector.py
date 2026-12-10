@@ -36,6 +36,7 @@ from tenderos_backend.db.models.knowledge import (
     KnowledgeItem,
     PastProject,
 )
+from tenderos_backend.db.models.proposal import ProposalClaim
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.graph_projection import queries
 from tenderos_backend.graph_projection.cypher import cleanup, nodes, relationships
@@ -104,9 +105,12 @@ async def project_tender(
         rr.id: await uow.talent.list_sources_for_role(rr.id) for rr in role_requirements
     }
     sections = await uow.proposal.list_proposal_sections_for_tender(tender_id)
-    claims_by_section = {
-        s.id: await uow.proposal.list_proposal_claims_for_section(s.id) for s in sections
-    }
+    # PR 58 (D7): every section row is projected, but only current claims
+    # (the latest version's, not retired); an earlier version's section has
+    # none. KnowledgeRepository's reach lookup uses the same clause.
+    claims_by_section: dict[uuid.UUID, list[ProposalClaim]] = {s.id: [] for s in sections}
+    for claim in await uow.proposal.list_current_claims_for_tender(tender_id):
+        claims_by_section[claim.section_id].append(claim)
     all_claims = [c for claims in claims_by_section.values() for c in claims]
     claim_evidence_by_claim = {
         c.id: await uow.proposal.list_evidence_for_claim(c.id) for c in all_claims

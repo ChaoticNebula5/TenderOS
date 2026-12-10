@@ -23,6 +23,7 @@ from datetime import date
 
 import pytest
 from citation_seed import chunk_on_new_document, new_bid
+from claim_rows import NOT_LOCATED
 from fastapi.testclient import TestClient
 from tenderos_backend.db.unit_of_work import UnitOfWork
 
@@ -83,6 +84,7 @@ async def _traced(org_id: str) -> dict[str, str]:
             is_factual=True,
             grounding_status="grounded",
             content_fingerprint=uuid.uuid4().hex,
+            **NOT_LOCATED,
         )
 
         capability_doc, capability_chunk = await chunk_on_new_document(

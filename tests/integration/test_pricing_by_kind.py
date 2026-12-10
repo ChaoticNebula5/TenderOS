@@ -14,7 +14,9 @@ Before PR 57 every .xlsx on a bid was priced, whatever it was. Now:
   names two, so it goes when either workbook is re-kinded.
 
 The readers asserted here, each through its own function: the pricing read,
-readiness, the commercial gate's counts, the final check, and drafting.
+readiness, the commercial gate's counts and the final check. Drafting was
+one until PR 58 (D15): it is now offered no pricing finding at all,
+counting or not (tests/integration/test_drafting_context_no_pricing.py).
 PR 57b adds the commercial gate node itself, which builds its target list
 from the same repository method before its graph interrupt (the interrupt
 is patched to answer at once, as test_orchestration_nodes.py does).
@@ -47,7 +49,6 @@ from tenderos_backend.domain.services import (
     commercial_service,
     document_service,
     gate_summary_service,
-    proposal_service,
     readiness_service,
     redteam_checks,
 )
@@ -137,7 +138,6 @@ async def _every_reader(tender_id: uuid.UUID) -> dict[str, object]:
     async with UnitOfWork() as uow:
         gate = await gate_summary_service.commercial_approval_summary(uow, tender_id)
         final_check = await redteam_checks.check_commercial_findings(uow, tender_id)
-        drafting = await proposal_service._facts_from_pricing(uow, tender_id, start_index=1)
     return {
         "pricing read: sheets": {sheet.pricing_document.id for sheet in sheets},
         "pricing read: findings": {finding.id for finding in findings},
@@ -150,7 +150,6 @@ async def _every_reader(tender_id: uuid.UUID) -> dict[str, object]:
         "gate: findings": gate["finding_count"],
         "gate: pending": gate["pending_count"],
         "final check: findings": {draft.target_id for draft in final_check},
-        "drafting: facts": len(drafting),
     }
 
 
@@ -189,8 +188,8 @@ async def test_a_workbook_given_another_kind_stops_counting_for_every_reader_and
     across = [f for f in findings if f.finding_type == CROSS]
     assert (len(on_first), len(on_second), len(across)) == (ON_FIRST, ON_SECOND, ACROSS)
     assert across[0].pricing_document_id is None, "a cross-sheet finding has no sheet of its own"
-    # One finding on each workbook is resolved, so drafting has one fact from
-    # each and the open counts differ from the totals.
+    # One finding on each workbook is resolved, so the open counts differ from
+    # the totals.
     for finding in (on_first[0], on_second[0]):
         await commercial_service.resolve_pricing_finding(finding.id, world["actor"])
 
@@ -205,7 +204,6 @@ async def test_a_workbook_given_another_kind_stops_counting_for_every_reader_and
         "gate: findings": 8,
         "gate: pending": 6,
         "final check: findings": open_ids,
-        "drafting: facts": 2,
     }
     assert before["readiness: blocked on"] <= {str(i) for i in open_ids}
 
@@ -222,7 +220,6 @@ async def test_a_workbook_given_another_kind_stops_counting_for_every_reader_and
         "gate: findings": 3,
         "gate: pending": 2,
         "final check: findings": second_only - {on_second[0].id},
-        "drafting: facts": 1,
     }
     assert after["readiness: blocked on"] <= {str(i) for i in second_only}
     assert after["readiness: blocked on"] == {
@@ -399,7 +396,6 @@ async def test_a_replaced_workbook_stops_counting_for_every_reader_and_the_gate(
         "gate: findings": 3,
         "gate: pending": 2,
         "final check: findings": second_only - {on_second[0].id},
-        "drafting: facts": 1,
     }
     assert after["readiness: blocked on"] <= {str(i) for i in second_only}
     assert await _gate_targets(world, monkeypatch) == second_only

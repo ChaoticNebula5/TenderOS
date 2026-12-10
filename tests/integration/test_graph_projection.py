@@ -19,6 +19,7 @@ from datetime import date, datetime
 
 import pytest
 import pytest_asyncio
+from claim_rows import NOT_LOCATED
 from sqlalchemy import text
 from tenderos_backend.core.ist import END_OF_DAY, IST, end_of_day_ist
 from tenderos_backend.db.models.organization import Organization
@@ -245,6 +246,7 @@ async def _proposal_claim(
             is_factual=True,
             grounding_status=grounding_status,
             content_fingerprint=uuid.uuid4().hex,
+            **NOT_LOCATED,
         )
         if requirement_id is not None:
             await uow.proposal.link_claim_requirement(claim.id, requirement_id)

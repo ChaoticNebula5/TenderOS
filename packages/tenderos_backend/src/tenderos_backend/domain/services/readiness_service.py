@@ -16,6 +16,7 @@ from tenderos_backend.core.evidence_validity import (
     ItemValidity,
     today_utc,
 )
+from tenderos_backend.db.models.proposal import CLAIM_POSITION_EDITED
 from tenderos_backend.db.unit_of_work import UnitOfWork
 
 # PR 55: what a blocker is made of and the report's hash are
@@ -689,14 +690,18 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         # Proposal claims requiring review (PRD count, not a Build Guide
         # blocker) and open clarifications - both plain counts.
         # ------------------------------------------------------------
-        sections = await uow.proposal.list_proposal_sections_for_tender(tender_id)
-        claims_needing_review = 0
-        for section in sections:
-            claims = await uow.proposal.list_proposal_claims_for_section(section.id)
-            claims_needing_review += sum(
-                1 for c in claims if c.grounding_status in ("needs_review", "unsupported")
-            )
-        counts["proposal_claims_needing_review"] = claims_needing_review
+        # PR 58 (D7, D9): current claims only, and a second count: factual
+        # claims a person's edit cleared, read "as drafted, not checked since
+        # the edit" until a redraft. A count, not a blocker. Narrative claims
+        # are left out: they were never checked, so "since the edit" says
+        # nothing about them.
+        current_claims = await uow.proposal.list_current_claims_for_tender(tender_id)
+        counts["proposal_claims_needing_review"] = sum(
+            1 for c in current_claims if c.grounding_status in ("needs_review", "unsupported")
+        )
+        counts["proposal_claims_unchecked_since_edit"] = sum(
+            1 for c in current_claims if c.is_factual and c.position_status == CLAIM_POSITION_EDITED
+        )
 
         clarifications = await uow.requirements.list_clarification_items_for_tender(tender_id)
         counts["open_clarifications"] = sum(1 for c in clarifications if c.status == "open")

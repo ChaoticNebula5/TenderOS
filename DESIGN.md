@@ -745,7 +745,7 @@ and is reused; after the polish pass, screen code has 0 inline
   Neutral "Draft", review Blocked "In review", approved Ready "Approved")
   and `validity` (valid Ready, invalid Failed, expired **Failed** - the
   backend treats expired exactly like invalid: only verified and `valid`
-  evidence grounds a claim (`_prepare_evidence_facts`, `_facts_from_pricing` in
+  evidence grounds a claim (`_prepare_evidence_facts` in
   `proposal_service.py`) or counts for readiness (`has_valid` in `readiness_service.py`) - unknown
   Neutral). **Spec-forced (raw word in the DOM):** where a label is just
   the backend word capitalised, a badge the spec reads as text keeps that

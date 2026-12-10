@@ -70,27 +70,24 @@ async def check_unsupported_claims(
     # not a redundant recomputation. is_factual=False claims (opinion/
     # framing text) are exempt by design, same as grounding_status=
     # 'not_required' - neither was ever supposed to carry evidence.
-    sections = await uow.proposal.list_proposal_sections_for_tender(tender_id)
+    # PR 58 (D7): current claims only. A claim a person's edit cleared
+    # ('edited') is still current and still checked (D9).
     drafts: list[RedteamFindingDraft] = []
-    for section in sections:
-        claims = await uow.proposal.list_proposal_claims_for_section(section.id)
-        for claim in claims:
-            if not claim.is_factual or claim.grounding_status in ("grounded", "not_required"):
-                continue
-            drafts.append(
-                RedteamFindingDraft(
-                    target_type="proposal_claim",
-                    target_id=claim.id,
-                    finding_category="unsupported_claim",
-                    severity="critical",
-                    finding_text=(
-                        f"Factual claim has grounding_status={claim.grounding_status!r}."
-                    ),
-                    violated_condition=(
-                        f"proposal_claim_id={claim.id}; grounding_status={claim.grounding_status}"
-                    ),
-                )
+    for claim in await uow.proposal.list_current_claims_for_tender(tender_id):
+        if not claim.is_factual or claim.grounding_status in ("grounded", "not_required"):
+            continue
+        drafts.append(
+            RedteamFindingDraft(
+                target_type="proposal_claim",
+                target_id=claim.id,
+                finding_category="unsupported_claim",
+                severity="critical",
+                finding_text=(f"Factual claim has grounding_status={claim.grounding_status!r}."),
+                violated_condition=(
+                    f"proposal_claim_id={claim.id}; grounding_status={claim.grounding_status}"
+                ),
             )
+        )
     return drafts
 
 
@@ -219,11 +216,11 @@ async def check_archived_employee_selected(
             )
         )
 
+    # PR 58 (D7): current claims only.
     named: list[tuple[uuid.UUID, uuid.UUID]] = []
-    for section in await uow.proposal.list_proposal_sections_for_tender(tender_id):
-        for claim in await uow.proposal.list_proposal_claims_for_section(section.id):
-            for link in await uow.proposal.list_employees_for_claim(claim.id):
-                named.append((claim.id, link.employee_knowledge_item_id))
+    for claim in await uow.proposal.list_current_claims_for_tender(tender_id):
+        for link in await uow.proposal.list_employees_for_claim(claim.id):
+            named.append((claim.id, link.employee_knowledge_item_id))
     archived_named = await uow.knowledge.archived_item_ids(eid for _, eid in named)
     for claim_id, employee_id in named:
         if employee_id not in archived_named:

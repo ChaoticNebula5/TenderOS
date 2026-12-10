@@ -25,10 +25,12 @@ compliance/talent fixture setup needed to exercise this route honestly.
 import uuid
 
 import pytest
+from drafting_answers import narrative_answer, narrative_draft
 from fastapi.testclient import TestClient
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
-from tenderos_backend.agents.schemas.proposal import ProposalClaimDraft, ProposalSectionDraft
+from tenderos_backend.agents.schemas.proposal import ProposalSectionAnswer
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain.services import proposal_service
 from tenderos_worker.jobs import operations as operation_jobs
 from tenderos_worker.jobs.operations import run_operation
 
@@ -38,19 +40,8 @@ pytestmark = pytest.mark.asyncio
 def _script_company_overview(fake_client: FakeLLMClient) -> None:
     fake_client.script(
         "proposal_drafting",
-        ProposalSectionDraft,
-        [
-            ProposalSectionDraft(
-                content="Acme Corp is well suited to deliver this engagement.",
-                claims=[
-                    ProposalClaimDraft(
-                        claim_text="Acme Corp is well suited to deliver this engagement.",
-                        claim_type="other",
-                        is_factual=False,
-                    )
-                ],
-            )
-        ],
+        ProposalSectionAnswer,
+        [narrative_answer("Acme Corp is well suited to deliver this engagement.")],
     )
 
 
@@ -175,6 +166,57 @@ async def test_list_proposal_claims_returns_the_real_claim(
     assert claims[0]["grounding_status"] == "not_required"
 
 
+_ONE = "We run the platform on the buyer's cloud."
+_TWO = "Failover is active-active across two regions."
+_THREE = "Support is staffed around the clock."
+
+
+async def test_claims_list_carries_positions_in_reading_order(client: TestClient, register_actor):
+    """PR 58: each claim carries its place; the list is in reading order,
+    then the claims with no span (here one retired by an in-place redraft)."""
+    headers, _, org_id = register_actor()
+    tender = client.post(
+        f"/organizations/{org_id}/tenders",
+        json={"name": "Proposal Route Test Bid positions"},
+        headers=headers,
+    ).json()
+    tender_id = uuid.UUID(tender["id"])
+    await proposal_service.persist_section_and_claims(
+        tender_id, "Technical Approach", narrative_draft(_ONE, _TWO, _THREE), [], {}
+    )
+    section = await proposal_service.persist_section_and_claims(
+        tender_id, "Technical Approach", narrative_draft(_THREE, _ONE), [], {}
+    )
+
+    response = client.get(f"/proposal/sections/{section.id}/claims", headers=headers)
+
+    assert response.status_code == 200, response.text
+    rows = [
+        (c["claim_text"], c["position_status"], c["span_start"], c["span_end"], c["retired_at"])
+        for c in response.json()
+    ]
+    start = len(_THREE) + 1
+    assert rows[:2] == [
+        (_THREE, "located", 0, len(_THREE), None),
+        (_ONE, "located", start, start + len(_ONE), None),
+    ]
+    assert rows[2][:4] == (_TWO, "located", None, None)
+    assert rows[2][4] is not None, "retired"
+
+    # The trace says the same, and whether the claim is current.
+    retired_id = response.json()[2]["id"]
+    trace = client.get(f"/proposal/claims/{retired_id}/trace", headers=headers).json()
+    assert (trace["position_status"], trace["current"]) == ("located", False)
+    assert trace["retired_at"] is not None
+    current_id = response.json()[0]["id"]
+    trace = client.get(f"/proposal/claims/{current_id}/trace", headers=headers).json()
+    assert (trace["position_status"], trace["retired_at"], trace["current"]) == (
+        "located",
+        None,
+        True,
+    )
+
+
 async def test_patch_proposal_section_updates_content(
     client: TestClient, register_actor, monkeypatch
 ):
@@ -195,6 +237,68 @@ async def test_patch_proposal_section_updates_content(
 
     assert response.status_code == 200, response.text
     assert response.json()["content"] == "A human-edited introduction."
+
+
+async def test_patch_with_unchanged_content_returns_the_stored_row(
+    client: TestClient, register_actor, monkeypatch
+):
+    """PR 58 (D8.1): a reviewed section saved unchanged is not written; the
+    route returns the stored row as the first save left it."""
+    headers, _, org_id = register_actor()
+    tender = client.post(
+        f"/organizations/{org_id}/tenders",
+        json={"name": "Proposal Route Test Bid unchanged save"},
+        headers=headers,
+    ).json()
+    section_id = (await _generate(client, headers, tender["id"], monkeypatch))[0]["id"]
+    first = client.patch(
+        f"/proposal/sections/{section_id}",
+        json={"content": "A human-edited introduction."},
+        headers=headers,
+    )
+    assert first.status_code == 200, first.text
+
+    again = client.patch(
+        f"/proposal/sections/{section_id}",
+        json={"content": "A human-edited introduction."},
+        headers=headers,
+    )
+
+    assert again.status_code == 200, again.text
+    assert again.json() == first.json()
+
+
+async def test_patch_over_the_cap_is_refused_before_any_write(
+    client: TestClient, register_actor, monkeypatch
+):
+    """PR 58 (D8.4): content over 20,000 code points is a 422 from the body's
+    own validation; the section stays as drafted."""
+    headers, _, org_id = register_actor()
+    tender = client.post(
+        f"/organizations/{org_id}/tenders",
+        json={"name": "Proposal Route Test Bid over the cap"},
+        headers=headers,
+    ).json()
+    section = (await _generate(client, headers, tender["id"], monkeypatch))[0]
+
+    # The cap counts code points: 20,000 characters outside the BMP (40,000
+    # UTF-16 units) are accepted, one more character is not.
+    at_cap = client.patch(
+        f"/proposal/sections/{section['id']}",
+        json={"content": "\U0001f680" * 20_000},
+        headers=headers,
+    )
+    assert at_cap.status_code == 200, at_cap.text
+
+    over = client.patch(
+        f"/proposal/sections/{section['id']}",
+        json={"content": "x" * 20_001},
+        headers=headers,
+    )
+    assert over.status_code == 422, over.text
+    listed = client.get(f"/tenders/{tender['id']}/proposal/sections", headers=headers).json()
+    stored = next(s for s in listed if s["id"] == section["id"])
+    assert stored["content"] == at_cap.json()["content"]
 
 
 async def test_patch_proposal_section_404s_for_an_unknown_id(client: TestClient, register_actor):

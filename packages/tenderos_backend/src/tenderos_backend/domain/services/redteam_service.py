@@ -7,6 +7,7 @@ from tenderos_backend.core.hashing import sha256_hex
 from tenderos_backend.db.models.redteam import RedteamFinding
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import graph_service, redteam_checks
+from tenderos_backend.domain.services.proposal_service import ClaimPlace, claim_places_in_uow
 from tenderos_backend.domain.services.redteam_checks import RedteamFindingDraft
 
 logger = logging.getLogger(__name__)
@@ -110,30 +111,31 @@ async def persist_finding_draft(
 async def _claims_for_critique(
     uow: UnitOfWork, tender_id: uuid.UUID
 ) -> tuple[list[ClaimForCritique], dict[str, uuid.UUID]]:
-    sections = await uow.proposal.list_proposal_sections_for_tender(tender_id)
+    # PR 58 (D7): the current claims, in the query's own order (section
+    # name, place, id), so the labels no longer follow Postgres's row order.
+    # The first requirement link below is still read unordered (reported in
+    # PR 58, not changed).
     claims_for_critique: list[ClaimForCritique] = []
     label_to_id: dict[str, uuid.UUID] = {}
-    index = 0
-    for section in sections:
-        claims = await uow.proposal.list_proposal_claims_for_section(section.id)
-        for claim in claims:
-            index += 1
-            label = f"claim_{index}"
-            label_to_id[label] = claim.id
-            requirement_links = await uow.proposal.list_requirements_for_claim(claim.id)
-            requirement_text = None
-            if requirement_links:
-                requirement = await uow.requirements.get(requirement_links[0].requirement_id)
-                requirement_text = requirement.requirement_text if requirement else None
-            claims_for_critique.append(
-                ClaimForCritique(
-                    label=label,
-                    claim_text=claim.claim_text,
-                    claim_type=claim.claim_type,
-                    grounding_status=claim.grounding_status,
-                    requirement_text=requirement_text,
-                )
+    for index, claim in enumerate(
+        await uow.proposal.list_current_claims_for_tender(tender_id), start=1
+    ):
+        label = f"claim_{index}"
+        label_to_id[label] = claim.id
+        requirement_links = await uow.proposal.list_requirements_for_claim(claim.id)
+        requirement_text = None
+        if requirement_links:
+            requirement = await uow.requirements.get(requirement_links[0].requirement_id)
+            requirement_text = requirement.requirement_text if requirement else None
+        claims_for_critique.append(
+            ClaimForCritique(
+                label=label,
+                claim_text=claim.claim_text,
+                claim_type=claim.claim_type,
+                grounding_status=claim.grounding_status,
+                requirement_text=requirement_text,
             )
+        )
     return claims_for_critique, label_to_id
 
 
@@ -349,6 +351,30 @@ async def _run_and_record_pass(
 async def list_findings_for_tender(tender_id: uuid.UUID) -> list[RedteamFinding]:
     async with UnitOfWork() as uow:
         return await uow.redteam.list_for_tender(tender_id)
+
+
+def _claim_ids(findings: list[RedteamFinding]) -> list[uuid.UUID]:
+    return [f.target_id for f in findings if f.target_type == "proposal_claim" and f.target_id]
+
+
+async def list_findings_with_claim_places(
+    tender_id: uuid.UUID,
+) -> tuple[list[RedteamFinding], dict[uuid.UUID, ClaimPlace]]:
+    """PR 58 (D11): the bid's findings and, keyed by claim id, the place of
+    every claim a finding points at, read in one transaction. A finding on
+    a claim with no row has no entry."""
+    async with UnitOfWork() as uow:
+        findings = await uow.redteam.list_for_tender(tender_id)
+        places = await claim_places_in_uow(uow, _claim_ids(findings))
+    return findings, places
+
+
+async def claim_places_for_findings(
+    findings: list[RedteamFinding],
+) -> dict[uuid.UUID, ClaimPlace]:
+    """PR 58 (D11): the place of each claim these findings point at."""
+    async with UnitOfWork() as uow:
+        return await claim_places_in_uow(uow, _claim_ids(findings))
 
 
 async def resolve_finding(

@@ -15,6 +15,7 @@ import uuid
 from dataclasses import dataclass
 
 import docx
+from claim_rows import NOT_LOCATED
 from fastapi.testclient import TestClient
 from readiness_facts import project_and_review
 from tenderos_backend.core.enums import Role
@@ -225,6 +226,7 @@ async def build_read_world(client: TestClient, register_actor, add_member_with_r
             is_factual=False,
             grounding_status="not_required",
             content_fingerprint=uuid.uuid4().hex,
+            **NOT_LOCATED,
         )
 
         await uow.redteam.create_finding(

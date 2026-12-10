@@ -40,6 +40,7 @@ from dataclasses import dataclass
 import pytest
 from _helpers import register_org_and_tender
 from _lock_waits import finished_without_waiting, first_then_second, pause_once, waiting
+from claim_rows import NOT_LOCATED
 from sqlalchemy import select, update
 from tenderos_backend.agents.knowledge.employee_master import EmployeeMasterRow
 from tenderos_backend.agents.schemas.proposal import ProposalClaimDraft, ProposalSectionDraft
@@ -517,6 +518,7 @@ async def _claim(bid: _Bid) -> uuid.UUID:
             is_factual=True,
             grounding_status="needs_review",
             content_fingerprint=uuid.uuid4().hex,
+            **NOT_LOCATED,
         )
         await uow.commit()
         return claim.id

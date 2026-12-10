@@ -143,6 +143,10 @@ class ReadinessCounts(BaseModel):
     # reads requirements from, until a person confirms, edits or sets aside
     # each. None on a report stored before this count existed.
     requirements_source_needs_review: int | None = None
+    # PR 58 (D9): current factual claims a person's edit cleared, read "as
+    # drafted, not checked since the edit" until a redraft. None on a report
+    # stored before this count existed.
+    proposal_claims_unchecked_since_edit: int | None = None
 
 
 class ReadinessReportResponse(BaseModel):

@@ -280,6 +280,8 @@ _EXPECTED_COUNTS_KEYS = {
     "commercial_findings_open",
     "resource_gaps",
     "proposal_claims_needing_review",
+    # PR 58 (D9): current factual claims a person's edit cleared.
+    "proposal_claims_unchecked_since_edit",
     "open_clarifications",
     "selected_employees_removed",
     "documents_not_parsed",

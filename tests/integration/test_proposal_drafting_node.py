@@ -7,8 +7,9 @@ and test_claim_grounding.py)."""
 import uuid
 
 import pytest
+from drafting_answers import narrative_answer
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
-from tenderos_backend.agents.schemas.proposal import ProposalSectionDraft
+from tenderos_backend.agents.schemas.proposal import ProposalSectionAnswer
 from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.session import get_session
@@ -73,8 +74,8 @@ async def test_node_drafts_company_overview_and_sets_drafting_status(monkeypatch
     fake_client = FakeLLMClient()
     fake_client.script(
         "proposal_drafting",
-        ProposalSectionDraft,
-        [ProposalSectionDraft(content="Drafted overview.", claims=[])],
+        ProposalSectionAnswer,
+        [narrative_answer("Drafted overview.")],
     )
     monkeypatch.setattr(proposal, "_build_llm_client", lambda _organization_id: fake_client)
 

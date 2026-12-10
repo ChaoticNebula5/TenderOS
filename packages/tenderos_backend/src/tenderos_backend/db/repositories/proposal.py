@@ -1,11 +1,13 @@
 import uuid
 
-from sqlalchemy import func, literal, select, update
+from sqlalchemy import ColumnElement, and_, exists, func, literal, select, update
 from sqlalchemy.dialects.postgresql import UUID, aggregate_order_by
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from tenderos_backend.db.models.proposal import (
+    CLAIM_POSITION_LOCATED,
     ProposalClaim,
     ProposalClaimEmployee,
     ProposalClaimEvidence,
@@ -13,6 +15,27 @@ from tenderos_backend.db.models.proposal import (
     ProposalSection,
 )
 from tenderos_backend.db.models.requirement import Requirement
+
+
+def claim_is_current() -> ColumnElement[bool]:
+    """PR 58 (D7): a claim is current when it is not retired and its section
+    row is the latest version of that section on its bid. The proposal is
+    the latest version of each section (D7's assumption, recorded in
+    KNOWN_LIMITATIONS); an earlier version's claims stop being current by a
+    newer version existing, and a retired claim is no longer in its text.
+
+    One clause, for a select that joins ProposalClaim to ProposalSection,
+    used by every reader that checks or shows the proposal's claims (the red
+    team's three claim checks, the critique, readiness, the graph projector
+    and the knowledge reach lookup), so they agree on which claims count.
+    The NOT EXISTS is served by uq_proposal_section_version."""
+    newer = aliased(ProposalSection)
+    newer_version = exists().where(
+        newer.tender_id == ProposalSection.tender_id,
+        newer.section_name == ProposalSection.section_name,
+        newer.version > ProposalSection.version,
+    )
+    return and_(ProposalClaim.retired_at.is_(None), ~newer_version)
 
 
 class ProposalRepository:
@@ -134,7 +157,16 @@ class ProposalRepository:
         grounding_status: str,
         content_fingerprint: str,
         claim_kind: str = "current",
+        *,
+        position_status: str,
+        span_start: int | None,
+        span_end: int | None,
     ) -> ProposalClaim:
+        """PR 58 (migration 061): the column has no default, and neither has
+        this function: every writer names the claim's position (status and
+        span) by keyword, so no caller stores a status it did not decide.
+        The table's checks hold the three together (a live claim is located
+        exactly when it has a span)."""
         claim = ProposalClaim(
             section_id=section_id,
             claim_text=claim_text,
@@ -143,6 +175,9 @@ class ProposalRepository:
             claim_kind=claim_kind,
             grounding_status=grounding_status,
             content_fingerprint=content_fingerprint,
+            position_status=position_status,
+            span_start=span_start,
+            span_end=span_end,
         )
         self._session.add(claim)
         await self._session.flush()
@@ -183,11 +218,68 @@ class ProposalRepository:
         )
         return result.scalar_one_or_none()
 
-    async def list_proposal_claims_for_section(self, section_id: uuid.UUID) -> list[ProposalClaim]:
+    async def lock_live_located_claims(self, section_id: uuid.UUID) -> list[ProposalClaim]:
+        """PR 58 (D8.6): the section's live located claims, the only ones an
+        edit can move or clear, each row locked FOR NO KEY UPDATE (as every
+        claim lock, so a new link to one is not made to wait) and taken in
+        id order, so two lockers of several claims never cross. The edit
+        calls this holding the section's lock, and takes the bid after."""
         result = await self._session.execute(
-            select(ProposalClaim).where(ProposalClaim.section_id == section_id)
+            select(ProposalClaim)
+            .where(
+                ProposalClaim.section_id == section_id,
+                ProposalClaim.retired_at.is_(None),
+                ProposalClaim.position_status == CLAIM_POSITION_LOCATED,
+            )
+            .order_by(ProposalClaim.id)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
         )
         return list(result.scalars().all())
+
+    async def list_current_claims_for_tender(self, tender_id: uuid.UUID) -> list[ProposalClaim]:
+        """PR 58 (D7): the bid's current claims (claim_is_current), in one
+        query, by section name, then place in the section (unplaced claims
+        last), then id: an order of their own, so a reader that labels them
+        (the critique) labels them the same way twice."""
+        result = await self._session.execute(
+            select(ProposalClaim)
+            .join(ProposalSection, ProposalSection.id == ProposalClaim.section_id)
+            .where(ProposalSection.tender_id == tender_id, claim_is_current())
+            .order_by(
+                ProposalSection.section_name,
+                ProposalClaim.span_start.asc().nulls_last(),
+                ProposalClaim.id,
+            )
+        )
+        return list(result.scalars().all())
+
+    async def list_proposal_claims_for_section(self, section_id: uuid.UUID) -> list[ProposalClaim]:
+        """Every claim of the section row, retired ones included (the list
+        route shows each with its position). PR 58: in reading order, by
+        span start, then the claims with no span (edited, not located, not
+        recorded, retired) by id."""
+        result = await self._session.execute(
+            select(ProposalClaim)
+            .where(ProposalClaim.section_id == section_id)
+            .order_by(ProposalClaim.span_start.asc().nulls_last(), ProposalClaim.id)
+        )
+        return list(result.scalars().all())
+
+    async def list_claim_places(
+        self, claim_ids: list[uuid.UUID]
+    ) -> list[tuple[ProposalClaim, ProposalSection, bool]]:
+        """PR 58 (D11): each of these claims with its section row and whether
+        it is current (claim_is_current), in one query. A claim id with no
+        row is not returned."""
+        if not claim_ids:
+            return []
+        result = await self._session.execute(
+            select(ProposalClaim, ProposalSection, claim_is_current())
+            .join(ProposalSection, ProposalSection.id == ProposalClaim.section_id)
+            .where(ProposalClaim.id.in_(claim_ids))
+        )
+        return [(claim, section, bool(current)) for claim, section, current in result.all()]
 
     async def update_proposal_claim(self, claim_id: uuid.UUID, **fields: object) -> ProposalClaim:
         claim = await self._session.get(ProposalClaim, claim_id)
@@ -197,6 +289,32 @@ class ProposalRepository:
             setattr(claim, key, value)
         await self._session.flush()
         return claim
+
+    async def retire_claims_not_in(self, section_id: uuid.UUID, kept_fingerprints: set[str]) -> int:
+        """PR 58 (D6): an in-place redraft retires every live claim of the
+        section row that its draft no longer returns: retired_at set, the
+        span cleared (the claim is no longer in the text), position_status
+        kept as what the claim was when it was retired. Returns how many.
+
+        One UPDATE, whose row locks are FOR NO KEY UPDATE, as every other
+        claim lock. Its caller holds the section's row lock (the rewrite's
+        UPDATE) and the draft's own claims first, so two redrafts or a
+        redraft and an edit never take these rows in two orders; a
+        regrounding holds at most one of them and takes nothing after it but
+        the bid. synchronize_session=False: the caller reads none of these
+        rows again in its transaction."""
+        result = await self._session.execute(
+            update(ProposalClaim)
+            .where(
+                ProposalClaim.section_id == section_id,
+                ProposalClaim.retired_at.is_(None),
+                ProposalClaim.content_fingerprint.not_in(kept_fingerprints),
+            )
+            .values(retired_at=func.now(), span_start=None, span_end=None)
+            .returning(ProposalClaim.id)
+            .execution_options(synchronize_session=False)
+        )
+        return len(result.scalars().all())
 
     # ------------------------------------------------------------------
     # proposal_claim_evidence / _requirements / _employees (junctions)
@@ -284,7 +402,9 @@ class ProposalRepository:
         requirement and only rejected ones, each with the rejected
         requirements' display codes, sorted. A claim with no requirement link
         is not listed (it was never tied to one), and neither is a claim with
-        one live link. Read at query time from rejected_at."""
+        one live link. Read at query time from rejected_at.
+
+        PR 58 (D7): current claims only (claim_is_current)."""
         codes = func.array_agg(
             aggregate_order_by(Requirement.display_code, Requirement.display_code)
         )
@@ -296,7 +416,7 @@ class ProposalRepository:
                 ProposalClaimRequirement.proposal_claim_id == ProposalClaim.id,
             )
             .join(Requirement, Requirement.id == ProposalClaimRequirement.requirement_id)
-            .where(ProposalSection.tender_id == tender_id)
+            .where(ProposalSection.tender_id == tender_id, claim_is_current())
             .group_by(ProposalClaim.id)
             .having(func.bool_and(Requirement.rejected_at.is_not(None)))
             .order_by(ProposalClaim.id)

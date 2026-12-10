@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 from _helpers import register_org_and_tender
+from drafting_answers import narrative_answer
 from redis import Redis
 from rq import Queue
 from rq.executions import Execution
@@ -31,7 +32,7 @@ from tenderos_backend.agents.llm.client import (
 )
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
 from tenderos_backend.agents.schemas.commercial import FindingExplanation
-from tenderos_backend.agents.schemas.proposal import ProposalSectionDraft
+from tenderos_backend.agents.schemas.proposal import ProposalSectionAnswer
 from tenderos_backend.agents.schemas.redteam import RedteamCritique
 from tenderos_backend.db.models.async_operation import (
     OPERATION_KINDS,
@@ -673,8 +674,8 @@ async def test_a_real_proposal_generation_runs_once_under_a_duplicate_delivery(m
     fake_client = FakeLLMClient()
     fake_client.script(
         "proposal_drafting",
-        ProposalSectionDraft,
-        [ProposalSectionDraft(content="Fake overview.", claims=[])] * 2,
+        ProposalSectionAnswer,
+        [narrative_answer("Fake overview.")] * 2,
     )
     monkeypatch.setattr(operation_jobs, "_build_llm_client", lambda _organization_id: fake_client)
     requested = await _request("op-proposal@example.com", "proposal_generation")

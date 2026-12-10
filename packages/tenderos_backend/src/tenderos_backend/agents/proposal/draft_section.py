@@ -10,10 +10,30 @@ from tenderos_backend.agents.llm.client import (
 )
 from tenderos_backend.agents.prompts.loader import bundle_version, load_prompt
 from tenderos_backend.agents.prompts.untrusted_content import wrap_untrusted_content
-from tenderos_backend.agents.schemas.proposal import ProposalSectionDraft
+from tenderos_backend.agents.schemas.proposal import (
+    PositionedClaimDraft,
+    ProposalSectionAnswer,
+    ProposalSectionDraft,
+)
 from tenderos_backend.db.unit_of_work import UnitOfWork
 
 _AGENT_NAME = "proposal_drafting"
+
+# PR 58 (B9): how section_draft_from_answer joins an answer's sentences.
+_SENTENCE_GAP = " "
+_PARAGRAPH_BREAK = "\n\n"
+
+# PR 58 (D3): the prompt bundles ProposalSectionAnswer was written for. The
+# prompt describes the answer's shape, so a later bundle bump without a
+# matching change here must fail before any call, not pair a prompt with a
+# schema it does not describe. tests/unit/test_drafting_answer.py pins that
+# bundle.yaml's version is in this tuple.
+ANSWER_SCHEMA_BUNDLES: tuple[str, ...] = ("v2",)
+
+
+class PromptBundleMismatchError(RuntimeError):
+    """The live prompt bundle is not one the drafting answer schema was
+    written for: a configuration error, raised before any call."""
 
 
 @dataclass(frozen=True)
@@ -74,7 +94,8 @@ async def _write_trace(
     model: str,
     status: str,
     facts: list[GroundedFactRef],
-    outcome: LLMResult[ProposalSectionDraft] | LLMError | None = None,
+    outcome: LLMResult[ProposalSectionAnswer] | LLMError | None = None,
+    output_refs: dict | None = None,
     error_code: str | None = None,
 ) -> None:
     async with UnitOfWork() as uow:
@@ -87,9 +108,7 @@ async def _write_trace(
             model=model,
             prompt_version=bundle_version(),
             input_refs=_fact_input_refs(facts),
-            output_refs=_draft_output_refs(outcome.parsed)
-            if isinstance(outcome, LLMResult)
-            else {},
+            output_refs=output_refs or {},
             **trace_measurements(outcome),
             status=status,
             error_code=error_code,
@@ -106,6 +125,81 @@ def _format_facts(facts: list[GroundedFactRef]) -> str:
         # an evidence excerpt, or an employee profile field).
         lines.append(f"- {f.label} [{f.kind}]: {wrap_untrusted_content(f.label, f.excerpt)}")
     return "\n".join(lines)
+
+
+def build_user_prompt(
+    section_name: str, section_guidance: str, facts: list[GroundedFactRef]
+) -> str:
+    """The drafting call's user message. Its own function (PR 58) so the
+    drafting eval sends exactly the message production sends: the answer
+    cache keys on it, and an eval of a different message would measure a
+    different call."""
+    facts_text = _format_facts(facts)
+    return f"SECTION: {section_name}\n{section_guidance}\n\nAVAILABLE FACTS:\n{facts_text}"
+
+
+def normalise_sentence_text(text: str) -> str:
+    """PR 58 (B9): one sentence's text as it goes into the section.
+
+    Leading and trailing whitespace go, and every run of whitespace inside,
+    a newline included, becomes one space: a paragraph break comes only from
+    starts_paragraph, never from the model's text. str.split() splits on
+    Unicode whitespace, so a no-break space becomes a space too. ZWJ and ZWNJ
+    are not whitespace and are kept (Indian scripts use them inside words).
+    """
+    return " ".join(text.split())
+
+
+def section_draft_from_answer(answer: ProposalSectionAnswer) -> ProposalSectionDraft:
+    """PR 58 (B9): the section's content, joined from the answer's
+    sentences, and one claim per sentence placed where its sentence landed.
+
+    Sentences are joined with one space, or with a blank line before a
+    sentence that starts a paragraph; the first sentence never has a break
+    before it. A sentence that is empty once normalised is dropped: it can
+    assert nothing a reader could read, and refusing the answer would cost
+    the whole section (call_with_repair repairs once, then fails the task).
+    section_answer_counts reports how many were dropped.
+
+    Each claim's span is in code points (len of a Python str), so
+    content[span_start:span_end] is its claim_text by construction.
+    """
+    parts: list[str] = []
+    claims: list[PositionedClaimDraft] = []
+    length = 0
+    for sentence in answer.sentences:
+        text = normalise_sentence_text(sentence.text)
+        if not text:
+            continue
+        if parts:
+            gap = _PARAGRAPH_BREAK if sentence.starts_paragraph else _SENTENCE_GAP
+            parts.append(gap)
+            length += len(gap)
+        start = length
+        parts.append(text)
+        length += len(text)
+        claims.append(
+            PositionedClaimDraft(
+                claim_text=text,
+                claim_type=sentence.claim_type,
+                is_factual=sentence.is_factual,
+                claim_kind=sentence.claim_kind,
+                requirement_refs=list(sentence.requirement_refs),
+                evidence_refs=list(sentence.evidence_refs),
+                employee_refs=list(sentence.employee_refs),
+                span_start=start,
+                span_end=length,
+            )
+        )
+    return ProposalSectionDraft(content="".join(parts), claims=claims)
+
+
+def section_answer_counts(answer: ProposalSectionAnswer) -> dict[str, int]:
+    """PR 58 (B9): what the conversion did with an answer, for the drafting
+    trace (from build step 3) and the eval: how many sentences the model
+    wrote and how many were dropped as empty."""
+    dropped = sum(1 for s in answer.sentences if not normalise_sentence_text(s.text))
+    return {"sentence_count": len(answer.sentences), "empty_sentences_dropped": dropped}
 
 
 async def draft_section(
@@ -125,11 +219,20 @@ async def draft_section(
     propose_compliance's own division of labor, kept for the same reason
     (a thin, swappable-provider layer here, invariant enforcement one layer
     up in proposal_service.py).
+
+    PR 58: the model answers ProposalSectionAnswer, a list of sentences, and
+    section_draft_from_answer joins them into the content, each claim a
+    PositionedClaimDraft at its sentence's place. Refuses, before any call,
+    a prompt bundle the answer schema was not written for.
     """
+    live_bundle = bundle_version()
+    if live_bundle not in ANSWER_SCHEMA_BUNDLES:
+        raise PromptBundleMismatchError(
+            f"prompt bundle {live_bundle!r} is not one the drafting answer schema was "
+            f"written for {ANSWER_SCHEMA_BUNDLES!r}"
+        )
     system_prompt = load_prompt(_AGENT_NAME)
-    user_prompt = (
-        f"SECTION: {section_name}\n{section_guidance}\n\nAVAILABLE FACTS:\n{_format_facts(facts)}"
-    )
+    user_prompt = build_user_prompt(section_name, section_guidance, facts)
     try:
         llm_result = await call_with_repair(
             client,
@@ -137,7 +240,7 @@ async def draft_section(
             model=model,
             system_prompt=system_prompt,
             user_prompt=user_prompt,
-            response_schema=ProposalSectionDraft,
+            response_schema=ProposalSectionAnswer,
         )
     except LLMError as exc:
         await _write_trace(
@@ -153,6 +256,7 @@ async def draft_section(
         )
         raise
 
+    draft = section_draft_from_answer(llm_result.parsed)
     await _write_trace(
         tender_id=tender_id,
         workflow_run_id=workflow_run_id,
@@ -162,5 +266,9 @@ async def draft_section(
         status="completed",
         facts=facts,
         outcome=llm_result,
+        output_refs={
+            **_draft_output_refs(draft),
+            **section_answer_counts(llm_result.parsed),
+        },
     )
-    return llm_result.parsed
+    return draft

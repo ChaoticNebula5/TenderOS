@@ -5,13 +5,27 @@ from typing import Protocol
 
 from tenderos_backend.agents.llm.client import LLMClient
 from tenderos_backend.agents.proposal.draft_section import GroundedFactRef, draft_section
-from tenderos_backend.agents.schemas.proposal import ProposalClaimDraft, ProposalSectionDraft
+from tenderos_backend.agents.schemas.proposal import (
+    PositionedClaimDraft,
+    ProposalClaimDraft,
+    ProposalSectionDraft,
+)
 from tenderos_backend.core.document_kinds import TextAccess
 from tenderos_backend.core.evidence_validity import today_utc
 from tenderos_backend.core.hashing import sha256_hex
-from tenderos_backend.db.models.compliance import EvidenceLink
-from tenderos_backend.db.models.proposal import ProposalClaim, ProposalSection
+from tenderos_backend.db.models.compliance import ComplianceEntry, EvidenceLink
+from tenderos_backend.db.models.knowledge import Employee
+from tenderos_backend.db.models.proposal import (
+    CLAIM_POSITION_EDITED,
+    CLAIM_POSITION_LOCATED,
+    CLAIM_POSITION_NOT_LOCATED,
+    ProposalClaim,
+    ProposalSection,
+)
+from tenderos_backend.db.models.requirement import Requirement
+from tenderos_backend.db.models.talent import RoleMatch
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain.claim_positions import LocatedClaim, relocate_claims
 from tenderos_backend.domain.services.cited_sources import EvidenceSource, evidence_sources_in_uow
 from tenderos_backend.domain.services.commercial_service import pricing_finding_evidence_fingerprint
 
@@ -32,6 +46,13 @@ class ProposalSectionNotFoundError(Exception):
 
 class ProposalClaimNotFoundError(Exception):
     pass
+
+
+class ClaimSpanMismatchError(Exception):
+    """PR 58: a drafted claim's span does not slice its section's content to
+    the claim's text. section_draft_from_answer makes that true by
+    construction, so this is a bug, not a model error: persist refuses the
+    whole section, writing nothing, rather than store a wrong position."""
 
 
 def _fingerprint(*parts: str) -> str:
@@ -83,8 +104,7 @@ SECTION_TEMPLATES: tuple[SectionTemplate, ...] = (
     ),
     SectionTemplate(
         "Commercial Summary",
-        "Summarize the commercial position for this tender, including the status "
-        "of any pricing validation already carried out.",
+        "Summarize the commercial position for this tender.",
     ),
 )
 
@@ -103,8 +123,8 @@ _COMPLIANCE_CATEGORIES_BY_SECTION: dict[str, frozenset[str]] = {
 # ----------------------------------------------------------------------
 # Grounded context builder (PRD 10.11 / 12.6 - draws only on facts already
 # approved by a human elsewhere in the product: approved compliance_entries,
-# selected role_matches, resolved pricing_findings. No fresh retrieval
-# happens here.)
+# selected role_matches. Resolved pricing_findings were offered too until
+# PR 58's D15: see _build_grounded_context. No fresh retrieval happens here.)
 # ----------------------------------------------------------------------
 
 
@@ -116,8 +136,7 @@ class PreparedFact:
     materialize_claim_links key off of, mirroring PreparedEvidence's role in
     compliance_service.py. Exactly one of the three *_id fields is set for
     any given fact (a requirement fact, an evidence fact, or an employee
-    fact never overlap) except a pricing-finding-derived fact, which sets
-    none of them - see _facts_from_pricing's own docstring for why.
+    fact never overlap).
     """
 
     label: str
@@ -137,6 +156,8 @@ async def _prepare_evidence_facts(
     links: list[EvidenceLink],
     seen_evidence_ids: set[uuid.UUID],
     start_index: int,
+    *,
+    excluded_fingerprints: frozenset[str] = frozenset(),
 ) -> list[PreparedFact]:
     """The one place that turns a candidate list of real EvidenceLink rows
     into citable PreparedFacts - shared by _facts_from_compliance (evidence
@@ -158,13 +179,25 @@ async def _prepare_evidence_facts(
     values are not read for it. Document excerpts have no knowledge item and
     keep their stored values. Async and given the uow for that read, so no
     caller can skip it.
+
+    PR 58 (D15): a link whose fingerprint is in `excluded_fingerprints` is
+    left out before any label is given, so the labels stay contiguous.
+    _build_grounded_context passes every pricing finding's fingerprints;
+    the other callers pass nothing and are unchanged.
+
+    PR 58 (D17): the links are taken in content-fingerprint order, then id,
+    not in the order the read returned them (it has no ORDER BY), so the
+    labels, the prompt and its cache key do not move between two identical
+    calls. The fingerprint is unique on a bid (uq_evidence_link_fingerprint).
     """
     live = await uow.knowledge.item_validity(
         (link.knowledge_item_id for link in links if link.knowledge_item_id is not None),
         today_utc(),
     )
     prepared: list[PreparedFact] = []
-    for link in links:
+    for link in sorted(links, key=lambda candidate: (candidate.content_fingerprint, candidate.id)):
+        if link.content_fingerprint in excluded_fingerprints:
+            continue
         # Re-filtered here, not trusted from the caller's own decision-time
         # signals.
         if link.knowledge_item_id is not None:
@@ -187,20 +220,45 @@ async def _prepare_evidence_facts(
 
 
 async def _facts_from_compliance(
-    uow: UnitOfWork, tender_id: uuid.UUID, categories: frozenset[str]
+    uow: UnitOfWork,
+    tender_id: uuid.UUID,
+    categories: frozenset[str],
+    *,
+    excluded_fingerprints: frozenset[str] = frozenset(),
 ) -> list[PreparedFact]:
     entries = await uow.compliance.list_compliance_entries_for_tender(tender_id)
-    prepared: list[PreparedFact] = []
-    seen_evidence_ids: set[uuid.UUID] = set()
-    req_i = 0
-    ev_i = 0
+    offered: list[tuple[Requirement, ComplianceEntry]] = []
     for entry in entries:
         if not entry.human_approved:
             continue
         requirement = await uow.requirements.get(entry.requirement_id)
         if requirement is None or requirement.category not in categories:
             continue
+        # PR 58 (D16): a requirement whose source is marked is not offered,
+        # whatever the reason, and neither is its entry's evidence. Its
+        # source is in a state no person has looked at since (on the
+        # development data, line items read from the bidder's own pricing
+        # workbook before PR 47b, which the model stated as prices). A
+        # person's confirm, edit or set aside clears the mark, so a confirmed
+        # requirement is offered again. Drafting's only: this builder's one
+        # production caller is _build_grounded_context.
+        if requirement.source_marked_at is not None:
+            continue
+        offered.append((requirement, entry))
 
+    # PR 58 (D17): in display-code order, then id, not in the order the read
+    # returned the entries (it has no ORDER BY, and is shared, so it is not
+    # changed there). Sorted after the filters and before any label, so the
+    # labels run without a gap, and an evidence link two entries share goes
+    # with the first in this order. Display codes sort as text, as every
+    # other display-code read does (TEC-10 before TEC-2).
+    offered.sort(key=lambda pair: (pair[0].display_code, pair[0].id, pair[1].id))
+
+    prepared: list[PreparedFact] = []
+    seen_evidence_ids: set[uuid.UUID] = set()
+    req_i = 0
+    ev_i = 0
+    for requirement, entry in offered:
         req_i += 1
         prepared.append(
             PreparedFact(
@@ -213,15 +271,33 @@ async def _facts_from_compliance(
 
         links = await uow.compliance.list_evidence_for_compliance_entry(entry.id)
         new_evidence = await _prepare_evidence_facts(
-            uow, links, seen_evidence_ids, start_index=ev_i + 1
+            uow,
+            links,
+            seen_evidence_ids,
+            start_index=ev_i + 1,
+            excluded_fingerprints=excluded_fingerprints,
         )
         prepared.extend(new_evidence)
         ev_i += len(new_evidence)
     return prepared
 
 
-async def _facts_from_team(uow: UnitOfWork, tender_id: uuid.UUID) -> list[PreparedFact]:
-    roles = await uow.talent.list_role_requirements_for_tender(tender_id)
+async def _facts_from_team(
+    uow: UnitOfWork,
+    tender_id: uuid.UUID,
+    *,
+    excluded_fingerprints: frozenset[str] = frozenset(),
+) -> list[PreparedFact]:
+    # PR 58 (D17): roles in name order, then by their fingerprint (unique on
+    # a bid, uq_role_requirement_fingerprint), then id; within a role, the
+    # selected employees in name order, then by employee code, then by their
+    # knowledge item's id (unique within a role, uq_role_match_candidate).
+    # Not the reads' order: none of them has an ORDER BY. The match evidence
+    # is ordered in _prepare_evidence_facts.
+    roles = sorted(
+        await uow.talent.list_role_requirements_for_tender(tender_id),
+        key=lambda role: (role.role_name, role.content_fingerprint, role.id),
+    )
     prepared: list[PreparedFact] = []
     seen_evidence_ids: set[uuid.UUID] = set()
     emp_i = 0
@@ -235,12 +311,22 @@ async def _facts_from_team(uow: UnitOfWork, tender_id: uuid.UUID) -> list[Prepar
         archived = await uow.knowledge.archived_item_ids(
             m.employee_knowledge_item_id for m in matches if m.human_selected
         )
+        selected: list[tuple[RoleMatch, Employee | None]] = []
         for match in matches:
             if not match.human_selected:
                 continue
             if match.employee_knowledge_item_id in archived:
                 continue
             employee = await uow.knowledge.get_employee(match.employee_knowledge_item_id)
+            selected.append((match, employee))
+        selected.sort(
+            key=lambda pair: (
+                pair[1].name if pair[1] else "",
+                (pair[1].employee_code or "") if pair[1] else "",
+                pair[0].employee_knowledge_item_id,
+            )
+        )
+        for match, employee in selected:
             emp_i += 1
             title = employee.current_title if employee else "role unspecified"
             prepared.append(
@@ -260,93 +346,67 @@ async def _facts_from_team(uow: UnitOfWork, tender_id: uuid.UUID) -> list[Prepar
                 if link is not None:
                     links.append(link)
             new_evidence = await _prepare_evidence_facts(
-                uow, links, seen_evidence_ids, start_index=ev_i + 1
+                uow,
+                links,
+                seen_evidence_ids,
+                start_index=ev_i + 1,
+                excluded_fingerprints=excluded_fingerprints,
             )
             prepared.extend(new_evidence)
             ev_i += len(new_evidence)
     return prepared
 
 
-async def _facts_from_pricing(
-    uow: UnitOfWork, tender_id: uuid.UUID, start_index: int
-) -> list[PreparedFact]:
-    """B16 Group 6: resolved pricing_findings CAN now become real, citable
-    claim evidence for most findings - commercial_service.py's own
-    _ground_pricing_finding materializes a real document_excerpt
-    EvidenceLink at resolve time (Option C; see KNOWN_LIMITATIONS.md's
-    [B9] entry for the full history and the two options rejected in
-    favor of it). Looked up here by the same deterministic fingerprint
-    scheme (pricing_finding_evidence_fingerprint), not a second,
-    independently-maintained copy of it.
-
-    cross_doc_mismatch gets up to two PreparedFacts (suffixes "a"/"b" -
-    _ground_pricing_finding creates one evidence link per document,
-    symmetric, neither side privileged), every other finding type gets
-    at most one. A finding with no evidence link yet - one that predates
-    this fix, or hit _ground_pricing_finding's own documented "neither
-    ref nor pricing_document_id" defensive gap - still gets offered with
-    evidence_link_id left unset, exactly B9's original behavior for
-    every finding. Strictly additive: nothing this function used to
-    offer stops being offered.
-    """
-    findings = await uow.commercial.list_pricing_findings_for_tender(tender_id)
-    prepared: list[PreparedFact] = []
-    i = start_index
-    for finding in (f for f in findings if f.resolved):
-        suffixes: list[str | None] = (
-            ["a", "b"] if finding.finding_type == "cross_doc_mismatch" else [None]
-        )
-        evidence_link_ids: list[uuid.UUID] = []
-        for suffix in suffixes:
-            fingerprint = pricing_finding_evidence_fingerprint(finding.id, suffix)
-            link = await uow.compliance.get_evidence_link_by_fingerprint(tender_id, fingerprint)
-            # Same re-check _prepare_evidence_facts does for every other
-            # evidence path. A pricing link is a document excerpt: nothing
-            # rewrites its stored values after resolve time (plan item 88
-            # corrected "it can expire"), so this guards a row written
-            # invalid, and any future writer. Missing here would let such a
-            # link be cited as if eligible, even though the identical
-            # evidence flowing through _facts_from_compliance/_facts_from_team
-            # would correctly be excluded.
-            if link is not None and link.verified and link.validity_status == "valid":
-                evidence_link_ids.append(link.id)
-
-        excerpt = f"Resolved pricing finding ({finding.finding_type}): {finding.note}"
-        if not evidence_link_ids:
-            prepared.append(PreparedFact(label=f"evidence_{i}", kind="evidence", excerpt=excerpt))
-            i += 1
-            continue
-
-        for evidence_link_id in evidence_link_ids:
-            prepared.append(
-                PreparedFact(
-                    label=f"evidence_{i}",
-                    kind="evidence",
-                    excerpt=excerpt,
-                    evidence_link_id=evidence_link_id,
-                )
-            )
-            i += 1
-    return prepared
+async def _pricing_finding_fingerprints(uow: UnitOfWork, tender_id: uuid.UUID) -> frozenset[str]:
+    """PR 58 (D15): the fingerprint of every evidence link a pricing finding
+    of this bid made or could make (commercial_service's own formula, one
+    link per finding, or one per document for a cross-sheet finding), for
+    every finding on the bid, counting or not."""
+    finding_ids = await uow.commercial.list_every_pricing_finding_id_for_tender(tender_id)
+    return frozenset(
+        pricing_finding_evidence_fingerprint(finding_id, suffix)
+        for finding_id in finding_ids
+        for suffix in (None, "a", "b")
+    )
 
 
 async def _build_grounded_context(
     uow: UnitOfWork, tender_id: uuid.UUID, template: SectionTemplate
 ) -> list[PreparedFact]:
+    """The facts one section's drafting is offered, and (through
+    get_proposal_trace) what the claim trace lists as in scope for it.
+
+    PR 58 (D15): no pricing finding, resolved or not, and no evidence link
+    that is a pricing finding's (a synthetic chunk quoting its note). A
+    finding is our own check of our own prices: v2's "write every fact you
+    rely on as a sentence" made the model tell the buyer about them
+    ("a currency mismatch ... was identified"). Commercial Summary is
+    offered the bid's commercial requirements, like every other section's
+    categories. Only drafting's context changes: the red team, readiness,
+    the commercial gate and the pricing read still read every finding, and
+    a claim that already cites a finding's link keeps it.
+
+    PR 58 (D16): no requirement whose source is marked
+    (_facts_from_compliance), for the same reason in another form: a fact
+    no person has looked at since its source changed. Compliance, the red
+    team and readiness still read the requirement and its entry.
+
+    PR 58 (D17): every list is taken in a stable order (requirements by
+    display code, evidence by fingerprint, roles and employees by name, each
+    then by id), so the same bid gives the same labels, the same prompt and
+    the same answer-cache key whatever order its rows were written in. The
+    sorts are here, not in the shared reads, so no other agent's prompt moves.
+    """
     if template.name == "Company Overview":
         return []
+    excluded = await _pricing_finding_fingerprints(uow, tender_id)
     if template.name == "Proposed Team":
-        return await _facts_from_team(uow, tender_id)
-    if template.name == "Commercial Summary":
-        compliance_facts = await _facts_from_compliance(
-            uow, tender_id, _COMPLIANCE_CATEGORIES_BY_SECTION[template.name]
-        )
-        pricing_facts = await _facts_from_pricing(
-            uow, tender_id, start_index=len(compliance_facts) + 1
-        )
-        return compliance_facts + pricing_facts
+        return await _facts_from_team(uow, tender_id, excluded_fingerprints=excluded)
     return await _facts_from_compliance(
-        uow, tender_id, _COMPLIANCE_CATEGORIES_BY_SECTION[template.name]
+        uow,
+        tender_id,
+        _COMPLIANCE_CATEGORIES_BY_SECTION[template.name],
+        excluded_fingerprints=excluded,
     )
 
 
@@ -537,6 +597,25 @@ async def materialize_claim_links(
     return requirement_ids, evidence_ids, employee_ids
 
 
+def _drafted_position(
+    content: str, claim_draft: ProposalClaimDraft
+) -> tuple[str, int | None, int | None]:
+    """PR 58 (D1, D4): the position a drafted claim is stored with, as
+    (position_status, span_start, span_end). A PositionedClaimDraft (every
+    claim draft_section returns) is located, once its span is checked to
+    slice the section's stored content to exactly its text, in code points.
+    A plain ProposalClaimDraft gave no span: not_located."""
+    if not isinstance(claim_draft, PositionedClaimDraft):
+        return CLAIM_POSITION_NOT_LOCATED, None, None
+    start, end = claim_draft.span_start, claim_draft.span_end
+    if start < 0 or content[start:end] != claim_draft.claim_text:
+        raise ClaimSpanMismatchError(
+            f"a claim's span [{start}, {end}) does not slice its section's "
+            f"content ({len(content)} code points) to the claim's text"
+        )
+    return CLAIM_POSITION_LOCATED, start, end
+
+
 async def persist_section_and_claims(
     tender_id: uuid.UUID,
     section_name: str,
@@ -556,6 +635,16 @@ async def persist_section_and_claims(
     created (or a new version), a claim created or regrounded, or a claim
     link added (plan item 95, which added the section and link cases); not on
     a pure no-op retry, and not for a draft's rewritten content.
+
+    PR 58: each claim is stored with its place in the section's content
+    (_drafted_position), and a claim already on the row is moved to its new
+    place. A sentence the draft repeats word for word is one claim (one
+    fingerprint), placed at its first occurrence (D1). After an in-place
+    rewrite, every live claim of the row the draft no longer returns is
+    retired (D6), and one it returns again is revived; either bumps, since
+    the claim leaves or rejoins the graph. A move alone does not: a span is
+    not on the graph. Lock order: the section (the rewrite's UPDATE), the
+    draft's claims in draft order, the retired claims, then the bid.
     """
     async with UnitOfWork() as uow:
         tender = await uow.tenders.get(tender_id)
@@ -591,6 +680,9 @@ async def persist_section_and_claims(
             )
             graph_changed = True
 
+        # PR 58: the fingerprints this draft returns, for the first-occurrence
+        # rule and for retiring the rest after an in-place rewrite.
+        drafted_fingerprints: set[str] = set()
         for claim_draft in draft.claims:
             requirement_ids, evidence_ids, employee_ids = await materialize_claim_links(
                 prepared, claim_draft
@@ -599,6 +691,9 @@ async def persist_section_and_claims(
             fingerprint = _fingerprint(
                 str(section.id), claim_draft.claim_text, claim_draft.claim_type
             )
+            first_occurrence = fingerprint not in drafted_fingerprints
+            drafted_fingerprints.add(fingerprint)
+            position_status, span_start, span_end = _drafted_position(section.content, claim_draft)
             existing_claim = await uow.proposal.get_proposal_claim_by_fingerprint(
                 section.id, fingerprint
             )
@@ -617,6 +712,9 @@ async def persist_section_and_claims(
                     claim_kind=claim_draft.claim_kind,
                     grounding_status=grounding.status,
                     content_fingerprint=fingerprint,
+                    position_status=position_status,
+                    span_start=span_start,
+                    span_end=span_end,
                 )
                 graph_changed = True
             else:
@@ -642,6 +740,27 @@ async def persist_section_and_claims(
                 if claim_draft.is_factual and not claim.is_factual:
                     claim = await uow.proposal.update_proposal_claim(claim.id, is_factual=True)
                     graph_changed = True
+                # PR 58: the claim takes this draft's place for it, at its
+                # first occurrence only (a repeat leaves the first place). A
+                # retired claim returned again is revived (D6); it rejoins
+                # the graph. The status, span and retired_at go in one
+                # UPDATE, so the table's checks see them together.
+                revived = claim.retired_at is not None
+                moved = (claim.position_status, claim.span_start, claim.span_end) != (
+                    position_status,
+                    span_start,
+                    span_end,
+                )
+                if first_occurrence and (revived or moved):
+                    claim = await uow.proposal.update_proposal_claim(
+                        claim.id,
+                        position_status=position_status,
+                        span_start=span_start,
+                        span_end=span_end,
+                        retired_at=None,
+                    )
+                    if revived:
+                        graph_changed = True
 
             for requirement_id in requirement_ids:
                 if await uow.proposal.link_claim_requirement(claim.id, requirement_id):
@@ -667,6 +786,15 @@ async def persist_section_and_claims(
                         claim.id, grounding_status=grounding.status
                     )
                     graph_changed = True
+
+        if rewritten is not None:
+            # PR 58 (D6): the in-place rewrite replaced the row's text, so a
+            # live claim this draft did not return is no longer in it. Only
+            # here: a new section or a new version starts with no claims of
+            # its own, and an earlier version's claims stop being current by
+            # being on an earlier version (D7, D10).
+            if await uow.proposal.retire_claims_not_in(section.id, drafted_fingerprints):
+                graph_changed = True
 
         if graph_changed:
             # Part C's State-version invariant: "proposal claim change" is
@@ -751,6 +879,14 @@ async def list_claims_for_section(section_id: uuid.UUID) -> list[ProposalClaim]:
         return await uow.proposal.list_proposal_claims_for_section(section_id)
 
 
+def _located(claim: ProposalClaim) -> LocatedClaim:
+    """A live located claim row as the linear rule reads it.
+    ck_proposal_claim_span_when_located gives every such row a span."""
+    if claim.span_start is None or claim.span_end is None:
+        raise ValueError("a live located claim has no span")
+    return LocatedClaim(claim.span_start, claim.span_end, claim.claim_text)
+
+
 async def update_section_content(
     section_id: uuid.UUID, content: str, actor_user_id: uuid.UUID
 ) -> ProposalSection:
@@ -759,6 +895,18 @@ async def update_section_content(
     entry's shape. Does not touch claims or grounding_status - editing the
     prose is not the same act as re-grounding it, and a human's edit is not
     itself a new LLM draft to re-run enforce_claim_grounding against.
+
+    PR 58 (D8):
+    - Unchanged content on a section not in draft writes nothing (no
+      content, audit row, last_edited_*, updated_at or bump) and returns the
+      stored row. A draft saved unchanged still moves to review, every
+      claim keeping its place.
+    - Changed content moves each live located claim by the linear rule
+      (domain/claim_positions.py) or clears it: span null, position_status
+      'edited'. Its grounding and links are left as drafted ("not checked
+      since the edit", D9).
+    - Lock order: the section, its live located claims in id order, then
+      the bid (the bump, only on a status change).
     """
     async with UnitOfWork() as uow:
         # Plan item 59, D5: locked before "before" is taken. Lock order: the
@@ -770,6 +918,36 @@ async def update_section_content(
         tender = await uow.tenders.get(section.tender_id)
         if tender is None:
             raise TenderNotFoundError()
+
+        # PR 58 (D8.1): compared with the locked stored row, as Python
+        # strings. Leaving without a commit writes nothing; the row was read
+        # in full under the lock, so it is returned as stored.
+        if content == section.content and section.status != "draft":
+            return section
+
+        if content != section.content:
+            # PR 58 (D8.3): the claims' rows are locked after the section's,
+            # before anything is written.
+            claims = await uow.proposal.lock_live_located_claims(section_id)
+            new_starts = relocate_claims(
+                section.content,
+                content,
+                [_located(claim) for claim in claims],
+            )
+            for claim, new_start in zip(claims, new_starts, strict=True):
+                if new_start is None:
+                    await uow.proposal.update_proposal_claim(
+                        claim.id,
+                        position_status=CLAIM_POSITION_EDITED,
+                        span_start=None,
+                        span_end=None,
+                    )
+                elif new_start != claim.span_start:
+                    await uow.proposal.update_proposal_claim(
+                        claim.id,
+                        span_start=new_start,
+                        span_end=new_start + len(claim.claim_text),
+                    )
 
         before = {"content": section.content, "status": section.status}
         # PR 52 (migration 056): who last edited this row and when, the
@@ -806,6 +984,46 @@ async def update_section_content(
 
 
 @dataclass(frozen=True)
+class ClaimPlace:
+    """PR 58 (D11): where a claim is, for a finding that points at it. The
+    span is in code points into its section row's content. For a retired
+    claim the span is None and position_status is what the claim was when
+    it was retired (D4), so a reader checks `retired` first. `current` is
+    claim_is_current: not retired, and on the latest version of its
+    section."""
+
+    claim_id: uuid.UUID
+    section_id: uuid.UUID
+    section_name: str
+    section_version: int
+    span_start: int | None
+    span_end: int | None
+    position_status: str
+    retired: bool
+    current: bool
+
+
+async def claim_places_in_uow(
+    uow: UnitOfWork, claim_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, ClaimPlace]:
+    """Each claim's place, in one query; a claim with no row is left out."""
+    return {
+        claim.id: ClaimPlace(
+            claim_id=claim.id,
+            section_id=section.id,
+            section_name=section.section_name,
+            section_version=section.version,
+            span_start=claim.span_start,
+            span_end=claim.span_end,
+            position_status=claim.position_status,
+            retired=claim.retired_at is not None,
+            current=current,
+        )
+        for claim, section, current in await uow.proposal.list_claim_places(claim_ids)
+    }
+
+
+@dataclass(frozen=True)
 class ProposalClaimTrace:
     claim_id: uuid.UUID
     claim_text: str
@@ -835,6 +1053,11 @@ class ProposalClaimTrace:
     # doesn't match a known template. Lets the drawer render "this section
     # isn't data-gated" instead of an unexplained empty list.
     section_is_data_gated: bool
+    # PR 58: the claim's position status (the history value for a retired
+    # claim), when it was retired, and whether it is current (D7).
+    position_status: str
+    retired_at: datetime | None
+    current: bool
 
 
 async def get_proposal_trace(claim_id: uuid.UUID, *, access: TextAccess) -> ProposalClaimTrace:
@@ -894,6 +1117,7 @@ async def get_proposal_trace(claim_id: uuid.UUID, *, access: TextAccess) -> Prop
         currently_in_scope_entries = [
             sources[link_id] for link_id in in_scope_ids if link_id in sources
         ]
+        place = (await claim_places_in_uow(uow, [claim.id]))[claim.id]
 
     return ProposalClaimTrace(
         claim_id=claim.id,
@@ -909,6 +1133,9 @@ async def get_proposal_trace(claim_id: uuid.UUID, *, access: TextAccess) -> Prop
         evidence=evidence_entries,
         currently_in_scope_evidence=currently_in_scope_entries,
         section_is_data_gated=section_is_data_gated,
+        position_status=claim.position_status,
+        retired_at=claim.retired_at,
+        current=place.current,
     )
 
 

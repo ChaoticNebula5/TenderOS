@@ -6,7 +6,11 @@
 # bundle_version becomes the real value of that column, replacing B3's
 # placeholder constant (_STUB_PROMPT_BUNDLE_VERSION in workflow_service.py) -
 # B5 is the first block with a real prompt to version.
-bundle_version: "v1"
+#
+# v2 (PR 58): only proposal_drafting.md differs from v1 (the section as
+# sentences, each a claim). It goes live with the answer schema it
+# describes: draft_section refuses any bundle not in ANSWER_SCHEMA_BUNDLES.
+bundle_version: "v2"
 
 agents:
   requirement_extraction:

@@ -1536,6 +1536,13 @@ Each entry:
   (`evidence_link_id` set for a grounded finding; still unset/filtered
   for an unresolved one) - 5 new tests, all against the real synthetic
   pricing fixtures, no mocking of the grounding path itself.
+- **Changed in PR 58 (decision 0155, D15):** this entry is history.
+  Drafting no longer reads a bid's pricing at all: `_facts_from_pricing`
+  is removed with its three `test_proposal_service.py` tests, and both
+  evidence builders skip any link that is a pricing finding's. A resolve
+  still materialises the excerpt and link above; the red team, readiness,
+  the commercial gate and the claim trace of a claim that already cites
+  one are unchanged. See the PR 58 entry at the end of this file.
 
 ---
 
@@ -4093,7 +4100,9 @@ edits, not code bugs.
   offered as citable. Fixed with the identical check. New test:
   `tests/integration/test_proposal_service.py::
   test_facts_from_pricing_excludes_a_resolved_findings_evidence_once_
-  it_goes_invalid`.
+  it_goes_invalid`. **Changed in PR 58 (decision 0155, D15):** history;
+  the function and this test are removed, because drafting is offered no
+  pricing finding at all.
 - **`requirement_service.patch_submission_item`'s own `materially_
   changed` computation didn't honor its own `fields` construction's
   meaning of `matched_document_id=None`** ("don't touch this field," not
@@ -6239,7 +6248,16 @@ edits, not code bugs.
   invariant that `claim_text` is a verbatim substring of `content`) -
   building a highlight-matcher on that assumption would have been exactly
   the kind of unverified inference this project has repeatedly flagged
-  elsewhere, not a shortcut worth taking.
+  elsewhere, not a shortcut worth taking. **Changed in PR 58 (decision
+  0155):** the invariant now exists for claims drafted from PR 58 on. The
+  drafting answer is a list of sentences, the section's content is built
+  from them, and each claim is stored with `span_start` and `span_end`
+  (code points into the stored `content`, checked to slice to
+  `claim_text` before the row is written; `position_status` `located`).
+  The claims route serves the span, so no client-side matching is needed.
+  Claims drafted before PR 58 have no span (`not_recorded`), and a
+  person's edit clears the span of a claim it touches (`edited`); see the
+  PR 58 entry at the end of this file.
 - **Status:** resolved-in-B13. Added `GET /proposal/sections/{section_id}
   /claims` (`routes/proposal.py`), backed by a new thin service wrapper
   `list_claims_for_section` (`proposal_service.py`, mirrors `list_
@@ -13735,7 +13753,7 @@ Resolves the entry above, "A rate-limited request (429) is shown as
   - **Red-team `pricing_mismatch` findings** copy the pricing finding's note word for word as their text (`redteam_checks.check_commercial_findings`), and a note can carry a line total or the difference found. The red-team list is every member's. It stays visible: the person fixing the proposal works from that list and needs the figure.
   - **Readiness blockers** name an open pricing finding's severity and type ("Unresolved major commercial finding: wrong_total."), with no figure; the final gate's summary carries the same blockers. When the blockers are reworded in plain words (B7a), a figure added to that wording belongs on this list too.
   - **Workbook text reaches requirements (resolved in PR 47b, B1b).** Ingestion chunks the workbook (cell values and computed totals) like any other bid document, requirement extraction reads every parsed chunk of the bid with no kind filter (`DocumentRepository.list_chunks_for_tender`), and a requirement found there is served to every member and used by drafting as a fact. The path is in the code; it was not reproduced with the fake provider. Resolved by PR 47b: extraction's query skips the kinds in `NOT_REQUIREMENT_SOURCES` (the pricing workbook), and readiness counts each skipped document in `documents_skipped_by_kind` instead of blocking on it (see the PR 47b entry below). Requirements already extracted from a workbook are development data and stay.
-  - **The proposal itself.** Drafting turns resolved pricing findings into facts (`proposal_service._facts_from_pricing`) grounded in an excerpt of the workbook: resolving a finding writes its note as a synthetic chunk on the workbook and a document-excerpt evidence link quoting it (`commercial_service._materialize_one_pricing_evidence_link`), which the claim cites. So a section's text, its claims and the claim trace's excerpt can state a workbook figure, and the trace names the workbook's document id and file name. The section's text and its claims are every member's. They stay visible: the person fixing the proposal needs the figure they state. The file route (B5b) checks the workbook's own kind before it serves the file, which is the control for the file itself. **Changed in PR 53 (decision 0149):** the note's excerpt is no longer every member's. On the compliance trace and the claim trace it is withheld from roles without `view_pricing`: the entry stays, with its file name, and says the text is withheld (see the PR 53 entry below).
+  - **The proposal itself.** Drafting turns resolved pricing findings into facts (`proposal_service._facts_from_pricing`) grounded in an excerpt of the workbook: resolving a finding writes its note as a synthetic chunk on the workbook and a document-excerpt evidence link quoting it (`commercial_service._materialize_one_pricing_evidence_link`), which the claim cites. So a section's text, its claims and the claim trace's excerpt can state a workbook figure, and the trace names the workbook's document id and file name. The section's text and its claims are every member's. They stay visible: the person fixing the proposal needs the figure they state. The file route (B5b) checks the workbook's own kind before it serves the file, which is the control for the file itself. **Changed in PR 53 (decision 0149):** the note's excerpt is no longer every member's. On the compliance trace and the claim trace it is withheld from roles without `view_pricing`: the entry stays, with its file name, and says the text is withheld (see the PR 53 entry below). **Changed in PR 58 (decision 0155, D15):** drafting no longer turns pricing findings into facts and skips any finding's evidence link, so a new draft states no workbook figure from a finding. Sections drafted before PR 58, and their claims' traces, are unchanged.
 - **Personal details outside the hidden fields:**
   - **Trace excerpts are verbatim resume text.** The compliance trace and the claim trace show the excerpt behind each piece of evidence, and for a resume that is the resume's own text, which can include contact lines. Both traces are every member's. They stay visible because they are the evidence for team claims. Their document id names the resume; the file route (B5b) checks the document's kind before it serves the file, which is the control for the file itself. **Updated in PR 53 (decision 0149), not resolved:** the excerpt is still served to every role, but for a role without `view_personal_details` its contact details are replaced with "[contact hidden]": the linked employee's stored email, and any email address or Indian phone number found by pattern. What that cannot hide is in the PR 53 entry below.
   - **Match strengths and gaps are written by the model,** which is given the employee's professional location when it scores a candidate, so the text can mention it. The matches are every member's now.
@@ -13951,3 +13969,25 @@ A bid's document is replaced by a newer version (`POST /documents/{id}/replaceme
 - **A finding that names no sheet counts whatever happens to its workbook.** Findings written before migration 015 have no sheet (84 in the development data), so neither a kind change nor a replace makes them stop counting.
 - **The library's older resume versions are unchanged.** The version rules hold for a bid's documents; a library resume's version 2 still has no predecessor.
 - **An amendment is still a separate document** with no link to what it amends. Replace is for a corrected copy of the same file.
+
+## [Phase 4 plan item 66, PR 58, 2026-12-10, decision 0155] Claim positions and what drafting is offered: what stays open
+
+Each claim drafted from PR 58 on is stored with its place in its section's content: the drafting answer is a list of sentences, every sentence is a claim, and `proposal_claims` holds `span_start`, `span_end` (code points into the stored text), `position_status` (`located`, `edited`, `not_located`, `not_recorded`) and `retired_at`. A person's edit moves the claims it leaves untouched and clears the ones it touches. An in-place redraft retires the claims it no longer returns. The red team, readiness, the critique and the graph read current claims only. Drafting's context (`_build_grounded_context`) offers no pricing finding and no evidence link that is a finding's (D15), and no requirement whose source is marked (D16), and every list in it is sorted (D17). What this leaves open:
+
+- **Claims drafted before PR 58 have no position** (`not_recorded`), and no screen can point at them in the text. Claims an in-place redraft left behind before PR 58 (it updated or added claims and kept the rest) stay current until their section is redrafted in place again, which retires them.
+- **An edited claim keeps the grounding it was drafted with.** Its status reads "as drafted, not checked since the edit" (`position_status` `edited`, counted by readiness's `proposal_claims_unchecked_since_edit` when the claim is factual) until the next redraft. Its open red-team findings stay open, to be resolved with a note or by redrafting.
+- **Text a person writes in an edit has no claims, so nothing checks it until a redraft.** The unsupported-claim check, the critique and readiness read claims, and an edit makes none.
+- **The edit rule is about text, not meaning.**
+  - A claim keeps its place only if its text and its boundaries are unchanged; a claim the edit touches, even at its edge (`27001.` to `270015.`), is cleared.
+  - An edit that rewrites a sentence to say the same thing still clears it.
+  - A sentence that occurs twice in a section is cleared by an edit between its two occurrences, because which one moved cannot be told from the text.
+- **An edit is capped at 20,000 characters** (`PATCH /proposal/sections/{id}`, refused with 422 before any lock), which bounds the edit rule's work under the section's lock. In the development data (10 Dec) no section is over it: the longest of 743 is 1,276.
+- **Positions are code points into the raw stored text.** A screen that renders the section as Markdown, or slices it in JavaScript (UTF-16), must map them: `codePointSpanToUtf16` in `apps/web/src/api` does the second. No screen uses positions yet.
+- **Only the latest version of a section is checked.** A claim on an earlier version of its section is not current: the checks skip it, and the next full red-team pass closes a finding on it. The assumption is that a proposal is the latest version of each section, recorded for B11.
+- **A run that spans the prompt bundle change** (v1 to v2) records the old version on its run row and the new one on its later drafting traces.
+- **Every sentence is a claim,** so the proposal workspace's claim list now shows narrative sentences too (not factual, so no check reads them), until the screens item.
+- **The readiness counts gain `proposal_claims_unchecked_since_edit`.** The counts are report content, so this key moves the content hash of every bid's next readiness report, as PR 57's count did; every other value is unchanged.
+- **A knowledge item is kept in reach by current claims only.** The reach lookup's claim path (`repositories/knowledge.py`) reads current claims, like every other claim reader, so a retired or earlier-version claim's links no longer keep an item reachable.
+- **Commercial Summary is offered no evidence on bids whose only commercial evidence was a pricing finding (D15).** Every factual commercial sentence there drafts as unsupported until commercial evidence exists, which readiness counts.
+
+- **A requirement whose source is marked is not offered to drafting, whatever the reason, until a person looks at it.** Its entry's evidence goes with it. A confirm brings it back with its evidence; an edit that changes its words also reopens its compliance decision (plan item 127), so it comes back once that is approved again; a set-aside one never does. Compliance, the red team and readiness still read it, and readiness blocks on the mark. In the development data (10 Dec) this leaves 165 requirements with an approved entry out of drafting on 96 bids: 80 commercial on 14 bids and 85 technical on 83, every one read from a pricing workbook before PR 47b and marked `not_a_source` by migration 059. Of all 341 marked requirements, 302 were reviewed by a person before the mark; each needs one more confirm before drafting states it.

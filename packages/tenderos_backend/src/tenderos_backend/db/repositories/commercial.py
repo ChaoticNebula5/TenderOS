@@ -285,6 +285,19 @@ class CommercialRepository:
         )
         return result.scalar_one_or_none()
 
+    async def list_every_pricing_finding_id_for_tender(
+        self, tender_id: uuid.UUID
+    ) -> list[uuid.UUID]:
+        """PR 58 (D15): the id of every pricing finding on the bid, counting
+        or not (on a replaced workbook too). Not a reader of what counts, so
+        it does not go through list_pricing_findings_for_tender: drafting
+        uses it to leave out every evidence link a finding ever made, and a
+        link outlives its workbook being replaced. One query."""
+        result = await self._session.execute(
+            select(PricingFinding.id).where(PricingFinding.tender_id == tender_id)
+        )
+        return list(result.scalars().all())
+
     async def list_pricing_findings_for_tender(self, tender_id: uuid.UUID) -> list[PricingFinding]:
         """The bid's pricing findings that count (PR 57): those whose every
         sheet is on a document that is a pricing workbook now and, since
