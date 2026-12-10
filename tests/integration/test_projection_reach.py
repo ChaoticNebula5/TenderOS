@@ -21,6 +21,7 @@ import uuid
 from typing import Any
 
 import pytest
+from claim_rows import NOT_LOCATED
 from projection_inputs import PROJECTED_PROPERTIES, PROJECTION_SCOPE
 from tenderos_backend.db.repositories.tenders import TenderRepository
 from tenderos_backend.db.unit_of_work import UnitOfWork
@@ -234,6 +235,7 @@ async def _populated_bid() -> dict[str, Any]:
             is_factual=True,
             grounding_status="grounded",
             content_fingerprint=uuid.uuid4().hex,
+            **NOT_LOCATED,
         )
         await uow.proposal.link_claim_requirement(claim.id, requirement.id)
         await uow.proposal.link_claim_evidence(claim.id, evidence.id)

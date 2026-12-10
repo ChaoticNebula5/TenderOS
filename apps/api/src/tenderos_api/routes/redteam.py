@@ -1,12 +1,18 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from tenderos_backend.db.models.redteam import RedteamFinding
 from tenderos_backend.db.models.user import User
 from tenderos_backend.domain.services import operation_service, redteam_service, tender_service
+from tenderos_backend.domain.services.proposal_service import ClaimPlace
 
 from tenderos_api.dependencies import require_permission
 from tenderos_api.schemas.operations import OperationResponse
-from tenderos_api.schemas.redteam import RedteamFindingResponse, ResolveFindingRequest
+from tenderos_api.schemas.redteam import (
+    FindingClaimResponse,
+    RedteamFindingResponse,
+    ResolveFindingRequest,
+)
 
 router = APIRouter(tags=["redteam"])
 
@@ -39,6 +45,19 @@ _VIEW = "view_bid"
 # closest existing precedent for both the RBAC choice and the route shape.
 
 
+def _finding_response(
+    finding: RedteamFinding, places: dict[UUID, ClaimPlace]
+) -> RedteamFindingResponse:
+    """PR 58 (D11): the finding, with its claim's place when it points at a
+    proposal claim whose row exists."""
+    response = RedteamFindingResponse.model_validate(finding, from_attributes=True)
+    if finding.target_type == "proposal_claim" and finding.target_id is not None:
+        place = places.get(finding.target_id)
+        if place is not None:
+            response.claim = FindingClaimResponse.model_validate(place, from_attributes=True)
+    return response
+
+
 @router.post(
     "/tenders/{tender_id}/redteam/run",
     response_model=OperationResponse,
@@ -66,8 +85,8 @@ async def trigger_red_team(
 async def list_redteam_findings(
     tender_id: UUID, current_user: User = Depends(require_permission(_VIEW))
 ) -> list[RedteamFindingResponse]:
-    findings = await redteam_service.list_findings_for_tender(tender_id)
-    return [RedteamFindingResponse.model_validate(f, from_attributes=True) for f in findings]
+    findings, places = await redteam_service.list_findings_with_claim_places(tender_id)
+    return [_finding_response(f, places) for f in findings]
 
 
 @router.post("/redteam-findings/{finding_id}/resolve", response_model=RedteamFindingResponse)
@@ -84,4 +103,5 @@ async def resolve_redteam_finding(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Finding not found"
         ) from exc
-    return RedteamFindingResponse.model_validate(finding, from_attributes=True)
+    places = await redteam_service.claim_places_for_findings([finding])
+    return _finding_response(finding, places)

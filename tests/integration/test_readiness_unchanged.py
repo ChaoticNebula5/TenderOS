@@ -156,6 +156,9 @@ async def test_readiness_says_what_it_said_for_a_document_in_each_state(monkeypa
         "missing_submission_artefacts": 0,
         "open_clarifications": 0,
         "proposal_claims_needing_review": 0,
+        # PR 58 (D9): a new count, 0 on this bid; like PR 57's, it moves the
+        # content hash of every bid's next report (KNOWN_LIMITATIONS, PR 58).
+        "proposal_claims_unchecked_since_edit": 0,
         "requirements_completed": 0,
         "requirements_lacking_valid_evidence": 0,
         "requirements_not_checked": 0,

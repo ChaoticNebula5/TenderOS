@@ -20,8 +20,9 @@ import uuid
 
 import pytest
 from _helpers import make_ready_run_inputs
+from drafting_answers import narrative_answer
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
-from tenderos_backend.agents.schemas.proposal import ProposalSectionDraft
+from tenderos_backend.agents.schemas.proposal import ProposalSectionAnswer
 from tenderos_backend.agents.schemas.redteam import RedteamCritique
 from tenderos_backend.agents.schemas.requirements import ExtractionOutput
 from tenderos_backend.core.config import settings
@@ -55,8 +56,8 @@ def _fake_llms(monkeypatch):
     drafting = FakeLLMClient()
     drafting.set_fallback(
         "proposal_drafting",
-        ProposalSectionDraft,
-        ProposalSectionDraft(content="Drafted.", claims=[]),
+        ProposalSectionAnswer,
+        narrative_answer("Drafted."),
     )
     monkeypatch.setattr(proposal, "_build_llm_client", lambda _org: drafting)
     critique = FakeLLMClient()

@@ -14,6 +14,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+from claim_rows import NOT_LOCATED
 from sqlalchemy import delete, select
 from tenderos_backend.agents.knowledge.employee_master import EmployeeMasterRow
 from tenderos_backend.agents.knowledge.relationships import (
@@ -550,6 +551,7 @@ async def _section_and_claim(tender_id: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID
             is_factual=True,
             grounding_status="needs_review",
             content_fingerprint=uuid.uuid4().hex,
+            **NOT_LOCATED,
         )
         await uow.commit()
         return section.id, claim.id

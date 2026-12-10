@@ -9,7 +9,11 @@ from tenderos_backend.agents.schemas.knowledge import (
     ExtractedEmployeeProfile,
     RelationshipExtractionOutput,
 )
-from tenderos_backend.agents.schemas.proposal import ProposalClaimDraft, ProposalSectionDraft
+from tenderos_backend.agents.schemas.proposal import (
+    ClaimType,
+    ProposalSectionAnswer,
+    ProposalSentenceDraft,
+)
 from tenderos_backend.agents.schemas.redteam import RedteamCritique
 from tenderos_backend.agents.schemas.requirements import (
     ExtractedRequirement,
@@ -98,7 +102,30 @@ def _compliance_proposal_fallback(user_prompt: str) -> ComplianceProposal:
     )
 
 
-def _proposal_drafting_fallback(user_prompt: str) -> ProposalSectionDraft:
+def _sentence(
+    text: str,
+    claim_type: ClaimType,
+    *,
+    is_factual: bool,
+    requirement_refs: list[str] | None = None,
+    evidence_refs: list[str] | None = None,
+) -> ProposalSentenceDraft:
+    return ProposalSentenceDraft(
+        text=text,
+        claim_type=claim_type,
+        is_factual=is_factual,
+        claim_kind="current",
+        requirement_refs=requirement_refs or [],
+        evidence_refs=evidence_refs or [],
+        employee_refs=[],
+    )
+
+
+def _proposal_drafting_fallback(user_prompt: str) -> ProposalSectionAnswer:
+    # PR 58 (D14): the answer is a list of sentences, each a claim. The
+    # texts are word for word what this fallback gave before: the filler
+    # content line becomes the first sentence, a narrative claim, and each
+    # claim below keeps its text, so a fake section is now its claims joined.
     # "Company Overview" gets a narrative, non-factual claim (is_factual=
     # False -> enforce_claim_grounding's own first branch, status=
     # "not_required", never "unsupported" - proposal_service.py, checked
@@ -111,24 +138,21 @@ def _proposal_drafting_fallback(user_prompt: str) -> ProposalSectionDraft:
     # needs - this fallback still produces one, just never from the one
     # section template that was never supposed to be checked for it.
     if user_prompt.startswith("SECTION: Company Overview"):
-        return ProposalSectionDraft(
-            content="Fake-provider fallback: company overview content.",
-            claims=[
-                ProposalClaimDraft(
-                    claim_text="Our organization is well-positioned to deliver this engagement.",
-                    claim_type="other",
+        return ProposalSectionAnswer(
+            sentences=[
+                _sentence(
+                    "Fake-provider fallback: company overview content.", "other", is_factual=False
+                ),
+                _sentence(
+                    "Our organization is well-positioned to deliver this engagement.",
+                    "other",
                     is_factual=False,
-                    claim_kind="current",
-                )
-            ],
+                ),
+            ]
         )
-    claims = [
-        ProposalClaimDraft(
-            claim_text="We have delivered comparable engagements.",
-            claim_type="experience",
-            is_factual=True,
-            claim_kind="current",
-        )
+    sentences = [
+        _sentence("Fake-provider fallback section content.", "other", is_factual=False),
+        _sentence("We have delivered comparable engagements.", "experience", is_factual=True),
     ]
     # B17 Phase 0: the claim above stays deliberately uncited (step 10
     # needs an unsupported factual claim). This second one cites the first
@@ -141,17 +165,16 @@ def _proposal_drafting_fallback(user_prompt: str) -> ProposalSectionDraft:
     evidence_label = _first_label(user_prompt, "evidence")
     requirement_label = _first_label(user_prompt, "requirement")
     if evidence_label is not None and requirement_label is not None:
-        claims.append(
-            ProposalClaimDraft(
-                claim_text="We meet this requirement, as the cited evidence shows.",
-                claim_type="compliance",
+        sentences.append(
+            _sentence(
+                "We meet this requirement, as the cited evidence shows.",
+                "compliance",
                 is_factual=True,
-                claim_kind="current",
                 requirement_refs=[requirement_label],
                 evidence_refs=[evidence_label],
             )
         )
-    return ProposalSectionDraft(content="Fake-provider fallback section content.", claims=claims)
+    return ProposalSectionAnswer(sentences=sentences)
 
 
 def install_fake_fallback_responses() -> None:
@@ -247,7 +270,7 @@ def install_fake_fallback_responses() -> None:
     # about drafting internals beyond that one convention.
     client.set_fallback(
         "proposal_drafting",
-        ProposalSectionDraft,
+        ProposalSectionAnswer,
         _proposal_drafting_fallback,
     )
     client.set_fallback(

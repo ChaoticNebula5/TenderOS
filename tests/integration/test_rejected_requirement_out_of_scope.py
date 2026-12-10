@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
+from claim_rows import NOT_LOCATED
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
 from tenderos_backend.agents.schemas.redteam import RedteamCritique
 from tenderos_backend.core.bid_facts import Due
@@ -142,6 +143,7 @@ async def _bid() -> dict[str, Any]:
             is_factual=True,
             grounding_status="unsupported",
             content_fingerprint=uuid.uuid4().hex,
+            **NOT_LOCATED,
         )
         await uow.proposal.link_claim_requirement(claim.id, ids["requirement"])
         ids["claim"] = claim.id
@@ -305,6 +307,7 @@ async def test_a_claim_addressing_only_rejected_requirements_gets_a_minor_findin
                 is_factual=True,
                 grounding_status="grounded",
                 content_fingerprint=uuid.uuid4().hex,
+                **NOT_LOCATED,
             )
             for requirement_id in requirement_ids:
                 await uow.proposal.link_claim_requirement(row.id, requirement_id)

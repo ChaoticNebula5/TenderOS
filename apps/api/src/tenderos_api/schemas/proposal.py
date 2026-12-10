@@ -5,6 +5,9 @@ from pydantic import BaseModel, Field
 
 from tenderos_api.schemas.sources import EvidenceSourceFields
 
+# PR 58 (D8.4): the longest section text a person's edit may save.
+SECTION_CONTENT_MAX_LENGTH = 20_000
+
 
 class ProposalSectionResponse(BaseModel):
     id: UUID
@@ -40,6 +43,17 @@ class ProposalClaimResponse(BaseModel):
     is_factual: bool
     claim_kind: str
     grounding_status: str
+    # PR 58 (B9): where the claim is in its section's content, in code points
+    # (client.ts converts for the browser). Located: the span is set. Edited:
+    # a person's edit changed its text or edges, span null, "not checked
+    # since the edit". Not located: no span was drafted. Not recorded:
+    # drafted before positions existed. A retired claim (an in-place
+    # redraft stopped returning it) has no span, and position_status is
+    # what it was when it was retired: read retired_at first.
+    span_start: int | None
+    span_end: int | None
+    position_status: str
+    retired_at: datetime | None
 
     model_config = {"from_attributes": True}
 
@@ -49,9 +63,13 @@ class PatchProposalSectionRequest(BaseModel):
     content. content is the only editable field: this route changes prose,
     not grounding - re-running claim enforcement is what /proposal/generate
     is for, not an editor's PATCH.
+
+    PR 58 (D8.4): at most 20,000 code points (Python's len, the unit claim
+    positions are in), refused with 422 before the route takes any lock.
+    The edit's linear rule was measured at this cap.
     """
 
-    content: str
+    content: str = Field(max_length=SECTION_CONTENT_MAX_LENGTH)
 
 
 class ClaimEvidenceTraceResponse(EvidenceSourceFields):
@@ -81,3 +99,8 @@ class ProposalClaimTraceResponse(BaseModel):
     # rationale.
     currently_in_scope_evidence: list[ClaimEvidenceTraceResponse] = Field(default_factory=list)
     section_is_data_gated: bool = True
+    # PR 58: as on ProposalClaimResponse, plus whether the claim is current
+    # (not retired, and on the latest version of its section).
+    position_status: str
+    retired_at: datetime | None
+    current: bool

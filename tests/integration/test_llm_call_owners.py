@@ -18,11 +18,12 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 from _helpers import register_org_and_tender
+from drafting_answers import narrative_answer
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
 from tenderos_backend.agents.schemas.commercial import FindingExplanation
-from tenderos_backend.agents.schemas.proposal import ProposalSectionDraft
+from tenderos_backend.agents.schemas.proposal import ProposalSectionAnswer
 from tenderos_backend.agents.schemas.redteam import RedteamCritique
 from tenderos_backend.db.models.agent_trace import AgentTrace
 from tenderos_backend.db.session import get_session
@@ -83,8 +84,8 @@ async def test_a_proposal_generations_calls_carry_the_operation(monkeypatch):
     fake = FakeLLMClient()
     fake.script(
         "proposal_drafting",
-        ProposalSectionDraft,
-        [ProposalSectionDraft(content="Fake overview.", claims=[])],
+        ProposalSectionAnswer,
+        [narrative_answer("Fake overview.")],
     )
     monkeypatch.setattr(operation_jobs, "_build_llm_client", lambda _organization_id: fake)
     op = (await _request("owners-proposal@example.com", "proposal_generation")).operation

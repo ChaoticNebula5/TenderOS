@@ -25,6 +25,7 @@ import uuid
 from dataclasses import dataclass
 
 import pytest
+from claim_rows import NOT_LOCATED
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 from tenderos_backend.db import session as db_session
@@ -122,6 +123,7 @@ async def _bid_with(org_id: str, rows: int) -> Counted:
             is_factual=True,
             grounding_status="grounded",
             content_fingerprint=uuid.uuid4().hex,
+            **NOT_LOCATED,
         )
         for i in range(rows):
             email = f"person{i}@example.test"

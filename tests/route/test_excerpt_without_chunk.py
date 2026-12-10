@@ -27,6 +27,7 @@ import uuid
 import pytest
 import review_world
 from citation_seed import chunk_on_new_document, new_bid
+from claim_rows import NOT_LOCATED
 from fastapi.testclient import TestClient
 from read_world import ROLES
 from tenderos_api.redaction import text_access
@@ -69,6 +70,7 @@ async def _world(org_id: str) -> dict[str, str]:
             is_factual=True,
             grounding_status="grounded",
             content_fingerprint=uuid.uuid4().hex,
+            **NOT_LOCATED,
         )
         library, _ = await chunk_on_new_document(
             uow,

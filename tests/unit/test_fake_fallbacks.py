@@ -11,7 +11,17 @@ from tenderos_backend.agents.llm.fake_fallbacks import (
     _compliance_proposal_fallback,
     _proposal_drafting_fallback,
 )
-from tenderos_backend.agents.proposal.draft_section import GroundedFactRef, _format_facts
+from tenderos_backend.agents.proposal.draft_section import (
+    GroundedFactRef,
+    _format_facts,
+    section_draft_from_answer,
+)
+
+
+def _drafted(user_prompt: str):
+    """PR 58: the fallback answers sentences; drafting joins them into the
+    section and its claims, as here."""
+    return section_draft_from_answer(_proposal_drafting_fallback(user_prompt))
 
 
 def _candidate(label: str, source_kind: str, validity_status: str) -> EvidenceCandidateRef:
@@ -35,10 +45,27 @@ def test_company_overview_gets_a_non_factual_claim():
     # never is. is_factual=False is what keeps this section out of
     # "unsupported" territory entirely (enforce_claim_grounding's own first
     # branch: not claim.is_factual -> status="not_required").
-    draft = _proposal_drafting_fallback("SECTION: Company Overview\nSome guidance here")
+    draft = _drafted("SECTION: Company Overview\nSome guidance here")
 
     assert len(draft.claims) >= 1
     assert all(not c.is_factual for c in draft.claims)
+
+
+def test_the_fallbacks_texts_are_kept_word_for_word_and_the_section_is_its_claims():
+    """PR 58 (D14): the filler line is now the first sentence, a narrative
+    claim, and every claim keeps the text it had."""
+    overview = _drafted("SECTION: Company Overview\nSome guidance here")
+    assert overview.content == (
+        "Fake-provider fallback: company overview content. "
+        "Our organization is well-positioned to deliver this engagement."
+    )
+    other = _drafted("SECTION: Technical Approach\nSome guidance here")
+    assert [c.claim_text for c in other.claims] == [
+        "Fake-provider fallback section content.",
+        "We have delivered comparable engagements.",
+    ]
+    for draft in (overview, other):
+        assert draft.content == " ".join(c.claim_text for c in draft.claims)
 
 
 def test_every_other_section_still_gets_a_real_factual_claim():
@@ -46,7 +73,7 @@ def test_every_other_section_still_gets_a_real_factual_claim():
     # unsupported factual claim") still needs to be satisfiable - this
     # fallback isn't supposed to make every section safe, only the one
     # that structurally can never be checked.
-    draft = _proposal_drafting_fallback("SECTION: Technical Approach\nSome guidance here")
+    draft = _drafted("SECTION: Technical Approach\nSome guidance here")
 
     assert len(draft.claims) >= 1
     assert any(c.is_factual for c in draft.claims)
@@ -93,12 +120,14 @@ def test_drafting_fallback_adds_a_compliance_claim_citing_offered_facts_only():
             GroundedFactRef(label="evidence_2", kind="evidence", excerpt="ev"),
         ]
     )
-    draft = _proposal_drafting_fallback(f"SECTION: Technical Approach\n{facts}")
+    draft = _drafted(f"SECTION: Technical Approach\n{facts}")
 
-    # The original uncited factual claim is still first - step 10's
-    # "at least one unsupported factual claim" precondition depends on it.
-    assert draft.claims[0].is_factual and draft.claims[0].evidence_refs == []
-    cited = draft.claims[1]
+    # The original uncited factual claim is still the first factual one -
+    # step 10's "at least one unsupported factual claim" precondition
+    # depends on it. (PR 58: the filler line before it is a narrative claim.)
+    factual = [c for c in draft.claims if c.is_factual]
+    assert factual[0].evidence_refs == []
+    cited = factual[1]
     assert cited.claim_type == "compliance"
     assert cited.requirement_refs == ["requirement_1"]
     assert cited.evidence_refs == ["evidence_2"]
@@ -108,5 +137,6 @@ def test_drafting_fallback_adds_no_cited_claim_without_both_fact_kinds():
     only_requirement = _format_facts(
         [GroundedFactRef(label="requirement_1", kind="requirement", excerpt="req")]
     )
-    draft = _proposal_drafting_fallback(f"SECTION: Technical Approach\n{only_requirement}")
-    assert len(draft.claims) == 1
+    draft = _drafted(f"SECTION: Technical Approach\n{only_requirement}")
+    assert [c.is_factual for c in draft.claims] == [False, True]
+    assert all(not c.evidence_refs for c in draft.claims)

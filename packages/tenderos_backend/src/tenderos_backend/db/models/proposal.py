@@ -68,6 +68,27 @@ class ProposalSection(UUIDPrimaryKeyMixin, Base):
     last_edited_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
 
 
+# PR 58 (migration 061): where a claim sits in its section row's content.
+# - located: span_start and span_end are set, and the content's code points
+#   [span_start, span_end) are the claim's text;
+# - edited: a person's edit changed the claim's text or its boundaries, so
+#   its place is not known and it is "not checked since the edit";
+# - not_located: a draft gave no span (a draft written without positions);
+# - not_recorded: drafted before migration 061.
+# A retired claim (retired_at set) has no span and keeps the status it had
+# when it was retired, as history.
+CLAIM_POSITION_LOCATED = "located"
+CLAIM_POSITION_EDITED = "edited"
+CLAIM_POSITION_NOT_LOCATED = "not_located"
+CLAIM_POSITION_NOT_RECORDED = "not_recorded"
+CLAIM_POSITION_STATUSES: tuple[str, ...] = (
+    CLAIM_POSITION_LOCATED,
+    CLAIM_POSITION_EDITED,
+    CLAIM_POSITION_NOT_LOCATED,
+    CLAIM_POSITION_NOT_RECORDED,
+)
+
+
 class ProposalClaim(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "proposal_claims"
     __table_args__ = (
@@ -84,12 +105,47 @@ class ProposalClaim(UUIDPrimaryKeyMixin, Base):
             name="ck_proposal_claim_kind",
         ),
         UniqueConstraint("section_id", "content_fingerprint", name="uq_proposal_claim_fingerprint"),
+        # PR 58 (migration 061). Read together, the last two say: a live
+        # claim is located exactly when it has a span, and a retired claim
+        # has no span whatever its status says.
+        CheckConstraint(
+            "position_status IN ("
+            + ", ".join(f"'{status}'" for status in CLAIM_POSITION_STATUSES)
+            + ")",
+            name="ck_proposal_claim_position_status",
+        ),
+        CheckConstraint(
+            "(span_start IS NULL) = (span_end IS NULL)", name="ck_proposal_claim_span_pair"
+        ),
+        CheckConstraint(
+            "span_start IS NULL OR (span_start >= 0 AND span_end > span_start)",
+            name="ck_proposal_claim_span_order",
+        ),
+        CheckConstraint(
+            f"retired_at IS NOT NULL OR ((position_status = '{CLAIM_POSITION_LOCATED}') "
+            "= (span_start IS NOT NULL))",
+            name="ck_proposal_claim_span_when_located",
+        ),
+        CheckConstraint(
+            "retired_at IS NULL OR span_start IS NULL",
+            name="ck_proposal_claim_retired_unspanned",
+        ),
     )
 
     section_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("proposal_sections.id", ondelete="CASCADE"), nullable=False
     )
     claim_text: Mapped[str] = mapped_column(nullable=False)
+    # PR 58 (migration 061): code points into the section row's raw content,
+    # start inclusive, end exclusive; both or neither.
+    span_start: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    span_end: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # One of CLAIM_POSITION_STATUSES. No default in the database: every
+    # writer names it (the repository's create_proposal_claim).
+    position_status: Mapped[str] = mapped_column(nullable=False)
+    # Set when an in-place redraft stops returning the claim; cleared when a
+    # later redraft returns it again.
+    retired_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     claim_type: Mapped[str] = mapped_column(nullable=False)
     is_factual: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=true()

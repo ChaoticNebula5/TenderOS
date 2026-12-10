@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
+from claim_rows import NOT_LOCATED
 from requirement_text import wording
 from sqlalchemy import select, text
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
@@ -189,6 +190,7 @@ async def _claim(ids: dict[str, Any], *requirement_ids: uuid.UUID) -> uuid.UUID:
             is_factual=True,
             grounding_status="grounded",
             content_fingerprint=uuid.uuid4().hex,
+            **NOT_LOCATED,
         )
         for requirement_id in requirement_ids:
             await uow.proposal.link_claim_requirement(claim.id, requirement_id)

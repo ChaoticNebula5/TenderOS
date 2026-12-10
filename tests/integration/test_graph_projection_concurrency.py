@@ -14,6 +14,7 @@ import uuid
 
 import pytest
 import pytest_asyncio
+from claim_rows import NOT_LOCATED
 from neo4j.exceptions import ClientError, Neo4jError, ServiceUnavailable, TransientError
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
@@ -195,6 +196,7 @@ async def _seed_rich_tender(count: int = 6) -> uuid.UUID:
                 is_factual=True,
                 grounding_status="grounded",
                 content_fingerprint=uuid.uuid4().hex,
+                **NOT_LOCATED,
             )
             await uow.proposal.link_claim_evidence(claim.id, evidence.id)
             await uow.proposal.link_claim_employee(claim.id, employee_id)

@@ -184,7 +184,7 @@ const validity: FamilyMap = {
   invalid: { tone: "failed", label: "Invalid" },
   // chosen, not in DESIGN: Failed, not Warning, because the backend treats
   // expired exactly like invalid - only verified AND 'valid' evidence can
-  // ground a claim (_prepare_evidence_facts, _facts_from_pricing in proposal_service.py) or
+  // ground a claim (_prepare_evidence_facts in proposal_service.py) or
   // count as valid evidence for readiness (has_valid in readiness_service.py, a blocker when
   // none is left).
   expired: { tone: "failed", label: "Expired" },

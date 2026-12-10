@@ -17,6 +17,7 @@ from datetime import date
 
 import pytest
 import pytest_asyncio
+from claim_rows import NOT_LOCATED
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
 from tenderos_backend.agents.schemas.redteam import RedteamCritique
 from tenderos_backend.core.ist import end_of_day_ist
@@ -218,6 +219,7 @@ async def _proposal_claim(
             is_factual=True,
             grounding_status=grounding_status,
             content_fingerprint=uuid.uuid4().hex,
+            **NOT_LOCATED,
         )
         if employee_id is not None:
             await uow.proposal.link_claim_employee(claim.id, employee_id)

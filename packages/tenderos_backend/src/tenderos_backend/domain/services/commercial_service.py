@@ -311,10 +311,11 @@ async def evaluate_commercial_for_tender(
 
 
 def pricing_finding_evidence_fingerprint(finding_id: uuid.UUID, suffix: str | None = None) -> str:
-    """Shared with proposal_service.py's own _facts_from_pricing, which
-    needs to look up the same EvidenceLink(s) this fingerprint scheme
-    creates - one formula, not two independently-maintained copies that
-    could drift (this project's own recurring "duplicated path" lesson).
+    """Shared with proposal_service.py's _pricing_finding_fingerprints,
+    which needs the same fingerprints to keep these links out of
+    drafting's context (PR 58, D15) - one formula, not two
+    independently-maintained copies that could drift (this project's own
+    recurring "duplicated path" lesson).
     suffix distinguishes cross_doc_mismatch's two links ("a"/"b") from
     every other finding type's single one (None).
     """

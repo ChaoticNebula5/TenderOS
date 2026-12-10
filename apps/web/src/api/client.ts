@@ -2614,6 +2614,19 @@ export interface ProposalClaimResponse {
   claim_type: string;
   is_factual: boolean;
   grounding_status: string;
+  // PR 58: where the claim is in its section's content. The span is in code
+  // points, as Python counts; codePointSpanToUtf16 converts it for a
+  // JavaScript string. position_status is located (span set), edited (a
+  // person's edit cleared it), not_located (drafted with no sentence of its
+  // own) or not_recorded (drafted before positions existed). A retired claim
+  // (an in-place redraft stopped returning it) has no span and keeps the
+  // status it had: read retired_at first. Always sent; optional only so
+  // existing test fixtures need no change. The list is in reading order,
+  // then the claims with no span.
+  span_start?: number | null;
+  span_end?: number | null;
+  position_status?: string;
+  retired_at?: string | null;
 }
 
 export interface ClaimEvidenceTraceResponse {
@@ -2660,6 +2673,12 @@ export interface ProposalClaimTraceResponse {
   evidence: ClaimEvidenceTraceResponse[];
   currently_in_scope_evidence: ClaimEvidenceTraceResponse[];
   section_is_data_gated: boolean;
+  // PR 58: as ProposalClaimResponse's two, and whether the claim is current
+  // (not retired, and on the latest version of its section). Always sent;
+  // optional only so existing test fixtures need no change.
+  position_status?: string;
+  retired_at?: string | null;
+  current?: boolean;
 }
 
 export function listProposalSections(tenderId: string): Promise<ProposalSectionResponse[]> {
@@ -2718,6 +2737,28 @@ export interface RedteamFindingResponse {
   resolved: boolean;
   resolution_note: string | null;
   created_at: string;
+  // PR 58: where the claim a proposal_claim finding points at is; null for
+  // every other target. Always sent; optional only so existing test
+  // fixtures need no change.
+  claim?: FindingClaim | null;
+}
+
+// PR 58 (schemas/redteam.py, FindingClaimResponse). The span is in code
+// points into the section row's content: codePointSpanToUtf16 converts it.
+// Read retired first: a retired claim has no span, and position_status is
+// what it was when it was retired. current is false for a retired claim and
+// for one on an earlier version of its section; the next full red-team pass
+// closes such a finding.
+export interface FindingClaim {
+  claim_id: string;
+  section_id: string;
+  section_name: string;
+  section_version: number;
+  span_start: number | null;
+  span_end: number | null;
+  position_status: string;
+  retired: boolean;
+  current: boolean;
 }
 
 // Phase 4: starts a red-team run in the background and returns at once with
@@ -2785,6 +2826,10 @@ export interface ReadinessCounts {
   // they were read from (RequirementResponse.source_mark_reason). Null on a
   // report stored before this count existed.
   requirements_source_needs_review?: number | null;
+  // PR 58: current factual claims a person's edit cleared, read "as drafted,
+  // not checked since the edit" until a redraft. Null on a report stored
+  // before this count existed.
+  proposal_claims_unchecked_since_edit?: number | null;
 }
 
 export interface ReadinessReportResponse {

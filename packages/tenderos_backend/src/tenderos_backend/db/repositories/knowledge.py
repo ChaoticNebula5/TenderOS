@@ -28,6 +28,7 @@ from tenderos_backend.db.models.proposal import (
     ProposalSection,
 )
 from tenderos_backend.db.models.talent import RoleMatch, RoleRequirement
+from tenderos_backend.db.repositories.proposal import claim_is_current
 from tenderos_backend.db.repositories.talent import role_in_scope
 
 # The knowledge item types the graph has a node for (D1): the projector's four
@@ -656,12 +657,13 @@ class KnowledgeRepository:
                 RoleMatch.human_selected.is_(True),
                 role_in_scope(),
             ),
+            # PR 58 (D7): current claims only, as the projector projects.
             select(ProposalSection.tender_id)
             .join(ProposalClaim, ProposalClaim.section_id == ProposalSection.id)
             .join(
                 ProposalClaimEmployee, ProposalClaimEmployee.proposal_claim_id == ProposalClaim.id
             )
-            .where(ProposalClaimEmployee.employee_knowledge_item_id.in_(ids)),
+            .where(ProposalClaimEmployee.employee_knowledge_item_id.in_(ids), claim_is_current()),
         )
         result = await self._session.execute(statement)
         return set(result.scalars().all())

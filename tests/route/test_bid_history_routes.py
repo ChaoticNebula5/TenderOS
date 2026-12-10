@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from claim_rows import NOT_LOCATED
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 from tenderos_backend.db import session as db_session
@@ -453,6 +454,7 @@ async def _targets(world: World) -> Targets:
             is_factual=False,
             grounding_status="not_required",
             content_fingerprint=uuid.uuid4().hex,
+            **NOT_LOCATED,
         )
         employee_item, _ = await uow.knowledge.create_employee(
             organization_id=world.org,

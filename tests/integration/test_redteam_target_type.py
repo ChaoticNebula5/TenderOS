@@ -22,6 +22,7 @@ import pytest
 import pytest_asyncio
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from claim_rows import NOT_LOCATED
 from sqlalchemy import create_engine, text
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
 from tenderos_backend.agents.schemas.redteam import RedteamCritique
@@ -140,6 +141,7 @@ async def _seed_every_way_to_reach_a_target() -> tuple[uuid.UUID, dict[str, uuid
             is_factual=True,
             grounding_status="grounded",
             content_fingerprint=uuid.uuid4().hex,
+            **NOT_LOCATED,
         )
         await uow.proposal.link_claim_evidence(cited.id, evidence.id)
         named = await uow.proposal.create_proposal_claim(
@@ -149,6 +151,7 @@ async def _seed_every_way_to_reach_a_target() -> tuple[uuid.UUID, dict[str, uuid
             is_factual=True,
             grounding_status="grounded",
             content_fingerprint=uuid.uuid4().hex,
+            **NOT_LOCATED,
         )
         await uow.proposal.link_claim_employee(named.id, employee.id)
         await uow.commit()
