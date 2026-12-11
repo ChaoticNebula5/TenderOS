@@ -77,15 +77,21 @@ def bid_phase(
     revision_count: int,
     latest_gate_type: str | None,
     outcome_kind: str | None,
+    in_sign_off_redo: bool = False,
 ) -> Phase:
     """The bid's phase, from its latest run (all None and 0 with no run).
     Signed off is 3; otherwise the step decides; a run with no step falls
     back to its latest gate; anything else (no run, a queued run) is 1. An
-    ended run stays in the phase it ended in."""
+    ended run stays in the phase it ended in.
+
+    PR 60 (D19): in a sign-off redo the step decides alone. The revision
+    rule (a revision's steps read 3) is for a red-team revision, which never
+    leaves the final check; a redo goes back to the step it was sent to,
+    and a revision earlier in the run must not hold it at 3."""
     if outcome_kind == "signed_off":
         return 3
     if step is not None:
-        if revision_count > 0 and step in _REVISION_STEPS:
+        if revision_count > 0 and step in _REVISION_STEPS and not in_sign_off_redo:
             return 3
         return _STEP_PHASES[step]
     if latest_gate_type is not None:
@@ -185,10 +191,15 @@ def failure_reason(
     failed_task_error_code: str | None,
     step: str | None,
     revision_count: int,
+    in_sign_off_redo: bool = False,
 ) -> FailureReason:
     """Why a failed run failed, as a fixed code and its plain message. The
     run's own code first, then its latest failed task's, else
-    UNEXPECTED_ERROR (a failure outside any task records nothing)."""
+    UNEXPECTED_ERROR (a failure outside any task records nothing).
+
+    PR 60 (D19): the revision wording is for a red-team revision only, as
+    in bid_phase. A run that fails during a sign-off redo names its step
+    ("drafting the proposal"), even after a revision earlier in the run."""
     code: ReasonCode
     if run_error_code is not None and run_error_code in _RUN_REASONS:
         code = _RUN_REASONS[run_error_code]
@@ -199,7 +210,8 @@ def failure_reason(
     with_step, without_step = _REASON_TEMPLATES[code]
     if step is None:
         return FailureReason(code, without_step)
-    doing = (_DOING_IN_A_REVISION if revision_count > 0 else {}).get(step) or _DOING[step]
+    in_a_revision = revision_count > 0 and not in_sign_off_redo
+    doing = (_DOING_IN_A_REVISION if in_a_revision else {}).get(step) or _DOING[step]
     return FailureReason(code, with_step.format(doing=doing))
 
 
@@ -229,6 +241,14 @@ class RunOutcome:
     decided_by: uuid.UUID | None = None
     decided_at: datetime | None = None
     reason: FailureReason | None = None
+
+
+def sign_off_sent_back(gates: Sequence[GateLike]) -> bool:
+    """PR 60 (D19): whether any of the run's sign-offs was sent back. On a
+    run with no outcome yet, or one that failed, this means a sign-off redo
+    has started: the run is in it, or at its reopened sign-off. Any, not the
+    latest: the gates' order follows the clock, and nothing here needs it."""
+    return any(g.gate_type == "final_readiness" and g.status == "changes_requested" for g in gates)
 
 
 def _deciding_gate(
@@ -284,6 +304,12 @@ def run_outcome(
             )
         return RunOutcome(
             "failed",
-            reason=failure_reason(run_error_code, failed_task_error_code, step, revision_count),
+            reason=failure_reason(
+                run_error_code,
+                failed_task_error_code,
+                step,
+                revision_count,
+                in_sign_off_redo=sign_off_sent_back(gates),
+            ),
         )
     return None

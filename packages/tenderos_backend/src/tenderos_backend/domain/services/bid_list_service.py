@@ -32,7 +32,12 @@ from tenderos_backend.db.repositories.workflow import (
     TaskBrief,
 )
 from tenderos_backend.db.unit_of_work import UnitOfWork
-from tenderos_backend.domain.bid_progress import RunOutcome, bid_phase, run_outcome
+from tenderos_backend.domain.bid_progress import (
+    RunOutcome,
+    bid_phase,
+    run_outcome,
+    sign_off_sent_back,
+)
 from tenderos_backend.domain.services import gate_service, tender_service
 from tenderos_backend.orchestration.gates import SEND_BACK_GATE_TYPES
 
@@ -65,8 +70,9 @@ class BidSummary:
     outcome: RunOutcome | None = None
     user_ids: list[uuid.UUID] = field(default_factory=list)
     # PR 59 (B10): how many times the run's reviews have been sent back, its
-    # review gates in changes_requested (a sign-off's Request changes is not
-    # one), counted from the gates already loaded (no further statement).
+    # review gates in changes_requested, counted from the gates already
+    # loaded (no further statement). PR 60 (D10): a sign-off's Request
+    # changes is one now, as it counts toward the run's limit.
     send_back_count: int = 0
 
 
@@ -159,6 +165,13 @@ async def bid_summaries(
             )
         if outcome is not None and outcome.decided_by is not None:
             user_ids.append(outcome.decided_by)
+        # PR 60 (D19): an active run (no outcome) with any sign-off sent back
+        # is in a sign-off redo (sign_off_sent_back, which run_outcome reads
+        # too for a failed run's wording). An active run after a sign-off
+        # send-back is either in its redo or waiting at its reopened
+        # sign-off, whose step, awaiting_final_approval, reads 3 with or
+        # without the flag, so nothing here depends on the gates' order.
+        in_sign_off_redo = outcome is None and sign_off_sent_back(run_gates)
         summaries.append(
             BidSummary(
                 tender=tender,
@@ -167,6 +180,7 @@ async def bid_summaries(
                     run.revision_count,
                     run_gates[-1].gate_type if run_gates else None,
                     outcome.kind if outcome else None,
+                    in_sign_off_redo=in_sign_off_redo,
                 ),
                 documents=documents,
                 run=run,

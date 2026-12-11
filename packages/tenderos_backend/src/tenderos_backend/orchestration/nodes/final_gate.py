@@ -3,9 +3,16 @@ import uuid
 from langgraph.types import interrupt
 
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain.services.proposal_service import kept_sections_in_uow
 from tenderos_backend.domain.services.readiness_service import get_report
 from tenderos_backend.domain.services.workflow_service import is_cancelled, sync_run_status
-from tenderos_backend.orchestration.gates import build_gate_payload, derive_gate_key
+from tenderos_backend.orchestration.gates import (
+    build_gate_payload,
+    derive_gate_key,
+    reopened_payload_fields,
+    reopened_send_back_number,
+    sign_off_send_back_update,
+)
 from tenderos_backend.orchestration.state import TenderState
 
 
@@ -19,13 +26,20 @@ async def final_gate_node(state: TenderState) -> dict:
     resumed into this interrupt() asynchronously later, by which point
     the decision is already permanently committed to approval_gates -
     too late for this node to reject anything). This node's own job is
-    narrower: surface the truth, don't decide the policy."""
+    narrower: surface the truth, don't decide the policy.
+
+    PR 60: Request changes names a step (send_back_to) and starts a
+    sign-off redo (sign_off_send_back_update): the run goes back to that
+    step, route_after_final_gate takes it through the cost check, and the
+    redo ends here again, at a new row keyed ":sb-n" (the redo's number)
+    whose payload names this one and lists the sections the redo's drafting
+    kept. Approve and Reject end the run and clear the redo, so nothing
+    after them reads one. A Request changes recorded before PR 60 has no
+    step and still ends the run, as it did."""
 
     workflow_run_id = uuid.UUID(state["workflow_run_id"])
-    gate_key = derive_gate_key(
-        "final_readiness",
-        state["plan_version"],
-    )
+    reopened = reopened_send_back_number(state, "final_readiness")
+    gate_key = derive_gate_key("final_readiness", state["plan_version"], reopened)
 
     if await is_cancelled(workflow_run_id):
         # I6: don't open a new gate for a run that's already been cancelled.
@@ -78,7 +92,12 @@ async def final_gate_node(state: TenderState) -> dict:
                     "counts": report.counts if report else None,
                     "degraded_stages": state.get("degraded_stages", []),
                 },
-            )
+            ) | reopened_payload_fields(state, "final_readiness")
+            if reopened is not None:
+                # D18: as the reopened Final check's payload does (PR 59).
+                payload["kept_sections"] = await kept_sections_in_uow(
+                    uow, uuid.UUID(state["tender_id"])
+                )
             gate = await uow.gates.create(
                 gate_id=gate_id,
                 tender_id=uuid.UUID(state["tender_id"]),
@@ -96,17 +115,20 @@ async def final_gate_node(state: TenderState) -> dict:
     decision_payload = interrupt(payload)
     if decision_payload["decision"] == "reject":
         await sync_run_status(workflow_run_id, "rejected")
-        return {"status": "rejected"}
+        return {"status": "rejected", "sign_off_redo": None}
     if decision_payload["decision"] == "request_changes":
-        # A human explicitly declining to approve must never fall through
-        # to the same "ready" branch approve takes - final_gate is the
-        # workflow's last node (add_edge("final_gate", END), unconditional),
-        # so there is no routing function to also fix here; not advancing
-        # to "ready" IS the whole fix. Does not yet re-open this gate for a
-        # corrective resubmission - same scope boundary the reject path's
-        # own KNOWN_LIMITATIONS entry already carries.
-        await sync_run_status(workflow_run_id, "changes_requested")
-        return {"status": "changes_requested"}
+        if decision_payload.get("send_back_to") is None:
+            # Recorded before PR 60, when the sign-off's Request changes
+            # named no step: it ends the run, as it did then (the run's
+            # status is changes_requested, which route_after_final_gate
+            # halts on). record_decision now refuses one without a step.
+            await sync_run_status(workflow_run_id, "changes_requested")
+            return {"status": "changes_requested", "sign_off_redo": None}
+        update = sign_off_send_back_update(gate.id, decision_payload)
+        # Written here, as a review's send-back writes its step: the cost
+        # check after this writes nothing when the run is under budget.
+        await sync_run_status(workflow_run_id, update["status"])
+        return update
 
     await sync_run_status(workflow_run_id, "ready")
-    return {"status": "ready"}
+    return {"status": "ready", "sign_off_redo": None}

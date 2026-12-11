@@ -39,6 +39,7 @@ from tenderos_backend.orchestration.routing import (
     route_after_commercial_approval_gate,
     route_after_compliance_gate,
     route_after_cost_budget_gate,
+    route_after_final_gate,
     route_after_finding_gate,
     route_after_proposal_drafting,
     route_after_red_team,
@@ -123,7 +124,14 @@ def build_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
     # route_after_finding_gate's "approved" branch) now land here first -
     # see routing.py's own B12-era comments on both.
     builder.add_edge("readiness_generation", "final_gate")
-    builder.add_edge("final_gate", END)
+    # PR 60 (B10): final_gate -> END is conditional now. Sign-off's Request
+    # changes starts a redo through the cost check (route_after_final_gate);
+    # every other decision ends the run, as the plain edge did.
+    builder.add_conditional_edges(
+        "final_gate",
+        route_after_final_gate,
+        {"cost_budget_gate": "cost_budget_gate", END: END},
+    )
 
     builder.add_conditional_edges(
         "requirement_extraction",
@@ -165,11 +173,17 @@ def build_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
             END: END,
         },
     )
+    # PR 60 (D6): in a sign-off redo, a review the redo does not reopen is
+    # passed by, so compliance_gate can go on to commercial_approval_gate or
+    # straight to proposal_drafting, and resource_selection_gate to
+    # proposal_drafting (routing._next_redo_gate).
     builder.add_conditional_edges(
         "compliance_gate",
         route_after_compliance_gate,
         {
             "resource_selection_gate": "resource_selection_gate",
+            "commercial_approval_gate": "commercial_approval_gate",
+            "proposal_drafting": "proposal_drafting",
             "cost_budget_gate": "cost_budget_gate",
             END: END,
         },
@@ -179,6 +193,7 @@ def build_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
         route_after_resource_selection_gate,
         {
             "commercial_approval_gate": "commercial_approval_gate",
+            "proposal_drafting": "proposal_drafting",
             "cost_budget_gate": "cost_budget_gate",
             END: END,
         },

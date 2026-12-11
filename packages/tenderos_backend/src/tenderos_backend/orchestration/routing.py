@@ -1,6 +1,7 @@
 from langgraph.graph import END
 
-from tenderos_backend.orchestration.state import TenderState
+from tenderos_backend.orchestration.gates import REDO_ENTRY_NODE, redo_reopens
+from tenderos_backend.orchestration.state import SignOffRedo, TenderState
 
 # Both a "reject" and a "request_changes" decision must stop the run from
 # advancing - they differ in what the fine-grained status/coarse read says
@@ -33,9 +34,33 @@ _SEND_BACK_JOIN_GATE = {
 }
 
 
+# PR 60 (B10), the sign-off redo. The three reviews after the join, in the
+# order the run takes them, with each one's gate node.
+_POST_JOIN_GATES = (
+    ("compliance_review", "compliance_gate"),
+    ("resource_selection", "resource_selection_gate"),
+    ("commercial_approval", "commercial_approval_gate"),
+)
+
+
 def _sent_back_from(state: TenderState, gate_type: str) -> bool:
     send_back = state.get("send_back")
     return send_back is not None and send_back["gate_type"] == gate_type
+
+
+def _next_redo_gate(redo: SignOffRedo, after: str | None) -> str:
+    """PR 60 (D6): in a sign-off redo, the gate node of the next review
+    after the review `after` (None: from the join) that the redo reopens,
+    or proposal_drafting when no later review reopens. A review the redo
+    does not reopen is passed by: its gate node is never entered, so it
+    can't wait on its approved row."""
+    started = after is None
+    for gate_type, node in _POST_JOIN_GATES:
+        if started and redo_reopens(redo["from_step"], gate_type):
+            return node
+        if gate_type == after:
+            started = True
+    return "proposal_drafting"
 
 
 def _run_ended(state: TenderState) -> bool:
@@ -60,19 +85,31 @@ def route_after_compliance_gate(state: TenderState) -> str:
     # compliance_gate sits after specialist_join, before resource_selection_
     # gate (see compliance_gate_node's own docstring for why it's positioned
     # there and not nested inside compliance_analysis's Send()'d branch).
+    #
+    # PR 60 (D6): in a sign-off redo, on to the next review the redo
+    # reopens, or to drafting when none does (a Compliance redo reopens
+    # Compliance only). Checked after this review's own send-back, so a
+    # review sent back inside the redo loops as in PR 59.
     if state["status"] in _GATE_HALT_STATUSES:
         return END
     if _sent_back_from(state, "compliance_review"):
         return "cost_budget_gate"
+    redo = state.get("sign_off_redo")
+    if redo is not None:
+        return _next_redo_gate(redo, "compliance_review")
     return "resource_selection_gate"
 
 
 def route_after_resource_selection_gate(state: TenderState) -> str:
-    # Same sequential-slot reasoning as compliance_gate above.
+    # Same sequential-slot reasoning as compliance_gate above, and the same
+    # PR 60 rule: a Team or Requirements redo does not reopen Pricing.
     if state["status"] in _GATE_HALT_STATUSES:
         return END
     if _sent_back_from(state, "resource_selection"):
         return "cost_budget_gate"
+    redo = state.get("sign_off_redo")
+    if redo is not None:
+        return _next_redo_gate(redo, "resource_selection")
     return "commercial_approval_gate"
 
 
@@ -123,11 +160,19 @@ def route_after_specialist_join(state: TenderState) -> str:
     # revision, but PR 60's sign-off send-back can return to a specialist
     # after revisions have moved revision_count above 0, and that pass must
     # reopen its review, not skip to drafting.
+    #
+    # PR 60 (D6): a sign-off redo's join goes to the first review the redo
+    # reopens, before the revision_count check for the same reason. The
+    # join is only reached in a redo that dispatched specialists, and each
+    # of those reopens at least one post-join review.
     if _run_ended(state):
         return END
     send_back = state.get("send_back")
     if send_back is not None and send_back["gate_type"] in _SEND_BACK_JOIN_GATE:
         return _SEND_BACK_JOIN_GATE[send_back["gate_type"]]
+    redo = state.get("sign_off_redo")
+    if redo is not None:
+        return _next_redo_gate(redo, None)
     if state.get("revision_count", 0) > 0:
         return "proposal_drafting"
     return "compliance_gate"
@@ -158,10 +203,13 @@ def route_after_red_team(state: TenderState) -> str:
     # run-ended check here: neither project_graph nor red_team returns
     # run_ended, and every step that does is followed by a router that ends
     # the graph at once (decision 16), so the flag never reaches this one.
+    #
+    # PR 60 (D9): the same rule in a sign-off redo. Critical findings left
+    # reopen the Final check; no automatic revision.
     open_critical = state.get("open_critical_finding_ids") or []
     if not open_critical:
         return "readiness_generation"
-    if _sent_back_from(state, "finding_resolution"):
+    if _sent_back_from(state, "finding_resolution") or state.get("sign_off_redo") is not None:
         return "finding_gate"
     if state["revision_count"] >= state["max_revisions"]:
         return "finding_gate"
@@ -205,11 +253,22 @@ def route_after_cost_budget_gate(state: TenderState) -> str:
     # sent-back review's step. Checked before revision_dispatch_target,
     # which a red-team revision pass leaves set in the state for the rest
     # of the run.
+    #
+    # PR 60 (D4): a sign-off redo, after any send-back. Not yet entered: the
+    # picked step's node. Entered: only the check after the reopened
+    # Requirements review, named in full (from requirements, entered), goes
+    # on to the specialists. Both come before revision_dispatch_target for
+    # the same reason as the send-back.
     if state["status"] in _GATE_HALT_STATUSES:
         return END
     send_back = state.get("send_back")
     if send_back is not None:
         return _SEND_BACK_STEP[send_back["gate_type"]]
+    redo = state.get("sign_off_redo")
+    if redo is not None and not redo["entered"]:
+        return REDO_ENTRY_NODE[redo["from_step"]]
+    if redo is not None and redo["from_step"] == "requirements" and redo["entered"]:
+        return "specialist_dispatch"
     if state.get("revision_dispatch_target") == "proposal_drafting":
         return "proposal_drafting"
     return "specialist_dispatch"
@@ -232,3 +291,18 @@ def route_after_finding_gate(state: TenderState) -> str:
     if _sent_back_from(state, "finding_resolution"):
         return "cost_budget_gate"
     return "readiness_generation"
+
+
+def route_after_final_gate(state: TenderState) -> str:
+    # PR 60 (B10): sign-off's Request changes starts a redo, through the
+    # cost check like every loop. Only a redo not yet entered goes there,
+    # which is exactly a send-back the final gate has just made: Approve and
+    # Reject clear the redo, and even a redo left set by mistake is entered
+    # by then and ends here instead of looping. A run from before PR 60 (or
+    # until the final gate sets the redo) ends as it always did.
+    if state["status"] in _GATE_HALT_STATUSES:
+        return END
+    redo = state.get("sign_off_redo")
+    if redo is not None and not redo["entered"]:
+        return "cost_budget_gate"
+    return END

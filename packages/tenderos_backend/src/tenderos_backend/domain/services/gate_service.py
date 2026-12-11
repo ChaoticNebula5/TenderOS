@@ -17,9 +17,10 @@ from tenderos_backend.domain.policies.rbac import ACTION_ROLES
 from tenderos_backend.orchestration.gates import (
     GATE_TYPES,
     SEND_BACK_GATE_TYPES,
-    SEND_BACK_STEPS,
+    SIGN_OFF_STEPS,
     action_for_gate_type,
     allowed_decisions_for,
+    send_back_step_for,
     status_for_decision,
 )
 
@@ -45,6 +46,30 @@ class SendBackNoteRequiredError(Exception):
 class SendBackNotOfferedError(Exception):
     """PR 59 (D5): Request changes on the cost budget gate, which offers
     Approve and Stop only. Nothing written; 422 SEND_BACK_NOT_OFFERED."""
+
+
+class SendBackStepRequiredError(Exception):
+    """PR 60 (D11): the sign-off's Request changes names no step (or one
+    that is not a sign-off step). Nothing written; the route answers 422
+    SEND_BACK_STEP_REQUIRED."""
+
+
+class SendBackStepNotOfferedError(Exception):
+    """PR 60 (D11): a step named on anything but the sign-off's Request
+    changes, where it means nothing. Nothing written; the route answers 422
+    SEND_BACK_STEP_NOT_OFFERED."""
+
+
+def check_send_back_to(gate_type: str, decision: str, send_back_to: str | None) -> None:
+    """PR 60 (D11): a sign-off's Request changes names the step to send the
+    bid back to, and nothing else names one. Raises the refusal, or returns.
+    The route calls it before readiness is read or anything is written;
+    record_decision calls it again for any other caller."""
+    sign_off_send_back = gate_type == "final_readiness" and decision == "request_changes"
+    if sign_off_send_back and send_back_to not in SIGN_OFF_STEPS:
+        raise SendBackStepRequiredError()
+    if not sign_off_send_back and send_back_to is not None:
+        raise SendBackStepNotOfferedError()
 
 
 class SendBackLimitReachedError(Exception):
@@ -163,7 +188,11 @@ class TenderStateMovedError(Exception):
 
 
 async def _replay_or_conflict(
-    uow: UnitOfWork, gate: ApprovalGate, decision: str, decided_by: uuid.UUID
+    uow: UnitOfWork,
+    gate: ApprovalGate,
+    decision: str,
+    decided_by: uuid.UUID,
+    send_back_to: str | None = None,
 ) -> tuple[ApprovalGate, bool]:
     """The answer for a decision on a gate that is no longer pending. The
     same decision by the same approver is a replay (is_new_decision=False,
@@ -175,9 +204,17 @@ async def _replay_or_conflict(
     a 200, so they were told their approval went through while the gate
     records the first approver and their notes. A gate closed by a cancel
     records decision None and no decider, so every decision on it
-    conflicts."""
-    recorded = (gate.decision_payload or {}).get("decision")
-    if recorded == decision and gate.decided_by == decided_by:
+    conflicts.
+
+    PR 60 (D11): the same decision also names the same step. A sign-off
+    sent back to Compliance, then asked for again with Requirements by the
+    same approver, is a conflict: replaying it would answer 200 for a step
+    that will not run. Every other gate records no step, and its requests
+    name none, so they compare equal."""
+    payload = gate.decision_payload or {}
+    recorded = payload.get("decision")
+    same_step = payload.get("send_back_to") == send_back_to
+    if recorded == decision and gate.decided_by == decided_by and same_step:
         return gate, False
     name: str | None = None
     if gate.decided_by is not None:
@@ -216,6 +253,7 @@ async def record_decision(
     readiness_record: dict | None = None,
     require_tender_state_version: int | None = None,
     before_commit: Callable[[UnitOfWork, ApprovalGate], Awaitable[None]] | None = None,
+    send_back_to: str | None = None,
 ) -> tuple[ApprovalGate, bool]:
     """Record a gate decision. Returns (gate, is_new_decision).
 
@@ -288,7 +326,15 @@ async def record_decision(
     that lock, and the run's row is only read, never locked. The decision
     payload records the send-back's number and step, and the audit row is
     gate_sent_back, carrying the note (record_gate_decision does not).
-    Sign-off's Request changes is unchanged: it ends the run (PR 60).
+
+    PR 60 (B10's rest): the sign-off's Request changes is a send-back too.
+    It names the step to send the bid back to (send_back_to: requirements,
+    compliance, team, pricing or proposal), needs a note, and counts toward
+    the limit. The checks run in this order: the step (check_send_back_to,
+    SendBackStepRequiredError or SendBackStepNotOfferedError), the note, the
+    limit; readiness is never read for it. The payload and the audit row
+    record send_back_to beside send_back_step, the picked step's status. A
+    replay must name the same step (_replay_or_conflict).
     """
     if notes is not None and len(notes) > NOTE_MAX_CHARS:
         raise NoteTooLongError()
@@ -298,12 +344,15 @@ async def record_decision(
             raise ValueError(f"ApprovalGate {gate_id} not found")
 
         if gate.status != "pending":
-            replayed, is_new = await _replay_or_conflict(uow, gate, decision, decided_by)
+            replayed, is_new = await _replay_or_conflict(
+                uow, gate, decision, decided_by, send_back_to
+            )
             if before_commit is not None:
                 await before_commit(uow, replayed)
             await uow.commit()
             return replayed, is_new
 
+        check_send_back_to(gate.gate_type, decision, send_back_to)
         is_send_back = decision == "request_changes" and gate.gate_type in SEND_BACK_GATE_TYPES
         if decision == "request_changes" and gate.gate_type == "cost_budget":
             raise SendBackNotOfferedError()
@@ -337,12 +386,19 @@ async def record_decision(
             decision_payload["waived_blockers"] = waived_blockers or []
         if readiness_record:
             decision_payload.update(readiness_record)
+        send_back_step = (
+            None if send_back_number is None else send_back_step_for(gate.gate_type, send_back_to)
+        )
         if send_back_number is not None:
             # Read by the gate node when the decision is resumed into it: it
             # becomes state["send_back"]["number"], which keys the reopened
-            # review and the loop's cost check (orchestration/gates.py).
+            # review and the loop's cost check (orchestration/gates.py). On
+            # the sign-off it becomes state["sign_off_redo"], with the picked
+            # step (send_back_to).
             decision_payload["send_back_number"] = send_back_number
-            decision_payload["send_back_step"] = SEND_BACK_STEPS[gate.gate_type]
+            decision_payload["send_back_step"] = send_back_step
+            if send_back_to is not None:
+                decision_payload["send_back_to"] = send_back_to
 
         updated = await uow.gates.record_decision(
             gate_id=gate_id,
@@ -366,7 +422,9 @@ async def record_decision(
             # Unreachable while the row lock above is held (PR 16): nothing
             # else can decide or close this gate meanwhile. Kept as the
             # answer the conditional update has always given.
-            replayed, is_new = await _replay_or_conflict(uow, gate, decision, decided_by)
+            replayed, is_new = await _replay_or_conflict(
+                uow, gate, decision, decided_by, send_back_to
+            )
             if before_commit is not None:
                 await before_commit(uow, replayed)
             await uow.commit()
@@ -392,11 +450,16 @@ async def record_decision(
             audit_after.update(
                 {
                     "gate_type": gate.gate_type,
-                    "send_back_step": SEND_BACK_STEPS[gate.gate_type],
+                    "send_back_step": send_back_step,
                     "send_back_number": send_back_number,
                     "notes": notes,
                 }
             )
+            if send_back_to is not None:
+                # PR 60: the step the approver picked. send_back_step alone
+                # cannot tell Compliance, Team and Pricing apart (all three
+                # run as running_specialists).
+                audit_after["send_back_to"] = send_back_to
         await uow.audit.create(
             organization_id=organization_id,
             actor_type="user",

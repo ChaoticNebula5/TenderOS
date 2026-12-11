@@ -30,6 +30,14 @@ class GateDecisionRequest(BaseModel):
     # for every other gate type/decision combination, not just permitted
     # but meaningless there (no readiness concept applies).
     waive: bool = False
+    # PR 60 (D11): the step the sign-off's Request changes sends the bid
+    # back to (orchestration/gates.py SIGN_OFF_STEPS, restated literally as
+    # `decision` is). Required there (422 SEND_BACK_STEP_REQUIRED) and
+    # refused anywhere else (422 SEND_BACK_STEP_NOT_OFFERED). Not named
+    # "step": workflow_runs.step has one writer, and
+    # tests/unit/test_run_step_writers.py refuses a step= keyword in any
+    # call, which passing it on to record_decision would be.
+    send_back_to: Literal["requirements", "compliance", "team", "pricing", "proposal"] | None = None
 
 
 class GateTargetRef(BaseModel):
@@ -206,15 +214,35 @@ class CommercialApprovalGateResponse(_GateResponseBase):
     live_summary: CommercialApprovalSummary | None = None
 
 
+class KeptSection(BaseModel):
+    """PR 59 (D13), served from PR 60 (D18): a proposal section a redraft
+    kept as it was, because a person edited ('edited') or approved
+    ('approved') its latest version. A note about it is acted on by hand."""
+
+    section_id: UUID
+    title: str
+    reason: Literal["edited", "approved"]
+
+
 class FindingResolutionGateResponse(_GateResponseBase):
     gate_type: Literal["finding_resolution"]
     summary: FindingResolutionSummary
     live_summary: FindingResolutionSummary | None = None
+    # PR 60 (D18): on a reopened Final check, the sections its redraft kept
+    # (stored in the payload since PR 59); null on a first opening.
+    kept_sections: list[KeptSection] | None = None
 
 
 class FinalReadinessGateResponse(_GateResponseBase):
     gate_type: Literal["final_readiness"]
     summary: FinalReadinessSummary
+    # PR 60 (D11): the steps Request changes may send the bid back to, in
+    # run order, while it is offered (a pending sign-off under the run's
+    # send-back limit); empty otherwise. The picker is built from this.
+    send_back_steps: list[str] = []
+    # PR 60 (D18): on a sign-off reopened by a redo, the sections the
+    # redo's drafting kept; null on a first opening.
+    kept_sections: list[KeptSection] | None = None
 
 
 class CostBudgetGateResponse(_GateResponseBase):

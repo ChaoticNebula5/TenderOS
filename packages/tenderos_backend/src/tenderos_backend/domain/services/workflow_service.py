@@ -124,8 +124,8 @@ async def list_workflow_runs(tender_id: uuid.UUID) -> list[WorkflowRun]:
 
 async def send_back_counts(run_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
     """PR 59 (B10): each run's reviews sent back so far (its review gates in
-    changes_requested; a sign-off's Request changes is not one), every run
-    present, in one query."""
+    changes_requested; since PR 60, the sign-off's Request changes too),
+    every run present, in one query."""
     async with UnitOfWork() as uow:
         return await uow.gates.count_sent_back_by_run(run_ids, SEND_BACK_GATE_TYPES)
 

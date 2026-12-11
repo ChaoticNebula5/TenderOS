@@ -834,6 +834,7 @@ async def draft_proposal_for_tender(
     operation_id: uuid.UUID | None = None,
     reviewer_note: str | None = None,
     before_each_call: Callable[[], Awaitable[None]] | None = None,
+    in_place_only: bool = False,
 ) -> list[ProposalSection]:
     """The full pipeline: for every section template that has grounding
     data (or is always_on), build its grounded context, draft it, enforce
@@ -849,6 +850,10 @@ async def draft_proposal_for_tender(
     so a send-back never makes version + 1. The returned list holds the
     sections drafted, not the ones kept.
 
+    PR 60 (D8): `in_place_only` is that same mode with no note: a sign-off
+    redo picked at any step but Proposal redrafts on what the step changed,
+    keeping what people edited or approved. A note implies it.
+
     PR 59 (D15): `before_each_call` is awaited before each section's
     drafting call. The drafting node passes its run check; whatever it
     raises passes through.
@@ -856,7 +861,7 @@ async def draft_proposal_for_tender(
     async with UnitOfWork() as uow:
         compliance_status = await _compliance_status_by_requirement(uow, tender_id)
 
-    send_back = reviewer_note is not None
+    send_back = in_place_only or reviewer_note is not None
     sections: list[ProposalSection] = []
     for template in SECTION_TEMPLATES:
         if send_back:

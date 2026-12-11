@@ -8,6 +8,7 @@ from tenderos_backend.domain.services import gate_summary_service
 from tenderos_backend.domain.services.workflow_service import is_cancelled, sync_run_status
 from tenderos_backend.orchestration.gates import (
     SEND_BACK_STEPS,
+    SIGN_OFF_REDO_STATUS,
     build_gate_payload,
     cost_budget_gate_key,
 )
@@ -135,6 +136,19 @@ async def cost_budget_gate_node(state: TenderState) -> dict:
         step = SEND_BACK_STEPS[send_back["gate_type"]]
         await sync_run_status(workflow_run_id, step)
         return {"status": step}
+    # PR 60 (D4): in a sign-off redo, before revision_dispatch_target for
+    # the same reason. Its entry check goes to the picked step (its status
+    # is the one the final gate wrote); the second check of a Requirements
+    # redo goes to the specialists. route_after_cost_budget_gate names the
+    # same two cases in the same order.
+    redo = state.get("sign_off_redo")
+    if redo is not None and not redo["entered"]:
+        step = SIGN_OFF_REDO_STATUS[redo["from_step"]]
+        await sync_run_status(workflow_run_id, step)
+        return {"status": step}
+    if redo is not None and redo["from_step"] == "requirements" and redo["entered"]:
+        await sync_run_status(workflow_run_id, "running_specialists")
+        return {"status": "running_specialists"}
     if state.get("revision_dispatch_target") == "proposal_drafting":
         return {}
     await sync_run_status(workflow_run_id, "running_specialists")

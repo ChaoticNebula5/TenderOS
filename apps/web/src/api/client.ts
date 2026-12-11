@@ -1414,10 +1414,20 @@ export interface FindingResolutionSummary {
   critical_count: number;
 }
 
+// PR 60: a proposal section a redraft kept as it was, because a person
+// edited or approved it (schemas/gates.py, KeptSection).
+export interface KeptSection {
+  section_id: string;
+  title: string;
+  reason: "edited" | "approved";
+}
+
 export interface FindingResolutionGateResponse extends GateResponseBase {
   gate_type: "finding_resolution";
   summary: FindingResolutionSummary;
   live_summary?: FindingResolutionSummary | null;
+  // PR 60: on a reopened Final check, the sections its redraft kept.
+  kept_sections?: KeptSection[] | null;
 }
 
 // Plan item 73: the cost-budget gate (schemas/gates.py, CostBudgetSummary),
@@ -1479,7 +1489,16 @@ export interface FinalReadinessGateResponse extends GateResponseBase {
     counts: Record<string, number> | null;
     degraded_stages: string[];
   };
+  // PR 60: the steps Request changes may send the bid back to, in run
+  // order, while it is offered; empty otherwise.
+  send_back_steps?: SignOffStep[];
+  // PR 60: on a sign-off reopened by a redo, the sections its drafting kept.
+  kept_sections?: KeptSection[] | null;
 }
+
+// PR 60: the steps a sign-off's Request changes can send the bid back to
+// (orchestration/gates.py, SIGN_OFF_STEPS).
+export type SignOffStep = "requirements" | "compliance" | "team" | "pricing" | "proposal";
 
 export type GateResponse =
   | RequirementReviewGateResponse
@@ -1498,6 +1517,8 @@ export interface GateDecisionRequest {
   decision: "approve" | "reject" | "request_changes";
   notes?: string | null;
   waive?: boolean;
+  // PR 60: required on the sign-off's Request changes, refused elsewhere.
+  send_back_to?: SignOffStep | null;
 }
 
 export function listGates(runId: string): Promise<GateResponse[]> {

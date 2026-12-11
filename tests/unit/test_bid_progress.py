@@ -117,6 +117,28 @@ def test_no_run_or_a_queued_run_is_phase_one():
     assert bid_phase(None, 0, None, None) == 1
 
 
+@pytest.mark.parametrize(
+    ("step", "phase"),
+    [
+        ("extracting_requirements", 1),
+        ("awaiting_cost_budget_review", 2),
+        ("running_specialists", 2),
+        ("drafting", 2),
+        ("projecting_graph", 2),
+        ("red_teaming", 3),
+        ("awaiting_final_approval", 3),
+    ],
+)
+def test_bid_phase_during_a_redo(step, phase):
+    """PR 60 (D19), mutation 18: in a sign-off redo the step alone decides,
+    even after a red-team revision earlier in the run (revision_count 1),
+    which would otherwise hold the revision steps at 3."""
+    assert bid_phase(step, 1, "final_readiness", None, in_sign_off_redo=True) == phase
+    # Without the redo, the revision rule still applies as before.
+    if step in ("awaiting_cost_budget_review", "running_specialists", "drafting"):
+        assert bid_phase(step, 1, "final_readiness", None) == 3
+
+
 # ----------------------------------------------------------------- outcome
 
 
@@ -211,6 +233,34 @@ def test_a_failure_in_a_revision_says_so():
     assert failure_reason(None, "LLMTimeoutError", "drafting", 0).message == (
         "Timed out drafting the proposal"
     )
+
+
+@pytest.mark.parametrize(
+    ("step", "doing"),
+    [
+        ("running_specialists", "checking compliance, team and pricing"),
+        ("drafting", "drafting the proposal"),
+    ],
+)
+def test_a_failure_in_a_redo_names_its_step(step, doing):
+    """PR 60 (D19): a run that fails during a sign-off redo, after a red-team
+    revision earlier in the run, names the step it was redoing, not the
+    revision. run_outcome reads the redo from the run's gates (any sent-back
+    sign-off), so the bid list and the bid read agree."""
+    gates = [
+        Gate("final_readiness", "changes_requested", ALICE, MONDAY),
+        Gate("compliance_review", "pending"),
+    ]
+    outcome = _outcome(
+        "failed", gates, step=step, revision_count=1, failed_task_error_code="LLMTimeoutError"
+    )
+    assert outcome == RunOutcome("failed", reason=FailureReason("TIMED_OUT", f"Timed out {doing}"))
+    # Without the sent-back sign-off, the same run reads as a revision.
+    revision = _outcome(
+        "failed", step=step, revision_count=1, failed_task_error_code="LLMTimeoutError"
+    )
+    assert revision is not None and revision.reason is not None
+    assert revision.reason.message.startswith("Timed out revising")
 
 
 def test_every_provider_error_has_a_code_of_its_own():

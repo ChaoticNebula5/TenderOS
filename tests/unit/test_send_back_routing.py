@@ -83,16 +83,22 @@ def test_cost_budget_gate_key():
 
 
 def test_the_send_back_reviews_and_their_task_types():
-    # The cost budget gate is Approve or Stop only; sign-off is PR 60.
+    # The cost budget gate is Approve or Stop only. PR 60: the sign-off too,
+    # sent back to the step its decision picks (it has no step of its own).
     assert set(SEND_BACK_GATE_TYPES) == {
         "commercial_approval",
         "compliance_review",
+        "final_readiness",
         "finding_resolution",
         "requirement_review",
         "resource_selection",
     }
-    # The Final check's steps (drafting, red team) have no task rows.
-    assert set(SEND_BACK_TASK_TYPES) == set(SEND_BACK_GATE_TYPES) - {"finding_resolution"}
+    # The Final check's steps (drafting, red team) have no task rows, and the
+    # sign-off's tasks are its pick's (REDO_TASK_TYPES), not its own.
+    assert set(SEND_BACK_TASK_TYPES) == set(SEND_BACK_GATE_TYPES) - {
+        "finding_resolution",
+        "final_readiness",
+    }
 
 
 # --- each gate's router -----------------------------------------------------

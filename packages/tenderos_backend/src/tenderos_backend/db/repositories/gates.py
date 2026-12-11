@@ -92,9 +92,12 @@ class GateRepository:
     async def count_sent_back(self, workflow_run_id: uuid.UUID, gate_types: Sequence[str]) -> int:
         """PR 59 (B10, D6): how many times this run's reviews have been
         sent back: its gates of `gate_types` (the caller passes
-        orchestration.gates.SEND_BACK_GATE_TYPES) in changes_requested. A
-        sign-off's Request changes ends the run and is not a send-back, so
-        its type is not among them. The send-back count is derived, never
+        orchestration.gates.SEND_BACK_GATE_TYPES) in changes_requested.
+        Since PR 60 (D10) a sign-off's Request changes is among them: it
+        sends the bid back to a step and counts toward the run's limit. A
+        sign-off decided that way before PR 60 ended its run; it counts
+        too, and changes nothing, as that run never decides again. The
+        send-back count is derived, never
         stored. record_decision reads it after locking the gate being
         decided; a run has at most one pending gate, so no other send-back of
         the same run can commit in between. No lock on the run's row (see
