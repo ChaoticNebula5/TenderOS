@@ -3,16 +3,23 @@ import uuid
 
 from tenderos_backend.agents.llm.client import LLMClient
 from tenderos_backend.agents.llm.factory import build_llm_client
-from tenderos_backend.agents.requirements.extract import extract_requirements
+from tenderos_backend.agents.requirements.extract import (
+    ExtractionSendBack,
+    extract_requirements,
+)
 from tenderos_backend.agents.requirements.verify import verify_and_persist
 from tenderos_backend.core.config import settings
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services.requirement_service import (
     RequirementNotFoundError,
+    existing_texts_by_chunk,
     persist_clarifications,
     persist_extraction_results,
     persist_submission_items,
+    requirement_ids_for_tender,
 )
+from tenderos_backend.domain.services.workflow_service import RunEndedError, raise_if_run_ended
+from tenderos_backend.orchestration.send_back import load_send_back, send_back_task_key
 from tenderos_backend.orchestration.state import TenderState
 
 logger = logging.getLogger(__name__)
@@ -68,10 +75,30 @@ async def requirement_extraction_node(state: TenderState) -> dict:
     completed. All of this happens inside the worker job that's already
     running this graph (jobs/workflow.py's run_workflow) - never inside a
     FastAPI request (line 538).
+
+    PR 59 (B10, D9): when the requirement review was sent back, a second
+    pass with its own task row (send_back_task_key) and so its own frozen
+    document list: every requirement-source document now, those added since
+    the first pass included. Each batch is shown what was already extracted
+    from its chunks and the reviewer's note, and asked for what was missed.
+    Only the rows this pass creates are verified: a row found again keeps the
+    verdict and the edits people gave it.
+
+    PR 59 (decision 16, D15): the run is read before each extraction batch
+    and each verification. Once it has ended, the node stops before the
+    next call and returns {"run_ended": True} only: no status write, no
+    task write (the run's ending already skipped its unfinished tasks), and
+    route_after_requirement_extraction ends the graph, so no gate opens on a
+    partial extraction. Its chunks stay unread (fail closed, plan item 104).
     """
     workflow_run_id = uuid.UUID(state["workflow_run_id"])
     tender_id = uuid.UUID(state["tender_id"])
-    task_key = f"requirement_extraction:{workflow_run_id}"
+    send_back = await load_send_back(state, "requirement_review")
+    task_key = (
+        f"requirement_extraction:{workflow_run_id}"
+        if send_back is None
+        else send_back_task_key("requirement_extraction", workflow_run_id, send_back.number)
+    )
 
     async with UnitOfWork() as uow:
         # PR 57b: the bid's requirement-set lock first, held until this
@@ -117,8 +144,18 @@ async def requirement_extraction_node(state: TenderState) -> dict:
         await uow.commit()
     read_chunk_ids = [chunk.id for chunk in chunks]
 
+    async def run_check() -> None:
+        await raise_if_run_ended(workflow_run_id)
+
     try:
         client = _build_llm_client(uuid.UUID(state["organization_id"]))
+        extraction_send_back = (
+            None
+            if send_back is None
+            else ExtractionSendBack(
+                note=send_back.note, existing_by_chunk=await existing_texts_by_chunk(tender_id)
+            )
+        )
         extraction = await extract_requirements(
             client,
             settings.extractor_model,
@@ -127,11 +164,17 @@ async def requirement_extraction_node(state: TenderState) -> dict:
             workflow_run_id=workflow_run_id,
             task_id=task.id,
             progress=_TaskProgress(task.id),
+            send_back=extraction_send_back,
+            before_each_call=run_check,
         )
 
+        # D9: the ids before this pass persists. Empty on a first pass, which
+        # verifies every row it returns, as before.
+        before = set() if send_back is None else await requirement_ids_for_tender(tender_id)
         requirements = await persist_extraction_results(tender_id, extraction.requirements)
         await persist_submission_items(tender_id, extraction.submission_items)
         await persist_clarifications(tender_id, extraction.clarifications)
+        to_verify = [r for r in requirements if r.mandatory and r.id not in before]
 
         # 10.4/B5's extract-then-verify pass, scoped to mandatory items
         # ("load-bearing" - a missed or wrongly-mandatory item can invalidate
@@ -139,9 +182,9 @@ async def requirement_extraction_node(state: TenderState) -> dict:
         # same free-tier rate-limit concern that shaped the extraction
         # batch size applies here too, and the adapter's own backoff already
         # paces a sequential loop without a separate rate limiter.
-        for requirement in requirements:
-            if not requirement.mandatory:
-                continue
+        for requirement in to_verify:
+            # D15: outside the per-item try below, which would swallow it.
+            await run_check()
             try:
                 await verify_and_persist(
                     client,
@@ -191,6 +234,8 @@ async def requirement_extraction_node(state: TenderState) -> dict:
             await uow.documents.mark_chunks_extracted(read_chunk_ids, task.id)
             await uow.commit()
 
+    except RunEndedError:
+        return {"run_ended": True}
     except Exception as exc:
         async with UnitOfWork() as uow:
             await uow.workflow.mark_task_failed(task.id, error_code=type(exc).__name__)

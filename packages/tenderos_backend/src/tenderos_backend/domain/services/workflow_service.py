@@ -7,7 +7,12 @@ from tenderos_backend.core.enums import WorkflowStatus, coarse_status_for, step_
 from tenderos_backend.core.prompts import bundle_version
 from tenderos_backend.db.integrity import violated_constraint
 from tenderos_backend.db.models.audit import AuditEvent
-from tenderos_backend.db.models.workflow import ACTIVE_RUN_STATUSES, WorkflowRun, WorkflowTask
+from tenderos_backend.db.models.workflow import (
+    ACTIVE_RUN_STATUSES,
+    TERMINAL_RUN_STATUSES,
+    WorkflowRun,
+    WorkflowTask,
+)
 from tenderos_backend.db.repositories.workflow import RunNoLongerActiveError
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.events.outbox_events import (
@@ -17,6 +22,7 @@ from tenderos_backend.domain.events.outbox_events import (
     workflow_run_created_payload,
 )
 from tenderos_backend.domain.run_endings import ACTION_RUN_TIMED_OUT
+from tenderos_backend.orchestration.gates import SEND_BACK_GATE_TYPES
 
 # A run can be cancelled while it is active (plan item 87: the model's set,
 # not a hand-written copy).
@@ -64,6 +70,8 @@ async def create_workflow_run(
                 model_config={},
                 # PR 51: the run keeps the limit it starts with.
                 max_revisions=settings.max_revisions,
+                # PR 59: and its send-back limit, the same way.
+                max_send_backs=settings.max_send_backs,
             )
         except IntegrityError as exc:
             # The index refused a second active run (two tabs, or two clicks
@@ -112,6 +120,14 @@ async def get_workflow_run(run_id: uuid.UUID) -> WorkflowRun | None:
 async def list_workflow_runs(tender_id: uuid.UUID) -> list[WorkflowRun]:
     async with UnitOfWork() as uow:
         return await uow.workflow.list_runs_for_tender(tender_id)
+
+
+async def send_back_counts(run_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+    """PR 59 (B10): each run's reviews sent back so far (its review gates in
+    changes_requested; a sign-off's Request changes is not one), every run
+    present, in one query."""
+    async with UnitOfWork() as uow:
+        return await uow.gates.count_sent_back_by_run(run_ids, SEND_BACK_GATE_TYPES)
 
 
 async def list_tasks(run_id: uuid.UUID) -> list[WorkflowTask]:
@@ -177,6 +193,32 @@ async def is_cancelled(run_id: uuid.UUID) -> bool:
     async with UnitOfWork() as uow:
         run = await uow.workflow.get_run(run_id)
     return run is not None and run.status == "cancelled"
+
+
+class RunEndedError(Exception):
+    """PR 59 (decision 16, D15): the run ended (cancelled, failed, any
+    terminal status) while one of its steps was working. Raised by the run
+    check a step makes before each paid item; the step's node catches it and
+    returns {"run_ended": True} and nothing else, so the graph ends there."""
+
+
+async def raise_if_run_ended(run_id: uuid.UUID) -> None:
+    """PR 59 (D15): one read of the run, before a step's next paid item
+    (each extraction batch and verification, compliance requirement, talent
+    pair, new pricing finding's explanation and section draft). A cancel
+    does not stop a running step (decision 16); this stops its cost at the
+    next item. The item already in flight at the cancel still finishes
+    (KNOWN_LIMITATIONS). A run missing entirely is not ended, as in
+    is_cancelled.
+
+    Nodes pass it to the step's loop as `before_each_call`, so the agents
+    and services that hold the loops never read workflow rows themselves,
+    and a caller outside a run (an operation, a manual check) passes nothing.
+    """
+    async with UnitOfWork() as uow:
+        run = await uow.workflow.get_run(run_id)
+    if run is not None and run.status in TERMINAL_RUN_STATUSES:
+        raise RunEndedError()
 
 
 async def sync_run_status(run_id: uuid.UUID, status: WorkflowStatus) -> None:

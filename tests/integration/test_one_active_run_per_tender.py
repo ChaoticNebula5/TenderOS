@@ -170,6 +170,8 @@ async def test_a_different_violation_is_not_reported_as_an_active_run(monkeypatc
             model_config_json=kwargs["model_config"],
             # PR 51: set, so the bad status is this row's only fault.
             max_revisions=2,
+            # PR 59: the same for the send-back limit.
+            max_send_backs=3,
         )
         self._session.add(run)
         await self._session.flush()

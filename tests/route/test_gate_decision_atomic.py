@@ -222,7 +222,9 @@ async def test_target_updates_are_refused_on_every_gate_and_nothing_applies(
     # The key was released: the same key decides the gate once the request
     # carries no updates.
     assert await _records(key) == []
-    decided = _decide(client, headers, gate_id, key, decision="request_changes")
+    # Reject, not request_changes: since PR 59 a send-back needs a note and
+    # the cost gate offers none, and reject decides every gate type as is.
+    decided = _decide(client, headers, gate_id, key, decision="reject")
     assert decided.status_code == 200, decided.text
 
 

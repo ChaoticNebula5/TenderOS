@@ -163,6 +163,12 @@ HISTORY_ACTIONS: dict[str, Shown] = {
     # Reviews: every member's through the gates API, the commercial review
     # included (PR 52, user). The label is the review type and its decision.
     "record_gate_decision": Shown("review_decided", "reviews"),
+    # PR 59 (B10, D16): a review sent back, its step to run again with the
+    # person's note. Its own key, because unlike a decision it does not end
+    # the review: the review reopens. The label is the review type and its
+    # status (changes_requested). The audit row holds the note; history never
+    # serves it (decision 6).
+    "gate_sent_back": Shown("review_sent_back", "reviews"),
     # Pricing: a pricing finding is pricing data (view_pricing guards the
     # findings read); its existence, type and sheet say where the prices
     # are wrong.

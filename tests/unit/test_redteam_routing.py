@@ -131,6 +131,18 @@ class TestRouteAfterFindingGate:
         # The bound-by-construction claim: every legal status this node can
         # produce routes to either readiness_generation or END, never back
         # to targeted_replan/specialist_dispatch/red_team.
+        #
+        # PR 59 (decision 7): with one exception, a Final check send-back,
+        # which goes to the cost check and on to a redraft. It is bounded by
+        # the run's send-back limit (record_decision refuses a send-back
+        # past it), not by this router, and it never reaches targeted_replan:
+        # revision_count does not move. Before PR 59 this test had only the
+        # loop below.
         for status in ("ready", "rejected", "awaiting_final_approval", "changes_requested"):
             result = route_after_finding_gate(_state(status=status))
             assert result in ("readiness_generation", END)
+        send_back = {"gate_type": "finding_resolution", "gate_id": "g", "number": 1}
+        assert (
+            route_after_finding_gate(_state(status="drafting", send_back=send_back))
+            == "cost_budget_gate"
+        )

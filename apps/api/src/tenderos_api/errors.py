@@ -240,6 +240,61 @@ class WaiverReasonRequiredError(APIError):
         )
 
 
+class NoteTooLongError(APIError):
+    # PR 59 (D6): a decision's note is over gate_service.NOTE_MAX_CHARS
+    # (2,000 characters), on any gate and any decision: every note is stored
+    # and shown the same way, and a send-back's note goes into the model's
+    # prompt. 422, the request itself is wrong. Notes before PR 59 had no
+    # limit (the longest stored was 69 characters on 10 Dec).
+    def __init__(self, limit: int) -> None:
+        super().__init__(
+            422,
+            "NOTE_TOO_LONG",
+            f"The note is too long. Keep it to {limit} characters.",
+            details={"limit": str(limit)},
+        )
+
+
+class SendBackNoteRequiredError(APIError):
+    # PR 59 (decision 7, review change 1): a send-back runs the review's
+    # step again with the note, so it needs one, on every review that offers
+    # it. Missing, empty or only whitespace is refused before anything is
+    # written. 422, as WAIVER_REASON_REQUIRED.
+    def __init__(self) -> None:
+        super().__init__(
+            422,
+            "SEND_BACK_NOTE_REQUIRED",
+            "Sending a review back needs a note. Say what to look at again.",
+        )
+
+
+class SendBackNotOfferedError(APIError):
+    # PR 59 (D5): the cost budget gate offers Approve or Stop only; a
+    # Request changes there is refused before anything is written (its
+    # allowed_decisions omits it, so no screen offers it).
+    def __init__(self) -> None:
+        super().__init__(
+            422,
+            "SEND_BACK_NOT_OFFERED",
+            "This review cannot be sent back. Approve or stop.",
+        )
+
+
+class SendBackLimitReachedError(APIError):
+    # PR 59 (D6): the run's reviews have been sent back as many times as its
+    # max_send_backs allows. 409: the request is well formed, the run's
+    # state refuses it. Approve and Stop stay offered. details.limit is the
+    # number, as text like every detail.
+    def __init__(self, limit: int) -> None:
+        super().__init__(
+            409,
+            "SEND_BACK_LIMIT_REACHED",
+            f"This run's reviews have been sent back {limit} times, its limit. "
+            "Approve or stop this review.",
+            details={"limit": str(limit)},
+        )
+
+
 class GateTargetUpdatesError(APIError):
     # Plan item 21's note with item 67's gate-target note (PR 16, user
     # decision 2026-11-17): a gate decision decides the gate only. Each item

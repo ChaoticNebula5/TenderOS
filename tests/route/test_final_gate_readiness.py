@@ -908,6 +908,34 @@ async def test_an_approval_with_nothing_to_waive_records_the_report_too(
     assert "waived_blockers" not in gate.decision_payload
 
 
+async def test_sign_off_records_signed_version(client: TestClient, register_actor):
+    """PR 59 (section 6): B11 builds the pack only when the bid has not
+    changed since sign-off, so the sign-off must say which version it
+    signed. It records the report, and the report is of the bid's version at
+    the decision: a send-back after this point would move it."""
+    headers, _, org_id = register_actor()
+    tender_id = _tender(client, headers, org_id)
+    await add_parsed_document(tender_id)
+    await project_and_review(tender_id)
+    gate_id = await _final_gate(tender_id)
+    shown = _generate(client, headers, tender_id)
+
+    response = _decide(client, headers, gate_id)
+
+    assert response.status_code == 200, response.text
+    gate = await _gate(gate_id)
+    assert gate is not None
+    assert gate.decision_payload["readiness_report_id"] == shown["id"]
+    async with UnitOfWork() as uow:
+        signed = (
+            await uow.session.execute(
+                text("SELECT tender_state_version FROM readiness_reports WHERE id = :r"),
+                {"r": shown["id"]},
+            )
+        ).scalar_one()
+    assert signed == shown["tender_state_version"] == await _version(tender_id)
+
+
 async def test_a_waiver_with_no_reason_is_refused_on_a_ready_bid_too(
     client: TestClient, register_actor
 ):

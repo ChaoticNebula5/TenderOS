@@ -9,7 +9,11 @@ from tenderos_backend.agents.llm.client import (
     trace_measurements,
 )
 from tenderos_backend.agents.prompts.loader import bundle_version, load_prompt
-from tenderos_backend.agents.prompts.untrusted_content import wrap_untrusted_content
+from tenderos_backend.agents.prompts.untrusted_content import (
+    reviewer_note_system_prompt,
+    wrap_reviewer_note,
+    wrap_untrusted_content,
+)
 from tenderos_backend.agents.schemas.compliance import ComplianceProposal
 from tenderos_backend.db.unit_of_work import UnitOfWork
 
@@ -135,6 +139,7 @@ async def propose_compliance(
     task_id: uuid.UUID | None = None,
     reanalysis_claim_id: uuid.UUID | None = None,
     operation_id: uuid.UUID | None = None,
+    reviewer_note: str | None = None,
 ) -> ComplianceProposal:
     """E4's compliance-proposal call - one requirement, its retrieved
     evidence candidates, one call. The call's trace is recorded under its
@@ -149,6 +154,12 @@ async def propose_compliance(
     separate so the LLM-calling code stays a thin, swappable-provider layer
     and the invariant enforcement lives in one place regardless of which
     provider answered.
+
+    PR 59 (B10, D10): `reviewer_note`, on a Compliance send-back, is fenced
+    at the top of the user prompt, and the system prompt gains the reviewer
+    fragment. The evidence-sufficiency guard one layer up runs on the answer
+    as it always does: a note cannot make a "met" without evidence stand.
+    Without a note, both prompts are the first pass's, byte for byte.
     """
     system_prompt = load_prompt(_AGENT_NAME)
     # B15: requirement_text is tender-document-sourced (extracted from the
@@ -158,6 +169,9 @@ async def propose_compliance(
         f"REQUIREMENT:\n{wrap_untrusted_content('requirement', requirement_text)}\n\n"
         f"CANDIDATE EVIDENCE:\n{_format_candidates(candidates)}"
     )
+    if reviewer_note is not None:
+        system_prompt = reviewer_note_system_prompt(system_prompt)
+        user_prompt = f"{wrap_reviewer_note(reviewer_note)}\n\n{user_prompt}"
     try:
         llm_result = await call_with_repair(
             client,

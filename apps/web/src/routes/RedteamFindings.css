@@ -68,6 +68,15 @@
    past the open rows' note field + Resolve nor, in an all-resolved table,
    shrinks the column to a word per line. 16rem is about the open rows'
    control width (12rem field + Resolve); 12rem at phone width. */
+/* PR 59: a finding whose claim a redraft left behind. A label line above
+   the text, in the quieter ink, so the finding still reads first. */
+.redteam__earlier {
+  display: block;
+  margin-bottom: var(--space-1);
+  color: var(--ink-2);
+  font-size: var(--text-label);
+}
+
 .redteam__note {
   width: 16rem;
   margin: 0;

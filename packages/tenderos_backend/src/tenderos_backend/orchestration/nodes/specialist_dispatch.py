@@ -4,7 +4,10 @@ from langgraph.types import Send
 
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services.workflow_service import is_cancelled
+from tenderos_backend.orchestration.gates import SEND_BACK_TASK_TYPES
+from tenderos_backend.orchestration.send_back import send_back_task_key
 from tenderos_backend.orchestration.state import TenderState
+from tenderos_backend.orchestration.supervisor import _STUB_TASK_PLAN
 
 # task_type -> the exact node name graph.py registers it under via
 # add_node(...). B3's original design zipped a fixed 3-tuple against
@@ -21,6 +24,48 @@ _TASK_TYPE_TO_NODE = {
     "talent_analysis": "talent_analysis",
     "commercial_validation": "commercial_analysis",
 }
+
+# The agent each specialist task is assigned, as the supervisor's plan
+# assigns it on the first pass.
+_ASSIGNED_AGENT = dict(_STUB_TASK_PLAN)
+
+
+async def specialist_dispatch_node(state: TenderState) -> dict:
+    """The node in front of the specialists' Send fan-out (dispatch_
+    specialists below is its conditional edge, not a node).
+
+    The supervisor (first pass) and targeted_replan (a revision) set
+    dispatch_task_ids before the run gets here, and this returns nothing.
+
+    PR 59 (B10, D4): a Compliance, Team or Pricing send-back reaches here
+    after its cost check passed. This creates the send-back's own task row
+    (send_back_task_key: never the first pass's) and sets dispatch_task_ids
+    to that one task, so exactly one specialist is Sent and the other two
+    keep their first-pass results. Found by key first: a resume that runs
+    this node again reuses the row rather than making a second one.
+    """
+    send_back = state.get("send_back")
+    if send_back is None:
+        return {}
+    task_type = SEND_BACK_TASK_TYPES.get(send_back["gate_type"])
+    if task_type is None or task_type not in _TASK_TYPE_TO_NODE:
+        # A Requirements send-back runs extraction, which is not dispatched.
+        return {}
+    workflow_run_id = uuid.UUID(state["workflow_run_id"])
+    task_key = send_back_task_key(task_type, workflow_run_id, send_back["number"])
+    async with UnitOfWork() as uow:
+        task = await uow.workflow.get_task_by_key(workflow_run_id, task_key)
+        if task is None:
+            task = await uow.workflow.create_task(
+                workflow_run_id=workflow_run_id,
+                task_key=task_key,
+                task_type=task_type,
+                assigned_agent=_ASSIGNED_AGENT[task_type],
+                priority=5,
+                input_refs={"reason": "send_back", "send_back_number": send_back["number"]},
+            )
+        await uow.commit()
+    return {"dispatch_task_ids": [str(task.id)]}
 
 
 async def dispatch_specialists(state: TenderState) -> list[Send]:

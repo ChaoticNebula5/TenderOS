@@ -10,7 +10,14 @@
 # v2 (PR 58): only proposal_drafting.md differs from v1 (the section as
 # sentences, each a claim). It goes live with the answer schema it
 # describes: draft_section refuses any bundle not in ANSWER_SCHEMA_BUNDLES.
-bundle_version: "v2"
+#
+# v3 (PR 59, B10): v2's twelve files byte for byte, so no first-pass system
+# prompt and no first-pass cache key changes, plus two files used only when
+# a review is sent back: reviewer_note.md (the system fragment added to a
+# send-back call; the note itself is fenced in the user prompt) and
+# requirement_extraction_missed.md (added after requirement_extraction.md on
+# a Requirements send-back: return only what was missed).
+bundle_version: "v3"
 
 agents:
   requirement_extraction:
@@ -37,3 +44,9 @@ agents:
     template: proposal_drafting.md
   redteam_critique:
     template: redteam_critique.md
+  # v3: send-back calls only. Fragments added to an agent's system prompt,
+  # not agents of their own.
+  reviewer_note:
+    template: reviewer_note.md
+  requirement_extraction_missed:
+    template: requirement_extraction_missed.md

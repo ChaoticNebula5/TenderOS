@@ -6,7 +6,11 @@ from tenderos_backend.core.config import settings
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import gate_summary_service
 from tenderos_backend.domain.services.workflow_service import is_cancelled, sync_run_status
-from tenderos_backend.orchestration.gates import build_gate_payload
+from tenderos_backend.orchestration.gates import (
+    SEND_BACK_STEPS,
+    build_gate_payload,
+    cost_budget_gate_key,
+)
 from tenderos_backend.orchestration.state import TenderState
 
 
@@ -61,9 +65,9 @@ async def cost_budget_gate_node(state: TenderState) -> dict:
     # gate via get_by_key, never open a new pending one - and still call
     # interrupt() below regardless, pausing the thread with no visible
     # gate anywhere to approve. Permanently stuck, not merely delayed.
-    # Don't change derive_gate_key's own one-arg signature for this - the
-    # other six gates all depend on its current contract.
-    gate_key = f"cost_budget:plan-{state['plan_version']}:rev-{state.get('revision_count', 0)}"
+    # PR 59 (D5): the key is built by gates.cost_budget_gate_key, which adds
+    # the send-back number inside a send-back loop, for the same reason.
+    gate_key = cost_budget_gate_key(state)
 
     async with UnitOfWork() as uow:
         gate = await uow.gates.get_by_key(workflow_run_id, gate_key)
@@ -120,6 +124,17 @@ async def cost_budget_gate_node(state: TenderState) -> dict:
     # its own entry (confirmed directly) - returning {} here, copying
     # commercial_approval_gate_node's own precedent for the identical
     # reason, is correct, not a missing write.
+    #
+    # PR 59 (D5): inside a send-back loop the next step is the sent-back
+    # review's (route_after_cost_budget_gate checks send_back first, for the
+    # same reason: a red-team revision leaves revision_dispatch_target set),
+    # so the status written is that step's, as the review's gate wrote it
+    # before this gate opened.
+    send_back = state.get("send_back")
+    if send_back is not None:
+        step = SEND_BACK_STEPS[send_back["gate_type"]]
+        await sync_run_status(workflow_run_id, step)
+        return {"status": step}
     if state.get("revision_dispatch_target") == "proposal_drafting":
         return {}
     await sync_run_status(workflow_run_id, "running_specialists")

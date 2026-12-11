@@ -494,10 +494,15 @@ async def evaluate_role_match(
     today: date | None = None,
     workflow_run_id: uuid.UUID | None = None,
     task_id: uuid.UUID | None = None,
+    reviewer_note: str | None = None,
 ) -> RoleMatch:
     """The full per-(role, candidate) pipeline: gather evidence, compute
     mechanical signals, call the LLM, enforce gap visibility, persist.
     Mirrors evaluate_compliance_for_requirement's shape exactly.
+
+    PR 59 (D11): reviewer_note, on a Team send-back, reaches the scoring
+    prompt only; gap visibility and the person's selection are kept as on
+    any re-score.
     """
     today = today or today_utc()
     async with UnitOfWork() as uow:
@@ -533,6 +538,7 @@ async def evaluate_role_match(
         role.tender_id,
         workflow_run_id=workflow_run_id,
         task_id=task_id,
+        reviewer_note=reviewer_note,
     )
     enforced = enforce_gap_visibility(scoring, signals)
 

@@ -645,6 +645,9 @@ export interface BidRunSummary {
   step: RunStep | null;
   revision_count: number;
   max_revisions: number;
+  // PR 59: reviews sent back so far, and the run's limit.
+  send_back_count: number;
+  max_send_backs: number;
   started_at: string | null;
   completed_at: string | null;
   extraction: ExtractionProgress | null;
@@ -795,6 +798,7 @@ export type HistoryActionKey =
   | "proposal_section_edited"
   | "redteam_finding_resolved"
   | "review_decided"
+  | "review_sent_back"
   | "pricing_finding_resolved"
   | "pricing_unit_set";
 
@@ -1211,6 +1215,10 @@ export interface WorkflowRunResponse {
   step?: RunStep | null;
   revision_count?: number;
   max_revisions?: number | null;
+  // PR 59: reviews sent back so far, and the run's limit. Optional: a
+  // replayed body may predate them.
+  send_back_count?: number;
+  max_send_backs?: number | null;
 }
 
 export interface WorkflowTaskResponse {
@@ -1319,6 +1327,11 @@ interface GateResponseBase {
   can_decide?: boolean;
   requested_at: string;
   decided_at: string | null;
+  // PR 59: a review reopened by a send-back names the gate sent back and its
+  // send-back number; both null on a first opening. Optional: a replayed
+  // body may predate them.
+  reopened_from_gate_id?: string | null;
+  send_back_number?: number | null;
 }
 
 export interface GateDecider {

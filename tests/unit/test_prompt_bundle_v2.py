@@ -9,9 +9,9 @@ copies from drifting.
 bundle.yaml moved to v2 in the same change (PR 58's build step 3) that made
 the drafting call ask for the sentence schema: the v2 drafting prompt
 describes sentences, and pairing it with the old content-and-claims schema
-would ask the model for one shape and parse another. The last test pins the
-live bundle; draft_section's own guard (ANSWER_SCHEMA_BUNDLES) refuses any
-other bundle before a call.
+would ask the model for one shape and parse another. draft_section's own
+guard (ANSWER_SCHEMA_BUNDLES) refuses any other bundle before a call. Since
+PR 59 the live bundle is v3 (test_prompt_bundle_v3.py).
 """
 
 from pathlib import Path
@@ -59,12 +59,16 @@ def test_v2_drafting_prompt_differs_from_v1() -> None:
 
 
 def test_every_registered_template_exists_in_v1_and_v2() -> None:
-    templates = {entry["template"] for entry in _bundle()["agents"].values()}
+    # PR 59: bundle.yaml also registers v3's two send-back fragments, which
+    # exist in v3 only (tests/unit/test_prompt_bundle_v3.py).
+    send_back_only = {"reviewer_note.md", "requirement_extraction_missed.md"}
+    templates = {entry["template"] for entry in _bundle()["agents"].values()} - send_back_only
+    assert len(templates) == 12
     assert templates <= _names(_V1)
     assert templates <= _names(_V2)
 
 
-def test_the_live_bundle_is_v2() -> None:
-    # Build step 3 flipped bundle.yaml to v2 in the same change that made
-    # draft_section ask for ProposalSectionAnswer.
-    assert _bundle()["bundle_version"] == "v2"
+# PR 59: the live bundle moved to v3, which keeps v2's twelve files byte for
+# byte; test_prompt_bundle_v3.py pins it there. v2 went live with PR 58's
+# build step 3, in the same change that made draft_section ask for
+# ProposalSectionAnswer.

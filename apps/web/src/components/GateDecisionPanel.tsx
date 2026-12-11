@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import type { GateResponse } from "../api/client";
 import { ApiError, decideGate, getGate } from "../api/client";
@@ -83,6 +83,30 @@ const WAIVER_REASON_REQUIRED = "WAIVER_REASON_REQUIRED";
 const WAIVER_NEEDS_A_REASON =
   "A waiver needs a reason. Say in the notes why this bid goes ahead with open blockers.";
 
+// PR 59 (B10): the reviews whose Request changes sends the run back to
+// their step with the note (orchestration/gates.py SEND_BACK_GATE_TYPES).
+// Sign-off's still ends the run (until PR 60), and the cost budget gate
+// offers no Request changes (its allowed_decisions omits it).
+const SEND_BACK_GATE_TYPES: ReadonlySet<string> = new Set([
+  "commercial_approval",
+  "compliance_review",
+  "finding_resolution",
+  "requirement_review",
+  "resource_selection",
+]);
+// The server's own limit on a note (NOTE_TOO_LONG, routes/gates.py).
+const NOTE_MAX_LENGTH = 2000;
+// The same sentence the server answers SEND_BACK_NOTE_REQUIRED with. The
+// panel does not send a send-back with no note, as for a waiver above.
+const SEND_BACK_NEEDS_A_NOTE = "Sending a review back needs a note. Say what to look at again.";
+// PR 59: refusals whose server message says what to do; shown as is.
+const SEND_BACK_CODES: ReadonlySet<string> = new Set([
+  "SEND_BACK_NOTE_REQUIRED",
+  "NOTE_TOO_LONG",
+  "SEND_BACK_NOT_OFFERED",
+  "SEND_BACK_LIMIT_REACHED",
+]);
+
 // Restyle batch 3 (DESIGN.md Components, "Gate panel"): one action
 // vocabulary for every gate. Approve is the region's primary action,
 // Request changes secondary, Reject danger (a rejected gate fails the run).
@@ -136,12 +160,18 @@ function GateDecisionPanelForGate({
   // The waive box only shows on a final gate that is not ready, and only an
   // approval waives; the server ignores it on anything else.
   const waiving = gate.gate_type === "final_readiness" && waive;
+  const sendsBack = SEND_BACK_GATE_TYPES.has(gate.gate_type);
 
   async function handleDecide(decision: Decision) {
     setError(null);
     if (decision === "approve" && waiving && notes.trim() === "") {
       // Not sent: the server would refuse it (WAIVER_REASON_REQUIRED).
       setError(WAIVER_NEEDS_A_REASON);
+      return;
+    }
+    if (decision === "request_changes" && sendsBack && notes.trim() === "") {
+      // Not sent: the server would refuse it (SEND_BACK_NOTE_REQUIRED).
+      setError(SEND_BACK_NEEDS_A_NOTE);
       return;
     }
     setPendingDecision(decision);
@@ -181,6 +211,11 @@ function GateDecisionPanelForGate({
         } catch {
           // The message already says what happened.
         }
+      } else if (err instanceof ApiError && SEND_BACK_CODES.has(errorCode(err) ?? "")) {
+        // PR 59: a send-back refused (no note, a note over the limit, a
+        // review that cannot be sent back, or the run at its limit). The
+        // server's sentence says which and what to do instead.
+        setError(formatErrorDetail(err));
       } else if (err instanceof ApiError && err.status === 409) {
         // Phase 4 blocker 2: a 409 from this route is not always about
         // readiness. Only READINESS_NOT_WAIVED is (errors.py's
@@ -228,6 +263,16 @@ function GateDecisionPanelForGate({
       <div className="gate-panel__header">
         <StatusBadge {...describeGate(gate)} />
       </div>
+      {/* PR 59: a review a send-back reopened says so, and who sent it back
+          with what note (SentBackNote, read from the sent-back gate). A
+          screen shows one gate, the newest, so the sent-back one is not on
+          screen beside it. */}
+      {typeof gate.send_back_number === "number" && (
+        <p className="gate-panel__reopened">
+          Sent back for changes and opened again (send-back {gate.send_back_number}).
+        </p>
+      )}
+      {gate.reopened_from_gate_id && <SentBackNote sentBackGateId={gate.reopened_from_gate_id} />}
       {live !== null ? (
         <>
           <p className="gate-panel__asof">Now</p>
@@ -306,16 +351,26 @@ function GateDecisionPanelForGate({
       {/* PR 55: with the waive box ticked the notes are the waiver's reason,
           and an approval is not sent without one. */}
       <Field label={waiving ? "Reason for the waiver (required to approve)" : "Notes (optional)"}>
-        <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} />
+        <textarea
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          rows={3}
+          maxLength={NOTE_MAX_LENGTH}
+        />
       </Field>
+      {sendsBack && gate.allowed_decisions.includes("request_changes") && (
+        <p className="gate-panel__hint">
+          Request changes sends this review back to be done again with your note, so it needs one.
+        </p>
+      )}
       <div className="action-row">
         {DECISIONS
-          // gate.allowed_decisions is always all three today -
-          // orchestration/gates.py's ALLOWED_DECISIONS is one fixed
-          // tuple for every gate_type, not yet varied per type - but the
-          // field exists on the schema specifically to allow that later,
-          // and rendering a decision the backend would reject is a
-          // silent dead end for whoever clicks it.
+          // PR 59: gate.allowed_decisions now varies. The cost budget gate
+          // offers Approve and Reject only, and a review whose run is at
+          // its send-back limit drops Request changes (the server computes
+          // it on every read, orchestration/gates.py allowed_decisions_for).
+          // Rendering a decision the backend would refuse is a dead end for
+          // whoever clicks it.
           .filter(([decision]) => gate.allowed_decisions.includes(decision))
           .map(([decision, label, variant]) => (
             <Button
@@ -330,6 +385,38 @@ function GateDecisionPanelForGate({
           ))}
       </div>
     </section>
+  );
+}
+
+// PR 59: a reopened review says who sent it back and with what note. Both
+// are on the gate that was sent back (its decider's name and its
+// decision_payload.notes, as every gate response carries them), so the
+// panel reads that gate once. While the read is out, or if it fails, the
+// line above still says the review was sent back; nothing more is guessed.
+function SentBackNote({ sentBackGateId }: { sentBackGateId: string }) {
+  const [sentBack, setSentBack] = useState<GateResponse | null>(null);
+  useEffect(() => {
+    let current = true;
+    getGate(sentBackGateId).then(
+      (gate) => {
+        if (current && gate) setSentBack(gate);
+      },
+      () => {
+        // The line above already says it was sent back.
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [sentBackGateId]);
+  if (sentBack === null) return null;
+  const notes = decisionNotes(sentBack);
+  if (notes === null) return null;
+  const by = sentBack.decided_by_name ? ` by ${sentBack.decided_by_name}` : "";
+  return (
+    <p className="gate-panel__notes">
+      <span className="gate-panel__notes-label">Sent back{by} with this note:</span> {notes}
+    </p>
   );
 }
 

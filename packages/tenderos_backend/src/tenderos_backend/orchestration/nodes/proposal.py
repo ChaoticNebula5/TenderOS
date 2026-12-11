@@ -5,7 +5,12 @@ from tenderos_backend.agents.llm.client import LLMClient
 from tenderos_backend.agents.llm.factory import build_llm_client
 from tenderos_backend.core.config import settings
 from tenderos_backend.domain.services.proposal_service import draft_proposal_for_tender
-from tenderos_backend.domain.services.workflow_service import sync_run_status
+from tenderos_backend.domain.services.workflow_service import (
+    RunEndedError,
+    raise_if_run_ended,
+    sync_run_status,
+)
+from tenderos_backend.orchestration.send_back import load_send_back
 from tenderos_backend.orchestration.state import TenderState
 
 logger = logging.getLogger(__name__)
@@ -41,17 +46,42 @@ async def proposal_drafting_node(state: TenderState) -> dict:
     No is_cancelled check, matching every other *_analysis_node (not gate
     node) - cancellation is checked at dispatch/gate boundaries, not inside
     already-committed analysis work.
+
+    PR 59 (B10, D13): on a Final check send-back (state["send_back"] names
+    the finding_resolution gate), the note is loaded from that gate's
+    decision before drafting starts, outside the swallow below: a send-back
+    whose note cannot be read is a broken loop, not a degraded draft.
+    Drafting then redrafts only sections still in draft, in place, with the
+    note. revision_count is not touched (decision 7): the red team after
+    this pass does not count it as a revision.
+
+    PR 59 (decision 16, D15): the run is read before each section's
+    drafting call. Once it has ended, the node returns {"run_ended": True}
+    only, caught before the degraded-stage swallow below (an ended run is
+    not a degraded draft), and route_after_proposal_drafting ends the graph.
     """
     workflow_run_id = uuid.UUID(state["workflow_run_id"])
     tender_id = uuid.UUID(state["tender_id"])
+    send_back = await load_send_back(state, "finding_resolution")
+    reviewer_note = None if send_back is None else send_back.note
+
+    async def run_check() -> None:
+        await raise_if_run_ended(workflow_run_id)
 
     await sync_run_status(workflow_run_id, "drafting")
 
     try:
         client = _build_llm_client(uuid.UUID(state["organization_id"]))
         await draft_proposal_for_tender(
-            client, settings.reasoning_model, tender_id, workflow_run_id=workflow_run_id
+            client,
+            settings.reasoning_model,
+            tender_id,
+            workflow_run_id=workflow_run_id,
+            reviewer_note=reviewer_note,
+            before_each_call=run_check,
         )
+    except RunEndedError:
+        return {"run_ended": True}
     except Exception as exc:
         # Logged and swallowed, not re-raised: this node has no workflow_
         # tasks row to mark failed (see docstring - it's not Send()-

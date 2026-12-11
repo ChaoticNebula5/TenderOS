@@ -1,5 +1,6 @@
 import logging
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -11,7 +12,11 @@ from tenderos_backend.agents.llm.client import (
     trace_measurements,
 )
 from tenderos_backend.agents.prompts.loader import bundle_version, load_prompt
-from tenderos_backend.agents.prompts.untrusted_content import wrap_untrusted_content
+from tenderos_backend.agents.prompts.untrusted_content import (
+    reviewer_note_system_prompt,
+    wrap_reviewer_note,
+    wrap_untrusted_content,
+)
 from tenderos_backend.agents.requirements.batch import ExtractionBatch, build_batches
 from tenderos_backend.agents.requirements.mandatory_classifier import (
     MandatoryClassification,
@@ -50,6 +55,23 @@ class ExtractionResult:
     clarifications: list[ClarificationDraft] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class ExtractionSendBack:
+    """PR 59 (B10, D9): a Requirements send-back pass. `note` is the
+    reviewer's, fenced in every batch's user prompt. `existing_by_chunk`
+    holds, for each chunk, the wording of every requirement of the bid that
+    cites it (rejected ones too: a requirement a person rejected is not
+    "missed"), shown to the model as already extracted."""
+
+    note: str
+    existing_by_chunk: dict[uuid.UUID, list[str]]
+
+
+# The label of the block that lists what was already extracted; the
+# addendum (requirement_extraction_missed.md) names it.
+ALREADY_EXTRACTED_LABEL = "already_extracted"
+
+
 def _render_batch_prompt(batch: ExtractionBatch) -> str:
     # B15: ref.text is raw text from an uploaded tender document - the
     # single most directly attacker-reachable content in this whole
@@ -58,6 +80,29 @@ def _render_batch_prompt(batch: ExtractionBatch) -> str:
     # through wrap_untrusted_content instead of the old bare
     # f"[{label}]\n{text}" interpolation - see that module's own docstring.
     return "\n\n".join(wrap_untrusted_content(ref.label, ref.text) for ref in batch.chunk_refs)
+
+
+def _render_send_back_prompt(batch: ExtractionBatch, send_back: ExtractionSendBack) -> str:
+    """PR 59: a send-back batch's user prompt: the fenced note, then this
+    batch's requirements already extracted (one per line, after the label of
+    the chunk it came from), then the chunks exactly as the first pass shows
+    them. The list is fenced as untrusted: a requirement's wording came from
+    the document, or from a person's edit."""
+    lines = [
+        f"[{ref.label}] {text}"
+        for ref in batch.chunk_refs
+        for text in send_back.existing_by_chunk.get(ref.chunk_id, [])
+    ]
+    already = wrap_untrusted_content(ALREADY_EXTRACTED_LABEL, "\n".join(lines) or "(none)")
+    return "\n\n".join([wrap_reviewer_note(send_back.note), already, _render_batch_prompt(batch)])
+
+
+def send_back_system_prompt() -> str:
+    """PR 59: a Requirements send-back's system prompt: the extraction
+    prompt, the second-pass addendum, then the reviewer fragment. The first
+    pass sends the extraction prompt alone."""
+    base = load_prompt("requirement_extraction")
+    return reviewer_note_system_prompt(f"{base}\n\n{load_prompt('requirement_extraction_missed')}")
 
 
 def _resolve_mandatory(llm_mandatory: bool, classification: MandatoryClassification) -> bool:
@@ -108,6 +153,8 @@ async def extract_requirements(
     workflow_run_id: uuid.UUID | None = None,
     task_id: uuid.UUID | None = None,
     progress: ExtractionProgress | None = None,
+    send_back: ExtractionSendBack | None = None,
+    before_each_call: Callable[[], Awaitable[None]] | None = None,
 ) -> ExtractionResult:
     """Called once by orchestration/nodes/requirement.py's real extraction
     node - one LLM call per ExtractionBatch (agents/requirements/batch.py),
@@ -117,15 +164,34 @@ async def extract_requirements(
     PR 51: `progress` hears the batch count first, then each batch as it is
     answered, in order. Batches are answered one at a time, so the batches
     done are always a prefix: 1 to k.
+
+    PR 59 (D9): with `send_back`, a second pass over the same batches: each
+    asks for the requirements missed, with the note and what was already
+    extracted from its chunks. Its submission items and clarifications are
+    dropped: the pass looks for requirements only, and the first pass's are
+    stored already. Without it, every prompt is the first pass's, byte for
+    byte.
+
+    PR 59 (D15): `before_each_call` is awaited before each batch's call. The
+    node passes its run check, which raises when the run has ended, so no
+    batch after a cancel is paid for; whatever it raises passes through.
     """
-    system_prompt = load_prompt("requirement_extraction")
+    system_prompt = (
+        load_prompt("requirement_extraction") if send_back is None else send_back_system_prompt()
+    )
     batches = build_batches(chunks)
     result = ExtractionResult()
     if progress is not None:
         await progress.planned(len(batches))
 
     for position, batch in enumerate(batches, start=1):
-        user_prompt = _render_batch_prompt(batch)
+        user_prompt = (
+            _render_batch_prompt(batch)
+            if send_back is None
+            else _render_send_back_prompt(batch, send_back)
+        )
+        if before_each_call is not None:
+            await before_each_call()
         try:
             llm_result = await call_with_repair(
                 client,
@@ -183,6 +249,8 @@ async def extract_requirements(
                 )
             )
 
+        if send_back is not None:
+            continue
         for sub_item in llm_result.parsed.submission_items:
             sub_ref = (
                 batch.resolve(sub_item.source_chunk_ref) if sub_item.source_chunk_ref else None

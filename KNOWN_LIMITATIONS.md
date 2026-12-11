@@ -13991,3 +13991,33 @@ Each claim drafted from PR 58 on is stored with its place in its section's conte
 - **Commercial Summary is offered no evidence on bids whose only commercial evidence was a pricing finding (D15).** Every factual commercial sentence there drafts as unsupported until commercial evidence exists, which readiness counts.
 
 - **A requirement whose source is marked is not offered to drafting, whatever the reason, until a person looks at it.** Its entry's evidence goes with it. A confirm brings it back with its evidence; an edit that changes its words also reopens its compliance decision (plan item 127), so it comes back once that is approved again; a set-aside one never does. Compliance, the red team and readiness still read it, and readiness blocks on the mark. In the development data (10 Dec) this leaves 165 requirements with an approved entry out of drafting on 96 bids: 80 commercial on 14 bids and 85 technical on 83, every one read from a pricing workbook before PR 47b and marked `not_a_source` by migration 059. Of all 341 marked requirements, 302 were reviewed by a person before the mark; each needs one more confirm before drafting states it.
+
+## [Phase 4 plan item 66, PR 59, 2026-12-10, decision 0157] Sending a review back for changes: what stays open
+
+Request changes on Requirements, Compliance, Team, Pricing or the Final check now sends that review back instead of ending the run. The note is required (up to 2,000 characters). The run stays active, its step runs again with the note, and the review opens again as a new gate (`{type}:plan-{pv}:sb-{n}`, with `reopened_from` and `send_back_number`). Each loop passes the cost check, and a run allows `max_send_backs` send-backs (default 3, from 0 to 5; migration 062).
+
+The note is read from the gate row, fenced in the user prompt (`wrap_reviewer_note`), and explained to the model by a fixed system fragment (bundle v3's `reviewer_note.md`). First-pass prompts are byte for byte v2's.
+
+What each step does again:
+- **Requirements:** asks each batch for what the first pass missed, given what it already found, and verifies only new rows.
+- **Compliance:** evaluates every requirement again; a reviewer's decisions are kept.
+- **Team:** scores candidates again; roles and selections are kept.
+- **Pricing:** runs the checks again; stored findings are reused, and only new findings are explained with the note.
+- **Final check:** redrafts in place only the sections still in `draft`, then the red team runs. Critical findings left open reopen the Final check with no automatic revision; otherwise the run goes on to readiness.
+
+Every step now checks the run before each paid item. What this leaves open:
+
+- **A send-back pays again.** Each send-back's step calls the model again: extraction batches, compliance per requirement, scoring per candidate pair, new pricing findings, and every section still in draft. It counts against the run's cost budget.
+- **The note's effect on the model is not tested by the suite.** The fence, the system fragment and the deterministic guards are tested. Whether a model follows a note, or ignores an instruction written inside one, needs a live check. The fake provider's prompt-reading answers skip the note's fence, so a note cannot steer a fake run either.
+- **A Team send-back does not extract roles again with the note.** Roles come from the requirements, and role fingerprints are positional: a role list changed by a note would add roles that are never retired. A note about roles is applied by a person, or by a Requirements send-back.
+- **A Pricing send-back's note reaches new findings only.** Stored findings keep their explanations and their resolutions.
+- **A Requirements send-back can add near-duplicates.** A requirement the first pass worded differently is a new row: rows match on exact normalised text.
+- **A Requirements send-back finds requirements only.** It drops the submission items and clarifications a batch returns, so the first pass's are the bid's. A submission item or clarification the first pass missed is not recovered by a send-back: a person adds it.
+- **Reject at a post-join review still ends the run,** as before. Only Request changes loops.
+- **A cancel does not stop the item already in flight.** This narrows PR 57b's bullet. Each step reads the run before each paid item (each extraction batch and verification, each requirement, each candidate pair, each new pricing finding, each section). A step that finds its run ended ends the graph: no partial result is handed on and no review opens. At most one item per step runs on and writes.
+- **Request changes at sign-off still ends the run,** until PR 60.
+- **Runs that ended `changes_requested` before PR 59 stay ended.** There were 2 in the development data when this was planned.
+- **A Final check note about a section a person edited or approved is not applied by the model.** Those sections are kept as the person left them: no call, no write, and an edit made during the send-back's own call is kept as well. The reopened Final check lists them with `edited` or `approved`, and the person edits them.
+- **A section never drafted before is created at version 1** by a Final check send-back. A send-back never makes version + 1 of a section that exists.
+- **A review decision does not move the bid's `state_version`, and neither do Team and Pricing send-backs.** The version moves only for writes the graph projection carries (plan item 95). A Requirements, Compliance or Final check send-back writes such rows again, so the version after its reopened review is higher than at the send-back. A Team send-back writes scores and a Pricing send-back writes findings, which the projection does not carry, so after either the version is unchanged (unless a re-score makes a new evidence link). Every send-back in PR 59 happens before sign-off, so nothing here reads the version to tell whether a bid changed since it was signed. "Unchanged since the sign-off" cannot rest on `state_version` alone: B11's note.
+- **A finding on a claim a send-back's redraft retired stays listed until the red team has run again.** The findings screen marks it "From an earlier draft" (`claim.current` false). If the pass does not finish (the run fails or is cancelled), it stays open, and readiness reports `red_team_review_incomplete`.

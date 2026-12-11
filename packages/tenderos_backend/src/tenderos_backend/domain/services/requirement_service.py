@@ -407,6 +407,34 @@ async def settle_source_marks(
     return SourceMarksSettled(marked=marked, cleared=cleared)
 
 
+async def existing_texts_by_chunk(tender_id: uuid.UUID) -> dict[uuid.UUID, list[str]]:
+    """PR 59 (B10, D9): for each chunk, the current wording of every
+    requirement of the bid that cites it, rejected ones included, for a
+    Requirements send-back to show as already extracted. A requirement that
+    cites two chunks is listed under both. A person's edit shows as edited:
+    the model is told what the bid holds now. Two statements, whatever the
+    bid's size."""
+    async with UnitOfWork() as uow:
+        requirements = await uow.requirements.list_for_tender(tender_id, include_rejected=True)
+        citations = await uow.requirements.list_citations([r.id for r in requirements])
+    by_chunk: dict[uuid.UUID, list[str]] = {}
+    for requirement in requirements:
+        for chunk_id in citations.get(requirement.id, []):
+            by_chunk.setdefault(chunk_id, []).append(requirement.requirement_text)
+    return by_chunk
+
+
+async def requirement_ids_for_tender(tender_id: uuid.UUID) -> set[uuid.UUID]:
+    """PR 59 (D9): every requirement id the bid has now, rejected ones
+    included. Read before a send-back pass persists, so the pass can tell the
+    rows it created (verified) from the rows it found again (left as people
+    left them)."""
+    async with UnitOfWork() as uow:
+        return {
+            r.id for r in await uow.requirements.list_for_tender(tender_id, include_rejected=True)
+        }
+
+
 async def persist_extraction_results(
     tender_id: uuid.UUID, drafts: list[RequirementDraft]
 ) -> list[Requirement]:

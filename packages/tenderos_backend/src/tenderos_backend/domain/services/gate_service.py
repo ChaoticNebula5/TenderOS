@@ -16,9 +16,44 @@ from tenderos_backend.domain.events.outbox_events import (
 from tenderos_backend.domain.policies.rbac import ACTION_ROLES
 from tenderos_backend.orchestration.gates import (
     GATE_TYPES,
+    SEND_BACK_GATE_TYPES,
+    SEND_BACK_STEPS,
     action_for_gate_type,
+    allowed_decisions_for,
     status_for_decision,
 )
+
+# PR 59 (D6): the longest note any decision may carry, in characters. Every
+# note is stored and shown the same way, so the limit is every decision's.
+# A send-back's note also goes into the model's prompt, inside a fence.
+# Before PR 59 there was no limit; the longest stored note was 69 characters
+# (development, 10 Dec).
+NOTE_MAX_CHARS = 2000
+
+
+class NoteTooLongError(Exception):
+    """PR 59: the decision's note is over NOTE_MAX_CHARS. Nothing written;
+    the route answers 422 NOTE_TOO_LONG."""
+
+
+class SendBackNoteRequiredError(Exception):
+    """PR 59 (decision 7, review change 1): a send-back with no note, or only
+    whitespace. Every send-back needs one: the step runs again with it.
+    Nothing written; the route answers 422 SEND_BACK_NOTE_REQUIRED."""
+
+
+class SendBackNotOfferedError(Exception):
+    """PR 59 (D5): Request changes on the cost budget gate, which offers
+    Approve and Stop only. Nothing written; 422 SEND_BACK_NOT_OFFERED."""
+
+
+class SendBackLimitReachedError(Exception):
+    """PR 59 (D6): the run's reviews have been sent back max_send_backs
+    times. Nothing written; 409 SEND_BACK_LIMIT_REACHED, with the limit."""
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(limit)
+        self.limit = limit
 
 
 class GateAlreadyDecidedError(Exception):
@@ -98,6 +133,26 @@ async def deciders_by_gate_type(
             if role_may_decide(role, gate_type):
                 people.append((user, role))
     return deciders
+
+
+async def allowed_decisions_by_gate(
+    uow: UnitOfWork, gates: list[ApprovalGate]
+) -> dict[uuid.UUID, list[str]]:
+    """PR 59 (D5, D6): the decisions each gate offers now: by its type, and
+    without Request changes once its run has been sent back max_send_backs
+    times. Computed on every read, not taken from the stored payload, which
+    is what the gate offered when it opened: another review's send-back can
+    reach the limit while this gate is still pending. Two queries for the
+    whole list, whatever its length."""
+    run_ids = list({gate.workflow_run_id for gate in gates})
+    counts = await uow.gates.count_sent_back_by_run(run_ids, SEND_BACK_GATE_TYPES)
+    limits = await uow.workflow.max_send_backs_by_run(run_ids)
+    return {
+        gate.id: allowed_decisions_for(
+            gate.gate_type, counts[gate.workflow_run_id] >= limits[gate.workflow_run_id]
+        )
+        for gate in gates
+    }
 
 
 class TenderStateMovedError(Exception):
@@ -219,7 +274,24 @@ async def record_decision(
     FOR UPDATE, after the gate's) would deadlock with a cancel; so would the
     cancel locking its run row FOR UPDATE. test_gate_decision_race.py runs
     both orders through the routes.
+
+    PR 59 (B10): Request changes on Requirements, Compliance, Team, Pricing
+    or the Final check is a send-back: the review's step runs again with the
+    note, in the same run, and the review reopens (the graph's loop; see
+    orchestration/routing.py). Refused, nothing written: a note over
+    NOTE_MAX_CHARS on any decision (NoteTooLongError, checked first); a
+    send-back with no note (SendBackNoteRequiredError); Request changes on
+    the cost budget gate (SendBackNotOfferedError); a send-back past the
+    run's max_send_backs (SendBackLimitReachedError). The count is the run's
+    gates in changes_requested, read after this gate's lock; a run has one
+    pending gate at a time, so two send-backs of one run are serialised by
+    that lock, and the run's row is only read, never locked. The decision
+    payload records the send-back's number and step, and the audit row is
+    gate_sent_back, carrying the note (record_gate_decision does not).
+    Sign-off's Request changes is unchanged: it ends the run (PR 60).
     """
+    if notes is not None and len(notes) > NOTE_MAX_CHARS:
+        raise NoteTooLongError()
     async with UnitOfWork() as uow:
         gate = await uow.gates.get_for_update(gate_id)
         if gate is None:
@@ -231,6 +303,21 @@ async def record_decision(
                 await before_commit(uow, replayed)
             await uow.commit()
             return replayed, is_new
+
+        is_send_back = decision == "request_changes" and gate.gate_type in SEND_BACK_GATE_TYPES
+        if decision == "request_changes" and gate.gate_type == "cost_budget":
+            raise SendBackNotOfferedError()
+        send_back_number: int | None = None
+        if is_send_back:
+            if not (notes or "").strip():
+                raise SendBackNoteRequiredError()
+            run = await uow.workflow.get_run(gate.workflow_run_id)
+            if run is None:
+                raise ValueError(f"WorkflowRun {gate.workflow_run_id} not found")
+            sent_back = await uow.gates.count_sent_back(gate.workflow_run_id, SEND_BACK_GATE_TYPES)
+            if sent_back >= run.max_send_backs:
+                raise SendBackLimitReachedError(run.max_send_backs)
+            send_back_number = sent_back + 1
 
         # PR 49 (decision 0145, Q1): the decider's role, read here, after the
         # gate's lock and in this transaction, its membership row locked FOR
@@ -250,6 +337,12 @@ async def record_decision(
             decision_payload["waived_blockers"] = waived_blockers or []
         if readiness_record:
             decision_payload.update(readiness_record)
+        if send_back_number is not None:
+            # Read by the gate node when the decision is resumed into it: it
+            # becomes state["send_back"]["number"], which keys the reopened
+            # review and the loop's cost check (orchestration/gates.py).
+            decision_payload["send_back_number"] = send_back_number
+            decision_payload["send_back_step"] = SEND_BACK_STEPS[gate.gate_type]
 
         updated = await uow.gates.record_decision(
             gate_id=gate_id,
@@ -290,11 +383,27 @@ async def record_decision(
             audit_after["waived_blockers"] = waived_blockers or []
         if readiness_record:
             audit_after.update(readiness_record)
+        if send_back_number is not None:
+            # B10: "audit each send-back with the note and the chosen step".
+            # History serves the action key only, never the note (decision 6).
+            # The key is send_back_step, as in the decision payload, never
+            # "step": workflow_runs.step has one writer, and
+            # tests/unit/test_run_step_writers.py refuses any other "step" key.
+            audit_after.update(
+                {
+                    "gate_type": gate.gate_type,
+                    "send_back_step": SEND_BACK_STEPS[gate.gate_type],
+                    "send_back_number": send_back_number,
+                    "notes": notes,
+                }
+            )
         await uow.audit.create(
             organization_id=organization_id,
             actor_type="user",
             actor_id=str(decided_by),
-            action="record_gate_decision",
+            # Inline, not a variable: test_history_actions reads each audit
+            # write's action from the code, and resolves a conditional to both.
+            action="gate_sent_back" if send_back_number is not None else "record_gate_decision",
             tender_id=gate.tender_id,
             workflow_run_id=gate.workflow_run_id,
             target_type="approval_gate",

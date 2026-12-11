@@ -46,8 +46,18 @@ function run(id: string, status: string): WorkflowRunResponse {
   return { id, status } as WorkflowRunResponse;
 }
 
-function gate(id: string, gateType: string, status: string): GateResponse {
-  return { gate_id: id, gate_type: gateType, status } as GateResponse;
+function gate(
+  id: string,
+  gateType: string,
+  status: string,
+  sendBackNumber: number | null = null,
+): GateResponse {
+  return {
+    gate_id: id,
+    gate_type: gateType,
+    status,
+    send_back_number: sendBackNumber,
+  } as GateResponse;
 }
 
 // The run's stream, once it has opened.
@@ -223,6 +233,64 @@ describe("useLatestRunGate", () => {
     await waitFor(() => expect(listGates).toHaveBeenCalledTimes(4));
     await act(async () => {});
     expect(onGateOpened).not.toHaveBeenCalled();
+  });
+
+  // PR 59: a review sent back stays as decided and opens again as a new gate
+  // of the same type. The screen shows the reopened one, wherever the list
+  // puts it (the list is in requested_at order, a database clock's).
+  it.each([
+    ["after", ["g-com", "g-com-sb1"]],
+    ["before", ["g-com-sb1", "g-com"]],
+  ])(
+    "shows the reopened review, listed %s the one sent back, on the first load",
+    async (_where, order) => {
+      const byId: Record<string, GateResponse> = {
+        "g-com": gate("g-com", "compliance_review", "changes_requested"),
+        "g-com-sb1": gate("g-com-sb1", "compliance_review", "pending", 1),
+      };
+      listWorkflowRuns.mockResolvedValue([run("run-1", "waiting_for_human")]);
+      getWorkflowRun.mockResolvedValue(run("run-1", "waiting_for_human"));
+      listGates.mockResolvedValue([
+        gate("g-req", "requirement_review", "approved"),
+        ...order.map((id) => byId[id]!),
+      ]);
+
+      const { result } = renderHook(() =>
+        useLatestRunGate("tender-1", "compliance_review", () => {}),
+      );
+
+      await waitFor(() => expect(result.current.gate?.gate_id).toBe("g-com-sb1"));
+      expect(result.current.gate?.status).toBe("pending");
+    },
+  );
+
+  it("moves to the reopened review after a send-back from this screen, and says it opened", async () => {
+    listWorkflowRuns.mockResolvedValue([run("run-1", "waiting_for_human")]);
+    getWorkflowRun.mockResolvedValue(run("run-1", "waiting_for_human"));
+    listGates.mockResolvedValue([gate("g-com", "compliance_review", "pending")]);
+    const onGateOpened = vi.fn();
+
+    const { result } = renderHook(() =>
+      useLatestRunGate("tender-1", "compliance_review", () => {}, onGateOpened),
+    );
+    const source = await openStream();
+    await waitFor(() => expect(result.current.gate?.gate_id).toBe("g-com"));
+
+    act(() => result.current.onDecided(gate("g-com", "compliance_review", "changes_requested")));
+    expect(result.current.gate?.status).toBe("changes_requested");
+
+    // The step runs again and the review reopens: the run's reads now hold
+    // both gates, the reopened one listed first.
+    listGates.mockResolvedValue([
+      gate("g-com-sb2", "compliance_review", "pending", 2),
+      gate("g-com", "compliance_review", "changes_requested"),
+      gate("g-com-sb1", "compliance_review", "changes_requested", 1),
+    ]);
+    push(source);
+
+    await waitFor(() => expect(result.current.gate?.gate_id).toBe("g-com-sb2"));
+    expect(result.current.gate?.status).toBe("pending");
+    expect(onGateOpened).toHaveBeenCalledTimes(1);
   });
 
   it("reports a failed first read", async () => {

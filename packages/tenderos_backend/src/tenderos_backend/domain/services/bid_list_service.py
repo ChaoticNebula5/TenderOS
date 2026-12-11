@@ -34,6 +34,7 @@ from tenderos_backend.db.repositories.workflow import (
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.bid_progress import RunOutcome, bid_phase, run_outcome
 from tenderos_backend.domain.services import gate_service, tender_service
+from tenderos_backend.orchestration.gates import SEND_BACK_GATE_TYPES
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,10 @@ class BidSummary:
     open_gate: OpenGate | None = None
     outcome: RunOutcome | None = None
     user_ids: list[uuid.UUID] = field(default_factory=list)
+    # PR 59 (B10): how many times the run's reviews have been sent back, its
+    # review gates in changes_requested (a sign-off's Request changes is not
+    # one), counted from the gates already loaded (no further statement).
+    send_back_count: int = 0
 
 
 def _latest_failed(tasks: Sequence[TaskBrief]) -> TaskBrief | None:
@@ -171,6 +176,11 @@ async def bid_summaries(
                 open_gate=open_gate,
                 outcome=outcome,
                 user_ids=user_ids,
+                send_back_count=sum(
+                    1
+                    for g in run_gates
+                    if g.status == "changes_requested" and g.gate_type in SEND_BACK_GATE_TYPES
+                ),
             )
         )
     return summaries

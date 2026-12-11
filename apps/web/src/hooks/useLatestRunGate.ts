@@ -22,10 +22,14 @@ import { useEventStream } from "./useEventStream";
 // stream sends nothing but wake-ups (G13); the gate always comes from the
 // REST read.
 //
-// The first of the screen's type is kept, as before: each of these six
-// gates opens at most once per run (its node reuses the run's gate by key,
-// and a revision pass skips the post-join gates, routing.py). Only the
-// cost-budget gate can open again, and the Documents page shows that one.
+// PR 59: a run can hold more than one gate of a screen's type. A review
+// sent back stays as it was decided (changes_requested), and the review
+// opens again as a new gate, keyed `{type}:plan-{pv}:sb-{n}`, whose
+// send_back_number is n (null on the first opening). The screen shows the
+// latest of the chain: before PR 59 it kept the first of its type, and the
+// reopened review could not be decided from its screen (found by
+// send-back.spec.ts). The cost-budget gate also opens again; the Documents
+// page shows that one.
 //
 // A screen's own rows (requirements, compliance entries, roles, pricing
 // findings, red-team findings, the readiness report) are written by the
@@ -82,7 +86,20 @@ export function useLatestRunGate(
   shownGateId.current = gate?.gate_id ?? null;
 
   const pickGate = useCallback(
-    (gates: GateResponse[]) => gates.find((g) => g.gate_type === gateType) ?? null,
+    // The latest of the chain: the highest send_back_number, a first
+    // opening (null) counting as 0. Never "the last in the list": the list
+    // is in the database's requested_at order, and a clock that steps back
+    // can put a reopened gate before the one it replaced.
+    (gates: GateResponse[]) =>
+      gates
+        .filter((g) => g.gate_type === gateType)
+        .reduce<GateResponse | null>(
+          (latest, g) =>
+            latest === null || (g.send_back_number ?? 0) > (latest.send_back_number ?? 0)
+              ? g
+              : latest,
+          null,
+        ),
     [gateType],
   );
 

@@ -103,6 +103,8 @@ async def bid_items(summaries: list[BidSummary]) -> list[BidListItemResponse]:
                         "step": run.step,
                         "revision_count": run.revision_count,
                         "max_revisions": run.max_revisions,
+                        "send_back_count": summary.send_back_count,
+                        "max_send_backs": run.max_send_backs,
                         "started_at": run.started_at,
                         "completed_at": run.completed_at,
                         "extraction": None

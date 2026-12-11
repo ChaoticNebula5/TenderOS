@@ -79,6 +79,11 @@ class WorkflowRun(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
             "revision_count >= 0 AND revision_count <= max_revisions",
             name="ck_workflow_run_revisions",
         ),
+        # PR 59 (migration 062): the setting's own bounds.
+        CheckConstraint(
+            "max_send_backs >= 0 AND max_send_backs <= 5",
+            name="ck_workflow_run_max_send_backs",
+        ),
         # The Home read's latest run per bid (DISTINCT ON tender_id).
         Index(
             "idx_workflow_runs_tender_latest",
@@ -128,6 +133,12 @@ class WorkflowRun(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
         Integer, nullable=False, default=0, server_default="0"
     )
     max_revisions: Mapped[int] = mapped_column(Integer, nullable=False)
+    # PR 59 (B10, migration 062): how many times this run's reviews may be
+    # sent back, the max_send_backs setting at creation, read the same way
+    # as max_revisions. The count is not stored: it is the run's gates in
+    # changes_requested (GateRepository.count_sent_back). No server default:
+    # create_run always writes it.
+    max_send_backs: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
 class WorkflowTask(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):

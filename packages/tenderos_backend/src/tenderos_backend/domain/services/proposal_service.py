@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
@@ -622,6 +623,7 @@ async def persist_section_and_claims(
     draft: ProposalSectionDraft,
     prepared: list[PreparedFact],
     compliance_status_by_requirement: dict[uuid.UUID, str],
+    in_place_only: bool = False,
 ) -> ProposalSection:
     """Transactional per E7. Idempotent at the claim level via
     proposal_claims' own UNIQUE(section_id, content_fingerprint) - a retry
@@ -645,6 +647,14 @@ async def persist_section_and_claims(
     the claim leaves or rejoins the graph. A move alone does not: a span is
     not on the graph. Lock order: the section (the rewrite's UPDATE), the
     draft's claims in draft order, the retired claims, then the bid.
+
+    PR 59 (B10, D13): `in_place_only`, on a Final check send-back, never
+    makes version + 1. When the section exists and could not be rewritten in
+    place (a person edited or approved it, here judged by the conditional
+    UPDATE, so an edit that landed while the send-back's drafting call ran
+    is caught too), nothing is written and the person's section is returned
+    as it is. A section with no row yet is still created at version 1:
+    there is no person's work in it to keep.
     """
     async with UnitOfWork() as uow:
         tender = await uow.tenders.get(tender_id)
@@ -664,6 +674,12 @@ async def persist_section_and_claims(
             # version below, as for a section already in review: the edit
             # stays, the earlier version.
             rewritten = await uow.proposal.rewrite_draft_section(existing_section.id, draft.content)
+        if in_place_only and existing_section is not None and rewritten is None:
+            # D13: kept. Nothing has been written in this transaction. Read
+            # again: an edit that beat the UPDATE above left the row read
+            # before it saying 'draft'.
+            await uow.session.refresh(existing_section)
+            return existing_section
         if rewritten is not None:
             section = rewritten
         elif existing_section is None:
@@ -816,18 +832,38 @@ async def draft_proposal_for_tender(
     workflow_run_id: uuid.UUID | None = None,
     task_id: uuid.UUID | None = None,
     operation_id: uuid.UUID | None = None,
+    reviewer_note: str | None = None,
+    before_each_call: Callable[[], Awaitable[None]] | None = None,
 ) -> list[ProposalSection]:
     """The full pipeline: for every section template that has grounding
     data (or is always_on), build its grounded context, draft it, enforce
     the claim invariant, and persist. Mirrors evaluate_compliance_for_
     requirement / extract_and_persist_roles's own "one function assembles
     the whole call chain" shape.
+
+    PR 59 (B10, D13): `reviewer_note` is a Final check send-back. A section
+    whose latest version a person edited ('review') or approved ('approved')
+    is kept as it is: no drafting call, no write (kept_sections lists it on
+    the reopened Final check). Every other section is drafted with the note
+    and written in place only (persist_section_and_claims' in_place_only),
+    so a send-back never makes version + 1. The returned list holds the
+    sections drafted, not the ones kept.
+
+    PR 59 (D15): `before_each_call` is awaited before each section's
+    drafting call. The drafting node passes its run check; whatever it
+    raises passes through.
     """
     async with UnitOfWork() as uow:
         compliance_status = await _compliance_status_by_requirement(uow, tender_id)
 
+    send_back = reviewer_note is not None
     sections: list[ProposalSection] = []
     for template in SECTION_TEMPLATES:
+        if send_back:
+            async with UnitOfWork() as uow:
+                latest = await uow.proposal.get_latest_proposal_section(tender_id, template.name)
+            if latest is not None and latest.status != "draft":
+                continue
         async with UnitOfWork() as uow:
             prepared = await _build_grounded_context(uow, tender_id, template)
 
@@ -838,6 +874,8 @@ async def draft_proposal_for_tender(
             continue
 
         facts = to_llm_facts(prepared)
+        if before_each_call is not None:
+            await before_each_call()
         draft = await draft_section(
             client,
             model,
@@ -848,12 +886,51 @@ async def draft_proposal_for_tender(
             workflow_run_id=workflow_run_id,
             task_id=task_id,
             operation_id=operation_id,
+            reviewer_note=reviewer_note,
         )
         section = await persist_section_and_claims(
-            tender_id, template.name, draft, prepared, compliance_status
+            tender_id,
+            template.name,
+            draft,
+            prepared,
+            compliance_status,
+            in_place_only=send_back,
         )
+        if send_back and section.status != "draft":
+            # Edited while the drafting call ran: kept, as above.
+            continue
         sections.append(section)
     return sections
+
+
+# PR 59 (B10, D13): why a Final check send-back kept a section, by the
+# status of its latest version. 'review' is the status a person's edit
+# moves a draft to (update_section_content).
+KEPT_SECTION_REASONS = {"review": "edited", "approved": "approved"}
+
+
+async def kept_sections_in_uow(uow: UnitOfWork, tender_id: uuid.UUID) -> list[dict]:
+    """The sections a Final check send-back keeps as they are, for the
+    reopened Final check's payload: each section whose latest version a
+    person edited or approved, as {section_id, title, reason}, in the
+    templates' order. Read when the gate opens, from the rows themselves,
+    so nothing about it travels in the checkpoint."""
+    rows = await uow.proposal.list_proposal_sections_for_tender(tender_id)
+    latest: dict[str, ProposalSection] = {}
+    for row in rows:
+        if row.section_name not in latest or row.version > latest[row.section_name].version:
+            latest[row.section_name] = row
+    order = {template.name: index for index, template in enumerate(SECTION_TEMPLATES)}
+    kept = [s for s in latest.values() if s.status in KEPT_SECTION_REASONS]
+    kept.sort(key=lambda s: (order.get(s.section_name, len(order)), s.section_name))
+    return [
+        {
+            "section_id": str(s.id),
+            "title": s.section_name,
+            "reason": KEPT_SECTION_REASONS[s.status],
+        }
+        for s in kept
+    ]
 
 
 # ----------------------------------------------------------------------

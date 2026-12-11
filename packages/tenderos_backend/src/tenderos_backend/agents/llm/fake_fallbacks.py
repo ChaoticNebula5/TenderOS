@@ -2,6 +2,10 @@ import re
 import uuid
 
 from tenderos_backend.agents.llm.factory import fake_llm_client
+from tenderos_backend.agents.prompts.untrusted_content import (
+    REVIEWER_NOTE_CLOSE,
+    REVIEWER_NOTE_OPEN,
+)
 from tenderos_backend.agents.schemas.commercial import FindingExplanation
 from tenderos_backend.agents.schemas.compliance import ComplianceProposal
 from tenderos_backend.agents.schemas.knowledge import (
@@ -63,6 +67,19 @@ _PROMPT_REF_LINE = re.compile(
 )
 
 
+def _without_reviewer_note(user_prompt: str) -> str:
+    """PR 59 (D9): a send-back call's user prompt is the reviewer note's
+    fence, a blank line, then the first pass's own prompt. The fallbacks
+    read only that prompt: the note is a person's text, so a line in it
+    shaped like "SECTION: ..." or "- evidence_1 [...]:" must not steer the
+    answer. wrap_reviewer_note neutralises every `>>>` inside the note, so
+    the first closing fence line is the real one."""
+    if not user_prompt.startswith(REVIEWER_NOTE_OPEN):
+        return user_prompt
+    _, _, rest = user_prompt.partition(REVIEWER_NOTE_CLOSE)
+    return rest.lstrip("\n")
+
+
 def _first_label(user_prompt: str, kind: str, validity: str | None = None) -> str | None:
     """The first label of `kind` (and `validity`, when given) actually
     present in this call's own prompt, or None. Citing only labels the
@@ -86,7 +103,7 @@ def _compliance_proposal_fallback(user_prompt: str) -> ComplianceProposal:
     # "valid" is the only signal the prompt shows; enforce_evidence_
     # sufficiency also requires profile_review_status == "verified", which
     # the E2E sets for every imported employee at step 0b before any run.
-    label = _first_label(user_prompt, "employee", validity="valid")
+    label = _first_label(_without_reviewer_note(user_prompt), "employee", validity="valid")
     if label is None:
         return ComplianceProposal(
             status="fully_compliant",
@@ -137,6 +154,7 @@ def _proposal_drafting_fallback(user_prompt: str) -> ProposalSectionAnswer:
     # 10 precondition ("at least one unsupported factual claim exists")
     # needs - this fallback still produces one, just never from the one
     # section template that was never supposed to be checked for it.
+    user_prompt = _without_reviewer_note(user_prompt)
     if user_prompt.startswith("SECTION: Company Overview"):
         return ProposalSectionAnswer(
             sentences=[
@@ -265,7 +283,8 @@ def install_fake_fallback_responses() -> None:
     # from grounding checks), the identical is_factual claim - which real
     # grounding-enforcement logic then correctly marked "unsupported" in
     # every section identically. draft_section.py's own prompt puts
-    # "SECTION: <name>" as user_prompt's first line, which is what makes
+    # "SECTION: <name>" as user_prompt's first line (a send-back's note
+    # fence comes first, and _without_reviewer_note strips it), which is what makes
     # this distinguishable at all without this module knowing anything
     # about drafting internals beyond that one convention.
     client.set_fallback(
