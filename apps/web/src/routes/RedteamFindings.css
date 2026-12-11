@@ -62,12 +62,6 @@
   }
 }
 
-/* A resolved row's resolution note (polish pass), in the actions column -
-   a .cell-actions cell, which is nowrap and 1% wide. The note wraps
-   normally and has its own width, so a long note neither widens the column
-   past the open rows' note field + Resolve nor, in an all-resolved table,
-   shrinks the column to a word per line. 16rem is about the open rows'
-   control width (12rem field + Resolve); 12rem at phone width. */
 /* PR 59: a finding whose claim a redraft left behind. A label line above
    the text, in the quieter ink, so the finding still reads first. */
 .redteam__earlier {
@@ -77,6 +71,12 @@
   font-size: var(--text-label);
 }
 
+/* A resolved row's resolution note (polish pass), in the actions column -
+   a .cell-actions cell, which is nowrap and 1% wide. The note wraps
+   normally and has its own width, so a long note neither widens the column
+   past the open rows' note field + Resolve nor, in an all-resolved table,
+   shrinks the column to a word per line. 16rem is about the open rows'
+   control width (12rem field + Resolve); 12rem at phone width. */
 .redteam__note {
   width: 16rem;
   margin: 0;

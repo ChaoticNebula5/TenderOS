@@ -658,8 +658,6 @@ async def test_sign_off_request_changes_still_ends_the_run(stubbed):
     [
         (("requirement_extraction", 1), {}, "requirement_extraction", "requirement_review:plan-1"),
         (("proposal_drafting", 1), {}, "proposal_drafting", "final_readiness:plan-1"),
-        (("project_graph", 1), {}, "project_graph", "final_readiness:plan-1"),
-        (("red_team", 1), {}, "red_team", "final_readiness:plan-1"),
         # The three specialists share a superstep: the other two finish,
         # the join (a no-op) runs, and the graph ends there, before
         # compliance_gate.

@@ -14013,6 +14013,7 @@ Every step now checks the run before each paid item. What this leaves open:
 - **A Pricing send-back's note reaches new findings only.** Stored findings keep their explanations and their resolutions.
 - **A Requirements send-back can add near-duplicates.** A requirement the first pass worded differently is a new row: rows match on exact normalised text.
 - **A Requirements send-back finds requirements only.** It drops the submission items and clarifications a batch returns, so the first pass's are the bid's. A submission item or clarification the first pass missed is not recovered by a send-back: a person adds it.
+- **A Requirements send-back reads only text an earlier extraction read.** A document added or replaced since the first pass, or a reprocessed document's new text, is left for a new run, and readiness names it meanwhile (`document_not_extracted`). Reading it in the send-back would keep its requirements and lose its submission items and clarifications for good, and would mark it read.
 - **Reject at a post-join review still ends the run,** as before. Only Request changes loops.
 - **A cancel does not stop the item already in flight.** This narrows PR 57b's bullet. Each step reads the run before each paid item (each extraction batch and verification, each requirement, each candidate pair, each new pricing finding, each section). A step that finds its run ended ends the graph: no partial result is handed on and no review opens. At most one item per step runs on and writes.
 - **Request changes at sign-off still ends the run,** until PR 60.

@@ -78,11 +78,16 @@ async def requirement_extraction_node(state: TenderState) -> dict:
 
     PR 59 (B10, D9): when the requirement review was sent back, a second
     pass with its own task row (send_back_task_key) and so its own frozen
-    document list: every requirement-source document now, those added since
-    the first pass included. Each batch is shown what was already extracted
-    from its chunks and the reviewer's note, and asked for what was missed.
-    Only the rows this pass creates are verified: a row found again keeps the
-    verdict and the edits people gave it.
+    document list. It reads only text an earlier extraction read: the live
+    chunks of current requirement-source documents that already carry an
+    extraction mark. A document added or replaced since, or a reprocessed
+    document's new chunks, stay unread and unmarked, and readiness keeps
+    naming them (document_not_extracted), exactly as without a send-back:
+    this pass keeps requirements only, so reading them here would lose their
+    submission items and clarifications. Each batch is shown what was
+    already extracted from its chunks and the reviewer's note, and asked for
+    what was missed. Only the rows this pass creates are verified: a row
+    found again keeps the verdict and the edits people gave it.
 
     PR 59 (decision 16, D15): the run is read before each extraction batch
     and each verification. Once it has ended, the node stops before the
@@ -131,15 +136,24 @@ async def requirement_extraction_node(state: TenderState) -> dict:
         # and a different batch count (progress would no longer be a fact).
         # Such a document is left unread here and readiness names it
         # (document_not_extracted), as for one parsed after extraction.
+        # PR 59 (D9): a send-back reads only chunks an earlier extraction
+        # read, on its first read and on a resume of its frozen list alike,
+        # so a resume rebuilds the same batches. Its frozen list is the
+        # documents of those chunks.
+        already_extracted = send_back is not None
         frozen = task.input_refs.get("document_ids")
         if frozen is None:
-            chunks = await uow.documents.list_chunks_for_tender(tender_id)
+            chunks = await uow.documents.list_chunks_for_tender(
+                tender_id, already_extracted=already_extracted
+            )
             await uow.workflow.record_task_documents(
                 task.id, list(dict.fromkeys(chunk.document_id for chunk in chunks))
             )
         else:
             chunks = await uow.documents.list_chunks_for_tender(
-                tender_id, [uuid.UUID(document_id) for document_id in frozen]
+                tender_id,
+                [uuid.UUID(document_id) for document_id in frozen],
+                already_extracted=already_extracted,
             )
         await uow.commit()
     read_chunk_ids = [chunk.id for chunk in chunks]

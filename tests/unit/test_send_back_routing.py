@@ -21,7 +21,6 @@ from tenderos_backend.orchestration.routing import (
     route_after_compliance_gate,
     route_after_cost_budget_gate,
     route_after_finding_gate,
-    route_after_project_graph,
     route_after_proposal_drafting,
     route_after_red_team,
     route_after_requirement_extraction,
@@ -218,7 +217,6 @@ def test_final_check_send_back_pass_reopens_the_final_check_without_a_revision()
     [
         (route_after_requirement_extraction, "requirement_gate"),
         (route_after_proposal_drafting, "project_graph"),
-        (route_after_project_graph, "red_team"),
     ],
 )
 def test_a_plain_step_that_found_its_run_ended_ends_the_graph(router, forward):
@@ -227,7 +225,10 @@ def test_a_plain_step_that_found_its_run_ended_ends_the_graph(router, forward):
     assert router(_state()) == forward
 
 
-def test_join_and_red_team_end_the_graph_on_run_ended():
+def test_the_join_ends_the_graph_on_run_ended():
+    # The red team has no run-ended check: neither project_graph nor
+    # red_team returns run_ended, and every step that does is followed by a
+    # router that ends the graph at once.
     assert route_after_specialist_join(_state(run_ended=True)) == END
     assert (
         route_after_specialist_join(
@@ -235,4 +236,3 @@ def test_join_and_red_team_end_the_graph_on_run_ended():
         )
         == END
     )
-    assert route_after_red_team(_state(run_ended=True, open_critical_finding_ids=[])) == END

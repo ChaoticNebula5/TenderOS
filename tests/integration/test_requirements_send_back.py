@@ -1,8 +1,11 @@
 """PR 59 (B10, D9): a Requirements send-back, through the real node.
 
 - It runs as its own task, requirement_extraction:{run}:send-back-{n}, with
-  its own frozen document list: a document added after the first pass is
-  read. The first pass's task stays completed, with its own list.
+  its own frozen document list. It reads only text an earlier extraction
+  read: a document added after the first pass, and a reprocessed document's
+  new chunk, stay unread and unmarked, and readiness's coverage still counts
+  them unread. A chunk the reprocess kept is read again. The first pass's
+  task stays completed, with its own list.
 - Each batch's user prompt holds the fenced note, the requirements already
   extracted from that batch's chunks, and the chunks as the first pass
   showed them; the system prompt is the extraction prompt, the second-pass
@@ -19,6 +22,7 @@ and the real ingestion job. Helpers copied from test_extraction_progress.py
 
 import io
 import uuid
+from dataclasses import replace
 
 import docx
 import pytest
@@ -34,6 +38,7 @@ from tenderos_backend.agents.schemas.requirements import (
     ExtractionOutput,
     VerificationOutput,
 )
+from tenderos_backend.db.models.document import DocumentChunk
 from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.requirement import Requirement
 from tenderos_backend.db.models.tender import Tender
@@ -46,6 +51,7 @@ from tenderos_backend.orchestration.nodes import requirement_extraction
 from tenderos_backend.orchestration.nodes.requirement_extraction import (
     requirement_extraction_node,
 )
+from tenderos_worker.jobs import ingestion as ingestion_job
 from tenderos_worker.jobs.ingestion import parse_and_embed_document
 
 pytestmark = pytest.mark.asyncio
@@ -225,7 +231,56 @@ def _calls(client: FakeLLMClient, agent: str) -> list[dict]:
     return [call for call in client.calls if call["agent_name"] == agent]
 
 
-async def test_a_send_back_is_its_own_task_and_reads_a_document_added_since(monkeypatch):
+async def _chunk_marks(document_id: uuid.UUID) -> dict[str, uuid.UUID | None]:
+    """Each live parsed chunk's text and the extraction task that read it."""
+    async with get_session() as session:
+        rows = (
+            await session.execute(
+                select(DocumentChunk.chunk_text, DocumentChunk.extracted_by_task_id).where(
+                    DocumentChunk.document_id == document_id,
+                    DocumentChunk.origin == "parsed",
+                    DocumentChunk.retired_at.is_(None),
+                )
+            )
+        ).all()
+    return {text: task_id for text, task_id in rows}
+
+
+async def _coverage(tender_id: uuid.UUID) -> dict[uuid.UUID, tuple[int, int]]:
+    async with UnitOfWork() as uow:
+        return await uow.documents.extraction_coverage_for_tender(tender_id)
+
+
+async def _reprocess_with_one_more_part(
+    monkeypatch, org_id: uuid.UUID, document_id: uuid.UUID, added: str
+) -> None:
+    """Processes the document again through the real ingestion job, with a
+    parser that finds one more passage (`added`). The chunks it kept keep
+    their extraction mark; the new one has none. Copied from
+    tests/six_state_bid.py (this codebase's convention)."""
+    real_build_chunks = ingestion_job.build_chunks
+
+    def one_more_chunk(blocks):
+        drafts = real_build_chunks(blocks)
+        return [
+            *drafts,
+            replace(
+                drafts[-1],
+                chunk_text=added,
+                normalized_text=added.lower(),
+                content_hash=uuid.uuid4().hex,
+            ),
+        ]
+
+    monkeypatch.setattr(ingestion_job, "build_chunks", one_more_chunk)
+    await document_service.reprocess_document(document_id, org_id, uuid.uuid4())
+    await parse_and_embed_document(str(document_id))
+    monkeypatch.setattr(ingestion_job, "build_chunks", real_build_chunks)
+
+
+async def test_a_send_back_is_its_own_task_and_leaves_a_document_added_since_unread(
+    monkeypatch,
+):
     org_id, tender_id = await _bid()
     first_doc = await _upload(org_id, tender_id, "rfp.docx", FIRST)
     run_id = await _run_row(tender_id)
@@ -243,10 +298,50 @@ async def test_a_send_back_is_its_own_task_and_reads_a_document_added_since(monk
     assert first.id != second.id
     assert first.status == second.status == "completed"
     assert first.input_refs["document_ids"] == [str(first_doc)]
-    assert sorted(second.input_refs["document_ids"]) == sorted([str(first_doc), str(late_doc)])
-    # Its own progress: two documents, two batches.
-    assert (second.progress_done, second.progress_total) == (2, 2)
-    assert len(_calls(client, _EXTRACTION)) == 2
+    # D9: only text an earlier extraction read. The late document is not on
+    # the send-back's frozen list, and one batch is read.
+    assert second.input_refs["document_ids"] == [str(first_doc)]
+    assert (second.progress_done, second.progress_total) == (1, 1)
+    [call] = _calls(client, _EXTRACTION)
+    assert MISSED not in call["user_prompt"]
+    # The late document stays unread and unmarked, and readiness's coverage
+    # still counts every chunk of it unread (document_not_extracted).
+    late_marks = await _chunk_marks(late_doc)
+    assert late_marks and set(late_marks.values()) == {None}
+    assert (await _coverage(tender_id))[late_doc] == (len(late_marks), len(late_marks))
+
+
+async def test_a_send_back_reads_a_reprocessed_documents_kept_chunks_and_not_its_new_one(
+    monkeypatch,
+):
+    added = "The bidder must keep a local support office."
+    org_id, tender_id = await _bid()
+    doc = await _upload(org_id, tender_id, "rfp.docx", FIRST)
+    run_id = await _run_row(tender_id)
+    await _node(monkeypatch, _state(tender_id, run_id), _client(verdicts=0))
+    first = await _task(run_id, f"requirement_extraction:{run_id}")
+    await _reprocess_with_one_more_part(monkeypatch, org_id, doc, added)
+    before = await _chunk_marks(doc)
+    # The reprocess kept the first chunk, read by the first pass, and added
+    # one no extraction has read.
+    assert before[added] is None
+    assert {task_id for text, task_id in before.items() if text != added} == {first.id}
+    gate_id = await _sent_back_gate(tender_id, run_id, NOTE)
+
+    client = _client(verdicts=0)
+    await _node(monkeypatch, _state(tender_id, run_id, gate_id), client)
+
+    second = await _task(run_id, f"requirement_extraction:{run_id}:send-back-1")
+    assert second.input_refs["document_ids"] == [str(doc)]
+    [call] = _calls(client, _EXTRACTION)
+    assert FIRST in call["user_prompt"]
+    assert added not in call["user_prompt"]
+    after = await _chunk_marks(doc)
+    # The kept chunk is read again, and marked by the send-back's task; the
+    # new one stays unmarked and is counted unread.
+    assert {task_id for text, task_id in after.items() if text != added} == {second.id}
+    assert after[added] is None
+    assert (await _coverage(tender_id))[doc] == (len(after), 1)
 
 
 @pytest.mark.parametrize("note", (NOTE, INJECTION), ids=("plain", "injection"))

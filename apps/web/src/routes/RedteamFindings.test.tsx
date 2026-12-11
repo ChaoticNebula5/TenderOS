@@ -293,9 +293,6 @@ describe("RedteamFindings (restyle batch 5)", () => {
   });
 });
 
-// Stale-tender guard (Stage 2 review): the re-read after a finished run can
-// answer after the user has moved to another tender. The component stays
-// mounted across the tenderId change, as in App.tsx's own routing.
 describe("findings on a claim a redraft left behind (PR 59)", () => {
   const claimPlace = (current: boolean) => ({
     claim_id: "c1",
@@ -333,6 +330,9 @@ describe("findings on a claim a redraft left behind (PR 59)", () => {
   });
 });
 
+// Stale-tender guard (Stage 2 review): the re-read after a finished run can
+// answer after the user has moved to another tender. The component stays
+// mounted across the tenderId change, as in App.tsx's own routing.
 describe("RedteamFindings (stale-tender guard)", () => {
   it("a finished run's re-read of tender A, still in flight after navigating away, does not land on tender B", async () => {
     const user = userEvent.setup();

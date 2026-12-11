@@ -40,7 +40,6 @@ from tenderos_backend.orchestration.routing import (
     route_after_compliance_gate,
     route_after_cost_budget_gate,
     route_after_finding_gate,
-    route_after_project_graph,
     route_after_proposal_drafting,
     route_after_red_team,
     route_after_requirement_extraction,
@@ -79,10 +78,12 @@ def build_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
     builder.add_edge(START, "load_context")
     builder.add_edge("load_context", "supervisor")
     builder.add_edge("supervisor", "requirement_extraction")
-    # PR 59 (decision 16): requirement_extraction -> requirement_gate,
-    # proposal_drafting -> project_graph and project_graph -> red_team are
-    # conditional now (below), so a step that found its run ended stops the
-    # graph there instead of handing its partial result to the next node.
+    # PR 59 (decision 16): requirement_extraction -> requirement_gate and
+    # proposal_drafting -> project_graph are conditional now (below), as is
+    # specialist_join's, so a step that found its run ended stops the graph
+    # there instead of handing its partial result to the next node.
+    # project_graph -> red_team stays a plain edge: neither node returns
+    # run_ended, and the flag never reaches them.
     # compliance_analysis/talent_analysis/commercial_analysis (all Send()-
     # dispatched) flow straight to specialist_join, same shape for all
     # three branches - the three post-join gates (compliance_gate,
@@ -113,7 +114,7 @@ def build_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
     # independently by R4's task_type enum (graph_projection is a real task
     # type) and by WorkflowStatus already carrying "projecting_graph"
     # between "drafting" and "red_teaming" since B3.
-    # project_graph -> red_team: conditional since PR 59, below.
+    builder.add_edge("project_graph", "red_team")
     # B12: readiness_generation is the "readiness" branch R2's own topology
     # diagram names, filled in now - a plain unconditional edge into
     # final_gate, same "seam" pattern project_graph occupied before B10 and
@@ -133,11 +134,6 @@ def build_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
         "proposal_drafting",
         route_after_proposal_drafting,
         {"project_graph": "project_graph", END: END},
-    )
-    builder.add_conditional_edges(
-        "project_graph",
-        route_after_project_graph,
-        {"red_team": "red_team", END: END},
     )
     builder.add_conditional_edges(
         "requirement_gate",
@@ -222,7 +218,6 @@ def build_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
             "targeted_replan": "targeted_replan",
             "finding_gate": "finding_gate",
             "readiness_generation": "readiness_generation",
-            END: END,
         },
     )
     builder.add_conditional_edges(

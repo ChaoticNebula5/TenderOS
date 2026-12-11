@@ -103,13 +103,6 @@ def route_after_proposal_drafting(state: TenderState) -> str:
     return "project_graph"
 
 
-def route_after_project_graph(state: TenderState) -> str:
-    # Decision 16 (PR 59), the same rule after the graph projection.
-    if _run_ended(state):
-        return END
-    return "red_team"
-
-
 def route_after_specialist_join(state: TenderState) -> str:
     # B11: specialist_join fires both on the first pass (after all 3
     # specialists Send()) AND on a revision pass where targeted_replan
@@ -158,13 +151,13 @@ def route_after_red_team(state: TenderState) -> str:
     # fixed) is NOT checked here - that's targeted_replan_node's own job,
     # since it already needs map_finding_to_corrective_task to act.
     #
-    # PR 59: the red team that found its run ended ends the graph (decision
-    # 16). On a Final check send-back's pass, critical findings left reopen
-    # the Final check with no automatic revision (D13): a send-back is a
-    # person's redo, bounded by the send-back limit, not by max_revisions,
-    # and decision 7 keeps it off revision_count.
-    if _run_ended(state):
-        return END
+    # PR 59: on a Final check send-back's pass, critical findings left
+    # reopen the Final check with no automatic revision (D13): a send-back
+    # is a person's redo, bounded by the send-back limit, not by
+    # max_revisions, and decision 7 keeps it off revision_count. No
+    # run-ended check here: neither project_graph nor red_team returns
+    # run_ended, and every step that does is followed by a router that ends
+    # the graph at once (decision 16), so the flag never reaches this one.
     open_critical = state.get("open_critical_finding_ids") or []
     if not open_critical:
         return "readiness_generation"
