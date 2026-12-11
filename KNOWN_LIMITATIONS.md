@@ -14016,9 +14016,25 @@ Every step now checks the run before each paid item. What this leaves open:
 - **A Requirements send-back reads only text an earlier extraction read.** A document added or replaced since the first pass, or a reprocessed document's new text, is left for a new run, and readiness names it meanwhile (`document_not_extracted`). Reading it in the send-back would keep its requirements and lose its submission items and clarifications for good, and would mark it read.
 - **Reject at a post-join review still ends the run,** as before. Only Request changes loops.
 - **A cancel does not stop the item already in flight.** This narrows PR 57b's bullet. Each step reads the run before each paid item (each extraction batch and verification, each requirement, each candidate pair, each new pricing finding, each section). A step that finds its run ended ends the graph: no partial result is handed on and no review opens. At most one item per step runs on and writes.
-- **Request changes at sign-off still ends the run,** until PR 60.
+- **Request changes at sign-off sends the bid back to a step** from PR 60 (the next section). A sign-off Request changes recorded before PR 60, with no step, still ends the run.
 - **Runs that ended `changes_requested` before PR 59 stay ended.** There were 2 in the development data when this was planned.
 - **A Final check note about a section a person edited or approved is not applied by the model.** Those sections are kept as the person left them: no call, no write, and an edit made during the send-back's own call is kept as well. The reopened Final check lists them with `edited` or `approved`, and the person edits them.
 - **A section never drafted before is created at version 1** by a Final check send-back. A send-back never makes version + 1 of a section that exists.
 - **A review decision does not move the bid's `state_version`, and neither do Team and Pricing send-backs.** The version moves only for writes the graph projection carries (plan item 95). A Requirements, Compliance or Final check send-back writes such rows again, so the version after its reopened review is higher than at the send-back. A Team send-back writes scores and a Pricing send-back writes findings, which the projection does not carry, so after either the version is unchanged (unless a re-score makes a new evidence link). Every send-back in PR 59 happens before sign-off, so nothing here reads the version to tell whether a bid changed since it was signed. "Unchanged since the sign-off" cannot rest on `state_version` alone: B11's note.
 - **A finding on a claim a send-back's redraft retired stays listed until the red team has run again.** The findings screen marks it "From an earlier draft" (`claim.current` false). If the pass does not finish (the run fails or is cancelled), it stays open, and readiness reports `red_team_review_incomplete`.
+
+## [Phase 4 plan item 66, PR 60, 2026-12-11, decision 0158] Sending the sign-off back to a step: what stays open
+
+Request changes at sign-off now sends the bid back to a step instead of ending the run. It names the step (`send_back_to`: Requirements, Compliance, Team, Pricing or Proposal), needs a note, and counts toward the run's `max_send_backs` with the reviews' send-backs. The picked step runs again with the note, and the steps that use its results run again after it:
+- **Requirements:** extraction, then compliance and talent. Commercial validation reads no requirements and does not run again.
+- **Compliance, Team or Pricing:** that specialist only.
+- **Proposal:** drafting only.
+
+Each review whose step ran again opens again (`:sb-{n}`, with `reopened_from` naming the sign-off). Drafting then redrafts in place, the red team runs (critical findings left open reopen the Final check, with no automatic revision), readiness runs, and the sign-off opens again. A review sent back inside the redo loops as in PR 59 and the redo goes on after it. What this leaves open:
+
+- **After a redo, a Team or Pricing approval whose step did not run again stands.** A Requirements redo does not reopen Pricing, and a Compliance, Team or Pricing redo reopens only its own review.
+- **A redo keeps people's sections.** A section a person edited or approved is not redrafted, so a change from the picked step (a new team member, say) is not written into it. The reopened sign-off lists it in `kept_sections`, and the person edits it.
+- **The sign-off's note reaches the picked step only.** The steps that run after it run with no note. Every review the redo reopens shows the person the sign-off's note.
+- **At the send-back limit, or with `max_send_backs` 0, sign-off offers Approve and Reject only.** There is no "stop and start again" decision: Reject ends the run, and a new run can start.
+- **A signed-off bid cannot be sent back.** Reopening it is a new run.
+- **Kept sections are served but not yet shown.** The Final check's and the sign-off's responses carry `kept_sections`; no screen lists them until the screens phase.

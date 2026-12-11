@@ -15,8 +15,16 @@ nodes) and, from step 5, the real-node tests.
   gate_sent_back audit row with the note and the step, and shows in the
   history as review_sent_back. The run's responses carry the count and the
   limit.
-- Sign-off is not a send-back (until PR 60): Request changes there needs no
-  note, takes no number, writes record_gate_decision and is not counted.
+- PR 60: the sign-off's Request changes is a send-back too. It names the
+  step to send the bid back to (send_back_to): without one it is 422
+  SEND_BACK_STEP_REQUIRED, and a step on any other gate or decision is 422
+  SEND_BACK_STEP_NOT_OFFERED, refused before readiness is read. It needs a
+  note, counts toward the run's limit (at the limit the sign-off offers
+  Approve and Stop, and no steps), records its number, step and pick, and
+  is gate_sent_back and review_sent_back. Asked again by the same approver,
+  the same step replays and another step is 409 GATE_ALREADY_DECIDED. A
+  sent-back sign-off records no readiness report; the reopened one records
+  its own on approval.
 
 Every refusal writes nothing: the gate stays pending and no audit row is
 added. Gates are hand-built rows (no graph run), as test_gate_people_routes.py
@@ -87,10 +95,20 @@ async def _open(tender_id: uuid.UUID, run_id: uuid.UUID, gate_type: str) -> uuid
     return gate_id
 
 
-def _decide(client: TestClient, headers: dict, gate_id, decision: str, notes: str | None = None):
-    body: dict = {"decision": decision}
+def _decide(
+    client: TestClient,
+    headers: dict,
+    gate_id,
+    decision: str,
+    notes: str | None = None,
+    send_back_to: str | None = None,
+    **extra,
+):
+    body: dict = {"decision": decision, **extra}
     if notes is not None:
         body["notes"] = notes
+    if send_back_to is not None:
+        body["send_back_to"] = send_back_to
     return client.post(
         f"/gates/{gate_id}/decision",
         json=body,
@@ -249,14 +267,15 @@ async def test_at_the_limit_request_changes_is_refused_and_no_longer_offered(
     second = await _open(tender_id, run_id, "compliance_review")
     final = await _open(tender_id, run_id, "final_readiness")
 
-    # Every review of the run now omits Request changes; sign-off keeps it.
+    # Every review of the run now omits Request changes, and since PR 60 so
+    # does the sign-off (its Request changes counts toward the limit too).
     assert _gate(client, admin, second)["allowed_decisions"] == APPROVE_OR_STOP
     listed = {
         g["gate_type"]: g["allowed_decisions"]
         for g in client.get(f"/workflow-runs/{run_id}/gates", headers=admin).json()
     }
     assert listed["compliance_review"] == APPROVE_OR_STOP
-    assert listed["final_readiness"] == ALL_THREE
+    assert listed["final_readiness"] == APPROVE_OR_STOP
     refused = _decide(client, admin, second, "request_changes", NOTE)
 
     error = _refused(refused, 409, "SEND_BACK_LIMIT_REACHED")
@@ -270,27 +289,41 @@ async def test_at_the_limit_request_changes_is_refused_and_no_longer_offered(
 
 
 @pytest.mark.asyncio
-async def test_a_sign_off_request_changes_does_not_use_up_the_limit(
-    client: TestClient, register_actor
-):
-    """Mutation 19 on the decision's own count (count_sent_back, the limit
-    check), not only the run response's: a run whose sign-off was decided
-    Request changes still has its whole limit for the five reviews. The row
-    is made through the route; the graph would have ended the run there, so
-    this state is reached only by hand in PR 59. PR 60's pick-a-step reaches
-    it, and the limit and the response must count the same gates."""
+async def test_sign_off_send_back_counts_toward_the_limit(client: TestClient, register_actor):
+    """PR 60 (D10), replacing PR 59's "does not use up the limit": the
+    decision's own count (count_sent_back, the limit check) and the run
+    response's count the sign-off now, so after it a review's send-back at a
+    limit of 1 is refused. Mutation 1's killer."""
     admin, _, org_id = register_actor()
     tender_id = _tender(client, admin, org_id)
     run_id = await _run(tender_id, max_send_backs=1)
     sign_off = await _open(tender_id, run_id, "final_readiness")
-    assert _decide(client, admin, sign_off, "request_changes").status_code == 200
-    review = await _open(tender_id, run_id, "requirement_review")
+    sent = _decide(client, admin, sign_off, "request_changes", NOTE, "compliance")
+    assert sent.status_code == 200, sent.text
+    review = await _open(tender_id, run_id, "compliance_review")
 
-    decided = _decide(client, admin, review, "request_changes", NOTE)
+    refused = _decide(client, admin, review, "request_changes", NOTE)
 
-    assert decided.status_code == 200, decided.text
-    assert decided.json()["decision_payload"]["send_back_number"] == 1
+    _refused(refused, 409, "SEND_BACK_LIMIT_REACHED")
     assert _run_body(client, admin, run_id)["send_back_count"] == 1
+    [listed] = client.get(f"/tenders/{tender_id}/workflow-runs", headers=admin).json()
+    assert listed["send_back_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_at_the_limit_sign_off_offers_approve_and_reject(client: TestClient, register_actor):
+    admin, _, org_id = register_actor()
+    tender_id = _tender(client, admin, org_id)
+    run_id = await _run(tender_id, max_send_backs=0)
+    gate_id = await _open(tender_id, run_id, "final_readiness")
+
+    gate = _gate(client, admin, gate_id)
+    assert (gate["allowed_decisions"], gate["send_back_steps"]) == (APPROVE_OR_STOP, [])
+    refused = _decide(client, admin, gate_id, "request_changes", NOTE, "team")
+
+    _refused(refused, 409, "SEND_BACK_LIMIT_REACHED")
+    assert _gate(client, admin, gate_id)["status"] == "pending"
+    assert await _audit(tender_id) == []
 
 
 @pytest.mark.asyncio
@@ -316,21 +349,196 @@ async def test_the_count_is_the_runs_own(client: TestClient, register_actor):
 
 
 @pytest.mark.asyncio
-async def test_sign_off_request_changes_is_not_a_send_back(client: TestClient, register_actor):
-    admin, _, org_id = register_actor()
+async def test_sign_off_send_back_records_its_number_step_and_pick(
+    client: TestClient, register_actor
+):
+    """PR 60, replacing PR 59's "is not a send-back": the sign-off's Request
+    changes is one, with the step it was sent back to beside the step the
+    run goes to, in the decision, the audit row and the history."""
+    admin, admin_id, org_id = register_actor()
     tender_id = _tender(client, admin, org_id)
-    run_id = await _run(tender_id, max_send_backs=0)
+    run_id = await _run(tender_id)
     gate_id = await _open(tender_id, run_id, "final_readiness")
+    gate = _gate(client, admin, gate_id)
+    assert gate["allowed_decisions"] == ALL_THREE
+    assert gate["send_back_steps"] == ["requirements", "compliance", "team", "pricing", "proposal"]
+    assert gate["kept_sections"] is None
 
-    # Offered at a limit of 0, and decided without a note.
-    assert _gate(client, admin, gate_id)["allowed_decisions"] == ALL_THREE
-    decided = _decide(client, admin, gate_id, "request_changes")
+    decided = _decide(client, admin, gate_id, "request_changes", NOTE, "requirements")
 
     assert decided.status_code == 200, decided.text
-    payload = decided.json()["decision_payload"]
-    assert "send_back_number" not in payload and "send_back_step" not in payload
+    body = decided.json()
+    assert body["status"] == "changes_requested"
+    # A decided sign-off offers no steps.
+    assert body["send_back_steps"] == []
+    payload = body["decision_payload"]
+    assert (payload["send_back_number"], payload["send_back_step"], payload["send_back_to"]) == (
+        1,
+        "extracting_requirements",
+        "requirements",
+    )
     [row] = await _audit(tender_id)
-    assert row.action == "record_gate_decision"
-    # Its gate is in changes_requested, but it is not counted: the count is
-    # the five reviews' only.
-    assert _run_body(client, admin, run_id)["send_back_count"] == 0
+    assert row.action == "gate_sent_back"
+    assert (row.actor_id, row.workflow_run_id) == (admin_id, run_id)
+    keys = ("gate_type", "notes", "send_back_number", "send_back_step", "send_back_to")
+    assert {k: row.after[k] for k in keys} == {
+        "gate_type": "final_readiness",
+        "notes": NOTE,
+        "send_back_number": 1,
+        "send_back_step": "extracting_requirements",
+        "send_back_to": "requirements",
+    }
+    entries = client.get(f"/tenders/{tender_id}/history", headers=admin).json()["entries"]
+    counts = {key: n for entry in entries for key, n in entry["counts"].items()}
+    assert counts.get("review_sent_back") == 1
+    assert NOTE not in str(entries)
+    assert _run_body(client, admin, run_id)["send_back_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_decided_sign_off_replays_only_its_own_step(client: TestClient, register_actor):
+    """PR 60, mutation 12, one request after another: once the sign-off is
+    sent back, the same approver asking again with the same step is a replay
+    (200, nothing new written); with another step it is 409
+    GATE_ALREADY_DECIDED, since a 200 would confirm a step that will not
+    run. The race test covers the two arriving together."""
+    admin, _, org_id = register_actor()
+    tender_id = _tender(client, admin, org_id)
+    run_id = await _run(tender_id)
+    gate_id = await _open(tender_id, run_id, "final_readiness")
+    first = _decide(client, admin, gate_id, "request_changes", NOTE, "compliance")
+    assert first.status_code == 200, first.text
+
+    again = _decide(client, admin, gate_id, "request_changes", NOTE, "compliance")
+    assert again.status_code == 200, again.text
+    assert again.json()["decision_payload"] == first.json()["decision_payload"]
+
+    other = _decide(client, admin, gate_id, "request_changes", NOTE, "pricing")
+    _refused(other, 409, "GATE_ALREADY_DECIDED")
+
+    payload = _gate(client, admin, gate_id)["decision_payload"]
+    assert (payload["send_back_to"], payload["send_back_number"]) == ("compliance", 1)
+    assert [row.action for row in await _audit(tender_id)] == ["gate_sent_back"]
+    assert _run_body(client, admin, run_id)["send_back_count"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("send_back_to", [None, "null"])
+async def test_sign_off_send_back_needs_a_step(client: TestClient, register_actor, send_back_to):
+    admin, _, org_id = register_actor()
+    tender_id = _tender(client, admin, org_id)
+    gate_id = await _open(tender_id, await _run(tender_id), "final_readiness")
+
+    extra = {} if send_back_to is None else {"send_back_to": None}
+    refused = _decide(client, admin, gate_id, "request_changes", NOTE, **extra)
+
+    error = _refused(refused, 422, "SEND_BACK_STEP_REQUIRED")
+    assert error["message"] == "Sending the sign-off back needs a step. Pick the step to do again."
+    assert _gate(client, admin, gate_id)["status"] == "pending"
+    assert await _audit(tender_id) == []
+
+
+@pytest.mark.asyncio
+async def test_sign_off_send_back_to_an_unknown_step_is_refused_by_the_schema(
+    client: TestClient, register_actor
+):
+    admin, _, org_id = register_actor()
+    tender_id = _tender(client, admin, org_id)
+    gate_id = await _open(tender_id, await _run(tender_id), "final_readiness")
+
+    refused = _decide(client, admin, gate_id, "request_changes", NOTE, "graph")
+
+    assert refused.status_code == 422, refused.text
+    assert _gate(client, admin, gate_id)["status"] == "pending"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("gate_type", "decision"),
+    [
+        ("requirement_review", "request_changes"),
+        ("compliance_review", "approve"),
+        ("compliance_review", "reject"),
+        ("cost_budget", "request_changes"),
+        ("final_readiness", "approve"),
+        ("final_readiness", "reject"),
+    ],
+)
+async def test_a_step_is_refused_on_every_other_gate_and_decision(
+    client: TestClient, register_actor, gate_type, decision
+):
+    """Mutation 13's killer. Refused before anything else: on the cost gate
+    before SEND_BACK_NOT_OFFERED, and on the sign-off's approval before
+    readiness is read or generated (no report is stored)."""
+    admin, _, org_id = register_actor()
+    tender_id = _tender(client, admin, org_id)
+    gate_id = await _open(tender_id, await _run(tender_id), gate_type)
+
+    refused = _decide(client, admin, gate_id, decision, NOTE, "pricing", waive=True)
+
+    error = _refused(refused, 422, "SEND_BACK_STEP_NOT_OFFERED")
+    assert error["message"] == (
+        "Only the sign-off's Request changes picks a step to send the bid back to."
+    )
+    assert _gate(client, admin, gate_id)["status"] == "pending"
+    assert await _audit(tender_id) == []
+    async with UnitOfWork() as uow:
+        assert await uow.readiness.get_latest_for_tender(tender_id) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("notes", [None, "", "   "])
+async def test_sign_off_send_back_needs_a_note(client: TestClient, register_actor, notes):
+    admin, _, org_id = register_actor()
+    tender_id = _tender(client, admin, org_id)
+    gate_id = await _open(tender_id, await _run(tender_id), "final_readiness")
+
+    refused = _decide(client, admin, gate_id, "request_changes", notes, "proposal")
+
+    _refused(refused, 422, "SEND_BACK_NOTE_REQUIRED")
+    assert _gate(client, admin, gate_id)["status"] == "pending"
+    assert await _audit(tender_id) == []
+
+
+@pytest.mark.asyncio
+async def test_the_sent_back_sign_off_records_no_report_and_the_reopened_one_records_its_own(
+    client: TestClient, register_actor
+):
+    """D13 and D17: readiness is read for an approval only, so a sent-back
+    sign-off records no report. The sign-off the redo reopens is approved
+    against its own report, which B11 reads as the latest approved sign-off."""
+    admin, _, org_id = register_actor()
+    tender_id = _tender(client, admin, org_id)
+    run_id = await _run(tender_id)
+    first = await _open(tender_id, run_id, "final_readiness")
+    sent = _decide(client, admin, first, "request_changes", NOTE, "pricing")
+    assert sent.status_code == 200, sent.text
+    reopened = uuid.uuid4()
+    async with UnitOfWork() as uow:
+        assert await uow.readiness.get_latest_for_tender(tender_id) is None
+        await uow.gates.create(
+            reopened,
+            tender_id,
+            run_id,
+            derive_gate_key("final_readiness", 0, 1),
+            "final_readiness",
+            build_gate_payload(
+                reopened,
+                "final_readiness",
+                run_id,
+                targets=[],
+                summary=_SUMMARIES["final_readiness"],
+            )
+            | {"reopened_from": str(first), "send_back_number": 1, "kept_sections": []},
+        )
+        await uow.commit()
+    generated = client.post(f"/tenders/{tender_id}/readiness/generate", headers=admin)
+    assert generated.status_code == 200, generated.text
+
+    approved = _decide(client, admin, reopened, "approve", "The client accepted it.", waive=True)
+
+    assert approved.status_code == 200, approved.text
+    body = approved.json()
+    assert body["kept_sections"] == []
+    assert body["decision_payload"]["readiness_report_id"] == generated.json()["id"]
+    assert "readiness_report_id" not in _gate(client, admin, first)["decision_payload"]

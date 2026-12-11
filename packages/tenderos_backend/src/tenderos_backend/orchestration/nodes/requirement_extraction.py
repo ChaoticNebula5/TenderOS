@@ -19,7 +19,12 @@ from tenderos_backend.domain.services.requirement_service import (
     requirement_ids_for_tender,
 )
 from tenderos_backend.domain.services.workflow_service import RunEndedError, raise_if_run_ended
-from tenderos_backend.orchestration.send_back import load_send_back, send_back_task_key
+from tenderos_backend.orchestration.gates import redo_entered_update
+from tenderos_backend.orchestration.send_back import (
+    SendBackNoteMissingError,
+    load_redo,
+    send_back_task_key,
+)
 from tenderos_backend.orchestration.state import TenderState
 
 logger = logging.getLogger(__name__)
@@ -89,6 +94,10 @@ async def requirement_extraction_node(state: TenderState) -> dict:
     what was missed. Only the rows this pass creates are verified: a row
     found again keeps the verdict and the edits people gave it.
 
+    PR 60: a sign-off redo picked at Requirements is this same pass, under
+    the redo's number and with the sign-off's note, and marks the redo
+    entered (D4).
+
     PR 59 (decision 16, D15): the run is read before each extraction batch
     and each verification. Once it has ended, the node stops before the
     next call and returns {"run_ended": True} only: no status write, no
@@ -98,7 +107,16 @@ async def requirement_extraction_node(state: TenderState) -> dict:
     """
     workflow_run_id = uuid.UUID(state["workflow_run_id"])
     tender_id = uuid.UUID(state["tender_id"])
-    send_back = await load_send_back(state, "requirement_review")
+    send_back = await load_redo(state, "requirement_review")
+    # PR 60: the requirements review is reopened only by its own send-back
+    # or a redo picked at Requirements, and both address their note to this
+    # step, so load_redo has read one. Checked, not assumed: the extraction
+    # prompt needs it.
+    note: str | None = None
+    if send_back is not None:
+        if send_back.note is None:
+            raise SendBackNoteMissingError(f"gate {send_back.gate_id} gave extraction no note")
+        note = send_back.note
     task_key = (
         f"requirement_extraction:{workflow_run_id}"
         if send_back is None
@@ -165,9 +183,9 @@ async def requirement_extraction_node(state: TenderState) -> dict:
         client = _build_llm_client(uuid.UUID(state["organization_id"]))
         extraction_send_back = (
             None
-            if send_back is None
+            if note is None
             else ExtractionSendBack(
-                note=send_back.note, existing_by_chunk=await existing_texts_by_chunk(tender_id)
+                note=note, existing_by_chunk=await existing_texts_by_chunk(tender_id)
             )
         )
         extraction = await extract_requirements(
@@ -256,4 +274,9 @@ async def requirement_extraction_node(state: TenderState) -> dict:
             await uow.commit()
         raise
 
-    return {"status": "awaiting_requirement_review"}
+    # PR 60 (D4): a redo picked at Requirements is entered here, so the cost
+    # check after the reopened review is the redo's second, not its entry.
+    return {
+        "status": "awaiting_requirement_review",
+        **redo_entered_update(state, "requirement_extraction"),
+    }

@@ -10,7 +10,8 @@ from tenderos_backend.domain.services.workflow_service import (
     raise_if_run_ended,
     sync_run_status,
 )
-from tenderos_backend.orchestration.send_back import load_send_back
+from tenderos_backend.orchestration.gates import redo_entered_update
+from tenderos_backend.orchestration.send_back import load_redo
 from tenderos_backend.orchestration.state import TenderState
 
 logger = logging.getLogger(__name__)
@@ -55,6 +56,10 @@ async def proposal_drafting_node(state: TenderState) -> dict:
     note. revision_count is not touched (decision 7): the red team after
     this pass does not count it as a revision.
 
+    PR 60 (D8): in a sign-off redo drafting is in place only too, every
+    time, with the sign-off's note only when Proposal was picked; a redo
+    picked at Proposal is entered here.
+
     PR 59 (decision 16, D15): the run is read before each section's
     drafting call. Once it has ended, the node returns {"run_ended": True}
     only, caught before the degraded-stage swallow below (an ended run is
@@ -62,8 +67,12 @@ async def proposal_drafting_node(state: TenderState) -> dict:
     """
     workflow_run_id = uuid.UUID(state["workflow_run_id"])
     tender_id = uuid.UUID(state["tender_id"])
-    send_back = await load_send_back(state, "finding_resolution")
+    send_back = await load_redo(state, "finding_resolution")
     reviewer_note = None if send_back is None else send_back.note
+    # PR 60: on the way into the drafting, before the swallow below, so a
+    # degraded draft still enters the redo (D4) and the run goes on to the
+    # red team and the reopened reviews either way.
+    entered = redo_entered_update(state, "proposal_drafting")
 
     async def run_check() -> None:
         await raise_if_run_ended(workflow_run_id)
@@ -79,6 +88,9 @@ async def proposal_drafting_node(state: TenderState) -> dict:
             workflow_run_id=workflow_run_id,
             reviewer_note=reviewer_note,
             before_each_call=run_check,
+            # PR 60 (D8): every redo drafts in place only, with or without
+            # a note; a Final check send-back's note implies it, as before.
+            in_place_only=send_back is not None,
         )
     except RunEndedError:
         return {"run_ended": True}
@@ -92,6 +104,6 @@ async def proposal_drafting_node(state: TenderState) -> dict:
         # degraded_stages carries this forward to final_gate_node's own
         # gate summary instead (see TenderState's own comment on the field).
         logger.exception("proposal drafting failed for tender %s", tender_id)
-        return {"degraded_stages": [f"proposal_drafting:{type(exc).__name__}"]}
+        return {"degraded_stages": [f"proposal_drafting:{type(exc).__name__}"], **entered}
 
-    return {}
+    return entered

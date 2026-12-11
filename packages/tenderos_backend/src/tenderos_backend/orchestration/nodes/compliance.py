@@ -27,7 +27,7 @@ from tenderos_backend.orchestration.gates import (
     reopened_send_back_number,
     send_back_update,
 )
-from tenderos_backend.orchestration.send_back import load_send_back
+from tenderos_backend.orchestration.send_back import load_redo
 from tenderos_backend.orchestration.state import SpecialistTaskState, TenderState
 
 logger = logging.getLogger(__name__)
@@ -77,6 +77,10 @@ async def compliance_analysis_node(state: SpecialistTaskState) -> dict:
     again, and each call carries the reviewer's note. A reviewer's decision
     on an entry is kept, as on any re-evaluation.
 
+    PR 60: a sign-off redo from Compliance runs the same way with the
+    sign-off's note; one from Requirements runs it again with no note, on
+    the requirements the redo changed.
+
     PR 59 (decision 16, D15): the run is read before each requirement. Once
     it has ended, the node returns {"run_ended": True} only (no task write:
     the run's ending skipped the task), and route_after_specialist_join ends
@@ -85,7 +89,7 @@ async def compliance_analysis_node(state: SpecialistTaskState) -> dict:
     workflow_run_id = uuid.UUID(state["workflow_run_id"])
     tender_id = uuid.UUID(state["tender_id"])
     task_id = uuid.UUID(state["task_id"])
-    send_back = await load_send_back(state, "compliance_review")
+    send_back = await load_redo(state, "compliance_review")
     reviewer_note = None if send_back is None else send_back.note
 
     await start_task(task_id)

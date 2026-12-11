@@ -190,7 +190,8 @@ async def test_gate_node_opens_exactly_one_gate_even_when_rerun(
     # next node in the same un-Send()'d continuation owns that transition,
     # not the gate node itself.
     if gate_type == "final_readiness":
-        expected = {"status": "ready"}
+        # PR 60: approval clears any sign-off redo.
+        expected = {"status": "ready", "sign_off_redo": None}
     elif gate_type in (
         "compliance_review",
         "resource_selection",
@@ -250,8 +251,13 @@ async def test_gate_node_request_changes_does_not_advance(module, node, gate_typ
     resume delivers in the decision) and the step it runs again as status,
     writes that step to the run, and the run stays active: still not an
     advance (test_route_after_gate_halts_the_graph_on_request_changes pins
-    that the router takes the loop). Sign-off keeps the behaviour below
-    until PR 60 (D14). Before PR 59 all six asserted the sign-off case.
+    that the router takes the loop). Before PR 59 all six asserted the
+    sign-off case.
+
+    PR 60: the sign-off's Request changes names a step and starts a redo
+    (test_final_gate_request_changes_with_a_step_starts_the_redo). The
+    decision here names none, which is a sign-off decision recorded before
+    PR 60 (record_decision now refuses one): it keeps the ending below.
     """
     monkeypatch.setattr(
         module,
@@ -262,7 +268,7 @@ async def test_gate_node_request_changes_does_not_advance(module, node, gate_typ
 
     result = await node(_base_state(run))
 
-    if gate_type in SEND_BACK_GATE_TYPES:
+    if gate_type in SEND_BACK_GATE_TYPES and gate_type != "final_readiness":
         async with UnitOfWork() as uow:
             [gate] = await uow.gates.list_for_run(run.id)
             sent_back = await uow.workflow.get_run(run.id)
@@ -275,7 +281,7 @@ async def test_gate_node_request_changes_does_not_advance(module, node, gate_typ
         assert sent_back.step == SEND_BACK_STEPS[gate_type]
         return
 
-    assert result == {"status": "changes_requested"}, (
+    assert result == {"status": "changes_requested", "sign_off_redo": None}, (
         f"{gate_type} gate advanced on request_changes instead of halting: {result}"
     )
     async with UnitOfWork() as uow:
@@ -300,6 +306,105 @@ async def test_gate_node_request_changes_does_not_advance(module, node, gate_typ
     )
     assert again.id != run.id
     assert again.status == "queued"
+
+
+# --- PR 60: the real final_gate_node and the sign-off redo -------------------
+
+
+def _redo(gate_id: uuid.UUID, from_step: str = "compliance", number: int = 1) -> dict:
+    return {"gate_id": str(gate_id), "number": number, "from_step": from_step, "entered": True}
+
+
+async def test_final_gate_request_changes_with_a_step_starts_the_redo(monkeypatch):
+    """The decision names a step (record_decision put send_back_to and the
+    number in it): the node starts the redo, not entered yet, and writes the
+    picked step's status to the run, which stays active."""
+    monkeypatch.setattr(
+        final_gate,
+        "interrupt",
+        lambda payload: {
+            "decision": "request_changes",
+            "notes": "fix this",
+            "send_back_number": 2,
+            "send_back_to": "requirements",
+        },
+    )
+    run = await _make_run()
+
+    result = await final_gate.final_gate_node(_base_state(run))
+
+    async with UnitOfWork() as uow:
+        [gate] = await uow.gates.list_for_run(run.id)
+        after = await uow.workflow.get_run(run.id)
+    assert result == {
+        "status": "extracting_requirements",
+        "sign_off_redo": {
+            "gate_id": str(gate.id),
+            "number": 2,
+            "from_step": "requirements",
+            "entered": False,
+        },
+    }
+    assert after is not None
+    assert (after.status, after.step, after.completed_at) == (
+        "running",
+        "extracting_requirements",
+        None,
+    )
+    assert routing.route_after_final_gate({**_base_state(run), **result}) == "cost_budget_gate"
+
+
+@pytest.mark.parametrize(("decision", "status"), [("approve", "ready"), ("reject", "rejected")])
+async def test_the_reopened_sign_off_clears_the_redo(monkeypatch, decision, status):
+    """Stop 1 review, the user's item 3: the real node, reopened by a redo,
+    clears sign_off_redo on Approve and on Reject, so nothing after it reads
+    one, and the graph ends."""
+    monkeypatch.setattr(final_gate, "interrupt", lambda payload: {"decision": decision})
+    run = await _make_run()
+    state = {**_base_state(run), "sign_off_redo": _redo(uuid.uuid4())}
+
+    result = await final_gate.final_gate_node(state)
+
+    assert result == {"status": status, "sign_off_redo": None}
+    assert routing.route_after_final_gate({**state, **result}) == END
+
+
+async def test_the_reopened_sign_off_is_its_own_row_and_lists_the_kept_sections(monkeypatch):
+    """D3 and D18 on the real node: the sign-off a redo reopens is a new row
+    keyed ":sb-n", whose payload names the sign-off it reopens, the number,
+    and the sections the redo's drafting kept. A first opening has none of
+    the three."""
+    monkeypatch.setattr(final_gate, "interrupt", lambda payload: {"decision": "approve"})
+    run = await _make_run()
+    first_result = await final_gate.final_gate_node(_base_state(run))
+    assert first_result == {"status": "ready", "sign_off_redo": None}
+    async with UnitOfWork() as uow:
+        [first] = await uow.gates.list_for_run(run.id)
+        section = await uow.proposal.create_proposal_section(
+            tender_id=run.tender_id, section_name="Company Overview", content="Kept.", version=1
+        )
+        await uow.proposal.update_proposal_section(section.id, status="approved")
+        # The redo's replay runs on a resumed run (a status write never leaves
+        # "completed", plan item 44).
+        await uow.session.execute(
+            update(WorkflowRun).where(WorkflowRun.id == run.id).values(status="running")
+        )
+        await uow.commit()
+
+    state = {**_base_state(run), "sign_off_redo": _redo(first.id, number=3)}
+    await final_gate.final_gate_node(state)
+
+    async with UnitOfWork() as uow:
+        gates = await uow.gates.list_for_run(run.id)
+    [reopened] = [g for g in gates if g.id != first.id]
+    assert reopened.gate_key == f"{first.gate_key}:sb-3"
+    payload = reopened.request_payload
+    assert (payload["reopened_from"], payload["send_back_number"]) == (str(first.id), 3)
+    assert payload["kept_sections"] == [
+        {"section_id": str(section.id), "title": "Company Overview", "reason": "approved"}
+    ]
+    for key in ("reopened_from", "send_back_number", "kept_sections"):
+        assert key not in first.request_payload
 
 
 @pytest.mark.parametrize(

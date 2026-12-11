@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
-import type { GateResponse } from "../api/client";
+import type { GateResponse, SignOffStep } from "../api/client";
 import { ApiError, decideGate, getGate } from "../api/client";
 import { formatErrorDetail, readEnvelopeDetail } from "../api/formatErrorDetail";
 import { retryTransient } from "../api/retryTransient";
@@ -85,15 +85,33 @@ const WAIVER_NEEDS_A_REASON =
 
 // PR 59 (B10): the reviews whose Request changes sends the run back to
 // their step with the note (orchestration/gates.py SEND_BACK_GATE_TYPES).
-// Sign-off's still ends the run (until PR 60), and the cost budget gate
+// PR 60: the sign-off's too, to the step picked below. The cost budget gate
 // offers no Request changes (its allowed_decisions omits it).
 const SEND_BACK_GATE_TYPES: ReadonlySet<string> = new Set([
   "commercial_approval",
   "compliance_review",
+  "final_readiness",
   "finding_resolution",
   "requirement_review",
   "resource_selection",
 ]);
+// PR 60: the steps the sign-off can send the bid back to, as the picker
+// names them (the server sends them in run order, send_back_steps).
+const SIGN_OFF_STEP_LABELS: Record<SignOffStep, string> = {
+  requirements: "Requirements",
+  compliance: "Compliance",
+  team: "Team",
+  pricing: "Pricing",
+  proposal: "Proposal",
+};
+function signOffStepLabel(step: unknown): string | null {
+  return typeof step === "string" && step in SIGN_OFF_STEP_LABELS
+    ? SIGN_OFF_STEP_LABELS[step as SignOffStep]
+    : null;
+}
+// The same sentence the server answers SEND_BACK_STEP_REQUIRED with; the
+// panel does not send the sign-off back without a step.
+const SEND_BACK_NEEDS_A_STEP = "Sending the sign-off back needs a step. Pick the step to do again.";
 // The server's own limit on a note (NOTE_TOO_LONG, routes/gates.py).
 const NOTE_MAX_LENGTH = 2000;
 // The same sentence the server answers SEND_BACK_NOTE_REQUIRED with. The
@@ -105,6 +123,9 @@ const SEND_BACK_CODES: ReadonlySet<string> = new Set([
   "NOTE_TOO_LONG",
   "SEND_BACK_NOT_OFFERED",
   "SEND_BACK_LIMIT_REACHED",
+  // PR 60: the sign-off's step missing, or named where none is offered.
+  "SEND_BACK_STEP_REQUIRED",
+  "SEND_BACK_STEP_NOT_OFFERED",
 ]);
 
 // Restyle batch 3 (DESIGN.md Components, "Gate panel"): one action
@@ -161,12 +182,24 @@ function GateDecisionPanelForGate({
   // approval waives; the server ignores it on anything else.
   const waiving = gate.gate_type === "final_readiness" && waive;
   const sendsBack = SEND_BACK_GATE_TYPES.has(gate.gate_type);
+  // PR 60: the sign-off's Request changes picks a step, from the steps the
+  // server offers (only while Request changes is offered).
+  const isSignOff = gate.gate_type === "final_readiness";
+  const steps: SignOffStep[] = isSignOff ? (gate.send_back_steps ?? []) : [];
+  const [step, setStep] = useState<SignOffStep | null>(null);
 
   async function handleDecide(decision: Decision) {
     setError(null);
     if (decision === "approve" && waiving && notes.trim() === "") {
       // Not sent: the server would refuse it (WAIVER_REASON_REQUIRED).
       setError(WAIVER_NEEDS_A_REASON);
+      return;
+    }
+    // PR 60: the step before the note, in the server's own order (the
+    // route checks the step first), so the panel names the same refusal.
+    if (decision === "request_changes" && isSignOff && step === null) {
+      // Not sent: the server would refuse it (SEND_BACK_STEP_REQUIRED).
+      setError(SEND_BACK_NEEDS_A_STEP);
       return;
     }
     if (decision === "request_changes" && sendsBack && notes.trim() === "") {
@@ -192,6 +225,9 @@ function GateDecisionPanelForGate({
             decision,
             notes: notes.trim() === "" ? null : notes,
             waive: waiving,
+            // PR 60: only the sign-off's Request changes names a step; the
+            // server refuses one anywhere else (SEND_BACK_STEP_NOT_OFFERED).
+            ...(decision === "request_changes" && isSignOff ? { send_back_to: step } : {}),
           },
           idempotencyKey,
         ),
@@ -306,6 +342,11 @@ function GateDecisionPanelForGate({
     // is the GATE_ALREADY_DECIDED message (Q7), whose answer carries it;
     // it stays above the reloaded, decided panel.
     const notes = decisionNotes(gate);
+    // PR 60: a sign-off sent back names the step it was sent back to.
+    const sentBackTo =
+      gate.gate_type === "final_readiness" && gate.status === "changes_requested"
+        ? signOffStepLabel(gate.decision_payload?.send_back_to)
+        : null;
     return (
       <section className="gate-panel">
         {header}
@@ -319,6 +360,7 @@ function GateDecisionPanelForGate({
             {isClosedByCancel(gate) ? "Closed" : "Decided"} {formatDate(gate.decided_at)}
           </p>
         )}
+        {sentBackTo !== null && <p className="gate-panel__decided">Sent back to {sentBackTo}</p>}
         {gate.decision_payload?.waived === true && (
           <p className="gate-panel__waived">Approved with outstanding blockers waived.</p>
         )}
@@ -358,7 +400,34 @@ function GateDecisionPanelForGate({
           maxLength={NOTE_MAX_LENGTH}
         />
       </Field>
-      {sendsBack && gate.allowed_decisions.includes("request_changes") && (
+      {steps.length > 0 && (
+        // PR 60: the sign-off's Request changes picks the step to do again.
+        <fieldset className="gate-panel__steps">
+          <legend>Send the bid back to</legend>
+          {steps.map((s) => (
+            <label key={s} className="gate-panel__step">
+              <input
+                type="radio"
+                name={`send-back-step-${gate.gate_id}`}
+                value={s}
+                checked={step === s}
+                onChange={() => setStep(s)}
+              />
+              {SIGN_OFF_STEP_LABELS[s]}
+            </label>
+          ))}
+        </fieldset>
+      )}
+      {steps.length > 0 && (
+        <p className="gate-panel__hint">
+          Request changes needs a step and a note. The step you pick runs again with your note, and
+          the steps that use its results run again after it. Their reviews open again, then the
+          sign-off.
+          {step === "proposal" &&
+            " Sections a person edited or approved are kept; edit them directly."}
+        </p>
+      )}
+      {!isSignOff && sendsBack && gate.allowed_decisions.includes("request_changes") && (
         <p className="gate-panel__hint">
           Request changes sends this review back to be done again with your note, so it needs one.
         </p>
@@ -413,9 +482,20 @@ function SentBackNote({ sentBackGateId }: { sentBackGateId: string }) {
   const notes = decisionNotes(sentBack);
   if (notes === null) return null;
   const by = sentBack.decided_by_name ? ` by ${sentBack.decided_by_name}` : "";
+  // PR 60: a review a sign-off redo reopened reads the sign-off, which
+  // names the step it was sent back to; the review itself may be one that
+  // only uses that step's results.
+  const step =
+    sentBack.gate_type === "final_readiness"
+      ? signOffStepLabel(sentBack.decision_payload?.send_back_to)
+      : null;
+  const label =
+    step !== null
+      ? `The sign-off was sent back to ${step}${by} with this note:`
+      : `Sent back${by} with this note:`;
   return (
     <p className="gate-panel__notes">
-      <span className="gate-panel__notes-label">Sent back{by} with this note:</span> {notes}
+      <span className="gate-panel__notes-label">{label}</span> {notes}
     </p>
   );
 }

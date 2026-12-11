@@ -415,6 +415,55 @@ async def test_a_cancelled_run_reads_cancelled(client: TestClient, register_acto
     assert item["phase"]["number"] == 2
 
 
+async def test_bid_phase_during_a_redo(client: TestClient, register_actor):
+    """PR 60 (D19): a run whose latest sign-off was sent back is in a redo,
+    and its step decides its phase, even after an earlier red-team revision.
+    The list reads it from the gates it already loads, and counts the
+    sign-off as sent back."""
+    headers, user_id, org_id = register_actor()
+    tender_id = await _bid(org_id)
+    sign_off = {"ready": False, "blockers": [], "counts": None, "degraded_stages": []}
+    await _run(
+        tender_id,
+        "running",
+        "running_specialists",
+        G("final_readiness", sign_off, "changes_requested", user_id),
+        revision_count=1,
+    )
+
+    item = _item(client, org_id, headers, tender_id)
+
+    assert item["phase"]["number"] == 2
+    assert item["outcome"] is None
+    assert item["run"]["send_back_count"] == 1
+
+
+async def test_bid_phase_at_the_reopened_sign_off(client: TestClient, register_actor):
+    """PR 60 (D19): two sign-offs, the first sent back and the reopened one
+    pending. The gates open in one transaction here, so their requested_at
+    ties and their row order is not theirs to give: the redo flag reads any
+    sent-back sign-off, not the latest, and at the reopened sign-off the
+    step reads 3 either way."""
+    headers, user_id, org_id = register_actor()
+    tender_id = await _bid(org_id)
+    sign_off = {"ready": False, "blockers": [], "counts": None, "degraded_stages": []}
+    await _run(
+        tender_id,
+        "waiting_for_human",
+        "awaiting_final_approval",
+        G("final_readiness", sign_off, "changes_requested", user_id),
+        G("final_readiness", sign_off),
+        revision_count=1,
+    )
+
+    item = _item(client, org_id, headers, tender_id)
+
+    assert item["phase"]["number"] == 3
+    assert item["outcome"] is None
+    assert item["open_gate"]["gate_type"] == "final_readiness"
+    assert item["run"]["send_back_count"] == 1
+
+
 # ------------------------------------------------------ open, closed, order
 
 

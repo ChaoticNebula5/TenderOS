@@ -1016,20 +1016,6 @@ describe("send-back", () => {
     );
   });
 
-  it("still sends sign-off's Request changes with no note (it ends the run, until PR 60)", async () => {
-    const user = userEvent.setup();
-    decideGate.mockResolvedValue(finalReadinessGate({ ready: true }));
-    render(<GateDecisionPanel gate={finalReadinessGate({ ready: true })} onDecided={vi.fn()} />);
-
-    await user.click(screen.getByRole("button", { name: "Request changes" }));
-
-    expect(decideGate).toHaveBeenCalledWith(
-      BASE.gate_id,
-      expect.objectContaining({ decision: "request_changes", notes: null }),
-      expect.any(String),
-    );
-  });
-
   it("says a review needs a note to be sent back, only where it can be", () => {
     const { unmount } = render(
       <GateDecisionPanel gate={complianceReviewGate()} onDecided={vi.fn()} />,
@@ -1057,6 +1043,11 @@ describe("send-back", () => {
   it.each([
     [422, "NOTE_TOO_LONG", "The note is too long. Keep it to 2000 characters."],
     [409, "SEND_BACK_LIMIT_REACHED", "This run's reviews have been sent back 3 times, its limit."],
+    [
+      422,
+      "SEND_BACK_STEP_NOT_OFFERED",
+      "Only the sign-off's Request changes picks a step to send the bid back to.",
+    ],
   ])("shows the server's message for %s %s", async (status, code, message) => {
     const user = userEvent.setup();
     decideGate.mockRejectedValue(new apiClient.ApiError(status, { error: { code, message } }));
@@ -1123,5 +1114,178 @@ describe("send-back", () => {
       screen.getByText("Sent back for changes and opened again (send-back 1)."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/with this note/)).toBeNull();
+  });
+});
+
+// PR 60: the sign-off's Request changes sends the bid back to a step.
+describe("sign-off send-back", () => {
+  const STEPS = ["requirements", "compliance", "team", "pricing", "proposal"] as const;
+  const STEP_REQUIRED = "Sending the sign-off back needs a step. Pick the step to do again.";
+
+  function signOff(): FinalReadinessGateResponse {
+    return { ...finalReadinessGate({ ready: true }), send_back_steps: [...STEPS] };
+  }
+
+  it("offers the five steps in run order, with the hint", () => {
+    render(<GateDecisionPanel gate={signOff()} onDecided={vi.fn()} />);
+
+    const group = screen.getByRole("group", { name: "Send the bid back to" });
+    const labels = Array.from(group.querySelectorAll("label")).map((l) => l.textContent);
+    expect(labels).toEqual(["Requirements", "Compliance", "Team", "Pricing", "Proposal"]);
+    expect(
+      screen.getByText(
+        "Request changes needs a step and a note. The step you pick runs again with your " +
+          "note, and the steps that use its results run again after it. Their reviews open " +
+          "again, then the sign-off.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/sends this review back to be done again/)).toBeNull();
+    expect(screen.queryByText(/Sections a person edited or approved are kept/)).toBeNull();
+  });
+
+  it("adds the kept-sections sentence only with Proposal picked", async () => {
+    const user = userEvent.setup();
+    render(<GateDecisionPanel gate={signOff()} onDecided={vi.fn()} />);
+
+    await user.click(screen.getByRole("radio", { name: "Pricing" }));
+    expect(screen.queryByText(/Sections a person edited or approved are kept/)).toBeNull();
+    await user.click(screen.getByRole("radio", { name: "Proposal" }));
+    expect(
+      screen.getByText(/Sections a person edited or approved are kept; edit them directly\./),
+    ).toBeInTheDocument();
+  });
+
+  it("does not send the sign-off back without a step, and says so before the note", async () => {
+    const user = userEvent.setup();
+    render(<GateDecisionPanel gate={signOff()} onDecided={vi.fn()} />);
+
+    // No step and no note: the step is named first, as the server checks it first.
+    await user.click(screen.getByRole("button", { name: "Request changes" }));
+    expect(decideGate).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(STEP_REQUIRED);
+
+    await user.type(screen.getByLabelText("Notes (optional)"), "the ISO entry");
+    await user.click(screen.getByRole("button", { name: "Request changes" }));
+    expect(decideGate).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(STEP_REQUIRED);
+  });
+
+  it("asks for a note once a step is picked", async () => {
+    const user = userEvent.setup();
+    render(<GateDecisionPanel gate={signOff()} onDecided={vi.fn()} />);
+
+    await user.click(screen.getByRole("radio", { name: "Compliance" }));
+    await user.click(screen.getByRole("button", { name: "Request changes" }));
+
+    expect(decideGate).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Sending a review back needs a note. Say what to look at again.",
+    );
+  });
+
+  it("sends the picked step with the note", async () => {
+    const user = userEvent.setup();
+    decideGate.mockResolvedValue(signOff());
+    render(<GateDecisionPanel gate={signOff()} onDecided={vi.fn()} />);
+
+    await user.click(screen.getByRole("radio", { name: "Compliance" }));
+    await user.type(screen.getByLabelText("Notes (optional)"), "check the ISO expiry");
+    await user.click(screen.getByRole("button", { name: "Request changes" }));
+
+    expect(decideGate).toHaveBeenCalledWith(
+      BASE.gate_id,
+      expect.objectContaining({
+        decision: "request_changes",
+        notes: "check the ISO expiry",
+        send_back_to: "compliance",
+      }),
+      expect.any(String),
+    );
+  });
+
+  it("sends no step with an approval, even with one picked", async () => {
+    const user = userEvent.setup();
+    decideGate.mockResolvedValue(signOff());
+    render(<GateDecisionPanel gate={signOff()} onDecided={vi.fn()} />);
+
+    await user.click(screen.getByRole("radio", { name: "Team" }));
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+
+    expect(decideGate).toHaveBeenCalledTimes(1);
+    expect(decideGate.mock.calls[0][1]).not.toHaveProperty("send_back_to");
+  });
+
+  it("shows no picker and no hint when no steps are offered", () => {
+    render(
+      <GateDecisionPanel
+        gate={{ ...signOff(), send_back_steps: [], allowed_decisions: ["approve", "reject"] }}
+        onDecided={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("group", { name: "Send the bid back to" })).toBeNull();
+    expect(screen.queryByText(/The step you pick runs again/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Request changes" })).toBeNull();
+  });
+
+  it("shows the server's message when the step is refused", async () => {
+    const user = userEvent.setup();
+    decideGate.mockRejectedValue(
+      new apiClient.ApiError(422, {
+        error: { code: "SEND_BACK_STEP_REQUIRED", message: STEP_REQUIRED },
+      }),
+    );
+    render(<GateDecisionPanel gate={signOff()} onDecided={vi.fn()} />);
+
+    await user.click(screen.getByRole("radio", { name: "Team" }));
+    await user.type(screen.getByLabelText("Notes (optional)"), "look again");
+    await user.click(screen.getByRole("button", { name: "Request changes" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(STEP_REQUIRED);
+  });
+
+  it("says which step a decided sign-off was sent back to", () => {
+    render(
+      <GateDecisionPanel
+        gate={{
+          ...finalReadinessGate({ ready: true }),
+          status: "changes_requested",
+          decided_at: "2026-01-02T00:00:00Z",
+          decision_payload: {
+            decision: "request_changes",
+            notes: "the pricing sheet",
+            send_back_to: "pricing",
+          },
+        }}
+        onDecided={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Sent back to Pricing")).toBeInTheDocument();
+  });
+
+  it("a review a sign-off redo reopened names the sign-off and its step", async () => {
+    getGate.mockResolvedValue({
+      ...finalReadinessGate({ ready: true }),
+      gate_id: "g-9",
+      status: "changes_requested",
+      decided_by_name: "Asha Rao",
+      decision_payload: {
+        decision: "request_changes",
+        notes: "Add the 2025 contract.",
+        send_back_to: "requirements",
+      },
+    });
+    render(
+      <GateDecisionPanel
+        gate={{ ...complianceReviewGate(), send_back_number: 3, reopened_from_gate_id: "g-9" }}
+        onDecided={vi.fn()}
+      />,
+    );
+
+    expect(
+      await screen.findByText(
+        "The sign-off was sent back to Requirements by Asha Rao with this note:",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Add the 2025 contract.", { exact: false })).toBeInTheDocument();
   });
 });

@@ -264,61 +264,78 @@ async def _run_to_sign_off(registered, run):
     raise AssertionError("the run did not reach sign-off")
 
 
-async def test_request_changes_ends_the_run_and_frees_the_tender():
-    """Plan item 71 (decision 0093), through the real graph and the real
-    resume job: a Request changes decision ends the run with the terminal
-    status changes_requested. Before, the run read waiting_for_human for
-    good, holding the tender's one active run (observed in the item 66 walk:
-    no Start processing, no cancel, never reaped).
+async def test_sign_off_send_back_through_the_real_graph():
+    """PR 60, through the real graph, the real decision path and the real
+    resume job. Before PR 60 this test was plan item 71's at sign-off
+    (Request changes ended the run as changes_requested); the sign-off's
+    Request changes now names a step and the run goes back to it. That old
+    ending is kept only for a decision recorded before PR 60, with no step
+    (final_gate_node; test_orchestration_nodes.py pins it).
 
-    PR 59: at sign-off. The five reviews before it send the run back to a
-    step instead (test_requirements_send_back_through_the_real_graph below);
-    sign-off's Request changes still ends the run until PR 60 (D14). Before
-    PR 59 this test decided the requirement review."""
+    Picked at Team: talent runs again as the redo's own task, the Team review
+    reopens (":sb-1", naming the sign-off), and nothing else before drafting
+    reopens. Approving it goes on to drafting, the red team and readiness,
+    and the sign-off reopens (":sb-1"); approving that completes the run."""
     registered, run = await _make_run()
-    gate = await _run_to_sign_off(registered, run)
-    assert gate.gate_type == "final_readiness"
+    sign_off = await _run_to_sign_off(registered, run)
+    async with UnitOfWork() as uow:
+        first_pass = [(g.gate_type, g.status) for g in await uow.gates.list_for_run(run.id)]
 
     await gate_service.record_decision(
-        gate_id=gate.id,
+        gate_id=sign_off.id,
         organization_id=registered.organization.id,
         decided_by=registered.user.id,
         decision="request_changes",
-        notes="Upload the missing annex, then run again.",
+        notes="Propose the senior architect for the lead role.",
+        send_back_to="team",
     )
-    await resume_workflow(str(run.id), str(gate.id))
+    await resume_workflow(str(run.id), str(sign_off.id))
 
     async with UnitOfWork() as uow:
-        ended = await uow.workflow.get_run(run.id)
-        decided = await uow.gates.get(gate.id)
-        to_check = await uow.workflow.list_runs_to_check(100)
-        at_gates = await uow.workflow.list_waiting_runs_with_a_decided_gate(100)
-    assert ended is not None and decided is not None
-    assert ended.status == "changes_requested"
-    assert ended.completed_at is not None
-    # The notes the web app shows under "Last run" stay on the gate.
-    assert decided.status == "changes_requested"
-    assert decided.decision_payload["notes"] == "Upload the missing annex, then run again."
-    # No reaper rule lists it: it is not queued, running or waiting.
-    assert run.id not in {r.run_id for r in to_check}
-    assert run.id not in {r.run_id for r in at_gates}
+        waiting = await uow.workflow.get_run(run.id)
+        gates = await uow.gates.list_for_run(run.id)
+        talent_redo = await uow.workflow.get_task_by_key(
+            run.id, f"talent_analysis:{run.id}:send-back-1"
+        )
+        others = [
+            await uow.workflow.get_task_by_key(run.id, f"{t}:{run.id}:send-back-1")
+            for t in ("compliance_analysis", "commercial_validation", "requirement_extraction")
+        ]
+    assert waiting is not None and waiting.status == "waiting_for_human"
+    assert waiting.step == "awaiting_resource_selection"
+    assert talent_redo is not None and talent_redo.status == "completed"
+    assert others == [None, None, None]
+    new = gates[len(first_pass) :]
+    assert [(g.gate_type, g.status) for g in new] == [("resource_selection", "pending")]
+    [reopened_team] = new
+    assert reopened_team.gate_key.endswith(":sb-1")
+    assert reopened_team.request_payload["reopened_from"] == str(sign_off.id)
 
-    # Terminal: a late status write is refused, and a cancel is a no-op.
+    await _approve(registered, reopened_team)
+    await resume_workflow(str(run.id), str(reopened_team.id))
+
     async with UnitOfWork() as uow:
-        assert await uow.workflow.update_run_status(run.id, "running") is False
-        await uow.commit()
-    after_cancel = await workflow_service.cancel_workflow_run(
-        run.id, registered.organization.id, registered.user.id
-    )
-    assert after_cancel is not None and after_cancel.status == "changes_requested"
+        gates = await uow.gates.list_for_run(run.id)
+    new = gates[len(first_pass) :]
+    assert [(g.gate_type, g.status) for g in new] == [
+        ("resource_selection", "approved"),
+        ("final_readiness", "pending"),
+    ]
+    reopened_sign_off = new[1]
+    assert reopened_sign_off.gate_key == f"{sign_off.gate_key}:sb-1"
+    assert reopened_sign_off.request_payload["reopened_from"] == str(sign_off.id)
+    assert "kept_sections" in reopened_sign_off.request_payload
 
-    # The tender is free: Start processing works again.
-    again = await workflow_service.create_workflow_run(
-        tender_id=run.tender_id,
-        organization_id=registered.organization.id,
-        created_by=registered.user.id,
-    )
-    assert again.status == "queued"
+    await _approve(registered, reopened_sign_off)
+    await resume_workflow(str(run.id), str(reopened_sign_off.id))
+
+    async with UnitOfWork() as uow:
+        completed = await uow.workflow.get_run(run.id)
+    assert completed is not None and completed.status == "completed"
+    async with get_checkpointer() as checkpointer:
+        graph = build_graph(checkpointer)
+        snapshot = await graph.aget_state({"configurable": {"thread_id": run.langgraph_thread_id}})
+    assert snapshot.values.get("sign_off_redo") is None
 
 
 async def test_requirements_send_back_through_the_real_graph():

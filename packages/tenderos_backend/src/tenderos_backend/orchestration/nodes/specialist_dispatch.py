@@ -4,7 +4,11 @@ from langgraph.types import Send
 
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services.workflow_service import is_cancelled
-from tenderos_backend.orchestration.gates import SEND_BACK_TASK_TYPES
+from tenderos_backend.orchestration.gates import (
+    SEND_BACK_TASK_TYPES,
+    redo_entered_update,
+    redo_task_types,
+)
 from tenderos_backend.orchestration.send_back import send_back_task_key
 from tenderos_backend.orchestration.state import TenderState
 from tenderos_backend.orchestration.supervisor import _STUB_TASK_PLAN
@@ -43,16 +47,37 @@ async def specialist_dispatch_node(state: TenderState) -> dict:
     to that one task, so exactly one specialist is Sent and the other two
     keep their first-pass results. Found by key first: a resume that runs
     this node again reuses the row rather than making a second one.
+
+    PR 60 (D5): in a sign-off redo, the specialists the redo reruns
+    (redo_task_types: the picked one, or compliance and talent after a
+    Requirements redo), each with its own row under the redo's number, the
+    same way. A redo picked at Compliance, Team or Pricing is entered here.
+    A review sent back inside a redo takes the send-back branch first.
     """
-    send_back = state.get("send_back")
-    if send_back is None:
-        return {}
-    task_type = SEND_BACK_TASK_TYPES.get(send_back["gate_type"])
-    if task_type is None or task_type not in _TASK_TYPE_TO_NODE:
-        # A Requirements send-back runs extraction, which is not dispatched.
-        return {}
     workflow_run_id = uuid.UUID(state["workflow_run_id"])
-    task_key = send_back_task_key(task_type, workflow_run_id, send_back["number"])
+    send_back = state.get("send_back")
+    if send_back is not None:
+        task_type = SEND_BACK_TASK_TYPES.get(send_back["gate_type"])
+        if task_type is None or task_type not in _TASK_TYPE_TO_NODE:
+            # A Requirements send-back runs extraction, which is not dispatched.
+            return {}
+        task_id = await _own_task(workflow_run_id, task_type, "send_back", send_back["number"])
+        return {"dispatch_task_ids": [task_id]}
+    redo = state.get("sign_off_redo")
+    task_types = redo_task_types(state)
+    if redo is None or not task_types:
+        return {}
+    task_ids = [
+        await _own_task(workflow_run_id, task_type, "sign_off_redo", redo["number"])
+        for task_type in task_types
+    ]
+    return {"dispatch_task_ids": task_ids, **redo_entered_update(state, "specialist_dispatch")}
+
+
+async def _own_task(workflow_run_id: uuid.UUID, task_type: str, reason: str, number: int) -> str:
+    """The id of a send-back's or redo's own task row of `task_type`
+    (send_back_task_key), made if it is not there yet."""
+    task_key = send_back_task_key(task_type, workflow_run_id, number)
     async with UnitOfWork() as uow:
         task = await uow.workflow.get_task_by_key(workflow_run_id, task_key)
         if task is None:
@@ -62,10 +87,10 @@ async def specialist_dispatch_node(state: TenderState) -> dict:
                 task_type=task_type,
                 assigned_agent=_ASSIGNED_AGENT[task_type],
                 priority=5,
-                input_refs={"reason": "send_back", "send_back_number": send_back["number"]},
+                input_refs={"reason": reason, "send_back_number": number},
             )
         await uow.commit()
-    return {"dispatch_task_ids": [str(task.id)]}
+    return str(task.id)
 
 
 async def dispatch_specialists(state: TenderState) -> list[Send]:

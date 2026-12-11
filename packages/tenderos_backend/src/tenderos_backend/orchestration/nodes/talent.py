@@ -28,7 +28,7 @@ from tenderos_backend.orchestration.gates import (
     reopened_send_back_number,
     send_back_update,
 )
-from tenderos_backend.orchestration.send_back import load_send_back
+from tenderos_backend.orchestration.send_back import load_redo
 from tenderos_backend.orchestration.state import SpecialistTaskState, TenderState
 
 logger = logging.getLogger(__name__)
@@ -75,6 +75,10 @@ async def talent_analysis_node(state: SpecialistTaskState) -> dict:
     cache hit unless the staffing requirements changed). Every candidate is
     scored again with the note; a person's selection is kept.
 
+    PR 60: a sign-off redo from Team runs the same way with the sign-off's
+    note; one from Requirements runs it again with no note, so roles follow
+    the staffing requirements the redo changed.
+
     PR 59 (decision 16, D15): the run is read before each (role, candidate)
     pair. Once it has ended, the node returns {"run_ended": True} only (no
     task write: the run's ending skipped the task), and
@@ -84,7 +88,7 @@ async def talent_analysis_node(state: SpecialistTaskState) -> dict:
     tender_id = uuid.UUID(state["tender_id"])
     organization_id = uuid.UUID(state["organization_id"])
     task_id = uuid.UUID(state["task_id"])
-    send_back = await load_send_back(state, "resource_selection")
+    send_back = await load_redo(state, "resource_selection")
     reviewer_note = None if send_back is None else send_back.note
 
     await start_task(task_id)

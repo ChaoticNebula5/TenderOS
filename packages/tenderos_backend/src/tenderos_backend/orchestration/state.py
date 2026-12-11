@@ -5,7 +5,7 @@ from typing import Annotated, NotRequired, TypedDict
 
 from tenderos_backend.core.enums import WorkflowStatus
 
-__all__ = ["SendBack", "SpecialistTaskState", "TenderState", "WorkflowStatus"]
+__all__ = ["SendBack", "SignOffRedo", "SpecialistTaskState", "TenderState", "WorkflowStatus"]
 
 
 class SendBack(TypedDict):
@@ -21,6 +21,31 @@ class SendBack(TypedDict):
     gate_type: str
     gate_id: str
     number: int
+
+
+class SignOffRedo(TypedDict):
+    """A sign-off sent back to a step (PR 60, B10): the bid is redone from
+    that step, and the reviews of the steps that run again reopen, then the
+    sign-off.
+
+    Its own field, beside send_back, not inside it. A review can itself be
+    sent back during the redo; that sets send_back, and the reopened
+    review's approval clears it. Kept in send_back, the redo would be
+    cleared with it, and the next review would open on its first, already
+    approved row and wait there for good.
+
+    Set by the final gate on Request changes; marked entered by the picked
+    step's node when it starts (so the cost check after the reopened
+    Requirements review goes on to the specialists, not back to extraction);
+    kept through readiness; cleared by the reopened sign-off's decision.
+    Like send_back, it holds no note: the step reads it from the gate row.
+    """
+
+    gate_id: str
+    number: int
+    # gates.SIGN_OFF_STEPS: requirements, compliance, team, pricing, proposal.
+    from_step: str
+    entered: bool
 
 
 class TenderState(TypedDict):
@@ -85,6 +110,9 @@ class TenderState(TypedDict):
     # PR 59 (B10). None, or absent on a run from before PR 59, means no
     # send-back is in progress. See SendBack.
     send_back: NotRequired[SendBack | None]
+    # PR 60 (B10). None, or absent on a run from before PR 60, means no
+    # sign-off redo is in progress. See SignOffRedo.
+    sign_off_redo: NotRequired[SignOffRedo | None]
     # PR 59 (decision 16): a step that finds its run has ended (a cancel)
     # returns {"run_ended": True} and nothing else, and every router after a
     # step sends the graph to END on it, so no partial result reaches the

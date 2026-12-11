@@ -24,7 +24,7 @@ from tenderos_backend.orchestration.gates import (
     reopened_send_back_number,
     send_back_update,
 )
-from tenderos_backend.orchestration.send_back import load_send_back
+from tenderos_backend.orchestration.send_back import load_redo
 from tenderos_backend.orchestration.state import SpecialistTaskState, TenderState
 
 logger = logging.getLogger(__name__)
@@ -58,6 +58,9 @@ async def commercial_analysis_node(state: SpecialistTaskState) -> dict:
     gate's decision and passed down. Only new findings' explanations see
     it; stored findings are reused by fingerprint.
 
+    PR 60: a sign-off redo from Pricing runs the same way with the
+    sign-off's note. No other redo runs it: it never reads requirements.
+
     PR 59 (decision 16, D15): the run is read before each new finding's
     explanation. Once it has ended, the node returns {"run_ended": True}
     only (no task write: the run's ending skipped the task), and
@@ -66,7 +69,7 @@ async def commercial_analysis_node(state: SpecialistTaskState) -> dict:
     workflow_run_id = uuid.UUID(state["workflow_run_id"])
     tender_id = uuid.UUID(state["tender_id"])
     task_id = uuid.UUID(state["task_id"])
-    send_back = await load_send_back(state, "commercial_approval")
+    send_back = await load_redo(state, "commercial_approval")
     reviewer_note = None if send_back is None else send_back.note
 
     async def run_check() -> None:

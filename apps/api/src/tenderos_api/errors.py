@@ -280,11 +280,37 @@ class SendBackNotOfferedError(APIError):
         )
 
 
+class SendBackStepRequiredError(APIError):
+    # PR 60 (D11): the sign-off's Request changes sends the bid back to a
+    # step the approver picks (send_back_to), so it needs one. Missing is
+    # refused before readiness is read or anything is written. 422, as
+    # SEND_BACK_NOTE_REQUIRED.
+    def __init__(self) -> None:
+        super().__init__(
+            422,
+            "SEND_BACK_STEP_REQUIRED",
+            "Sending the sign-off back needs a step. Pick the step to do again.",
+        )
+
+
+class SendBackStepNotOfferedError(APIError):
+    # PR 60 (D11): send_back_to means something only on the sign-off's
+    # Request changes. On any other gate or decision it is refused rather
+    # than ignored, so a caller that sent it learns it did nothing.
+    def __init__(self) -> None:
+        super().__init__(
+            422,
+            "SEND_BACK_STEP_NOT_OFFERED",
+            "Only the sign-off's Request changes picks a step to send the bid back to.",
+        )
+
+
 class SendBackLimitReachedError(APIError):
     # PR 59 (D6): the run's reviews have been sent back as many times as its
     # max_send_backs allows. 409: the request is well formed, the run's
     # state refuses it. Approve and Stop stay offered. details.limit is the
-    # number, as text like every detail.
+    # number, as text like every detail. PR 60 (D10): the sign-off's
+    # send-backs count too, and the sign-off is refused the same way.
     def __init__(self, limit: int) -> None:
         super().__init__(
             409,

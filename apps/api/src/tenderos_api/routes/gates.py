@@ -16,6 +16,7 @@ from tenderos_backend.domain.services import (
     readiness_service,
     tender_service,
 )
+from tenderos_backend.orchestration.gates import send_back_steps_offered
 
 from tenderos_api.dependencies import (
     AuthorizedActor,
@@ -32,6 +33,8 @@ from tenderos_api.errors import (
     SendBackLimitReachedError,
     SendBackNoteRequiredError,
     SendBackNotOfferedError,
+    SendBackStepNotOfferedError,
+    SendBackStepRequiredError,
     WaiverReasonRequiredError,
 )
 from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
@@ -181,7 +184,21 @@ def _gate_to_response(
     # and the send-back number (the gate node writes both, step 5); a first
     # opening has neither.
     reopened_from = gate.request_payload.get("reopened_from")
-    extra = {} if live_summary is None else {"live_summary": live_summary}
+    extra: dict[str, Any] = {} if live_summary is None else {"live_summary": live_summary}
+    offered = (
+        allowed_decisions
+        if allowed_decisions is not None
+        else gate.request_payload.get("allowed_decisions", [])
+    )
+    if gate.gate_type in ("finding_resolution", "final_readiness"):
+        # PR 60 (D18): the sections a reopened gate's redraft kept, written
+        # by the gate node (PR 59 for the Final check, PR 60 for the
+        # sign-off); absent on a first opening, served as null.
+        extra["kept_sections"] = gate.request_payload.get("kept_sections")
+    if gate.gate_type == "final_readiness":
+        # PR 60 (D11): the steps the picker offers, only while Request
+        # changes is (a pending sign-off under the run's limit).
+        extra["send_back_steps"] = send_back_steps_offered(gate.gate_type, gate.status, offered)
     summary = gate.request_payload.get("summary", {})
     if blockers is not None:
         # PR 55: a final gate's stored summary holds each blocker's facts
@@ -204,11 +221,7 @@ def _gate_to_response(
             status=gate.status,
             targets=gate.request_payload.get("targets", []),
             summary=summary,
-            allowed_decisions=(
-                allowed_decisions
-                if allowed_decisions is not None
-                else gate.request_payload.get("allowed_decisions", [])
-            ),
+            allowed_decisions=offered,
             decision_payload=gate.decision_payload,
             decided_by=gate.decided_by,
             decided_by_name=decided_by_name,
@@ -337,6 +350,15 @@ async def decide_gate(
     tender = await tender_service.get_tender(gate.tender_id)
     if tender is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found")
+    # PR 60 (D11): the sign-off's Request changes names its step, and no
+    # other decision names one. Refused here, before readiness, like the
+    # note's length; record_decision checks it again for any other caller.
+    try:
+        gate_service.check_send_back_to(gate.gate_type, body.decision, body.send_back_to)
+    except gate_service.SendBackStepRequiredError as exc:
+        raise SendBackStepRequiredError() from exc
+    except gate_service.SendBackStepNotOfferedError as exc:
+        raise SendBackStepNotOfferedError() from exc
 
     # B12/Q3: the ONLY enforcement point for the Build Guide's stop-gate rule
     # (paraphrased): approval is refused until every blocker is resolved or an
@@ -436,6 +458,7 @@ async def decide_gate(
             readiness_record=readiness_record,
             require_tender_state_version=required_version,
             before_commit=store_response,
+            send_back_to=body.send_back_to,
         )
     except gate_service.GateAlreadyDecidedError as exc:
         # Q7: who decided and when, for the panel to say so.
@@ -466,5 +489,11 @@ async def decide_gate(
         raise SendBackNotOfferedError() from exc
     except gate_service.SendBackLimitReachedError as exc:
         raise SendBackLimitReachedError(exc.limit) from exc
+    # PR 60 (D11): already refused above for this route; mapped for the
+    # recheck inside record_decision all the same.
+    except gate_service.SendBackStepRequiredError as exc:
+        raise SendBackStepRequiredError() from exc
+    except gate_service.SendBackStepNotOfferedError as exc:
+        raise SendBackStepNotOfferedError() from exc
 
     return answers[-1]
