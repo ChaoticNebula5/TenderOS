@@ -543,6 +543,7 @@ async def evaluate_compliance_for_requirement(
     reanalysis_claim_id: uuid.UUID | None = None,
     today: date | None = None,
     operation_id: uuid.UUID | None = None,
+    reviewer_note: str | None = None,
 ) -> ComplianceEntry:
     """The full per-requirement pipeline (retrieve -> propose -> materialize
     -> enforce -> persist) - what compliance_analysis_node calls once per
@@ -567,6 +568,11 @@ async def evaluate_compliance_for_requirement(
     (materialize_evidence). Any other integrity error, and a second failure,
     are raised. Until PR 56 only the workflow queue's one worker reached
     this insert, one job at a time; an operation now runs beside it.
+
+    PR 59 (D10): reviewer_note, on a Compliance send-back, reaches the
+    model's prompt only (propose_compliance). Every step after the call is
+    unchanged: the sufficiency guard, and persist's rule that a reviewer's
+    decision is kept.
     """
     async with UnitOfWork() as uow:
         requirement = await uow.requirements.get(requirement_id)
@@ -602,6 +608,7 @@ async def evaluate_compliance_for_requirement(
         task_id=task_id,
         reanalysis_claim_id=reanalysis_claim_id,
         operation_id=operation_id,
+        reviewer_note=reviewer_note,
     )
 
     materialized = await materialize_evidence(tender_id, prepared, proposal.evidence_refs)

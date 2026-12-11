@@ -5,7 +5,22 @@ from typing import Annotated, NotRequired, TypedDict
 
 from tenderos_backend.core.enums import WorkflowStatus
 
-__all__ = ["SpecialistTaskState", "TenderState", "WorkflowStatus"]
+__all__ = ["SendBack", "SpecialistTaskState", "TenderState", "WorkflowStatus"]
+
+
+class SendBack(TypedDict):
+    """A review sent back (PR 59, B10): which gate, and its number in the run.
+
+    Set by a gate node when its decision is request_changes, read by the
+    routers (to loop back) and by the step (to run in send-back mode, and to
+    find the gate whose note it reads), and cleared by the reopened gate's
+    own decision. The note is never copied here: the step reads it from the
+    gate row, so a checkpoint holds no free text a person wrote.
+    """
+
+    gate_type: str
+    gate_id: str
+    number: int
 
 
 class TenderState(TypedDict):
@@ -66,6 +81,17 @@ class TenderState(TypedDict):
     # the gate and to any later reader of that row, not just this run's own
     # transient LangGraph state).
     degraded_stages: Annotated[list[str], operator.add]
+
+    # PR 59 (B10). None, or absent on a run from before PR 59, means no
+    # send-back is in progress. See SendBack.
+    send_back: NotRequired[SendBack | None]
+    # PR 59 (decision 16): a step that finds its run has ended (a cancel)
+    # returns {"run_ended": True} and nothing else, and every router after a
+    # step sends the graph to END on it, so no partial result reaches the
+    # next node and no gate is opened. An `or` reducer, not a plain field:
+    # the three specialists run in one superstep, and LangGraph refuses two
+    # writes to a plain field in the same superstep.
+    run_ended: NotRequired[Annotated[bool, operator.or_]]
 
 
 class SpecialistTaskState(TenderState):

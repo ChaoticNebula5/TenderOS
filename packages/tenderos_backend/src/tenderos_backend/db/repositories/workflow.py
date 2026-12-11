@@ -162,10 +162,12 @@ class WorkflowRepository:
         prompt_bundle_version: str,
         model_config: dict,
         max_revisions: int | None = None,
+        max_send_backs: int | None = None,
     ) -> WorkflowRun:
         """PR 51: the run stores the revision limit it starts with, the
         max_revisions setting unless the caller gives one (the service
-        passes the setting; test helpers rely on the default)."""
+        passes the setting; test helpers rely on the default). PR 59: the
+        same for its send-back limit, max_send_backs."""
         # langgraph_thread_id has no derivation rule in the spec beyond "unique
         # text column" - generating the row's id client-side and reusing it as
         # the thread id keeps run <-> thread traceable one-to-one in a single
@@ -180,6 +182,7 @@ class WorkflowRepository:
             prompt_bundle_version=prompt_bundle_version,
             model_config_json=model_config,
             max_revisions=settings.max_revisions if max_revisions is None else max_revisions,
+            max_send_backs=settings.max_send_backs if max_send_backs is None else max_send_backs,
         )
         self._session.add(run)
         await self._session.flush()
@@ -187,6 +190,16 @@ class WorkflowRepository:
 
     async def get_run(self, run_id: uuid.UUID) -> WorkflowRun | None:
         return await self._session.get(WorkflowRun, run_id)
+
+    async def max_send_backs_by_run(self, run_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+        """PR 59 (D6): each run's send-back limit, in one query, for the
+        gate responses' allowed_decisions."""
+        if not run_ids:
+            return {}
+        result = await self._session.execute(
+            select(WorkflowRun.id, WorkflowRun.max_send_backs).where(WorkflowRun.id.in_(run_ids))
+        )
+        return {run_id: int(limit) for run_id, limit in result.all()}
 
     async def list_runs_for_tender(self, tender_id: uuid.UUID) -> list[WorkflowRun]:
         # A list, not a single "current" run - a tender can have several

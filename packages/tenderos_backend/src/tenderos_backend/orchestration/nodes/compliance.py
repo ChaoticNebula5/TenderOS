@@ -13,11 +13,21 @@ from tenderos_backend.domain.services.compliance_service import (
     evaluate_compliance_for_requirement,
 )
 from tenderos_backend.domain.services.workflow_service import (
+    RunEndedError,
     is_cancelled,
+    raise_if_run_ended,
     start_task,
     sync_run_status,
 )
-from tenderos_backend.orchestration.gates import build_gate_payload, derive_gate_key
+from tenderos_backend.orchestration.gates import (
+    approved_update,
+    build_gate_payload,
+    derive_gate_key,
+    reopened_payload_fields,
+    reopened_send_back_number,
+    send_back_update,
+)
+from tenderos_backend.orchestration.send_back import load_send_back
 from tenderos_backend.orchestration.state import SpecialistTaskState, TenderState
 
 logger = logging.getLogger(__name__)
@@ -61,10 +71,22 @@ async def compliance_analysis_node(state: SpecialistTaskState) -> dict:
     logged and skipped, not fatal to the rest - the task itself only fails
     if something before the per-requirement loop breaks (e.g. the tender
     can't be loaded at all).
+
+    PR 59 (B10, D10): on a Compliance send-back the task is the send-back's
+    own (specialist_dispatch_node made it), every requirement is evaluated
+    again, and each call carries the reviewer's note. A reviewer's decision
+    on an entry is kept, as on any re-evaluation.
+
+    PR 59 (decision 16, D15): the run is read before each requirement. Once
+    it has ended, the node returns {"run_ended": True} only (no task write:
+    the run's ending skipped the task), and route_after_specialist_join ends
+    the graph.
     """
     workflow_run_id = uuid.UUID(state["workflow_run_id"])
     tender_id = uuid.UUID(state["tender_id"])
     task_id = uuid.UUID(state["task_id"])
+    send_back = await load_send_back(state, "compliance_review")
+    reviewer_note = None if send_back is None else send_back.note
 
     await start_task(task_id)
     async with UnitOfWork() as uow:
@@ -75,6 +97,8 @@ async def compliance_analysis_node(state: SpecialistTaskState) -> dict:
         evaluated = 0
         skipped = 0
         for requirement in requirements:
+            # D15: outside the per-item try below, which would swallow it.
+            await raise_if_run_ended(workflow_run_id)
             try:
                 await evaluate_compliance_for_requirement(
                     client,
@@ -82,6 +106,7 @@ async def compliance_analysis_node(state: SpecialistTaskState) -> dict:
                     requirement.id,
                     workflow_run_id=workflow_run_id,
                     task_id=task_id,
+                    reviewer_note=reviewer_note,
                 )
                 evaluated += 1
             except RequirementNotFoundError:
@@ -119,6 +144,8 @@ async def compliance_analysis_node(state: SpecialistTaskState) -> dict:
             )
             await uow.commit()
 
+    except RunEndedError:
+        return {"run_ended": True}
     except Exception as exc:
         async with UnitOfWork() as uow:
             await uow.workflow.mark_task_failed(task_id, error_code=type(exc).__name__)
@@ -149,9 +176,19 @@ async def compliance_gate_node(state: TenderState) -> dict:
     Otherwise unchanged in shape from the original design: deterministic
     gate_key from plan_version, create the gate row only on genuine first
     creation, interrupt(), route on the human's decision.
+
+    PR 59 (B10): Request changes is a send-back (send_back_update: status
+    running_specialists); route_after_compliance_gate takes the loop through
+    the cost check to the one specialist, and the join returns here. The
+    reopened review is a new row keyed ":sb-n"; its approval clears
+    send_back, and Team and Pricing then open as on any run.
     """
     workflow_run_id = uuid.UUID(state["workflow_run_id"])
-    gate_key = derive_gate_key("compliance_review", state["plan_version"])
+    gate_key = derive_gate_key(
+        "compliance_review",
+        state["plan_version"],
+        reopened_send_back_number(state, "compliance_review"),
+    )
 
     if await is_cancelled(workflow_run_id):
         return {"status": "rejected"}
@@ -174,7 +211,7 @@ async def compliance_gate_node(state: TenderState) -> dict:
                 ],
                 # Plan item 73: shared with the gates API's live counts.
                 summary=await gate_summary_service.compliance_review_summary(uow, tender_id),
-            )
+            ) | reopened_payload_fields(state, "compliance_review")
             gate = await uow.gates.create(
                 gate_id=gate_id,
                 tender_id=tender_id,
@@ -199,12 +236,9 @@ async def compliance_gate_node(state: TenderState) -> dict:
         await sync_run_status(workflow_run_id, "rejected")
         return {"status": "rejected"}
     if decision_payload["decision"] == "request_changes":
-        # Same posture as reject - do not advance to resource_selection_gate.
-        # route_after_compliance_gate routes "changes_requested" to END,
-        # same as "rejected". Does not yet re-open this gate for a
-        # corrective resubmission - see final_gate_node's identical note.
-        await sync_run_status(workflow_run_id, "changes_requested")
-        return {"status": "changes_requested"}
+        update = send_back_update("compliance_review", gate.id, decision_payload)
+        await sync_run_status(workflow_run_id, update["status"])
+        return update
 
     # No status write on approve - resource_selection_gate_node, the next
     # node in this same un-Send()'d continuation, sets its own
@@ -213,4 +247,4 @@ async def compliance_gate_node(state: TenderState) -> dict:
     # applied to specialist_join_node: two plain-edge-chained nodes both
     # writing "status" in one continuous, non-Send()-separated execution
     # can land in the same LangGraph superstep and collide.
-    return {}
+    return approved_update(state, "compliance_review")

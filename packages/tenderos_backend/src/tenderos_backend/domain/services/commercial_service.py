@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 
 from tenderos_backend.agents.commercial.explain_findings import explain_finding
@@ -213,6 +214,8 @@ async def evaluate_commercial_for_tender(
     workflow_run_id: uuid.UUID | None = None,
     task_id: uuid.UUID | None = None,
     operation_id: uuid.UUID | None = None,
+    reviewer_note: str | None = None,
+    before_each_call: Callable[[], Awaitable[None]] | None = None,
 ) -> list[PricingFinding]:
     """The full pipeline: ingest every pricing workbook of this tender, run
     every deterministic check across all of them together
@@ -231,6 +234,16 @@ async def evaluate_commercial_for_tender(
     PR 57b: list_for_tender answers current versions only, so a replaced
     workbook is not priced. A finding on a later version's sheet has its
     workbook in its identity (pricing_checks.finding_fingerprint).
+
+    PR 59 (B10, D12): on a Pricing send-back the node passes the reviewer's
+    `reviewer_note`. The deterministic checks run again in full; a finding
+    already stored is reused by fingerprint exactly as on any re-check, so
+    its explanation, severity and any person's resolution are kept, and
+    only a finding that is new is explained, with the note.
+
+    PR 59 (D15): `before_each_call` is awaited before each new finding's
+    explanation (a stored finding costs nothing and is not checked). The
+    commercial node passes its run check; whatever it raises passes through.
     """
     async with UnitOfWork() as uow:
         documents = await uow.documents.list_for_tender(tender_id)
@@ -271,6 +284,8 @@ async def evaluate_commercial_for_tender(
             persisted.append(stored)
             continue
 
+        if before_each_call is not None:
+            await before_each_call()
         explanation = await explain_finding(
             client,
             model,
@@ -279,6 +294,7 @@ async def evaluate_commercial_for_tender(
             workflow_run_id=workflow_run_id,
             task_id=task_id,
             operation_id=operation_id,
+            reviewer_note=reviewer_note,
         )
         async with UnitOfWork() as uow:
             # Checked again: a concurrent run (the workflow's commercial step

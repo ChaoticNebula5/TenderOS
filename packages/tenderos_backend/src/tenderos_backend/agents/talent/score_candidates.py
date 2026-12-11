@@ -9,7 +9,11 @@ from tenderos_backend.agents.llm.client import (
     trace_measurements,
 )
 from tenderos_backend.agents.prompts.loader import bundle_version, load_prompt
-from tenderos_backend.agents.prompts.untrusted_content import wrap_untrusted_content
+from tenderos_backend.agents.prompts.untrusted_content import (
+    reviewer_note_system_prompt,
+    wrap_reviewer_note,
+    wrap_untrusted_content,
+)
 from tenderos_backend.agents.schemas.talent import CandidateScoring
 from tenderos_backend.db.unit_of_work import UnitOfWork
 
@@ -128,6 +132,7 @@ async def score_candidate(
     tender_id: uuid.UUID,
     workflow_run_id: uuid.UUID | None = None,
     task_id: uuid.UUID | None = None,
+    reviewer_note: str | None = None,
 ) -> CandidateScoring:
     """E5's per-candidate scoring call - one role, one candidate, one call
     (mirrors propose_compliance's one-requirement-per-call shape). Returns
@@ -137,10 +142,18 @@ async def score_candidate(
     kept separate for the same reason compliance's invariant enforcement
     is separate from propose_compliance - the LLM-calling code stays a
     thin, swappable-provider layer.
+
+    PR 59 (B10, D11): `reviewer_note`, on a Team send-back, is fenced at the
+    top of the user prompt and the system prompt gains the reviewer
+    fragment. Gap visibility is still enforced one layer up. Without a note,
+    both prompts are the first pass's, byte for byte.
     """
     system_prompt = load_prompt(_AGENT_NAME)
     role_text = _render_role(role_name, min_experience_years, required_skills, required_certs)
     user_prompt = f"ROLE:\n{role_text}\n\nCANDIDATE:\n{_render_candidate(profile, evidence)}"
+    if reviewer_note is not None:
+        system_prompt = reviewer_note_system_prompt(system_prompt)
+        user_prompt = f"{wrap_reviewer_note(reviewer_note)}\n\n{user_prompt}"
     try:
         llm_result = await call_with_repair(
             client,

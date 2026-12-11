@@ -48,10 +48,19 @@ async def readiness_generation_node(state: TenderState) -> dict:
 
     await sync_run_status(workflow_run_id, "generating_readiness")
 
+    # PR 59 (B10): entering readiness means no send-back is pending, by
+    # whichever path the run got here: the reopened Final check approved, or
+    # a Final check send-back's red-team pass that left no critical finding
+    # (that path reopens no review, so no gate decision clears send_back).
+    # Cleared on both returns below, so final_gate always opens with
+    # send_back None. PR 60's sign-off cascade reaches readiness the same way.
     try:
         result = await evaluate_readiness(tender_id)
     except Exception as exc:
         logger.exception("readiness evaluation failed for tender %s", tender_id)
-        return {"degraded_stages": [f"readiness_generation:{type(exc).__name__}"]}
+        return {
+            "degraded_stages": [f"readiness_generation:{type(exc).__name__}"],
+            "send_back": None,
+        }
 
-    return {"readiness_report_id": str(result.report_id)}
+    return {"readiness_report_id": str(result.report_id), "send_back": None}

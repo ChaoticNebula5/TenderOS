@@ -25,9 +25,13 @@ from tenderos_api.dependencies import (
 from tenderos_api.errors import (
     GateAlreadyDecidedError,
     GateTargetUpdatesError,
+    NoteTooLongError,
     OrgAccessDeniedError,
     ReadinessChangedError,
     ReadinessNotWaivedError,
+    SendBackLimitReachedError,
+    SendBackNoteRequiredError,
+    SendBackNotOfferedError,
     WaiverReasonRequiredError,
 )
 from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
@@ -170,8 +174,13 @@ def _gate_to_response(
     deciders: Sequence[tuple[User, Role]] = (),
     can_decide: bool = False,
     blockers: Sequence[ReadinessBlocker] | None = None,
+    allowed_decisions: list[str] | None = None,
 ) -> GateResponse:
     response_class = _GATE_TYPE_TO_RESPONSE_CLASS[gate.gate_type]
+    # PR 59: a reopened review's payload names the gate that was sent back
+    # and the send-back number (the gate node writes both, step 5); a first
+    # opening has neither.
+    reopened_from = gate.request_payload.get("reopened_from")
     extra = {} if live_summary is None else {"live_summary": live_summary}
     summary = gate.request_payload.get("summary", {})
     if blockers is not None:
@@ -195,7 +204,11 @@ def _gate_to_response(
             status=gate.status,
             targets=gate.request_payload.get("targets", []),
             summary=summary,
-            allowed_decisions=gate.request_payload.get("allowed_decisions", []),
+            allowed_decisions=(
+                allowed_decisions
+                if allowed_decisions is not None
+                else gate.request_payload.get("allowed_decisions", [])
+            ),
             decision_payload=gate.decision_payload,
             decided_by=gate.decided_by,
             decided_by_name=decided_by_name,
@@ -207,6 +220,8 @@ def _gate_to_response(
             can_decide=can_decide,
             requested_at=gate.requested_at,
             decided_at=gate.decided_at,
+            reopened_from_gate_id=UUID(reopened_from) if reopened_from else None,
+            send_back_number=gate.request_payload.get("send_back_number"),
             **extra,
         ),
     )
@@ -240,6 +255,7 @@ async def _gate_responses(
     async with unit_of_work(uow) as session_uow:
         names = await display_names([*(g.decided_by for g in gates), *blocker_people], session_uow)
         deciders = await gate_service.deciders_by_gate_type(session_uow, organization_id)
+        allowed = await gate_service.allowed_decisions_by_gate(session_uow, list(gates))
     responses = []
     for gate in gates:
         live_summary = await gate_summary_service.live_summary(gate) if live_counts else None
@@ -250,6 +266,7 @@ async def _gate_responses(
                 decided_by_name=names.get(gate.decided_by) if gate.decided_by else None,
                 deciders=deciders[gate.gate_type],
                 can_decide=gate_service.can_decide(caller_role, gate),
+                allowed_decisions=allowed[gate.id],
                 blockers=(
                     [blocker_view(stored, names) for stored in stored_blockers[gate.id]]
                     if gate.id in stored_blockers
@@ -312,6 +329,11 @@ async def decide_gate(
     # or written; an empty list, the spec's example payload, is accepted.
     if body.target_updates:
         raise GateTargetUpdatesError()
+    # PR 59 (D6): refused here too, before readiness is read or generated for
+    # a final approval, so a refused request stores no report. record_decision
+    # checks it again for any other caller.
+    if body.notes is not None and len(body.notes) > gate_service.NOTE_MAX_CHARS:
+        raise NoteTooLongError(gate_service.NOTE_MAX_CHARS)
     tender = await tender_service.get_tender(gate.tender_id)
     if tender is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found")
@@ -434,5 +456,15 @@ async def decide_gate(
     except gate_service.TenderStateMovedError as exc:
         _log_readiness_changed(gate, VERSION_MOVED, latest, fresh)
         raise ReadinessChangedError() from exc
+    # PR 59 (B10): the send-back refusals. Nothing was written for any of
+    # them, and the idempotency dependency releases the key.
+    except gate_service.NoteTooLongError as exc:
+        raise NoteTooLongError(gate_service.NOTE_MAX_CHARS) from exc
+    except gate_service.SendBackNoteRequiredError as exc:
+        raise SendBackNoteRequiredError() from exc
+    except gate_service.SendBackNotOfferedError as exc:
+        raise SendBackNotOfferedError() from exc
+    except gate_service.SendBackLimitReachedError as exc:
+        raise SendBackLimitReachedError(exc.limit) from exc
 
     return answers[-1]

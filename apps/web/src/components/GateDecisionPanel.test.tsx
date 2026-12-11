@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -515,16 +515,19 @@ describe("decision buttons", () => {
     expect(onDecided).toHaveBeenCalledWith(complianceReviewGate());
   });
 
+  // PR 59: a review's Request changes is a send-back and needs a note, so
+  // this test types one (before PR 59 it clicked with none).
   it("request_changes sends decision: request_changes", async () => {
     const user = userEvent.setup();
     decideGate.mockResolvedValue(complianceReviewGate());
     render(<GateDecisionPanel gate={complianceReviewGate()} onDecided={vi.fn()} />);
 
+    await user.type(screen.getByLabelText("Notes (optional)"), "check the ISO entry");
     await user.click(screen.getByRole("button", { name: "Request changes" }));
 
     expect(decideGate).toHaveBeenCalledWith(
       BASE.gate_id,
-      expect.objectContaining({ decision: "request_changes" }),
+      expect.objectContaining({ decision: "request_changes", notes: "check the ISO entry" }),
       expect.any(String),
     );
   });
@@ -974,6 +977,8 @@ describe("restyle batch 3: status, decided line, busy state", () => {
     );
     render(<GateDecisionPanel gate={complianceReviewGate()} onDecided={vi.fn()} />);
 
+    // PR 59: a send-back needs a note (before PR 59 none was typed).
+    await user.type(screen.getByLabelText("Notes (optional)"), "check the ISO entry");
     await user.click(screen.getByRole("button", { name: "Request changes" }));
 
     expect(screen.getByRole("button", { name: "Request changes" })).toHaveAttribute(
@@ -994,5 +999,129 @@ describe("restyle batch 3: status, decided line, busy state", () => {
     expect(screen.getByRole("button", { name: "Approve" })).toHaveClass("btn--primary");
     expect(screen.getByRole("button", { name: "Request changes" })).toHaveClass("btn--secondary");
     expect(screen.getByRole("button", { name: "Reject" })).toHaveClass("btn--danger");
+  });
+});
+
+// PR 59 (B10): a review's Request changes sends the run back with the note.
+describe("send-back", () => {
+  it("does not send a review back with no note, and says why", async () => {
+    const user = userEvent.setup();
+    render(<GateDecisionPanel gate={complianceReviewGate()} onDecided={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "Request changes" }));
+
+    expect(decideGate).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Sending a review back needs a note. Say what to look at again.",
+    );
+  });
+
+  it("still sends sign-off's Request changes with no note (it ends the run, until PR 60)", async () => {
+    const user = userEvent.setup();
+    decideGate.mockResolvedValue(finalReadinessGate({ ready: true }));
+    render(<GateDecisionPanel gate={finalReadinessGate({ ready: true })} onDecided={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "Request changes" }));
+
+    expect(decideGate).toHaveBeenCalledWith(
+      BASE.gate_id,
+      expect.objectContaining({ decision: "request_changes", notes: null }),
+      expect.any(String),
+    );
+  });
+
+  it("says a review needs a note to be sent back, only where it can be", () => {
+    const { unmount } = render(
+      <GateDecisionPanel gate={complianceReviewGate()} onDecided={vi.fn()} />,
+    );
+    expect(screen.getByText(/sends this review back to be done again/)).toBeInTheDocument();
+    unmount();
+
+    render(<GateDecisionPanel gate={finalReadinessGate({ ready: true })} onDecided={vi.fn()} />);
+    expect(screen.queryByText(/sends this review back to be done again/)).toBeNull();
+  });
+
+  it("offers no Request changes, and no hint, when the run is at its send-back limit", () => {
+    render(
+      <GateDecisionPanel
+        gate={{ ...complianceReviewGate(), allowed_decisions: ["approve", "reject"] }}
+        onDecided={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "Request changes" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();
+    expect(screen.queryByText(/sends this review back to be done again/)).toBeNull();
+  });
+
+  it.each([
+    [422, "NOTE_TOO_LONG", "The note is too long. Keep it to 2000 characters."],
+    [409, "SEND_BACK_LIMIT_REACHED", "This run's reviews have been sent back 3 times, its limit."],
+  ])("shows the server's message for %s %s", async (status, code, message) => {
+    const user = userEvent.setup();
+    decideGate.mockRejectedValue(new apiClient.ApiError(status, { error: { code, message } }));
+    render(<GateDecisionPanel gate={complianceReviewGate()} onDecided={vi.fn()} />);
+
+    await user.type(screen.getByLabelText("Notes (optional)"), "look again");
+    await user.click(screen.getByRole("button", { name: "Request changes" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  });
+
+  it("caps the note at the server's limit", () => {
+    render(<GateDecisionPanel gate={complianceReviewGate()} onDecided={vi.fn()} />);
+    expect(screen.getByLabelText("Notes (optional)")).toHaveAttribute("maxlength", "2000");
+  });
+
+  it("says a reopened review was sent back, and a first opening says nothing", () => {
+    const { unmount } = render(
+      <GateDecisionPanel
+        gate={{ ...complianceReviewGate(), send_back_number: 2, reopened_from_gate_id: "g-1" }}
+        onDecided={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText("Sent back for changes and opened again (send-back 2)."),
+    ).toBeInTheDocument();
+    unmount();
+
+    render(<GateDecisionPanel gate={complianceReviewGate()} onDecided={vi.fn()} />);
+    expect(screen.queryByText(/opened again/)).toBeNull();
+  });
+
+  it("says who sent a reopened review back and the note, read from the sent-back gate", async () => {
+    getGate.mockResolvedValue({
+      ...complianceReviewGate(),
+      gate_id: "g-1",
+      status: "changes_requested",
+      decided_by_name: "Asha Rao",
+      decision_payload: { decision: "request_changes", notes: "Check the ISO expiry dates." },
+    });
+    render(
+      <GateDecisionPanel
+        gate={{ ...complianceReviewGate(), send_back_number: 1, reopened_from_gate_id: "g-1" }}
+        onDecided={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText("Sent back by Asha Rao with this note:")).toBeInTheDocument();
+    expect(screen.getByText("Check the ISO expiry dates.", { exact: false })).toBeInTheDocument();
+    expect(getGate).toHaveBeenCalledWith("g-1");
+  });
+
+  it("keeps the sent-back line alone when the sent-back gate cannot be read", async () => {
+    getGate.mockRejectedValue(new TypeError("Failed to fetch"));
+    render(
+      <GateDecisionPanel
+        gate={{ ...complianceReviewGate(), send_back_number: 1, reopened_from_gate_id: "g-1" }}
+        onDecided={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(getGate).toHaveBeenCalledWith("g-1"));
+    expect(
+      screen.getByText("Sent back for changes and opened again (send-back 1)."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/with this note/)).toBeNull();
   });
 });

@@ -9,6 +9,7 @@ from tenderos_backend.db.models.workflow import ApprovalGate, WorkflowRun
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import workflow_service
 from tenderos_backend.orchestration import routing
+from tenderos_backend.orchestration.gates import SEND_BACK_GATE_TYPES, SEND_BACK_STEPS
 from tenderos_backend.orchestration.nodes import (
     commercial,
     compliance,
@@ -243,13 +244,36 @@ async def test_gate_node_request_changes_does_not_advance(module, node, gate_typ
     advanced the run (at final_gate, all the way to "ready"). Parameterized
     across all six gate types, not just final_gate, since the same bug was
     structurally identical in each.
+
+    PR 59 (B10): the five reviews now send the run back. The node returns
+    the send-back (this gate, the number record_decision gave it, which the
+    resume delivers in the decision) and the step it runs again as status,
+    writes that step to the run, and the run stays active: still not an
+    advance (test_route_after_gate_halts_the_graph_on_request_changes pins
+    that the router takes the loop). Sign-off keeps the behaviour below
+    until PR 60 (D14). Before PR 59 all six asserted the sign-off case.
     """
     monkeypatch.setattr(
-        module, "interrupt", lambda payload: {"decision": "request_changes", "notes": "fix this"}
+        module,
+        "interrupt",
+        lambda payload: {"decision": "request_changes", "notes": "fix this", "send_back_number": 1},
     )
     run = await _make_run()
 
     result = await node(_base_state(run))
+
+    if gate_type in SEND_BACK_GATE_TYPES:
+        async with UnitOfWork() as uow:
+            [gate] = await uow.gates.list_for_run(run.id)
+            sent_back = await uow.workflow.get_run(run.id)
+        assert result == {
+            "status": SEND_BACK_STEPS[gate_type],
+            "send_back": {"gate_type": gate_type, "gate_id": str(gate.id), "number": 1},
+        }
+        assert sent_back is not None
+        assert sent_back.status == "running" and sent_back.completed_at is None
+        assert sent_back.step == SEND_BACK_STEPS[gate_type]
+        return
 
     assert result == {"status": "changes_requested"}, (
         f"{gate_type} gate advanced on request_changes instead of halting: {result}"
@@ -279,28 +303,53 @@ async def test_gate_node_request_changes_does_not_advance(module, node, gate_typ
 
 
 @pytest.mark.parametrize(
-    ("route_fn", "advance_target"),
+    ("route_fn", "advance_target", "gate_type"),
     [
-        (routing.route_after_requirement_gate, "cost_budget_gate"),
-        (routing.route_after_compliance_gate, "resource_selection_gate"),
-        (routing.route_after_resource_selection_gate, "commercial_approval_gate"),
-        (routing.route_after_commercial_approval_gate, "proposal_drafting"),
-        (routing.route_after_finding_gate, "readiness_generation"),
+        (routing.route_after_requirement_gate, "cost_budget_gate", "requirement_review"),
+        (routing.route_after_compliance_gate, "resource_selection_gate", "compliance_review"),
+        (
+            routing.route_after_resource_selection_gate,
+            "commercial_approval_gate",
+            "resource_selection",
+        ),
+        (
+            routing.route_after_commercial_approval_gate,
+            "proposal_drafting",
+            "commercial_approval",
+        ),
+        (routing.route_after_finding_gate, "readiness_generation", "finding_resolution"),
     ],
 )
-async def test_route_after_gate_halts_the_graph_on_request_changes(route_fn, advance_target):
+async def test_route_after_gate_halts_the_graph_on_request_changes(
+    route_fn, advance_target, gate_type
+):
     """The node-level test above proves the node itself doesn't silently
     approve; this proves the graph itself doesn't either - a route_after_*
     function that still only checked "rejected" would send
     "changes_requested" down the same advance_target edge every approve
     takes. final_gate has no route_after function (add_edge("final_gate",
     END) is unconditional) so it isn't part of this table.
+
+    PR 59 (B10): a send-back is not an advance either. With the state the
+    node now returns on Request changes, every router sends the run to the
+    cost check (the loop's first stop, D5), never to advance_target. The
+    halt on "changes_requested" is kept: it is still the status a stopped
+    run carries. For the requirement review the loop and the advance share
+    the cost check; route_after_cost_budget_gate tells them apart by
+    send_back (tests/unit/test_cost_budget_routing.py).
     """
     halted = route_fn({"status": "changes_requested"})
     advanced = route_fn({"status": "approved"})
+    sent_back = route_fn(
+        {
+            "status": SEND_BACK_STEPS[gate_type],
+            "send_back": {"gate_type": gate_type, "gate_id": "g", "number": 1},
+        }
+    )
 
     assert halted == END
     assert advanced == advance_target
+    assert sent_back == "cost_budget_gate"
 
 
 async def test_requirement_gate_node_rejection_routes_to_rejected(monkeypatch):

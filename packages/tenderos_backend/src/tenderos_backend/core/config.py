@@ -173,6 +173,16 @@ class Settings(BaseSettings):
     # pass is a paid compliance or drafting pass and another red team.
     max_revisions: int = Field(default=2, ge=0, le=5)
 
+    # PR 59 (item 66's B10, decision 7, D6): how many times one run's reviews
+    # may be sent back (Request changes, which runs the review's step again
+    # and reopens it). The next send-back is refused with 409
+    # SEND_BACK_LIMIT_REACHED; Approve and Stop stay offered. A run stores the
+    # value it was created with (workflow_runs.max_send_backs, migration 062),
+    # as it does max_revisions. 3 is the item's suggestion; 5 is a ceiling
+    # against a loop, since each send-back is a paid pass of its step. 0
+    # turns send-back off for new runs.
+    max_send_backs: int = Field(default=3, ge=0, le=5)
+
     # PR 56: how many manual analysis operations (a compliance check of one
     # requirement, a re-run of a failed reanalysis) one bid may have created
     # in any 24 hours; the next request is refused with 429

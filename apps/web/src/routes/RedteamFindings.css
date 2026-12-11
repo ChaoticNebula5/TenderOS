@@ -62,6 +62,15 @@
   }
 }
 
+/* PR 59: a finding whose claim a redraft left behind. A label line above
+   the text, in the quieter ink, so the finding still reads first. */
+.redteam__earlier {
+  display: block;
+  margin-bottom: var(--space-1);
+  color: var(--ink-2);
+  font-size: var(--text-label);
+}
+
 /* A resolved row's resolution note (polish pass), in the actions column -
    a .cell-actions cell, which is nowrap and 1% wide. The note wraps
    normally and has its own width, so a long note neither widens the column

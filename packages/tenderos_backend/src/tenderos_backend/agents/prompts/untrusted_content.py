@@ -19,6 +19,8 @@ through this function before the result goes into a user_prompt string, in
 place of the raw f-string interpolation each site currently does.
 """
 
+from tenderos_backend.agents.prompts.loader import load_prompt
+
 
 # TODO(human): implement wrap_untrusted_content.
 #
@@ -92,3 +94,29 @@ def wrap_untrusted_content(label: str, content: str) -> str:
     )
 
     return "\n".join([instruction, opening_delimiter, neutralized_content, closing_delimiter])
+
+
+# PR 59 (B10, D7): a send-back's note. A person typed it, so it is no more
+# trusted than a document's text: it goes in the user prompt only, inside its
+# own fence, and the system prompt gains reviewer_note.md, which says what the
+# fence holds (reviewer_note_system_prompt below). The fence carries no
+# instruction line of its own, unlike a document's: that fragment is it.
+REVIEWER_NOTE_OPEN = "<<<BEGIN_REVIEWER_NOTE>>>"
+REVIEWER_NOTE_CLOSE = "<<<END_REVIEWER_NOTE>>>"
+
+
+def wrap_reviewer_note(note: str) -> str:
+    """The note between its fence lines. Every `<<<` and `>>>` inside it is
+    neutralised as wrap_untrusted_content does a document's, so a note can
+    neither close its own fence early nor open a document fence: the fence
+    lines appear exactly once each."""
+    neutralized = note.replace("<<<", "[[[").replace(">>>", "]]]")
+    return "\n".join([REVIEWER_NOTE_OPEN, neutralized, REVIEWER_NOTE_CLOSE])
+
+
+def reviewer_note_system_prompt(system_prompt: str) -> str:
+    """A send-back call's system prompt: the agent's own, then the bundle's
+    reviewer_note.md fragment. Never the note itself, which is only ever in
+    the user prompt (wrap_reviewer_note). The first pass does not call this,
+    so its system prompt, and its cache key, stay the bundle's text alone."""
+    return f"{system_prompt}\n\n{load_prompt('reviewer_note')}"

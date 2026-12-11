@@ -25,6 +25,11 @@ class WorkflowRunResponse(BaseModel):
     step: str | None = None
     revision_count: int = 0
     max_revisions: int | None = None
+    # PR 59 (B10): the run's reviews sent back so far (its gates in
+    # changes_requested; the route counts them) and the limit it started
+    # with. Defaulted for a replayed body cached before PR 59.
+    send_back_count: int = 0
+    max_send_backs: int | None = None
 
     model_config = {"from_attributes": True}
 

@@ -19,6 +19,14 @@ def test_halts_on_rejection():
 
 def test_halts_on_changes_requested():
     assert route_after_cost_budget_gate(_state(status="changes_requested")) == END
+    # PR 59: the halt is checked before send_back, so a run stopped inside
+    # a send-back loop ends rather than running the review's step again.
+    # Before PR 59 this test had only the line above.
+    send_back = {"gate_type": "compliance_review", "gate_id": "g", "number": 1}
+    assert route_after_cost_budget_gate(_state(status="rejected", send_back=send_back)) == END
+    assert (
+        route_after_cost_budget_gate(_state(status="changes_requested", send_back=send_back)) == END
+    )
 
 
 def test_first_pass_goes_to_specialist_dispatch():

@@ -25,7 +25,10 @@ from tenderos_backend.orchestration.nodes.requirement import requirement_gate_no
 from tenderos_backend.orchestration.nodes.requirement_extraction import (
     requirement_extraction_node,
 )
-from tenderos_backend.orchestration.nodes.specialist_dispatch import dispatch_specialists
+from tenderos_backend.orchestration.nodes.specialist_dispatch import (
+    dispatch_specialists,
+    specialist_dispatch_node,
+)
 from tenderos_backend.orchestration.nodes.specialist_join import specialist_join_node
 from tenderos_backend.orchestration.nodes.supervisor_node import supervisor_node
 from tenderos_backend.orchestration.nodes.talent import (
@@ -37,7 +40,9 @@ from tenderos_backend.orchestration.routing import (
     route_after_compliance_gate,
     route_after_cost_budget_gate,
     route_after_finding_gate,
+    route_after_proposal_drafting,
     route_after_red_team,
+    route_after_requirement_extraction,
     route_after_requirement_gate,
     route_after_resource_selection_gate,
     route_after_specialist_join,
@@ -49,7 +54,7 @@ from tenderos_backend.orchestration.state import TenderState
 def build_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
     builder = StateGraph(TenderState)
 
-    builder.add_node("specialist_dispatch", lambda _state: {})
+    builder.add_node("specialist_dispatch", specialist_dispatch_node)
     builder.add_node("load_context", load_context_node)
     builder.add_node("supervisor", supervisor_node)
     builder.add_node("requirement_extraction", requirement_extraction_node)
@@ -73,7 +78,12 @@ def build_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
     builder.add_edge(START, "load_context")
     builder.add_edge("load_context", "supervisor")
     builder.add_edge("supervisor", "requirement_extraction")
-    builder.add_edge("requirement_extraction", "requirement_gate")
+    # PR 59 (decision 16): requirement_extraction -> requirement_gate and
+    # proposal_drafting -> project_graph are conditional now (below), as is
+    # specialist_join's, so a step that found its run ended stops the graph
+    # there instead of handing its partial result to the next node.
+    # project_graph -> red_team stays a plain edge: neither node returns
+    # run_ended, and the flag never reaches them.
     # compliance_analysis/talent_analysis/commercial_analysis (all Send()-
     # dispatched) flow straight to specialist_join, same shape for all
     # three branches - the three post-join gates (compliance_gate,
@@ -98,7 +108,7 @@ def build_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
     # constraint has no 'proposal_review' value, and R2's own topology
     # places proposal_subgraph before the finding/readiness gates, not
     # gated itself) - a plain node, same shape as specialist_join/final_gate.
-    builder.add_edge("proposal_drafting", "project_graph")
+    # proposal_drafting -> project_graph: conditional since PR 59, below.
     # project_graph (B10) is the next fixed step in R2's own topology
     # diagram (proposal_subgraph -> project_graph -> red_team), confirmed
     # independently by R4's task_type enum (graph_projection is a real task
@@ -116,6 +126,16 @@ def build_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
     builder.add_edge("final_gate", END)
 
     builder.add_conditional_edges(
+        "requirement_extraction",
+        route_after_requirement_extraction,
+        {"requirement_gate": "requirement_gate", END: END},
+    )
+    builder.add_conditional_edges(
+        "proposal_drafting",
+        route_after_proposal_drafting,
+        {"project_graph": "project_graph", END: END},
+    )
+    builder.add_conditional_edges(
         "requirement_gate",
         route_after_requirement_gate,
         {
@@ -132,10 +152,14 @@ def build_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
     # pass, or a specialist-bound revision) or proposal_drafting (a
     # proposal-only revision) - see cost_budget.py's own docstring for why
     # both matter to B2.4's stop condition, not just the dominant-cost one.
+    # PR 59 (B10): a send-back's loop is gate -> cost_budget_gate -> the
+    # review's step -> the same gate, reopened. requirement_extraction is
+    # the third target here: a requirements send-back's step.
     builder.add_conditional_edges(
         "cost_budget_gate",
         route_after_cost_budget_gate,
         {
+            "requirement_extraction": "requirement_extraction",
             "specialist_dispatch": "specialist_dispatch",
             "proposal_drafting": "proposal_drafting",
             END: END,
@@ -146,6 +170,7 @@ def build_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
         route_after_compliance_gate,
         {
             "resource_selection_gate": "resource_selection_gate",
+            "cost_budget_gate": "cost_budget_gate",
             END: END,
         },
     )
@@ -154,6 +179,7 @@ def build_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
         route_after_resource_selection_gate,
         {
             "commercial_approval_gate": "commercial_approval_gate",
+            "cost_budget_gate": "cost_budget_gate",
             END: END,
         },
     )
@@ -162,15 +188,22 @@ def build_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
         route_after_commercial_approval_gate,
         {
             "proposal_drafting": "proposal_drafting",
+            "cost_budget_gate": "cost_budget_gate",
             END: END,
         },
     )
+    # PR 59: a specialist send-back's join returns to that specialist's own
+    # gate (all three gates are targets), and a specialist that found its
+    # run ended stops the graph here (END).
     builder.add_conditional_edges(
         "specialist_join",
         route_after_specialist_join,
         {
             "compliance_gate": "compliance_gate",
+            "resource_selection_gate": "resource_selection_gate",
+            "commercial_approval_gate": "commercial_approval_gate",
             "proposal_drafting": "proposal_drafting",
+            END: END,
         },
     )
     # B11's bounded revision loop. review_router (R2's diagram) is
@@ -200,6 +233,7 @@ def build_graph(checkpointer: BaseCheckpointSaver) -> CompiledStateGraph:
         route_after_finding_gate,
         {
             "readiness_generation": "readiness_generation",
+            "cost_budget_gate": "cost_budget_gate",
             END: END,
         },
     )

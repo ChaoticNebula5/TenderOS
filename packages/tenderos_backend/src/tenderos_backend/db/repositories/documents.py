@@ -577,7 +577,11 @@ class DocumentRepository:
         return list(result.scalars().all())
 
     async def list_chunks_for_tender(
-        self, tender_id: uuid.UUID, document_ids: list[uuid.UUID] | None = None
+        self,
+        tender_id: uuid.UUID,
+        document_ids: list[uuid.UUID] | None = None,
+        *,
+        already_extracted: bool = False,
     ) -> list[DocumentChunk]:
         # PR 51: `document_ids` limits the list to those documents: a
         # requirement extraction's retry reads exactly the documents its
@@ -618,6 +622,15 @@ class DocumentRepository:
             query = query.where(Document.id.in_(document_ids))
         else:
             query = query.where(Document.superseded_at.is_(None))
+        # PR 59 (B10, D9): a Requirements send-back reads only text an
+        # earlier extraction read. It keeps requirements alone and marks
+        # every chunk it reads, so a chunk never extracted (a document added
+        # or replaced since, a reprocess's new text) would lose its
+        # submission items and clarifications for good and drop out of
+        # readiness's "not read". Here, in the one query, so the send-back's
+        # first read and a resume of its frozen list filter alike.
+        if already_extracted:
+            query = query.where(DocumentChunk.extracted_by_task_id.is_not(None))
         result = await self._session.execute(query)
         return list(result.scalars().all())
 

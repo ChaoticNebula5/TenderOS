@@ -225,6 +225,13 @@ export function RedteamFindings() {
                     </span>
                   </td>
                   <td className="redteam__text">
+                    {/* PR 59: a redraft (a send-back's in place, or a new
+                        version) leaves this finding's claim behind; the next
+                        full red-team pass closes it. Cell 2 is not read by
+                        the spec, and this adds no button. */}
+                    {finding.claim && !finding.claim.current && (
+                      <span className="redteam__earlier">From an earlier draft</span>
+                    )}
                     <span className="redteam__text-inner">{finding.finding_text}</span>
                   </td>
                   <td>{finding.resolved ? "yes" : "no"}</td>

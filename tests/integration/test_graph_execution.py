@@ -246,17 +246,38 @@ async def test_repeating_same_gate_decision_is_idempotent():
     assert len(result.scalars().all()) == 1, "a replayed decision must not double-enqueue a resume"
 
 
+async def _run_to_sign_off(registered, run):
+    """Start the run and approve every review before sign-off, as the smoke
+    test above does; returns the pending sign-off gate. Whichever review the
+    run waits at is approved, until sign-off is the one waiting: the run, not
+    this helper, decides the order."""
+    await run_workflow(str(run.id))
+    for _ in range(10):
+        async with UnitOfWork() as uow:
+            gates = await uow.gates.list_for_run(run.id)
+        pending = [g for g in gates if g.status == "pending"]
+        assert len(pending) == 1, "the run waits at exactly one review"
+        if pending[0].gate_type == "final_readiness":
+            return pending[0]
+        await _approve(registered, pending[0])
+        await resume_workflow(str(run.id), str(pending[0].id))
+    raise AssertionError("the run did not reach sign-off")
+
+
 async def test_request_changes_ends_the_run_and_frees_the_tender():
     """Plan item 71 (decision 0093), through the real graph and the real
     resume job: a Request changes decision ends the run with the terminal
     status changes_requested. Before, the run read waiting_for_human for
     good, holding the tender's one active run (observed in the item 66 walk:
-    no Start processing, no cancel, never reaped)."""
+    no Start processing, no cancel, never reaped).
+
+    PR 59: at sign-off. The five reviews before it send the run back to a
+    step instead (test_requirements_send_back_through_the_real_graph below);
+    sign-off's Request changes still ends the run until PR 60 (D14). Before
+    PR 59 this test decided the requirement review."""
     registered, run = await _make_run()
-    await run_workflow(str(run.id))
-    async with UnitOfWork() as uow:
-        gate = (await uow.gates.list_for_run(run.id))[0]
-    assert gate.gate_type == "requirement_review"
+    gate = await _run_to_sign_off(registered, run)
+    assert gate.gate_type == "final_readiness"
 
     await gate_service.record_decision(
         gate_id=gate.id,
@@ -298,6 +319,64 @@ async def test_request_changes_ends_the_run_and_frees_the_tender():
         created_by=registered.user.id,
     )
     assert again.status == "queued"
+
+
+async def test_requirements_send_back_through_the_real_graph():
+    """PR 59 (B10), through the real graph, the real decision path and the
+    real resume job: Request changes on the requirement review runs
+    extraction again as its own task and reopens the review as a new row
+    (key ":sb-1", payload naming the gate it reopens); the run waits there,
+    active. Approving the reopened review clears the send-back and the run
+    goes on to the specialists and the Compliance review, as on any run."""
+    registered, run = await _make_run()
+    await run_workflow(str(run.id))
+    async with UnitOfWork() as uow:
+        [first] = await uow.gates.list_for_run(run.id)
+    assert first.gate_type == "requirement_review"
+
+    await gate_service.record_decision(
+        gate_id=first.id,
+        organization_id=registered.organization.id,
+        decided_by=registered.user.id,
+        decision="request_changes",
+        notes="The annex was missed.",
+    )
+    await resume_workflow(str(run.id), str(first.id))
+
+    async with UnitOfWork() as uow:
+        waiting = await uow.workflow.get_run(run.id)
+        gates = await uow.gates.list_for_run(run.id)
+        redo = await uow.workflow.get_task_by_key(
+            run.id, f"requirement_extraction:{run.id}:send-back-1"
+        )
+        original = await uow.workflow.get_task_by_key(run.id, f"requirement_extraction:{run.id}")
+    assert waiting is not None and waiting.status == "waiting_for_human"
+    assert waiting.step == "awaiting_requirement_review"
+    assert [(g.gate_type, g.status) for g in gates] == [
+        ("requirement_review", "changes_requested"),
+        ("requirement_review", "pending"),
+    ]
+    reopened = gates[1]
+    assert reopened.gate_key == f"{first.gate_key}:sb-1"
+    assert reopened.request_payload["reopened_from"] == str(first.id)
+    assert reopened.request_payload["send_back_number"] == 1
+    assert redo is not None and redo.status == "completed"
+    assert original is not None and original.status == "completed"
+
+    await _approve(registered, reopened)
+    await resume_workflow(str(run.id), str(reopened.id))
+
+    async with UnitOfWork() as uow:
+        gates = await uow.gates.list_for_run(run.id)
+    assert [g.gate_type for g in gates] == [
+        "requirement_review",
+        "requirement_review",
+        "compliance_review",
+    ]
+    async with get_checkpointer() as checkpointer:
+        graph = build_graph(checkpointer)
+        snapshot = await graph.aget_state({"configurable": {"thread_id": run.langgraph_thread_id}})
+    assert snapshot.values.get("send_back") is None
 
 
 async def test_resume_continues_the_same_thread_not_a_new_workflow():

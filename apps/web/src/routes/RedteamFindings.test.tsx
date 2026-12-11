@@ -293,6 +293,43 @@ describe("RedteamFindings (restyle batch 5)", () => {
   });
 });
 
+describe("findings on a claim a redraft left behind (PR 59)", () => {
+  const claimPlace = (current: boolean) => ({
+    claim_id: "c1",
+    section_id: "s1",
+    section_name: "Technical Approach",
+    section_version: 1,
+    span_start: null,
+    span_end: null,
+    position_status: "located",
+    retired: !current,
+    current,
+  });
+
+  it("marks only a finding whose claim is not current, in cell 2, with no button and the spec's cells kept", async () => {
+    listRedteamFindings.mockResolvedValue([
+      finding("f1", { claim: claimPlace(true) }),
+      finding("f2", { claim: claimPlace(false) }),
+      finding("f3"),
+    ]);
+    renderScreen();
+    await screen.findByText("Finding f3.");
+    const body = screen.getAllByRole("row").slice(1);
+
+    // textContent joins the label's span and the text's span with no space.
+    expect(body.map((row) => cells(row)[2])).toEqual([
+      "Finding f1.",
+      "From an earlier draftFinding f2.",
+      "Finding f3.",
+    ]);
+    for (const row of body) {
+      expect(cells(row)[0]).toBe("deselected_fact_in_use");
+      expect(cells(row)[3]).toBe("no");
+    }
+    expect(screen.getAllByRole("button", { name: /Resolve/ })).toHaveLength(3);
+  });
+});
+
 // Stale-tender guard (Stage 2 review): the re-read after a finished run can
 // answer after the user has moved to another tender. The component stays
 // mounted across the tenderId change, as in App.tsx's own routing.

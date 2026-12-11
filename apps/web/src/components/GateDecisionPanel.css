@@ -118,3 +118,16 @@
   max-width: 60ch;
   margin: 0 0 var(--space-4);
 }
+
+/* PR 59: a review a send-back reopened says so, under its badge. */
+.gate-panel__reopened {
+  margin: var(--space-2) 0 0;
+  color: var(--ink-2);
+}
+
+/* PR 59: under the notes, on a review that can be sent back. */
+.gate-panel__hint {
+  max-width: 60ch;
+  margin: 0 0 var(--space-4);
+  color: var(--ink-2);
+}

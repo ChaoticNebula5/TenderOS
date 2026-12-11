@@ -166,6 +166,10 @@ class BidRunSummary(BaseModel):
     step: str | None
     revision_count: int
     max_revisions: int
+    # PR 59 (B10): the run's reviews sent back so far (its gates in
+    # changes_requested) and the limit it started with (max_send_backs).
+    send_back_count: int
+    max_send_backs: int
     started_at: datetime | None
     completed_at: datetime | None
     extraction: ExtractionProgress | None

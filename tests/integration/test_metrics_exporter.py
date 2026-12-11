@@ -281,6 +281,7 @@ async def test_the_stale_graph_flag_and_the_gate_waits_read_what_they_say():
                 prompt_bundle_version="test",
                 model_config_json={},
                 max_revisions=2,  # PR 51: a run states its limit (create_run writes the setting)
+                max_send_backs=3,  # PR 59: and its send-back limit, the same way
             )
         )
         await uow.session.flush()
@@ -390,6 +391,7 @@ async def _seed() -> _Seeded:
                 model_config_json={},
                 current_job_at=job_at,
                 max_revisions=2,  # PR 51: a run states its limit (create_run writes the setting)
+                max_send_backs=3,  # PR 59: and its send-back limit, the same way
             )
             if created is not None:
                 row.created_at = created

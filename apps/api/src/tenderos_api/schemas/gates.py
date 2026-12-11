@@ -154,6 +154,11 @@ class GateDecider(BaseModel):
 #     type, by name; the same whatever the gate's status.
 #   can_decide: the gate is pending AND the caller's role may decide its type
 #     (gate_service.can_decide says what it deliberately ignores).
+# PR 59 (B10): a review reopened by a send-back names the gate that was sent
+# back and its send-back number (1 for the run's first); both null on a
+# gate's first opening, and on a body stored before PR 59. allowed_decisions
+# is computed on each read: the cost gate never offers request_changes, and
+# a review whose run is at its send-back limit no longer does.
 class _GateResponseBase(BaseModel):
     gate_id: UUID
     workflow_run_id: UUID
@@ -168,6 +173,8 @@ class _GateResponseBase(BaseModel):
     can_decide: bool = False
     requested_at: datetime
     decided_at: datetime | None
+    reopened_from_gate_id: UUID | None = None
+    send_back_number: int | None = None
 
 
 # Six subclasses, discriminated on gate_type, rather than one flat model

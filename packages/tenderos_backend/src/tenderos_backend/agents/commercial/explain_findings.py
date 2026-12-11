@@ -8,7 +8,11 @@ from tenderos_backend.agents.llm.client import (
     trace_measurements,
 )
 from tenderos_backend.agents.prompts.loader import bundle_version, load_prompt
-from tenderos_backend.agents.prompts.untrusted_content import wrap_untrusted_content
+from tenderos_backend.agents.prompts.untrusted_content import (
+    reviewer_note_system_prompt,
+    wrap_reviewer_note,
+    wrap_untrusted_content,
+)
 from tenderos_backend.agents.schemas.commercial import FindingExplanation
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services.pricing_checks import PricingFindingDraft
@@ -72,6 +76,7 @@ async def explain_finding(
     workflow_run_id: uuid.UUID | None = None,
     task_id: uuid.UUID | None = None,
     operation_id: uuid.UUID | None = None,
+    reviewer_note: str | None = None,
 ) -> FindingExplanation:
     """E6's explanation call - one deterministic finding, one call, mirrors
     propose_compliance/score_candidate's one-call-per-target shape. Note
@@ -81,9 +86,19 @@ async def explain_finding(
     since it never has them to paraphrase. commercial_service.py combines
     this output with the PricingFindingDraft it was generated from when
     persisting - this function does not touch the database.
+
+    PR 59 (B10, D12): `reviewer_note`, on a Pricing send-back, is fenced at
+    the top of the user prompt and the system prompt gains the reviewer
+    fragment. Only a finding that is new on the send-back pass gets here: a
+    stored finding is reused by fingerprint one layer up and is never
+    explained again. Without a note, both prompts are the first pass's,
+    byte for byte.
     """
     system_prompt = load_prompt(_AGENT_NAME)
     user_prompt = _render_finding(finding)
+    if reviewer_note is not None:
+        system_prompt = reviewer_note_system_prompt(system_prompt)
+        user_prompt = f"{wrap_reviewer_note(reviewer_note)}\n\n{user_prompt}"
     try:
         llm_result = await call_with_repair(
             client,

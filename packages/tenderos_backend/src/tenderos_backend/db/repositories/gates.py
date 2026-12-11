@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Sequence
 
 from sqlalchemy import exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -87,6 +88,48 @@ class GateRepository:
             .order_by(ApprovalGate.requested_at)
         )
         return list(result.scalars().all())
+
+    async def count_sent_back(self, workflow_run_id: uuid.UUID, gate_types: Sequence[str]) -> int:
+        """PR 59 (B10, D6): how many times this run's reviews have been
+        sent back: its gates of `gate_types` (the caller passes
+        orchestration.gates.SEND_BACK_GATE_TYPES) in changes_requested. A
+        sign-off's Request changes ends the run and is not a send-back, so
+        its type is not among them. The send-back count is derived, never
+        stored. record_decision reads it after locking the gate being
+        decided; a run has at most one pending gate, so no other send-back of
+        the same run can commit in between. No lock on the run's row (see
+        record_decision's lock-order note)."""
+        result = await self._session.execute(
+            select(func.count())
+            .select_from(ApprovalGate)
+            .where(
+                ApprovalGate.workflow_run_id == workflow_run_id,
+                ApprovalGate.gate_type.in_(gate_types),
+                ApprovalGate.status == "changes_requested",
+            )
+        )
+        return int(result.scalar_one())
+
+    async def count_sent_back_by_run(
+        self, workflow_run_ids: list[uuid.UUID], gate_types: Sequence[str]
+    ) -> dict[uuid.UUID, int]:
+        """count_sent_back for several runs in one query (the gate and run
+        responses), every run present, 0 where none was sent back."""
+        counts = dict.fromkeys(workflow_run_ids, 0)
+        if not workflow_run_ids:
+            return counts
+        result = await self._session.execute(
+            select(ApprovalGate.workflow_run_id, func.count())
+            .where(
+                ApprovalGate.workflow_run_id.in_(workflow_run_ids),
+                ApprovalGate.gate_type.in_(gate_types),
+                ApprovalGate.status == "changes_requested",
+            )
+            .group_by(ApprovalGate.workflow_run_id)
+        )
+        for run_id, count in result.all():
+            counts[run_id] = int(count)
+        return counts
 
     async def close_pending_for_run(self, workflow_run_id: uuid.UUID) -> list[uuid.UUID]:
         """Close every pending gate of a run (its cancel), and return their

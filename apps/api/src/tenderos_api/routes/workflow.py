@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from tenderos_backend.db.models.outbox import OutboxEvent
 from tenderos_backend.db.models.user import User
-from tenderos_backend.db.models.workflow import WorkflowTask
+from tenderos_backend.db.models.workflow import WorkflowRun, WorkflowTask
 from tenderos_backend.domain.services import tender_service, workflow_service
 from tenderos_backend.orchestration.retry import PROVIDER_RETRY_ERROR_CODES
 
@@ -166,7 +166,19 @@ async def list_workflow_runs(
     tender_id: UUID, current_user: User = Depends(require_permission("view_workflow"))
 ) -> list[WorkflowRunResponse]:
     runs = await workflow_service.list_workflow_runs(tender_id)
-    return [WorkflowRunResponse.model_validate(r, from_attributes=True) for r in runs]
+    return await _run_responses(runs)
+
+
+async def _run_responses(runs: list[WorkflowRun]) -> list[WorkflowRunResponse]:
+    """PR 59 (B10): the runs as responses, each with its send-back count,
+    from one count query for the list."""
+    counts = await workflow_service.send_back_counts([run.id for run in runs])
+    return [
+        WorkflowRunResponse.model_validate(run, from_attributes=True).model_copy(
+            update={"send_back_count": counts[run.id]}
+        )
+        for run in runs
+    ]
 
 
 @router.get("/workflow-runs/{run_id}", response_model=WorkflowRunResponse)
@@ -176,7 +188,8 @@ async def get_workflow_run(
     run = await workflow_service.get_workflow_run(run_id)
     if run is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow run not found")
-    return WorkflowRunResponse.model_validate(run, from_attributes=True)
+    [response] = await _run_responses([run])
+    return response
 
 
 @router.get("/workflow-runs/{run_id}/tasks", response_model=list[WorkflowTaskResponse])
@@ -246,4 +259,5 @@ async def cancel_workflow_run(
     )
     if cancelled is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow run not found")
-    return WorkflowRunResponse.model_validate(cancelled, from_attributes=True)
+    [response] = await _run_responses([cancelled])
+    return response

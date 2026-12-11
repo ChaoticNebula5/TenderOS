@@ -9,7 +9,11 @@ from tenderos_backend.agents.llm.client import (
     trace_measurements,
 )
 from tenderos_backend.agents.prompts.loader import bundle_version, load_prompt
-from tenderos_backend.agents.prompts.untrusted_content import wrap_untrusted_content
+from tenderos_backend.agents.prompts.untrusted_content import (
+    reviewer_note_system_prompt,
+    wrap_reviewer_note,
+    wrap_untrusted_content,
+)
 from tenderos_backend.agents.schemas.proposal import (
     PositionedClaimDraft,
     ProposalSectionAnswer,
@@ -27,8 +31,10 @@ _PARAGRAPH_BREAK = "\n\n"
 # prompt describes the answer's shape, so a later bundle bump without a
 # matching change here must fail before any call, not pair a prompt with a
 # schema it does not describe. tests/unit/test_drafting_answer.py pins that
-# bundle.yaml's version is in this tuple.
-ANSWER_SCHEMA_BUNDLES: tuple[str, ...] = ("v2",)
+# bundle.yaml's version is in this tuple. PR 59: v3 holds v2's drafting
+# prompt byte for byte (tests/unit/test_prompt_bundle_v3.py), so the schema
+# still matches it.
+ANSWER_SCHEMA_BUNDLES: tuple[str, ...] = ("v2", "v3")
 
 
 class PromptBundleMismatchError(RuntimeError):
@@ -212,6 +218,7 @@ async def draft_section(
     workflow_run_id: uuid.UUID | None = None,
     task_id: uuid.UUID | None = None,
     operation_id: uuid.UUID | None = None,
+    reviewer_note: str | None = None,
 ) -> ProposalSectionDraft:
     """E7's proposal-drafting call - one section, its own narrow grounded
     fact bundle, one call. Returns the LLM's raw draft unmodified; it does
@@ -224,6 +231,11 @@ async def draft_section(
     section_draft_from_answer joins them into the content, each claim a
     PositionedClaimDraft at its sentence's place. Refuses, before any call,
     a prompt bundle the answer schema was not written for.
+
+    PR 59 (B10, D13): `reviewer_note`, on a Final check send-back, is fenced
+    at the top of the user prompt and the system prompt gains the reviewer
+    fragment. Without a note, both prompts are the first pass's (and
+    build_user_prompt's, which the drafting eval sends), byte for byte.
     """
     live_bundle = bundle_version()
     if live_bundle not in ANSWER_SCHEMA_BUNDLES:
@@ -233,6 +245,9 @@ async def draft_section(
         )
     system_prompt = load_prompt(_AGENT_NAME)
     user_prompt = build_user_prompt(section_name, section_guidance, facts)
+    if reviewer_note is not None:
+        system_prompt = reviewer_note_system_prompt(system_prompt)
+        user_prompt = f"{wrap_reviewer_note(reviewer_note)}\n\n{user_prompt}"
     try:
         llm_result = await call_with_repair(
             client,

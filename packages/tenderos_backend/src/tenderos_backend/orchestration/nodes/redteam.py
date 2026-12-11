@@ -8,12 +8,20 @@ from tenderos_backend.agents.llm.factory import build_llm_client
 from tenderos_backend.core.config import settings
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import gate_summary_service
+from tenderos_backend.domain.services.proposal_service import kept_sections_in_uow
 from tenderos_backend.domain.services.redteam_service import (
     map_finding_to_corrective_task,
     run_red_team,
 )
 from tenderos_backend.domain.services.workflow_service import is_cancelled, sync_run_status
-from tenderos_backend.orchestration.gates import build_gate_payload, derive_gate_key
+from tenderos_backend.orchestration.gates import (
+    approved_update,
+    build_gate_payload,
+    derive_gate_key,
+    reopened_payload_fields,
+    reopened_send_back_number,
+    send_back_update,
+)
 from tenderos_backend.orchestration.state import TenderState
 
 logger = logging.getLogger(__name__)
@@ -165,9 +173,20 @@ async def finding_gate_node(state: TenderState) -> dict:
     than "reject"), which is what makes the revision loop provably bounded
     independent of the budget check itself: no decision value sent here can
     ever re-enter specialist_dispatch/red_team.
+
+    PR 59 (B10, decision 7): Request changes is now the one edge back, a
+    send-back (send_back_update: status drafting) through the cost check to
+    a redraft, the graph projection and the red team; the per-run send-back
+    limit bounds it, not max_revisions, and revision_count does not move.
+    The red team then returns here if critical findings are left (a new row
+    keyed ":sb-n"), else goes to readiness. The reopened payload also lists
+    kept_sections (D13): the sections the redraft kept because a person
+    edited or approved them, so a note about one of them can be acted on by
+    hand.
     """
     workflow_run_id = uuid.UUID(state["workflow_run_id"])
-    gate_key = derive_gate_key("finding_resolution", state["plan_version"])
+    reopened = reopened_send_back_number(state, "finding_resolution")
+    gate_key = derive_gate_key("finding_resolution", state["plan_version"], reopened)
 
     if await is_cancelled(workflow_run_id):
         return {"status": "rejected"}
@@ -191,7 +210,9 @@ async def finding_gate_node(state: TenderState) -> dict:
                 ],
                 # Plan item 73: shared with the gates API's live counts.
                 summary=await gate_summary_service.finding_resolution_summary(uow, tender_id),
-            )
+            ) | reopened_payload_fields(state, "finding_resolution")
+            if reopened is not None:
+                payload["kept_sections"] = await kept_sections_in_uow(uow, tender_id)
             gate = await uow.gates.create(
                 gate_id=gate_id,
                 tender_id=tender_id,
@@ -210,11 +231,8 @@ async def finding_gate_node(state: TenderState) -> dict:
         await sync_run_status(workflow_run_id, "rejected")
         return {"status": "rejected"}
     if decision_payload["decision"] == "request_changes":
-        # Same posture as reject - do not advance to final_gate.
-        # route_after_finding_gate routes "changes_requested" to END, same
-        # as "rejected". Does not yet re-open this gate for a corrective
-        # resubmission - see final_gate_node's identical note.
-        await sync_run_status(workflow_run_id, "changes_requested")
-        return {"status": "changes_requested"}
+        update = send_back_update("finding_resolution", gate.id, decision_payload)
+        await sync_run_status(workflow_run_id, update["status"])
+        return update
 
-    return {}
+    return approved_update(state, "finding_resolution")

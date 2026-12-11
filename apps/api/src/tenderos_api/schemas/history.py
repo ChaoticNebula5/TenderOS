@@ -70,6 +70,7 @@ HistoryActionKey = Literal[
     "proposal_section_edited",
     "redteam_finding_resolved",
     "review_decided",
+    "review_sent_back",
     "pricing_finding_resolved",
     "pricing_unit_set",
 ]
