@@ -603,6 +603,10 @@ jobs:
       # orjson is loaded but not called: test_graph_execution.py passed with
       # orjson.loads and orjson.dumps replaced by functions that raise and
       # log (2026-12-11: 14 passed, 0 calls).
+      # At the expiry: once orjson has a fixed release, upgrade to it and drop
+      # the ignores, after checking its release date and that PyPI shows it
+      # published by Trusted Publishing from orjson's own repository; if none
+      # exists, re-check TenderOS's exposure before moving the date.
       - run: |
           uv run pip-audit \
             --ignore-vuln PYSEC-2026-4403 \
@@ -612,7 +616,7 @@ jobs:
         run: |
           today=$(date -u +%Y-%m-%d)
           if [[ ! "$today" < "2027-01-11" ]]; then
-            echo "::error::The pip-audit ignores for orjson (PYSEC-2026-4403, PYSEC-2026-4405, PYSEC-2026-4406) expired on 2027-01-11 (UTC) and need a re-check: if orjson has a fixed release, upgrade to it and remove the ignores (decision 15); otherwise re-check that TenderOS still does not reach orjson before moving the date."
+            echo "::error::The pip-audit ignores for orjson (PYSEC-2026-4403, PYSEC-2026-4405, PYSEC-2026-4406) expired on 2027-01-11 (UTC) and need a re-check: once orjson has a fixed release, upgrade to it and remove the ignores, after checking its release date and that PyPI shows it published by Trusted Publishing from orjson's own repository; if none exists, re-check that TenderOS still does not reach orjson before moving the date."
             exit 1
           fi
           echo "orjson ignores in force until 2027-01-10 (UTC); today is $today"
