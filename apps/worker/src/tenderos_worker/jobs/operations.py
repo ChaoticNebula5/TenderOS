@@ -38,7 +38,9 @@ from tenderos_backend.domain.services import (
     operation_service,
     proposal_service,
     redteam_service,
+    submission_pack_service,
 )
+from tenderos_backend.submission_pack import build
 
 from tenderos_worker.jobs import reanalysis
 
@@ -72,6 +74,15 @@ _FAILURES: dict[str, str] = {
     ),
     # A re-run whose claim ended EVALUATION_FAILED.
     "EVALUATION_FAILED": "Some compliance answers could not be worked out again. Try again.",
+    # PR 61, the submission pack's two endings by name.
+    "PACK_FILE_MISSING": (
+        "A file this pack needs is missing from storage, or is not the file that was "
+        "uploaded. Upload it again, then build the pack again."
+    ),
+    "PACK_TOO_LARGE": (
+        "The files this pack would hold are larger than allowed. Remove or replace large "
+        "files, then build the pack again."
+    ),
 }
 
 
@@ -203,11 +214,30 @@ async def _run_reanalysis_rerun(operation: AsyncOperation) -> None:
         raise OperationFailedError("EVALUATION_FAILED")
 
 
-# kind -> the work. Every kind in async_operation.OPERATION_KINDS has one.
-_HANDLERS: dict[str, Callable[[AsyncOperation], Awaitable[None]]] = {
+async def _run_submission_pack(operation: AsyncOperation) -> bool:
+    """PR 61: build the bid's submission pack (submission_pack_service). No
+    model call (D19). It finishes its own operation, in the transaction that
+    publishes the pack (D4), so it returns True: run_operation must not
+    finish it again. A lost claim also returns True: nothing is left to do,
+    and the service has deleted its object."""
+    try:
+        await submission_pack_service.build_submission_pack(operation)
+    except submission_pack_service.PackTooLargeError as exc:
+        raise OperationFailedError("PACK_TOO_LARGE") from exc
+    except build.PackFileMissingError as exc:
+        raise OperationFailedError("PACK_FILE_MISSING") from exc
+    return True
+
+
+# kind -> the work. Every kind in async_operation.OPERATION_KINDS has one
+# (tests/unit/test_operation_kind_tables.py). A handler that returns True
+# has finished its operation itself (the submission pack); the others
+# return None and run_operation finishes theirs.
+_HANDLERS: dict[str, Callable[[AsyncOperation], Awaitable[bool | None]]] = {
     "redteam_run": _run_redteam,
     "proposal_generation": _run_proposal_generation,
     "commercial_validation": _run_commercial_validation,
+    "submission_pack": _run_submission_pack,
     "compliance_check": _run_compliance_check,
     "reanalysis_rerun": _run_reanalysis_rerun,
 }
@@ -268,7 +298,7 @@ async def run_operation(operation_id: str) -> None:
     assert operation.claim_token is not None
 
     try:
-        await handler(operation)
+        finished_by_handler = await handler(operation)
     except JobTimeoutException:
         # PR 33 (user decision): RQ's timeout landing inside the work's own
         # code is a timeout, not an internal error. It goes on to
@@ -289,6 +319,8 @@ async def run_operation(operation_id: str) -> None:
         await _fail(operation, code)
         return
 
+    if finished_by_handler:
+        return
     finished = await operation_service.finish_operation(op_id, operation.claim_token, "succeeded")
     if not finished:
         logger.warning(
@@ -329,6 +361,10 @@ def run_operation_job(operation_id: str) -> None:
                 and await _fail(operation, "JOB_TIMEOUT")
             ):
                 await operation_service.record_failed_redteam_pass_after_timeout(operation.id)
+            # PR 61: a pack build killed after its upload leaves an object
+            # no row names, unless the kill landed after its publish.
+            if operation is not None and operation.kind == "submission_pack":
+                await submission_pack_service.delete_unpublished_object(operation)
 
         asyncio.run(_recover())
         raise

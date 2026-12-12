@@ -35,6 +35,13 @@ class Settings(BaseSettings):
     s3_region: str = "us-east-1"
 
     max_upload_size_mb: int = 50
+    # PR 61 (D5): the most a submission pack may copy from storage, the sum
+    # of its résumés, matched documents and pricing workbooks, checked from
+    # the rows' sizes before any file is read (PACK_TOO_LARGE). A design
+    # number: today's largest pack is 1.6 MiB, and 200 MB is four of the
+    # largest uploads; the build streams through a temporary file, so the
+    # worker's memory does not grow with it.
+    submission_pack_max_mb: int = Field(default=200, gt=0)
 
     # Phase 4 plan item 55 (decision 0082): outbox retention, design numbers.
     # The outbox dispatcher's cleanup deletes a dispatched event this many

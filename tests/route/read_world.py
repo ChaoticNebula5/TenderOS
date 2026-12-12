@@ -10,6 +10,7 @@ answer 200 for a permitted role rather than 409 or 404: a read that fails in
 its body for every role would hide a missing permission behind its own error.
 """
 
+import hashlib
 import io
 import uuid
 from dataclasses import dataclass
@@ -21,7 +22,11 @@ from readiness_facts import project_and_review
 from tenderos_backend.core.enums import Role
 from tenderos_backend.db.storage import storage
 from tenderos_backend.db.unit_of_work import UnitOfWork
-from tenderos_backend.domain.services import knowledge_service, readiness_service
+from tenderos_backend.domain.services import (
+    knowledge_service,
+    readiness_service,
+    submission_pack_service,
+)
 from tenderos_backend.orchestration.gates import build_gate_payload
 
 # Every role there is, from the enum: which roles exist is not a permission.
@@ -53,6 +58,9 @@ class ReadWorld:
     # capability, the two kinds of operation that have a target.
     compliance_check_operation_id: str
     reanalysis_rerun_operation_id: str
+    # PR 61: a queued submission pack build. The world's users only read, so
+    # the document writes it refuses while queued are never tried here.
+    submission_pack_operation_id: str
     employee_id: str
     resume_project_id: str
     capability_id: str
@@ -98,6 +106,8 @@ async def _org_document(org_id: uuid.UUID, doc_type: str, filename: str) -> uuid
 
 
 _FILE_BYTES = b"%PDF-1.7\nread world file\n%%EOF\n"
+# PR 61: an empty zip (its end-of-central-directory record alone).
+_PACK_BYTES = b"PK\x05\x06" + bytes(18)
 
 
 async def _stored_document(
@@ -276,7 +286,12 @@ async def build_read_world(client: TestClient, register_actor, add_member_with_r
         )
 
         operations = {}
-        for kind in ("redteam_run", "proposal_generation", "commercial_validation"):
+        for kind in (
+            "redteam_run",
+            "proposal_generation",
+            "commercial_validation",
+            "submission_pack",
+        ):
             operation = await uow.operations.create_queued(
                 org, tender_uuid, kind, uuid.UUID(admin_user_id)
             )
@@ -304,6 +319,31 @@ async def build_read_world(client: TestClient, register_actor, add_member_with_r
     await project_and_review(tender_uuid)
     await readiness_service.evaluate_readiness(tender_uuid)
 
+    # PR 61: a stored pack with a real object behind it, so both pack reads
+    # answer 200 for a permitted role. Written as the queued build's row
+    # rather than built: the world's files carry made-up hashes, which a
+    # real build refuses (PACK_FILE_MISSING).
+    pack_operation = uuid.UUID(operations["submission_pack"])
+    pack_key = submission_pack_service.pack_storage_key(tender_uuid, pack_operation)
+    await storage.put(pack_key, _PACK_BYTES)
+    pack_basis = await submission_pack_service.pack_basis_now(tender_uuid)
+    async with UnitOfWork() as uow:
+        await uow.submission_packs.replace(
+            tender_uuid,
+            operation_id=pack_operation,
+            built_by=uuid.UUID(admin_user_id),
+            storage_key=pack_key,
+            file_size_bytes=len(_PACK_BYTES),
+            sha256=hashlib.sha256(_PACK_BYTES).hexdigest(),
+            state="not_signed_off",
+            sign_off_gate_id=None,
+            basis=pack_basis,
+            basis_hash=pack_basis["hash"],
+            changed_files=[],
+            manifest=[],
+        )
+        await uow.commit()
+
     return ReadWorld(
         org_id=org_id,
         admin_user_id=admin_user_id,
@@ -322,6 +362,7 @@ async def build_read_world(client: TestClient, register_actor, add_member_with_r
         commercial_operation_id=operations["commercial_validation"],
         compliance_check_operation_id=operations["compliance_check"],
         reanalysis_rerun_operation_id=operations["reanalysis_rerun"],
+        submission_pack_operation_id=operations["submission_pack"],
         employee_id=str(employee_item.id),
         resume_project_id=str(resume_project.id),
         capability_id=str(capability.id),

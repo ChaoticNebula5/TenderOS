@@ -65,6 +65,7 @@ from tenderos_api.routes import (
     reanalysis,
     redteam,
     requirements,
+    submission_pack,
     talent,
     tenders,
     workflow,
@@ -448,6 +449,7 @@ app.include_router(redteam.router)
 app.include_router(readiness.router)
 app.include_router(reanalysis.router)
 app.include_router(operations.router)
+app.include_router(submission_pack.router)
 
 
 @app.get("/health/live")

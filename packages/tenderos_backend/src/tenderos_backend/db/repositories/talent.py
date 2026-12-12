@@ -5,6 +5,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tenderos_backend.db.models.knowledge import Employee
 from tenderos_backend.db.models.requirement import Requirement
 from tenderos_backend.db.models.talent import (
     RoleMatch,
@@ -203,6 +204,26 @@ class TalentRepository:
             select(RoleMatch).where(RoleMatch.role_requirement_id == role_requirement_id)
         )
         return list(result.scalars().all())
+
+    async def selected_matches_for_tender(
+        self, tender_id: uuid.UUID
+    ) -> list[tuple[uuid.UUID, uuid.UUID, Employee | None]]:
+        """PR 61: every person a person selected for one of the bid's roles in
+        scope, as (role id, knowledge item id, employee row), in one
+        statement for the submission pack's team (in place of a read per
+        role). The employee row is None when the item has none. Unordered:
+        the caller sorts as drafting does."""
+        result = await self._session.execute(
+            select(RoleMatch.role_requirement_id, RoleMatch.employee_knowledge_item_id, Employee)
+            .join(RoleRequirement, RoleRequirement.id == RoleMatch.role_requirement_id)
+            .outerjoin(Employee, Employee.knowledge_item_id == RoleMatch.employee_knowledge_item_id)
+            .where(
+                RoleRequirement.tender_id == tender_id,
+                role_in_scope(),
+                RoleMatch.human_selected.is_(True),
+            )
+        )
+        return [(role_id, item_id, employee) for role_id, item_id, employee in result.all()]
 
     async def update_role_match(self, role_match_id: uuid.UUID, **fields: object) -> RoleMatch:
         match = await self._session.get(RoleMatch, role_match_id)

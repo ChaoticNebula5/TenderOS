@@ -13,9 +13,18 @@ from tenderos_backend.db.models.base import Base, CreatedAtMixin, UUIDPrimaryKey
 #
 # PR 56 (migration 058): two kinds that act on one row of the bid, named by
 # target_id: compliance_check on a requirement, reanalysis_rerun on a
-# knowledge item. The first three act on the whole bid and have no target
+# knowledge item. The bid-wide kinds act on the whole bid and have no target
 # (ck_async_operation_target holds both rules).
-BID_WIDE_OPERATION_KINDS = ("redteam_run", "proposal_generation", "commercial_validation")
+#
+# PR 61 (migration 063): submission_pack builds the bid's submission pack,
+# one zip, so it is bid-wide: one active per bid by uq_async_operation_active,
+# whose two null targets conflict (NULLS NOT DISTINCT).
+BID_WIDE_OPERATION_KINDS = (
+    "redteam_run",
+    "proposal_generation",
+    "commercial_validation",
+    "submission_pack",
+)
 TARGETED_OPERATION_KINDS = ("compliance_check", "reanalysis_rerun")
 OPERATION_KINDS = BID_WIDE_OPERATION_KINDS + TARGETED_OPERATION_KINDS
 OPERATION_STATUSES = ("queued", "running", "succeeded", "failed")

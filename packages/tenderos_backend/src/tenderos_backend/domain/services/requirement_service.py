@@ -48,6 +48,12 @@ class SubmissionItemNotFoundError(Exception):
     pass
 
 
+class SubmissionItemDocumentNotOnBidError(Exception):
+    """PR 61 (D17): the document a submission item would be matched to is
+    not a current document of the item's bid (another bid's, another
+    organisation's, a library document, an older version, or none)."""
+
+
 class CrossTenderOperationError(Exception):
     """Raised by merge when the given requirement_ids don't all belong to the
     same tender - merging across tenders would violate the tenant invariant
@@ -629,11 +635,27 @@ async def patch_submission_item(
     read would write nothing while its update overwrote a change committed
     in between (decision 0148's reason for leaving this writer alone then).
     A null matched_document_id in the request means "leave it", as before.
+
+    PR 61 (D17): a matched document must be a current document of the
+    item's own bid. Before, any id was taken, another organisation's
+    included, and the match then counted as a use of that document
+    (document_usage), refusing its removal in its own organisation. Checked
+    under the item's row lock, against the document as this transaction
+    reads it; a replace or remove of that document afterwards is the
+    replace's and remove's own rule (the match is flagged or refused).
     """
     async with UnitOfWork() as uow:
         item = await uow.requirements.get_submission_item_for_update(item_id)
         if item is None:
             raise SubmissionItemNotFoundError()
+        if matched_document_id is not None:
+            document = await uow.documents.get(matched_document_id)
+            if (
+                document is None
+                or document.tender_id != item.tender_id
+                or document.superseded_at is not None
+            ):
+                raise SubmissionItemDocumentNotOnBidError()
 
         before = {
             "status": item.status,

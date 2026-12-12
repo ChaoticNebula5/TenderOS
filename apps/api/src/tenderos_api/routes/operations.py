@@ -65,6 +65,9 @@ _KIND_ACTIONS = {
     # member reads, so every member may follow one.
     "compliance_check": "view_bid",
     "reanalysis_rerun": "view_bid",
+    # PR 61: a build produces the pack, which only view_submission_pack
+    # reads (pricing and personal details inside it).
+    "submission_pack": "view_submission_pack",
 }
 
 
@@ -75,6 +78,7 @@ OperationKind = Literal[
     "redteam_run",
     "proposal_generation",
     "commercial_validation",
+    "submission_pack",
     "compliance_check",
     "reanalysis_rerun",
 ]

@@ -49,6 +49,8 @@ logger = logging.getLogger(__name__)
 # them when they start.
 _PRICING_TASK_TYPE = "commercial_validation"
 _PRICING_OPERATION_KIND = "commercial_validation"
+# PR 61: the operation that copies the bid's files into its submission pack.
+_PACK_OPERATION_KIND = "submission_pack"
 
 
 class DocumentKindInvalidError(Exception):
@@ -75,6 +77,12 @@ class DocumentBeingReadError(Exception):
 class PricingCheckRunningError(Exception):
     """A pricing check listed the bid's workbooks when it started and is
     still running, and this change is to or from a workbook."""
+
+
+class SubmissionPackBuildingError(Exception):
+    """PR 61: a submission pack build is queued or running for the bid. It
+    lists the bid's files and then copies them, so a file may not be
+    removed, replaced or given another kind until it ends."""
 
 
 class NotAPricingWorkbookError(Exception):
@@ -503,9 +511,19 @@ async def _refuse_while_in_use(
       workbook: the check listed the bid's workbooks when it started. Either
       form of the check counts: the operation a person starts, and the
       commercial step of the bid's run.
+
+    PR 61: also a replace or a remove, not only a kind change (all three
+    call this under the bid's requirement-set lock), and one more moment,
+    for any kind: a submission pack build is queued or running. Its request
+    took the same lock when it created the operation, so a write that gets
+    the lock after that commit sees the operation here; the build's snapshot
+    and its copying of the files come later, and must find each file it
+    lists still stored and still of the kind it read.
     """
     if document.id in await uow.workflow.documents_being_read(tender_id):
         raise DocumentBeingReadError()
+    if await uow.operations.get_active(tender_id, _PACK_OPERATION_KIND) is not None:
+        raise SubmissionPackBuildingError()
     if DOC_TYPE_PRICING_WORKBOOK not in kinds:
         return
     if await uow.operations.get_active(tender_id, _PRICING_OPERATION_KIND) is not None:

@@ -101,6 +101,11 @@ HISTORY_ACTIONS: dict[str, Shown] = {
     TENDER_STATUS_ACTIONS["created"]: Shown("bid_reopened", "bid"),
     # The estimated value is a bid fact (PR 50), not pricing.
     TENDER_DETAILS_EDIT: Shown("bid_details_edited", "bid"),
+    # PR 61: a person asked for the bid's submission pack to be built. The
+    # request, written with its operation; every member may see that a pack
+    # was asked for, though only the bid manager and admin may open one.
+    # Its target is the bid, so it has no label.
+    "submission_pack_request": Shown("submission_pack_requested", "bid"),
     # Documents: every member's (decision 10), a workbook included. The
     # label is the file name; a document record holds no figure.
     "upload_client_docs": Shown("document_added", "documents"),
@@ -126,6 +131,10 @@ HISTORY_ACTIONS: dict[str, Shown] = {
     # TenderOS's own work. Checking pricing is every member's (PR 52, user):
     # no figure, and the commercial review it leads to is every member's.
     TASK_COMPLETED: Shown("work_finished", "tenderos_work"),
+    # PR 61: TenderOS built the bid's submission pack. That one was built,
+    # never what it holds: the row's after names its state and size, which
+    # this read does not serve. Its target is the bid, so no label.
+    "submission_pack_built": Shown("submission_pack_built", "tenderos_work"),
     # Requirements. A confirm sent without action= is stored as an edit.
     "requirement_confirm": Shown("requirement_confirmed", "requirements"),
     "requirement_reject": Shown("requirement_set_aside", "requirements"),
@@ -206,6 +215,9 @@ NOT_SHOWN: dict[str, str] = {
     # is the organization's access record, kept for whoever audits it.
     "document_file_open": "the organization's record of who opened a need-to-know file",
     "document_file_refuse": "the organization's record of who opened a need-to-know file",
+    # PR 61 (D12): who downloaded a bid's submission pack. An access record,
+    # like a file opening: kept for whoever audits it, not the bid's history.
+    "submission_pack_download": "an access record, like a file opening",
 }
 
 ACTION_KEYS: tuple[str, ...] = tuple(shown.key for shown in HISTORY_ACTIONS.values())

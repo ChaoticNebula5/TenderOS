@@ -41,6 +41,9 @@ PRICING = frozenset({"bid_manager", "commercial_reviewer", "approver", "admin"})
 TALENT_LIBRARY = frozenset({"bid_manager", "solution_architect", "talent_reviewer", "admin"})
 # PR 54: the roles that open a resume's file (view_personal_details).
 PERSONAL_DETAILS = frozenset({"bid_manager", "solution_architect", "talent_reviewer", "admin"})
+# PR 61: the submission pack holds pricing and personal details, so only the
+# roles in both PRICING and PERSONAL_DETAILS read it.
+SUBMISSION_PACK = frozenset({"bid_manager", "admin"})
 
 
 @dataclass(frozen=True)
@@ -317,6 +320,40 @@ READ_MATRIX: tuple[Read, ...] = (
         lambda w: f"/tenders/{w.tender_id}/operations",
         PRICING,
         params=lambda w: {"kind": "commercial_validation", "status": "active"},
+    ),
+    # PR 61: following a submission pack build is reading what it makes.
+    Read(
+        "GET",
+        "/tenders/{tender_id}/operations/active",
+        lambda w: f"/tenders/{w.tender_id}/operations/active",
+        SUBMISSION_PACK,
+        params=lambda w: {"kind": "submission_pack"},
+    ),
+    Read(
+        "GET",
+        "/tenders/{tender_id}/operations",
+        lambda w: f"/tenders/{w.tender_id}/operations",
+        SUBMISSION_PACK,
+        params=lambda w: {"kind": "submission_pack", "status": "active"},
+    ),
+    Read(
+        "GET",
+        "/operations/{operation_id}",
+        lambda w: f"/operations/{w.submission_pack_operation_id}",
+        SUBMISSION_PACK,
+    ),
+    # PR 61: the pack itself, what it is and its file.
+    Read(
+        "GET",
+        "/tenders/{tender_id}/submission-pack",
+        lambda w: f"/tenders/{w.tender_id}/submission-pack",
+        SUBMISSION_PACK,
+    ),
+    Read(
+        "GET",
+        "/tenders/{tender_id}/submission-pack/file",
+        lambda w: f"/tenders/{w.tender_id}/submission-pack/file",
+        SUBMISSION_PACK,
     ),
     Read(
         "GET",
