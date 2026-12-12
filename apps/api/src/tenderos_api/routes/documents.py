@@ -31,6 +31,7 @@ from tenderos_api.errors import (
     DocumentRestrictedError,
     DocumentSupersededAPIError,
     PricingCheckRunningAPIError,
+    SubmissionPackBuildingAPIError,
 )
 from tenderos_api.redaction import document_restricted_to, may_read_document
 from tenderos_api.schemas.documents import (
@@ -420,7 +421,8 @@ async def set_document_kind(
 
     The kind it already has writes nothing and answers 200, so no
     Idempotency-Key. 422 DOCUMENT_KIND_INVALID; 409 DOCUMENT_BEING_READ,
-    PRICING_CHECK_RUNNING and (PR 57b) DOCUMENT_SUPERSEDED; 404 for a
+    PRICING_CHECK_RUNNING, (PR 57b) DOCUMENT_SUPERSEDED and (PR 61)
+    SUBMISSION_PACK_BUILDING; 404 for a
     document that does not exist or is the library's.
     """
     may_leave = _may_leave_for(actor)
@@ -440,6 +442,8 @@ async def set_document_kind(
         raise DocumentBeingReadAPIError() from exc
     except document_service.PricingCheckRunningError as exc:
         raise PricingCheckRunningAPIError() from exc
+    except document_service.SubmissionPackBuildingError as exc:
+        raise SubmissionPackBuildingAPIError() from exc
     except document_service.DocumentSupersededError as exc:
         raise DocumentSupersededAPIError(str(exc.current_document_id)) from exc
     served = await _one(document_id) if changed is not None else None
@@ -506,8 +510,8 @@ async def replace_document(
     kind it has (or of `kind`); 404 for a document that does not exist or
     is the library's; 409 DOCUMENT_SUPERSEDED (details.current_document_id),
     DOCUMENT_DUPLICATE (details.document_id: these bytes are another
-    document of the bid), DOCUMENT_BEING_READ, PRICING_CHECK_RUNNING; 413;
-    415; 422 DOCUMENT_KIND_INVALID.
+    document of the bid), DOCUMENT_BEING_READ, PRICING_CHECK_RUNNING,
+    SUBMISSION_PACK_BUILDING (PR 61); 413; 415; 422 DOCUMENT_KIND_INVALID.
     """
     filename = file.filename or "upload"
     content = await _read_and_validate_upload(file, filename, file.content_type)
@@ -534,6 +538,8 @@ async def replace_document(
         raise DocumentBeingReadAPIError() from exc
     except document_service.PricingCheckRunningError as exc:
         raise PricingCheckRunningAPIError() from exc
+    except document_service.SubmissionPackBuildingError as exc:
+        raise SubmissionPackBuildingAPIError() from exc
     if replaced is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
     document, is_new = replaced
@@ -560,7 +566,7 @@ async def remove_document(
     (details.used_by counts each kind of pointer), DOCUMENT_SUPERSEDED,
     DOCUMENT_DUPLICATE (removing a replacement whose previous version's
     bytes are now another document of the bid), DOCUMENT_BEING_READ,
-    PRICING_CHECK_RUNNING.
+    PRICING_CHECK_RUNNING, SUBMISSION_PACK_BUILDING (PR 61).
     """
     try:
         removed = await document_service.remove_document(
@@ -581,6 +587,8 @@ async def remove_document(
         raise DocumentBeingReadAPIError() from exc
     except document_service.PricingCheckRunningError as exc:
         raise PricingCheckRunningAPIError() from exc
+    except document_service.SubmissionPackBuildingError as exc:
+        raise SubmissionPackBuildingAPIError() from exc
     if not removed:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
     return Response(status_code=status.HTTP_204_NO_CONTENT)

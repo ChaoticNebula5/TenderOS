@@ -1,11 +1,12 @@
 import uuid
 
 from sqlalchemy import ColumnElement, and_, exists, func, literal, select, update
-from sqlalchemy.dialects.postgresql import UUID, aggregate_order_by
+from sqlalchemy.dialects.postgresql import UUID, aggregate_order_by, distinct_on
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from tenderos_backend.db.models.compliance import EvidenceLink
 from tenderos_backend.db.models.proposal import (
     CLAIM_POSITION_LOCATED,
     ProposalClaim,
@@ -106,6 +107,19 @@ class ProposalRepository:
     ) -> list[ProposalSection]:
         result = await self._session.execute(
             select(ProposalSection).where(ProposalSection.tender_id == tender_id)
+        )
+        return list(result.scalars().all())
+
+    async def latest_sections_for_tender(self, tender_id: uuid.UUID) -> list[ProposalSection]:
+        """PR 61: the latest version of each of the bid's sections, by name,
+        in one statement (the submission pack's proposal). The highest
+        version per name is the one uq_proposal_section_version makes
+        unique, so there is no tie."""
+        result = await self._session.execute(
+            select(ProposalSection)
+            .where(ProposalSection.tender_id == tender_id)
+            .ext(distinct_on(ProposalSection.section_name))
+            .order_by(ProposalSection.section_name, ProposalSection.version.desc())
         )
         return list(result.scalars().all())
 
@@ -344,6 +358,25 @@ class ProposalRepository:
             )
         )
         return list(result.scalars().all())
+
+    async def evidence_link_ids_for_claims(
+        self, claim_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, list[uuid.UUID]]:
+        """PR 61: each claim's evidence link ids, oldest link first (created_at,
+        then id), in one statement for every claim of the submission pack's
+        evidence index. Every requested claim is a key, [] with no evidence."""
+        found: dict[uuid.UUID, list[uuid.UUID]] = {claim_id: [] for claim_id in claim_ids}
+        if not claim_ids:
+            return found
+        result = await self._session.execute(
+            select(ProposalClaimEvidence.proposal_claim_id, EvidenceLink.id)
+            .join(EvidenceLink, EvidenceLink.id == ProposalClaimEvidence.evidence_link_id)
+            .where(ProposalClaimEvidence.proposal_claim_id.in_(claim_ids))
+            .order_by(EvidenceLink.created_at, EvidenceLink.id)
+        )
+        for claim_id, link_id in result.all():
+            found[claim_id].append(link_id)
+        return found
 
     async def link_claim_requirement(
         self, proposal_claim_id: uuid.UUID, requirement_id: uuid.UUID

@@ -295,6 +295,14 @@ ACTION_ROLES: dict[str, frozenset[Role]] = {
             Role.ADMIN,
         }
     ),
+    # PR 61: the submission pack carries the pricing workbooks and the
+    # selected people's resumes as uploaded, contact details included, so
+    # both building it and reading it need both need-to-know reads. Only the
+    # roles in view_pricing AND view_personal_details hold that: the bid
+    # manager and the admin (test_pack_roles_hold_pricing_and_personal_details
+    # keeps each a subset of that intersection).
+    "build_submission_pack": frozenset({Role.BID_MANAGER, Role.ADMIN}),
+    "view_submission_pack": frozenset({Role.BID_MANAGER, Role.ADMIN}),
 }
 
 # PR 47: the actions that only read. The read-access matrix test
@@ -314,5 +322,6 @@ READ_ACTIONS: frozenset[str] = frozenset(
         "view_proposal_trace",
         "view_compliance_trace",
         "view_members",
+        "view_submission_pack",
     }
 )

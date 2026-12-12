@@ -44,6 +44,10 @@ COLUMN_WRITES = {
     # Not a write: the audit row's before and after read the reason, so a
     # confirm that only clears a mark is recorded as a change.
     (SERVICE, "_review_snapshot"),
+    # Not a write (PR 61): the submission pack's snapshot reader copies the
+    # stored reason into its frozen RequirementInput, for the compliance
+    # statement's note and the pack's basis.
+    ("tenderos_backend/submission_pack/reader.py", "read_inputs"),
 }
 
 

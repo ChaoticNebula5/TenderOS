@@ -22,6 +22,7 @@ from tenderos_backend.db.repositories.reanalysis_claims import ReanalysisClaimRe
 from tenderos_backend.db.repositories.redteam import RedteamRepository
 from tenderos_backend.db.repositories.refresh_tokens import RefreshTokenRepository
 from tenderos_backend.db.repositories.requirements import RequirementRepository
+from tenderos_backend.db.repositories.submission_packs import SubmissionPackRepository
 from tenderos_backend.db.repositories.talent import TalentRepository
 from tenderos_backend.db.repositories.tenders import TenderRepository
 from tenderos_backend.db.repositories.users import UserRepository
@@ -30,7 +31,21 @@ from tenderos_backend.db.session import get_session
 
 
 class UnitOfWork:
-    def __init__(self) -> None:
+    """One session and its repositories.
+
+    snapshot=True (PR 61, the submission pack's read): the session's first
+    transaction is REPEATABLE READ READ ONLY, so every read in it sees one
+    snapshot of the database, taken at its first statement, and any write
+    in it is refused. Set through the connection's execution options, so
+    asyncpg opens the transaction with BEGIN ISOLATION LEVEL REPEATABLE READ
+    READ ONLY: nothing can run before the setting. It holds for that one
+    transaction only: the connection goes back to the pool at its end, and
+    SQLAlchemy resets both settings there, so a snapshot unit of work is
+    read once and left.
+    """
+
+    def __init__(self, *, snapshot: bool = False) -> None:
+        self._snapshot = snapshot
         self._session_cm = get_session()
         self.session: AsyncSession
         self.organizations: OrganizationRepository
@@ -57,9 +72,18 @@ class UnitOfWork:
         self.readiness: ReadinessRepository
         self.reanalysis_claims: ReanalysisClaimRepository
         self.redteam: RedteamRepository
+        self.submission_packs: SubmissionPackRepository
 
     async def __aenter__(self) -> "UnitOfWork":
         self.session = await self._session_cm.__aenter__()
+        if self._snapshot:
+            # Begins the transaction now, with both settings in its BEGIN.
+            await self.session.connection(
+                execution_options={
+                    "isolation_level": "REPEATABLE READ",
+                    "postgresql_readonly": True,
+                }
+            )
         self.organizations = OrganizationRepository(self.session)
         self.users = UserRepository(self.session)
         self.memberships = MembershipRepository(self.session)
@@ -84,6 +108,7 @@ class UnitOfWork:
         self.readiness = ReadinessRepository(self.session)
         self.reanalysis_claims = ReanalysisClaimRepository(self.session)
         self.redteam = RedteamRepository(self.session)
+        self.submission_packs = SubmissionPackRepository(self.session)
         return self
 
     async def __aexit__(

@@ -1,12 +1,26 @@
 import asyncio
 from dataclasses import dataclass
+from typing import IO
 
 import boto3
+from boto3.s3.transfer import TransferConfig
 from botocore.config import Config as BotoConfig
 from botocore.exceptions import ClientError
 from botocore.response import StreamingBody
 
 from tenderos_backend.core.config import settings
+
+# put_file's parts: boto3's own default of 8 MiB, written out so the
+# multipart threshold is a fact of this code, not of a library default, and
+# the probe test can size its file past it. One thread: the worker uploads
+# one pack at a time, and parts in order keep the memory to one part.
+PUT_FILE_PART_BYTES = 8 * 1024 * 1024
+_PUT_FILE_CONFIG = TransferConfig(
+    multipart_threshold=PUT_FILE_PART_BYTES,
+    multipart_chunksize=PUT_FILE_PART_BYTES,
+    max_concurrency=1,
+    use_threads=False,
+)
 
 
 class ObjectStorage:
@@ -53,6 +67,25 @@ class ObjectStorage:
         extra = {"ContentType": content_type} if content_type else {}
         await asyncio.to_thread(
             self._client.put_object, Bucket=self._bucket, Key=key, Body=data, **extra
+        )
+
+    async def put_file(self, key: str, fileobj: IO[bytes], content_type: str | None = None) -> None:
+        """PR 61: stores an open binary file from its current position to its
+        end, for an object too large to hold in memory (the submission pack,
+        built in a temporary file). boto3's upload_fileobj sends it in parts
+        of PUT_FILE_PART_BYTES once it is larger than one part (a multipart
+        upload), and aborts the upload if a part fails, so a failure leaves
+        no object under the key. The caller keeps the file open and closes
+        it."""
+        await self._ensure_bucket()
+        extra = {"ContentType": content_type} if content_type else {}
+        await asyncio.to_thread(
+            self._client.upload_fileobj,
+            fileobj,
+            self._bucket,
+            key,
+            ExtraArgs=extra or None,
+            Config=_PUT_FILE_CONFIG,
         )
 
     async def get(self, key: str) -> bytes:

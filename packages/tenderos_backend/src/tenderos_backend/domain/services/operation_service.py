@@ -47,6 +47,12 @@ JOB_TIMEOUT_SECONDS: dict[str, int] = {
     # the workflow queue, so it has that job's own timeout.
     "compliance_check": 600,
     "reanalysis_rerun": 1800,
+    # PR 61. No model call: one snapshot read, the bid's files copied from
+    # storage into one zip, one upload. Today's largest pack is 1.6 MiB, and
+    # the files a pack may include are capped at 200 MB; a design number,
+    # not measured: 900 s is wide margin for that, and it bounds how long
+    # a build blocks the bid's document writes (KNOWN_LIMITATIONS).
+    "submission_pack": 900,
 }
 LEASE_MARGIN = timedelta(seconds=60)
 
@@ -186,13 +192,32 @@ async def finish_operation(
     """running -> succeeded | failed, only while the caller holds the claim.
     False (nothing written) if the operation was reaped meanwhile."""
     async with UnitOfWork() as uow:
-        finished = await uow.operations.finish(
-            operation_id, claim_token, status, error_code, error_message
+        finished = await finish_operation_in(
+            uow, operation_id, claim_token, status, error_code, error_message
         )
         if finished:
-            await _status_event(uow, operation_id, status)
             await uow.commit()
         return finished
+
+
+async def finish_operation_in(
+    uow: UnitOfWork,
+    operation_id: uuid.UUID,
+    claim_token: uuid.UUID,
+    status: str,
+    error_code: str | None = None,
+    error_message: str | None = None,
+) -> bool:
+    """finish_operation inside the caller's transaction, with its status
+    event; the caller commits. PR 61: the submission pack publishes its row
+    in the transaction that finishes its operation, so a build whose claim
+    was lost (reaped) publishes nothing. False: nothing written."""
+    finished = await uow.operations.finish(
+        operation_id, claim_token, status, error_code, error_message
+    )
+    if finished:
+        await _status_event(uow, operation_id, status)
+    return finished
 
 
 async def reap_lapsed_operations(batch_size: int) -> list[uuid.UUID]:

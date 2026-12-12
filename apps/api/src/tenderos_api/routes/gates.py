@@ -14,6 +14,7 @@ from tenderos_backend.domain.services import (
     gate_service,
     gate_summary_service,
     readiness_service,
+    submission_pack_service,
     tender_service,
 )
 from tenderos_backend.orchestration.gates import send_back_steps_offered
@@ -418,6 +419,14 @@ async def decide_gate(
         readiness_record = {
             "readiness_report_id": str(fresh.report_id),
             "readiness_generation": fresh.generation,
+            # PR 61 (D6): what a submission pack built now would hold, as a
+            # hash per file, so every later pack can say whether it still
+            # holds what was signed off. Read in its own snapshot after the
+            # recompute; a write landing between this read and the
+            # decision's commit makes the next pack read "changed", the
+            # conservative direction (KNOWN_LIMITATIONS). gate_service puts
+            # every key here in the decision payload and the audit row.
+            "pack_basis": await submission_pack_service.pack_basis_now(gate.tender_id),
         }
         if not fresh.ready and body.waive:
             waived = True

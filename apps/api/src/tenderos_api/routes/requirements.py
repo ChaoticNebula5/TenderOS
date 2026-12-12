@@ -17,6 +17,7 @@ from tenderos_api.errors import (
     MergeComplianceConflictAPIError,
     RequirementRejectedAPIError,
     RequirementTextChangedAPIError,
+    SubmissionItemDocumentNotOnBidAPIError,
 )
 from tenderos_api.redaction import text_access
 from tenderos_api.schemas.requirements import (
@@ -288,11 +289,14 @@ async def patch_submission_item(
     if tender is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found")
 
-    updated = await requirement_service.patch_submission_item(
-        submission_item_id,
-        tender.organization_id,
-        current_user.id,
-        status=body.status,
-        matched_document_id=body.matched_document_id,
-    )
+    try:
+        updated = await requirement_service.patch_submission_item(
+            submission_item_id,
+            tender.organization_id,
+            current_user.id,
+            status=body.status,
+            matched_document_id=body.matched_document_id,
+        )
+    except requirement_service.SubmissionItemDocumentNotOnBidError as exc:
+        raise SubmissionItemDocumentNotOnBidAPIError() from exc
     return SubmissionItemResponse.model_validate(updated, from_attributes=True)

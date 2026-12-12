@@ -177,6 +177,39 @@ class PricingCheckRunningAPIError(APIError):
         )
 
 
+class SubmissionPackBuildingAPIError(APIError):
+    # PR 61: a submission pack build is queued or running for the bid, and
+    # this would remove, replace or re-kind one of its files.
+    def __init__(self) -> None:
+        super().__init__(
+            409,
+            "SUBMISSION_PACK_BUILDING",
+            "TenderOS is building this bid's submission pack now. "
+            "Try again when that has finished.",
+        )
+
+
+class SubmissionItemDocumentNotOnBidAPIError(APIError):
+    # PR 61: a submission item matched to a document that is not a current
+    # document of the item's own bid.
+    def __init__(self) -> None:
+        super().__init__(
+            422,
+            "SUBMISSION_ITEM_DOCUMENT_NOT_ON_BID",
+            "Match this item to one of this bid's current documents.",
+        )
+
+
+class SubmissionPackNotFoundAPIError(APIError):
+    # PR 61: the bid has no submission pack yet, or its file is gone.
+    def __init__(self) -> None:
+        super().__init__(
+            404,
+            "SUBMISSION_PACK_NOT_FOUND",
+            "This bid has no submission pack yet. Build one first.",
+        )
+
+
 class NotAPricingWorkbookAPIError(APIError):
     # PR 57: a unit was set on a document commercial validation does not
     # price.

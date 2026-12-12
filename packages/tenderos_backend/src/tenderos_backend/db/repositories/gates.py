@@ -5,7 +5,7 @@ from sqlalchemy import exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tenderos_backend.db.models.tender import Tender
-from tenderos_backend.db.models.workflow import ApprovalGate
+from tenderos_backend.db.models.workflow import ApprovalGate, WorkflowRun
 from tenderos_backend.db.repositories.workflow import RunNoLongerActiveError, WorkflowRepository
 
 # Plan item 44: a pending gate of a cancelled run is closed with this
@@ -88,6 +88,42 @@ class GateRepository:
             .order_by(ApprovalGate.requested_at)
         )
         return list(result.scalars().all())
+
+    async def latest_approved_sign_off(
+        self, tender_id: uuid.UUID
+    ) -> tuple[ApprovalGate | None, bool]:
+        """PR 61 (D9): the sign-off that counts for the bid's submission pack,
+        the approved final_readiness gate of the bid's latest run (newest
+        created_at, then id, as latest_runs_for_tenders orders), and whether
+        an earlier run was signed off. A run has at most one approved
+        sign-off, since approving it ends the run; a new run after a
+        sign-off means the bid is being worked on again, so its pack is not
+        signed off."""
+        latest_run = (
+            select(WorkflowRun.id)
+            .where(WorkflowRun.tender_id == tender_id)
+            .order_by(WorkflowRun.created_at.desc(), WorkflowRun.id.desc())
+            .limit(1)
+            .scalar_subquery()
+        )
+        approved = (
+            ApprovalGate.tender_id == tender_id,
+            ApprovalGate.gate_type == "final_readiness",
+            ApprovalGate.status == "approved",
+        )
+        result = await self._session.execute(
+            select(ApprovalGate)
+            .where(*approved, ApprovalGate.workflow_run_id == latest_run)
+            .order_by(ApprovalGate.decided_at.desc().nulls_last(), ApprovalGate.id.desc())
+            .limit(1)
+        )
+        gate = result.scalar_one_or_none()
+        if gate is not None:
+            return gate, False
+        earlier = await self._session.scalar(
+            select(exists().where(*approved, ApprovalGate.workflow_run_id != latest_run))
+        )
+        return None, bool(earlier)
 
     async def count_sent_back(self, workflow_run_id: uuid.UUID, gate_types: Sequence[str]) -> int:
         """PR 59 (B10, D6): how many times this run's reviews have been

@@ -14038,3 +14038,21 @@ Each review whose step ran again opens again (`:sb-{n}`, with `reopened_from` na
 - **At the send-back limit, or with `max_send_backs` 0, sign-off offers Approve and Reject only.** There is no "stop and start again" decision: Reject ends the run, and a new run can start.
 - **A signed-off bid cannot be sent back.** Reopening it is a new run.
 - **Kept sections are served but not yet shown.** The Final check's and the sign-off's responses carry `kept_sections`; no screen lists them until the screens phase.
+
+## [Phase 4 plan item 66, PR 61, 2026-12-12, decision 0159] The submission pack: what stays open
+
+A bid manager or admin builds the bid's submission pack (`POST /tenders/{id}/submission-pack`), an operation of kind `submission_pack`. It reads the bid in one snapshot and writes one zip: `proposal.docx`, `compliance-statement.xlsx`, `team.xlsx`, `evidence-index.xlsx` and `submission-documents.xlsx`, each selected person's resume, each matched submission document and each current pricing workbook as uploaded, and `internal-about-this-pack.txt` for the bid team. Only the newest pack is kept. The pack compares what it was built from with what the latest run's sign-off recorded, and says whether it is signed off, changed since, unrecorded or not signed off. What this leaves open:
+
+- **Resumes are in the pack as uploaded, with their contact details.** Both roles that build and download the pack read personal details; `team.xlsx` itself carries no email or location. The about file says so too.
+- **The evidence index shows each knowledge item's valid-until date, never whether it has lapsed.** An evidence link's stored validity records the match and is never updated, so it can be wrong both ways; judging the date against the build day would make the same bid give different files on different days. The reader compares the date with the submission date.
+- **The pack carries the stored text as it is.** Team sentences in the proposal say "Employee 1" until the team-names item, and "we will" commitments carry whatever critical findings the red team left on them. The pack writes nothing new.
+- **Sign-offs approved before PR 61 recorded nothing the pack can compare,** so their packs say "unrecorded", never "changed" or "signed off". On the development data that is all 6 signed-off bids. A sign-off recorded by a later format of the pack's comparison reads the same way.
+- **A write landing between the sign-off's read of the bid and the decision's commit** makes the next pack say "changed" although the change came before the approval. That is the cautious direction, and readiness has the same window (PR 55).
+- **While a pack build is queued or running, a bid's documents cannot be removed, replaced or given another kind** (409 `SUBMISSION_PACK_BUILDING`); processing a document again is not held. How long that lasts:
+  - **while the worker builds it:** at most the job's timeout, 900 s;
+  - **if the worker dies mid-build:** until the lease lapses (the timeout plus 60 s, 960 s), plus the reaper's next pass; the dispatcher runs the reapers every 12 ticks of 5 s, about once a minute;
+  - **if the operations worker is down with the build queued:** RQ still holds the job, so the lost-job check reads it as one that may still run. The build stays queued until it is 6 hours old (`MAX_QUEUED_AGE`), plus the reaper's next pass, and then fails `DISPATCH_FAILED`;
+  - **if the dispatcher is down as well,** no reaper runs, and the build stays queued until the dispatcher is back.
+- **A download in flight when a new pack replaces the old one:** on the test stack's object store (VersityGW, files on disk), a download already reading an object that is then deleted is served to its end, byte for byte (run on 12 Dec with a 20 MiB object deleted after its first 64 KiB). Another S3 server could end that stream short; the download sends its length, so a client then sees a length error, never a wrong file.
+- **The old pack's object is deleted after the new one is published.** A failed delete leaves an object that no row names; it is logged and not retried.
+- **No PDF export, and no red-team findings in the pack.** Findings stay on the bid.

@@ -41,6 +41,11 @@ ROSTER_READERS = Counter(
         # Plan item 112: the certificate holder choice leaves out employees
         # removed from the roster, a roster question.
         ("domain/services/knowledge_service.py", "list_certificate_holders"): 1,
+        # PR 61: the submission pack's team.xlsx notes a selected person
+        # removed from the roster ("Archived in the library"), a roster
+        # question. The pack judges no evidence: it shows each knowledge
+        # item's valid-until date as stored.
+        ("submission_pack/reader.py", "read_inputs"): 1,
     }
 )
 

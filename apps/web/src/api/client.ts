@@ -768,6 +768,7 @@ export type HistoryActionKey =
   | "bid_marked_lost"
   | "bid_reopened"
   | "bid_details_edited"
+  | "submission_pack_requested"
   | "document_added"
   | "document_processed_again"
   | "document_kind_changed"
@@ -778,6 +779,7 @@ export type HistoryActionKey =
   | "run_stopped_worker_lost"
   | "run_stopped_timed_out"
   | "work_finished"
+  | "submission_pack_built"
   | "requirement_confirmed"
   | "requirement_set_aside"
   | "requirement_restored"
@@ -1160,6 +1162,67 @@ export const DOCUMENT_SUPERSEDED = "DOCUMENT_SUPERSEDED";
 export const DOCUMENT_DUPLICATE = "DOCUMENT_DUPLICATE";
 export const DOCUMENT_IN_USE = "DOCUMENT_IN_USE";
 export const PRICING_FINDING_SUPERSEDED = "PRICING_FINDING_SUPERSEDED";
+// PR 61: a kind change, replace or remove while the bid's submission pack is
+// being built (queued or running). The build lists the bid's files and then
+// copies them; try again when its operation has finished.
+export const SUBMISSION_PACK_BUILDING = "SUBMISSION_PACK_BUILDING";
+
+// PR 61: the bid's submission pack, for the bid manager and the admin only
+// (any other role gets 403, which the Readiness page reads as "hide the
+// block"). requestSubmissionPack answers 202 with the build's operation
+// (kind "submission_pack"), the active one when a build is already queued or
+// running. getSubmissionPack is null before the first build.
+// fetchSubmissionPackFile is the zip as a Blob under TenderOS's own name;
+// 404 SUBMISSION_PACK_NOT_FOUND with no pack. Each download is recorded.
+export const SUBMISSION_PACK_NOT_FOUND = "SUBMISSION_PACK_NOT_FOUND";
+// PR 61: a submission item matched (PATCH /submission-items/{id}) to a
+// document that is not a current document of the item's own bid.
+export const SUBMISSION_ITEM_DOCUMENT_NOT_ON_BID = "SUBMISSION_ITEM_DOCUMENT_NOT_ON_BID";
+
+export type SubmissionPackState =
+  "signed_off" | "changed_since_sign_off" | "sign_off_unrecorded" | "not_signed_off";
+
+export interface SubmissionPackResponse {
+  built_at: string;
+  built_by_name: string | null;
+  file_size_bytes: number;
+  sha256: string;
+  state: SubmissionPackState;
+  changed_files: string[];
+  sign_off: {
+    gate_id: string;
+    decided_by_name: string | null;
+    decided_at: string | null;
+    waived: boolean;
+  } | null;
+  entries: { path: string; bytes: number; sha256: string }[];
+  // False when a pack built now would differ from this one.
+  up_to_date: boolean;
+}
+
+export function requestSubmissionPack(tenderId: string): Promise<OperationResponse> {
+  return apiFetch<OperationResponse>(`/tenders/${tenderId}/submission-pack`, { method: "POST" });
+}
+
+export function getSubmissionPack(tenderId: string): Promise<SubmissionPackResponse | null> {
+  return apiFetch<SubmissionPackResponse | null>(`/tenders/${tenderId}/submission-pack`);
+}
+
+export async function fetchSubmissionPackFile(tenderId: string): Promise<DocumentFile> {
+  const response = await sendRaw(
+    `/tenders/${tenderId}/submission-pack/file`,
+    "GET",
+    {},
+    undefined,
+    true,
+  );
+  if (!response.ok) return handleResponse<DocumentFile>(response);
+  return {
+    filename: filenameFromDisposition(response.headers.get("Content-Disposition")),
+    viewable: false,
+    blob: new Blob([await response.arrayBuffer()], { type: SAVED_TYPE }),
+  };
+}
 
 // PR 57b: a newer version of a bid's document. The roles that upload may
 // call it. The file is checked as an upload is, and the new version is
@@ -2954,12 +3017,15 @@ export function getGraphTrace(
 export type OperationStatus = "queued" | "running" | "succeeded" | "failed";
 
 // PR 56: the last two act on one row of the bid (TargetedOperationKind); a
-// bid can have one active operation of each of the first three, and one per
-// target of the last two.
+// bid can have one active operation of each of the first four, and one per
+// target of the last two. PR 61: submission_pack builds the bid's
+// submission pack; following one needs the pack's own read (bid manager,
+// admin).
 export type OperationKind =
   | "redteam_run"
   | "proposal_generation"
   | "commercial_validation"
+  | "submission_pack"
   | "compliance_check"
   | "reanalysis_rerun";
 
@@ -2979,7 +3045,7 @@ export interface OperationResponse {
   tender_id: string;
   kind: OperationKind;
   // PR 56: the row a targeted kind acts on (a compliance_check's
-  // requirement, a reanalysis_rerun's knowledge item); null for the three
+  // requirement, a reanalysis_rerun's knowledge item); null for the
   // bid-wide kinds. Optional: an answer replayed from before PR 56 lacks it.
   target_id?: string | null;
   status: OperationStatus;

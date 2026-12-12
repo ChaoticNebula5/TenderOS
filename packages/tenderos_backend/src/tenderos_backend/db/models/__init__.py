@@ -46,6 +46,7 @@ from tenderos_backend.db.models.requirement import (
     RequirementKey,
     SubmissionItem,
 )
+from tenderos_backend.db.models.submission_pack import SubmissionPack
 from tenderos_backend.db.models.talent import (
     RoleMatch,
     RoleMatchEvidence,
@@ -111,6 +112,7 @@ __all__ = [
     "RoleRequirement",
     "RoleRequirementSource",
     "SubmissionItem",
+    "SubmissionPack",
     "Tender",
     "TenderKnowledgeSelection",
     "User",

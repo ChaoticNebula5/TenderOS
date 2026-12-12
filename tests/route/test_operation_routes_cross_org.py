@@ -67,7 +67,11 @@ async def _pricing_document(org_id: str, tender_id: str) -> str:
     return str(pricing_documents[0].id)
 
 
-@pytest.mark.parametrize("kind", ["redteam_run", "proposal_generation", "commercial_validation"])
+@pytest.mark.parametrize(
+    "kind",
+    # PR 61: submission_pack, the fourth bid-wide kind.
+    ["redteam_run", "proposal_generation", "commercial_validation", "submission_pack"],
+)
 async def test_another_organization_cannot_create_an_operation_and_nothing_is_written(
     client: TestClient, register_actor, kind
 ):
@@ -86,6 +90,8 @@ async def test_another_organization_cannot_create_an_operation_and_nothing_is_wr
             f"/tenders/{tender['id']}/proposal/generate",
             {"Idempotency-Key": str(uuid.uuid4())},
         )
+    elif kind == "submission_pack":
+        url, extra = f"/tenders/{tender['id']}/submission-pack", {}
     else:
         pricing_document_id = await _pricing_document(org_id, tender["id"])
         url, extra = f"/pricing-documents/{pricing_document_id}/validate", {}

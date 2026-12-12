@@ -4,6 +4,7 @@ import { ApiError, generateReadiness, getReadiness } from "../api/client";
 import type { ReadinessBlocker, ReadinessReportResponse } from "../api/client";
 import { BlockerText } from "../components/BlockerText";
 import { GateDecisionPanel } from "../components/GateDecisionPanel";
+import { SubmissionPackPanel } from "../components/SubmissionPackPanel";
 import { Button } from "../components/ui/Button";
 import { EmptyState } from "../components/ui/EmptyState";
 import { StatusIcon } from "../components/ui/icons";
@@ -285,6 +286,8 @@ export function Readiness() {
       ) : (
         <p>No open final readiness gate for this tender yet.</p>
       )}
+
+      <SubmissionPackPanel tenderId={tenderId} />
     </main>
   );
 }
