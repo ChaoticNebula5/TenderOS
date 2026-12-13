@@ -462,11 +462,13 @@ test("submission pack (PR 61): built before and after the sign-off, and download
     "Commercial approval gate",
   );
   await approveGate(gatePanel(page, "Commercial approval gate"));
-  // On the fake provider, once a candidate is selected, the red team leaves
-  // a critical unsupported claim and a major qualification gap open on
-  // tender A, so the Final check opens before the sign-off (waitForGate
-  // fails at once on a run waiting at another review). It is approved as it
-  // stands; the sign-off below then waives the blockers left.
+  // On the fake provider, once a candidate is selected, Proposed Team is
+  // drafted, and the fake drafter's own uncited sentence there ("We have
+  // delivered comparable engagements.") is a critical unsupported claim; the
+  // red team also leaves a major qualification gap open on tender A. So the
+  // Final check opens before the sign-off (waitForGate fails at once on a
+  // run waiting at another review). It is approved as it stands; the
+  // sign-off below then waives the blockers left.
   await waitForGate(page, tenderId, "finding_resolution", "redteam", "Finding resolution gate");
   await approveGate(gatePanel(page, "Finding resolution gate"));
   await waitForGate(page, tenderId, "final_readiness", "readiness", "Final readiness gate");

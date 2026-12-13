@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, traceProposalClaim } from "../api/client";
 import type {
   ClaimEvidenceTraceResponse,
+  ClaimPersonReason,
   ProposalClaimTraceResponse,
   TextRestrictedTo,
 } from "../api/client";
@@ -194,6 +195,8 @@ export function TraceabilityDrawer({ claimId, onClose, returnFocusTo }: Traceabi
               </div>
             </dl>
 
+            <PeopleBlock trace={trace} />
+
             <h3>Cited</h3>
             {trace.evidence.length === 0 ? (
               <p className="trace-drawer__none">No evidence cited.</p>
@@ -237,6 +240,77 @@ export function TraceabilityDrawer({ claimId, onClose, returnFocusTo }: Traceabi
           </>
         )}
       </aside>
+    </>
+  );
+}
+
+// PR 62: the people a claim cites or names, each as the server judges them
+// now. A claim grounded on one person's record and selection has no
+// evidence under it, so this is what backs it; the server decides, the
+// words here only say what it decided. "Backed by" is said only of a
+// grounded claim: a record-backed compliance claim can still be at
+// needs_review on its requirement's compliance position.
+const PERSON_REASON: Record<ClaimPersonReason, string> = {
+  not_on_bid: "Not matched to this bid",
+  not_selected: "Not selected for a role on this bid",
+  missing: "No longer in the library",
+  expired: "Record expired",
+  withdrawn: "Removed from the roster",
+  unverified: "Profile not verified",
+};
+
+function PeopleBlock({ trace }: { trace: ProposalClaimTraceResponse }) {
+  const people = trace.people ?? [];
+  if (people.length === 0) return null;
+  const unbacked = trace.unbacked_words ?? [];
+  const everyoneCounts = people.every((person) => person.counts);
+  return (
+    <>
+      <h3>People</h3>
+      <ul className="evidence-list">
+        {people.map((person) => (
+          <li key={person.knowledge_item_id} className="evidence">
+            <p className="evidence__excerpt">
+              {person.name || "Unnamed person"}
+              {person.current_title ? `, ${person.current_title}` : ""}
+            </p>
+            <p className="evidence__source">
+              {person.selected_roles.length > 0
+                ? `Selected for ${person.selected_roles.join(", ")}`
+                : "Not selected on this bid"}
+              {person.cited ? "" : " · Named in the text, not cited"}
+            </p>
+            <p className="evidence__badges">
+              <StatusBadge
+                {...(person.counts
+                  ? { tone: "ready" as const, label: "Counts now" }
+                  : {
+                      tone: "warning" as const,
+                      label: PERSON_REASON[person.reason ?? "not_on_bid"],
+                    })}
+              />
+            </p>
+          </li>
+        ))}
+      </ul>
+      {trace.grounding_status === "grounded" &&
+      trace.record_checked &&
+      everyoneCounts &&
+      unbacked.length === 0 ? (
+        <p className="trace-drawer__none">
+          Backed by the selection and record of {people[0].name || "this person"}.
+        </p>
+      ) : null}
+      {unbacked.length > 0 ? (
+        <p className="trace-drawer__none">
+          Not in the record, the selection or the cited evidence: {unbacked.join(", ")}.
+        </p>
+      ) : null}
+      {!trace.record_checked && people.length > 1 ? (
+        <p className="trace-drawer__none">
+          A sentence about more than one person is checked against cited evidence only.
+        </p>
+      ) : null}
     </>
   );
 }

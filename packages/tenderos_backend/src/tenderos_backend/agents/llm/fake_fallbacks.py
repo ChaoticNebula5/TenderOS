@@ -126,6 +126,7 @@ def _sentence(
     is_factual: bool,
     requirement_refs: list[str] | None = None,
     evidence_refs: list[str] | None = None,
+    employee_refs: list[str] | None = None,
 ) -> ProposalSentenceDraft:
     return ProposalSentenceDraft(
         text=text,
@@ -134,8 +135,38 @@ def _sentence(
         claim_kind="current",
         requirement_refs=requirement_refs or [],
         evidence_refs=evidence_refs or [],
-        employee_refs=[],
+        employee_refs=employee_refs or [],
     )
+
+
+_SELECTED_FOR_ROLE = ", selected for role: "
+
+
+def _first_team_sentence(user_prompt: str) -> ProposalSentenceDraft | None:
+    """PR 62 (D8): one factual team sentence built from the first employee
+    fact this call was offered, citing it: "{name}, {title}, is proposed as
+    {role}." from the excerpt "{name}, {title}, selected for role: {role}"
+    (proposal_service._team_fact_excerpt), or "{who} is proposed as {role}."
+    when the excerpt has one part before the selection. The excerpt is read
+    from its untrusted-content fence, the only place the prompt holds it.
+    None when no employee fact is offered or its excerpt is not that shape.
+    Every word is the person's record, a joining word or the role after
+    "as", so on a person who counts the team check grades it grounded."""
+    label = _first_label(user_prompt, "employee")
+    if label is None:
+        return None
+    fence = re.search(
+        rf"^<<<BEGIN_UNTRUSTED_CONTENT:{re.escape(label)}>>>\n(?P<excerpt>.*)\n"
+        r"<<<END_UNTRUSTED_CONTENT>>>$",
+        user_prompt,
+        re.MULTILINE,
+    )
+    if fence is None or _SELECTED_FOR_ROLE not in fence["excerpt"]:
+        return None
+    who, _, role = fence["excerpt"].partition(_SELECTED_FOR_ROLE)
+    name, _, title = who.partition(", ")
+    text = f"{name}, {title}, is proposed as {role}." if title else f"{who} is proposed as {role}."
+    return _sentence(text, "team", is_factual=True, employee_refs=[label])
 
 
 def _proposal_drafting_fallback(user_prompt: str) -> ProposalSectionAnswer:
@@ -180,6 +211,14 @@ def _proposal_drafting_fallback(user_prompt: str) -> ProposalSectionAnswer:
     # (proposal_service.py), the path that turns it needs_review if that
     # requirement's compliance later becomes non-affirmative - which is
     # what step 14's post-deselection needs_review assertion counts.
+    # PR 62 (D8): in Proposed Team, one sentence naming the first person
+    # offered, citing them. The uncited sentence above stays, so the golden
+    # path's unsupported claim and the submission-pack spec's Final check
+    # are unchanged.
+    if user_prompt.startswith("SECTION: Proposed Team"):
+        team_sentence = _first_team_sentence(user_prompt)
+        if team_sentence is not None:
+            sentences.append(team_sentence)
     evidence_label = _first_label(user_prompt, "evidence")
     requirement_label = _first_label(user_prompt, "requirement")
     if evidence_label is not None and requirement_label is not None:

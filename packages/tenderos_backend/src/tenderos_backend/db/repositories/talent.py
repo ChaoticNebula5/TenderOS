@@ -225,6 +225,32 @@ class TalentRepository:
         )
         return [(role_id, item_id, employee) for role_id, item_id, employee in result.all()]
 
+    async def matches_with_people_for_tender(
+        self, tender_id: uuid.UUID
+    ) -> list[tuple[uuid.UUID, str, bool, Employee | None]]:
+        """PR 62: every role match on the bid, selected or not, as (knowledge
+        item id, role name, selected for a role in scope, employee row), in
+        one statement, for the team-sentence check (domain/team_claims.py). A
+        match on a role out of scope reads as not selected, as drafting never
+        offers it. The employee row is None when the item has none.
+        Unordered: the caller keys by person."""
+        result = await self._session.execute(
+            select(
+                RoleMatch.employee_knowledge_item_id,
+                RoleRequirement.role_name,
+                RoleMatch.human_selected,
+                role_in_scope(),
+                Employee,
+            )
+            .join(RoleRequirement, RoleRequirement.id == RoleMatch.role_requirement_id)
+            .outerjoin(Employee, Employee.knowledge_item_id == RoleMatch.employee_knowledge_item_id)
+            .where(RoleRequirement.tender_id == tender_id)
+        )
+        return [
+            (item_id, role_name, bool(selected) and bool(in_scope), employee)
+            for item_id, role_name, selected, in_scope, employee in result.all()
+        ]
+
     async def update_role_match(self, role_match_id: uuid.UUID, **fields: object) -> RoleMatch:
         match = await self._session.get(RoleMatch, role_match_id)
         if match is None:

@@ -163,6 +163,65 @@ def test_the_note_cannot_steer_a_fallback():
     assert proposal.evidence_refs == []
 
 
+def _team_prompt(*excerpts: str) -> str:
+    facts = _format_facts(
+        [
+            GroundedFactRef(label=f"employee_{i}", kind="employee", excerpt=excerpt)
+            for i, excerpt in enumerate(excerpts, 1)
+        ]
+    )
+    return f"SECTION: Proposed Team\nIntroduce the team.\n\nAVAILABLE FACTS:\n{facts}"
+
+
+def test_proposed_team_gets_one_team_sentence_naming_the_first_person_it_cites():
+    """PR 62 (D8): the excerpt production writes (name, title, selection)
+    becomes a sentence the team check accepts, citing that person only."""
+    draft = _drafted(
+        _team_prompt(
+            "Asha Rao, Senior Architect, selected for role: Technical Lead",
+            "Ravi Kumar, Business Analyst, selected for role: Project Manager",
+        )
+    )
+
+    team = [c for c in draft.claims if c.claim_type == "team"]
+    assert [(c.claim_text, c.is_factual, c.employee_refs) for c in team] == [
+        ("Asha Rao, Senior Architect, is proposed as Technical Lead.", True, ["employee_1"])
+    ]
+    # The uncited experience sentence is kept, so the golden path's
+    # unsupported claim is still there.
+    assert [c.claim_text for c in draft.claims][:2] == [
+        "Fake-provider fallback section content.",
+        "We have delivered comparable engagements.",
+    ]
+
+
+def test_a_team_excerpt_with_one_part_before_the_selection_reads_as_it_is():
+    draft = _drafted(_team_prompt("Asha Rao, selected for role: Technical Lead"))
+
+    team = [c.claim_text for c in draft.claims if c.claim_type == "team"]
+    assert team == ["Asha Rao is proposed as Technical Lead."]
+
+
+def test_no_team_sentence_without_an_employee_fact_or_outside_proposed_team():
+    no_people = _drafted("SECTION: Proposed Team\nIntroduce the team.\n\nAVAILABLE FACTS:\n")
+    other_section = _drafted(
+        "SECTION: Technical Approach\nx\n\nAVAILABLE FACTS:\n"
+        + _format_facts(
+            [
+                GroundedFactRef(
+                    label="employee_1",
+                    kind="employee",
+                    excerpt="Asha Rao, Senior Architect, selected for role: Technical Lead",
+                )
+            ]
+        )
+    )
+    unparsed = _drafted(_team_prompt("Asha Rao"))
+
+    for draft in (no_people, other_section, unparsed):
+        assert all(c.claim_type != "team" for c in draft.claims)
+
+
 def test_drafting_fallback_adds_no_cited_claim_without_both_fact_kinds():
     only_requirement = _format_facts(
         [GroundedFactRef(label="requirement_1", kind="requirement", excerpt="req")]

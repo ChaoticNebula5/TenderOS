@@ -214,15 +214,30 @@ async def find_unsupported_grounded_claim_contradictions(
     # compared with today here. A status or profile change bumps the bid, so
     # this reads stale until a re-projection, and the red team skips it until
     # then.
+    #
+    # PR 62 (D2.9): a claim grounded on one person's record and selection
+    # (domain/team_claims.py) has no evidence, and is excused when exactly
+    # one employee is NAMED_IN it, that employee counts now
+    # (FACT_COUNTS_CYPHER) and FILLS a role of this bid (the projector draws
+    # FILLS for human-selected matches only), and none of its CITED_IN
+    # evidence fails. The graph cannot redo the word check; that is the
+    # write-time and regrounding check's, as the compliance-position check
+    # is. Exactly one: a claim with two or more people is never grounded on
+    # the record, so with no valid evidence it is flagged.
     result = await session.run(
         "MATCH (claim:ProposalClaim {tender_id: $tenderId, grounding_status: 'grounded'}) "
         "OPTIONAL MATCH (claim)<-[:CITED_IN]-(evidence:Evidence) "
         "OPTIONAL MATCH (fact)-[:PROVIDES]->(evidence) "
-        "WITH claim, evidence, fact "
-        "WITH claim, count(CASE WHEN evidence IS NOT NULL AND (CASE WHEN fact IS NULL "
-        f"THEN {STORED_EVIDENCE_COUNTS_CYPHER} ELSE {FACT_COUNTS_CYPHER} END) "
-        "THEN 1 END) AS valid_evidence_count "
+        "WITH claim, evidence, fact, CASE WHEN evidence IS NULL THEN null WHEN fact IS NULL "
+        f"THEN {STORED_EVIDENCE_COUNTS_CYPHER} ELSE {FACT_COUNTS_CYPHER} END AS evidence_counts "
+        "WITH claim, count(CASE WHEN evidence_counts THEN 1 END) AS valid_evidence_count, "
+        "count(CASE WHEN evidence_counts = false THEN 1 END) AS failing_evidence_count "
         "WHERE valid_evidence_count = 0 "
+        "OPTIONAL MATCH (fact:Employee)-[:NAMED_IN]->(claim) "
+        "WITH claim, failing_evidence_count, collect(DISTINCT fact) AS people "
+        "WHERE NOT (size(people) = 1 AND failing_evidence_count = 0 AND all(fact IN people "
+        f"WHERE {FACT_COUNTS_CYPHER} "
+        "AND EXISTS { MATCH (fact)-[:FILLS]->(:Role {tender_id: $tenderId}) })) "
         "RETURN claim",
         tenderId=tender_id,
         today=today or today_utc(),

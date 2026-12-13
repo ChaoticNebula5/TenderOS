@@ -127,6 +127,18 @@ class ComplianceRepository:
     async def get_evidence_link(self, evidence_link_id: uuid.UUID) -> EvidenceLink | None:
         return await self._session.get(EvidenceLink, evidence_link_id)
 
+    async def get_evidence_links(self, evidence_link_ids: list[uuid.UUID]) -> list[EvidenceLink]:
+        """PR 62: these evidence links in one statement, in the order given,
+        each once; an id with no row is left out. An empty list queries
+        nothing. For the claim trace, whose statement count must not grow
+        with the number of cited links (test_citation_query_counts.py)."""
+        ids = list(dict.fromkeys(evidence_link_ids))
+        if not ids:
+            return []
+        result = await self._session.execute(select(EvidenceLink).where(EvidenceLink.id.in_(ids)))
+        by_id = {link.id: link for link in result.scalars().all()}
+        return [by_id[link_id] for link_id in ids if link_id in by_id]
+
     async def get_evidence_link_by_fingerprint(
         self, tender_id: uuid.UUID, content_fingerprint: str
     ) -> EvidenceLink | None:

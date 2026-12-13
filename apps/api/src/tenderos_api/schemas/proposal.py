@@ -80,6 +80,22 @@ class ClaimEvidenceTraceResponse(EvidenceSourceFields):
     text_withheld set for a role without view_pricing."""
 
 
+class ClaimPersonTraceResponse(BaseModel):
+    """PR 62: one person the claim cites or names, judged now (see
+    domain/services/proposal_service.py::TracePerson). Name and title only,
+    which view_knowledge already shows every role that reads the trace."""
+
+    knowledge_item_id: UUID
+    name: str | None
+    current_title: str | None
+    selected_roles: list[str] = Field(default_factory=list)
+    counts: bool
+    # not_on_bid, not_selected, missing, expired, withdrawn or unverified;
+    # null when the person backs the claim.
+    reason: str | None
+    cited: bool
+
+
 class ProposalClaimTraceResponse(BaseModel):
     claim_id: UUID
     claim_text: str
@@ -104,3 +120,9 @@ class ProposalClaimTraceResponse(BaseModel):
     position_status: str
     retired_at: datetime | None
     current: bool
+    # PR 62: the people the claim cites or names; whether its words were
+    # checked against one person's record; for a factual claim, the words
+    # nothing backed.
+    people: list[ClaimPersonTraceResponse] = Field(default_factory=list)
+    record_checked: bool = False
+    unbacked_words: list[str] = Field(default_factory=list)

@@ -59,6 +59,9 @@ EVIDENCE_READERS = {
     ("domain/services/cited_sources.py", "evidence_sources_in_uow"),
     ("domain/services/readiness_service.py", "_evaluate_readiness_once"),
     ("domain/services/proposal_service.py", "_prepare_evidence_facts"),
+    # PR 62: whether each person on the bid counts now, which decides a
+    # record-grounded team sentence (domain/team_claims.py).
+    ("domain/services/proposal_service.py", "_team_people_in_uow"),
     ("domain/services/talent_service.py", "_evidence_validity_status"),
     ("domain/services/talent_service.py", "_held_certificates"),
     ("domain/services/graph_service.py", "evaluate_evidence_coverage"),
