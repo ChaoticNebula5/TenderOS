@@ -33,8 +33,9 @@ _PARAGRAPH_BREAK = "\n\n"
 # schema it does not describe. tests/unit/test_drafting_answer.py pins that
 # bundle.yaml's version is in this tuple. PR 59: v3 holds v2's drafting
 # prompt byte for byte (tests/unit/test_prompt_bundle_v3.py), so the schema
-# still matches it.
-ANSWER_SCHEMA_BUNDLES: tuple[str, ...] = ("v2", "v3")
+# still matches it. PR 62: v4's drafting prompt adds one rule on naming the
+# team and asks for the same answer schema (tests/unit/test_prompt_bundle_v4.py).
+ANSWER_SCHEMA_BUNDLES: tuple[str, ...] = ("v2", "v3", "v4")
 
 
 class PromptBundleMismatchError(RuntimeError):

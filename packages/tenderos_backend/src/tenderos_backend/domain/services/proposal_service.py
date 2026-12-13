@@ -12,7 +12,7 @@ from tenderos_backend.agents.schemas.proposal import (
     ProposalSectionDraft,
 )
 from tenderos_backend.core.document_kinds import TextAccess
-from tenderos_backend.core.evidence_validity import today_utc
+from tenderos_backend.core.evidence_validity import REASON_MISSING, today_utc
 from tenderos_backend.core.hashing import sha256_hex
 from tenderos_backend.db.models.compliance import ComplianceEntry, EvidenceLink
 from tenderos_backend.db.models.knowledge import Employee
@@ -29,6 +29,7 @@ from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.claim_positions import LocatedClaim, relocate_claims
 from tenderos_backend.domain.services.cited_sources import EvidenceSource, evidence_sources_in_uow
 from tenderos_backend.domain.services.commercial_service import pricing_finding_evidence_fingerprint
+from tenderos_backend.domain.team_claims import NO_PEOPLE, TeamCheck, TeamPerson, check_team_claim
 
 # Compliance statuses PRD 8.4/E4 treat as an actual affirmative compliance
 # position - anything else (non_compliant, evidence_unavailable,
@@ -283,6 +284,27 @@ async def _facts_from_compliance(
     return prepared
 
 
+def _collapsed(text: str | None) -> str:
+    """Whitespace runs as one space, the ends stripped; None as empty."""
+    return " ".join((text or "").split())
+
+
+def _team_fact_excerpt(employee: Employee | None, role_name: str) -> str:
+    """PR 62 (D1): a selected person's fact as drafting reads it, the
+    employee record's name first, then their current title, then the
+    selection: "{name}, {title}, selected for role: {role}". Either part is
+    left out when empty once its whitespace is collapsed, and with neither
+    the person reads "Team member". No other change to the name (no
+    title-casing, no transliteration): the excerpt is fenced as untrusted
+    content in the prompt, so a name holding instruction-like text stays
+    data. Before PR 62 the excerpt had no name and read "role unspecified"
+    with no title, which read as if it were the role."""
+    name = _collapsed(employee.name) if employee else ""
+    title = _collapsed(employee.current_title) if employee else ""
+    who = ", ".join(part for part in (name, title) if part) or "Team member"
+    return f"{who}, selected for role: {role_name}"
+
+
 async def _facts_from_team(
     uow: UnitOfWork,
     tender_id: uuid.UUID,
@@ -329,12 +351,11 @@ async def _facts_from_team(
         )
         for match, employee in selected:
             emp_i += 1
-            title = employee.current_title if employee else "role unspecified"
             prepared.append(
                 PreparedFact(
                     label=f"employee_{emp_i}",
                     kind="employee",
-                    excerpt=f"{title}, selected for role: {role.role_name}",
+                    excerpt=_team_fact_excerpt(employee, role.role_name),
                     employee_knowledge_item_id=match.employee_knowledge_item_id,
                 )
             )
@@ -416,6 +437,50 @@ async def _compliance_status_by_requirement(
 ) -> dict[uuid.UUID, str]:
     entries = await uow.compliance.list_compliance_entries_for_tender(tender_id)
     return {entry.requirement_id: entry.status for entry in entries if entry.human_approved}
+
+
+async def _team_people_in_uow(uow: UnitOfWork, tender_id: uuid.UUID) -> dict[uuid.UUID, TeamPerson]:
+    """PR 62 (D2): everyone with a role match on the bid, as the team check
+    reads them now: the employee record's name and current title, the roles
+    in scope they are selected for, and whether their knowledge item counts
+    today (core/evidence_validity: active, in date, profile verified; an
+    archived person never counts). Two reads for the whole bid. The one
+    reader of people for the check, at drafting, regrounding and the
+    trace, so the three agree."""
+    rows = await uow.talent.matches_with_people_for_tender(tender_id)
+    selected_roles: dict[uuid.UUID, set[str]] = {}
+    employees: dict[uuid.UUID, Employee | None] = {}
+    for item_id, role_name, selected, employee in rows:
+        roles = selected_roles.setdefault(item_id, set())
+        if selected:
+            roles.add(role_name)
+        employees[item_id] = employee
+    judged = await uow.knowledge.item_validity(selected_roles, today_utc())
+    people: dict[uuid.UUID, TeamPerson] = {}
+    for item_id, roles in selected_roles.items():
+        employee = employees[item_id]
+        validity = judged.get(item_id)
+        counts = validity is not None and validity.counts
+        people[item_id] = TeamPerson(
+            knowledge_item_id=item_id,
+            name=employee.name if employee else "",
+            title=employee.current_title if employee else None,
+            selected_roles=tuple(sorted(roles)),
+            counts=counts,
+            not_counting_reason=None
+            if counts
+            else (validity.reason if validity is not None else REASON_MISSING),
+        )
+    return people
+
+
+def _stored_excerpts(links: list[EvidenceLink]) -> list[str]:
+    """The stored excerpts of these evidence links, for the team check's
+    vocabulary. The caller passes only links that count now (drafting's
+    offered facts, regrounding's still-valid ones). A link with no excerpt
+    gives nothing: the prompt's "(no excerpt available)" stand-in is not a
+    fact."""
+    return [link.excerpt for link in links if link.excerpt]
 
 
 # ----------------------------------------------------------------------
@@ -526,18 +591,57 @@ class GroundableClaim(Protocol):
 # unenforced back door for ungrounded claims; get step 3 wrong and a
 # well-evidenced claim can still assert something the tender's own
 # compliance record disagrees with, undetected.
+#
+# PR 62 (D2): `team` is domain/team_claims.check_team_claim's result for the
+# claim, computed by the caller (it needs the bid's people and the cited
+# evidence's excerpts, which this function, being pure, cannot read).
+# Required and keyword-only, so no caller can ground a claim without having
+# asked whether it is about a person. After the narrative branch:
+#   - a claim with no person (none cited, none named) goes on as before;
+#   - a claim whose person is not on the bid, not selected or does not count
+#     now is unsupported, whatever evidence it cites;
+#   - a claim with one person is backed by their record and selection when
+#     every word is (record_checked, no unbacked words), with or without
+#     evidence, and is unsupported otherwise: citing evidence does not let a
+#     sentence say more about a person than the record and the evidence do;
+#   - a claim with two or more people is not checked against the record and
+#     goes on as before, so it needs cited evidence that counts.
+# The compliance-position check then runs for every basis.
 def enforce_claim_grounding(
     claim: GroundableClaim,
     resolved_requirement_ids: list[uuid.UUID],
     resolved_evidence_link_ids: list[uuid.UUID],
     compliance_status_by_requirement: dict[uuid.UUID, str],
+    *,
+    team: TeamCheck,
 ) -> GroundingResult:
     if not claim.is_factual:
         return GroundingResult(
             status="not_required",
             reason="Narrative claims do not require factual evidence.",
         )
-    if not resolved_evidence_link_ids:
+    record_backed = False
+    if team.people:
+        if team.failing_people:
+            reasons = ", ".join(sorted({reason for _, reason in team.failing_people}))
+            return GroundingResult(
+                status="unsupported",
+                reason=(
+                    f"{len(team.failing_people)} of the {len(team.people)} people this claim "
+                    f"cites or names do not back it now ({reasons})."
+                ),
+            )
+        if team.record_checked:
+            if team.unbacked_words:
+                return GroundingResult(
+                    status="unsupported",
+                    reason=(
+                        f"{len(team.unbacked_words)} words of this claim are not in the "
+                        "person's record, their selection on this bid or its cited evidence."
+                    ),
+                )
+            record_backed = True
+    if not record_backed and not resolved_evidence_link_ids:
         return GroundingResult(
             status="unsupported",
             reason="Factual claim has no resolved supporting evidence.",
@@ -554,6 +658,14 @@ def enforce_claim_grounding(
                         f"with non-affirmative status {requirement_status!r}."
                     ),
                 )
+    if record_backed:
+        return GroundingResult(
+            status="grounded",
+            reason=(
+                "Every word is backed by the named person's record, their selection on "
+                f"this bid or {len(resolved_evidence_link_ids)} cited evidence items."
+            ),
+        )
     return GroundingResult(
         status="grounded",
         reason=(
@@ -696,12 +808,26 @@ async def persist_section_and_claims(
             )
             graph_changed = True
 
+        # PR 62 (D2): the bid's people, read once for the whole section.
+        people_on_bid = await _team_people_in_uow(uow, tender_id)
+
         # PR 58: the fingerprints this draft returns, for the first-occurrence
         # rule and for retiring the rest after an in-place rewrite.
         drafted_fingerprints: set[str] = set()
         for claim_draft in draft.claims:
             requirement_ids, evidence_ids, employee_ids = await materialize_claim_links(
                 prepared, claim_draft
+            )
+            # PR 62 (D2): the team check on this draft's own citations. The
+            # evidence ids are this section's offered facts, which counted
+            # when the context was built.
+            team = check_team_claim(
+                claim_draft.claim_text,
+                cited=employee_ids,
+                people_on_bid=people_on_bid,
+                evidence_excerpts=_stored_excerpts(
+                    await uow.compliance.get_evidence_links(evidence_ids)
+                ),
             )
 
             fingerprint = _fingerprint(
@@ -718,7 +844,11 @@ async def persist_section_and_claims(
                 # A new claim is grounded on this draft's own facts: the
                 # evidence the run gathered for the section when it began.
                 grounding = enforce_claim_grounding(
-                    claim_draft, requirement_ids, evidence_ids, compliance_status_by_requirement
+                    claim_draft,
+                    requirement_ids,
+                    evidence_ids,
+                    compliance_status_by_requirement,
+                    team=team,
                 )
                 claim = await uow.proposal.create_proposal_claim(
                     section_id=section.id,
@@ -784,7 +914,12 @@ async def persist_section_and_claims(
             for evidence_link_id in evidence_ids:
                 if await uow.proposal.link_claim_evidence(claim.id, evidence_link_id):
                     graph_changed = True
-            for employee_id in employee_ids:
+            # PR 62 (D2, change 4): a person a factual claim names in full
+            # counts as cited, so they are linked as cited: the graph's
+            # NAMED_IN, the red team's archived and removed checks and the
+            # trace then see them, and regrounding reads them as cited.
+            named_only = list(team.named_only) if claim.is_factual else []
+            for employee_id in [*employee_ids, *named_only]:
                 if await uow.proposal.link_claim_employee(claim.id, employee_id):
                     graph_changed = True
 
@@ -1106,6 +1241,26 @@ async def claim_places_in_uow(
 
 
 @dataclass(frozen=True)
+class TracePerson:
+    """PR 62 (D6): one person a claim cites or names, as the team check reads
+    them now. `reason` is why they do not back the claim (not on the bid, not
+    selected, or core/evidence_validity's missing, expired, withdrawn or
+    unverified), None when they do. `cited` is False for a person found only
+    by name in the text and not linked to the claim (someone matched to the
+    bid since it was drafted). Name and title are what view_knowledge
+    already shows every role that holds view_proposal_trace; no personal
+    detail."""
+
+    knowledge_item_id: uuid.UUID
+    name: str | None
+    current_title: str | None
+    selected_roles: list[str]
+    counts: bool
+    reason: str | None
+    cited: bool
+
+
+@dataclass(frozen=True)
 class ProposalClaimTrace:
     claim_id: uuid.UUID
     claim_text: str
@@ -1140,6 +1295,39 @@ class ProposalClaimTrace:
     position_status: str
     retired_at: datetime | None
     current: bool
+    # PR 62 (D6): the people the claim cites or names, each judged now; whether
+    # its words were checked against one person's record (record_checked);
+    # and, for a factual claim, the words nothing backed. A record-grounded
+    # claim has no evidence under it, so the drawer shows the people instead.
+    people: list[TracePerson]
+    record_checked: bool
+    unbacked_words: list[str]
+
+
+async def _trace_people_in_uow(
+    uow: UnitOfWork, team: TeamCheck, people_on_bid: dict[uuid.UUID, TeamPerson]
+) -> list[TracePerson]:
+    """The trace's people, in the check's order. A cited person with no match
+    on the bid is named from the employee record when there is one."""
+    missing = [item_id for item_id in team.people if item_id not in people_on_bid]
+    names = await uow.knowledge.employee_names(missing)
+    failing = dict(team.failing_people)
+    named_only = set(team.named_only)
+    people: list[TracePerson] = []
+    for item_id in team.people:
+        person = people_on_bid.get(item_id)
+        people.append(
+            TracePerson(
+                knowledge_item_id=item_id,
+                name=person.name if person is not None else names.get(item_id),
+                current_title=person.title if person is not None else None,
+                selected_roles=list(person.selected_roles) if person is not None else [],
+                counts=item_id not in failing,
+                reason=failing.get(item_id),
+                cited=item_id not in named_only,
+            )
+        )
+    return people
 
 
 async def get_proposal_trace(claim_id: uuid.UUID, *, access: TextAccess) -> ProposalClaimTrace:
@@ -1201,6 +1389,14 @@ async def get_proposal_trace(claim_id: uuid.UUID, *, access: TextAccess) -> Prop
         ]
         place = (await claim_places_in_uow(uow, [claim.id]))[claim.id]
 
+        # PR 62 (D6): the same reads and check regrounding uses, so the trace
+        # says what the next regrounding would.
+        people_on_bid = await _team_people_in_uow(uow, section.tender_id)
+        team = await _persisted_claim_team_check(
+            uow, claim, people_on_bid, await _counting_evidence_for_claim(uow, claim)
+        )
+        people = await _trace_people_in_uow(uow, team, people_on_bid)
+
     return ProposalClaimTrace(
         claim_id=claim.id,
         claim_text=claim.claim_text,
@@ -1218,6 +1414,11 @@ async def get_proposal_trace(claim_id: uuid.UUID, *, access: TextAccess) -> Prop
         position_status=claim.position_status,
         retired_at=claim.retired_at,
         current=place.current,
+        people=people,
+        # Grounding checks the words of a factual claim only, so a narrative
+        # claim reads as not checked, with no unbacked words.
+        record_checked=team.record_checked if claim.is_factual else False,
+        unbacked_words=list(team.unbacked_words) if claim.is_factual else [],
     )
 
 
@@ -1233,6 +1434,24 @@ class RegroundingResult:
     evidence_link_ids_considered: list[uuid.UUID]
 
 
+async def _counting_evidence_for_claim(uow: UnitOfWork, claim: ProposalClaim) -> list[EvidenceLink]:
+    """The claim's cited evidence links that count now, filtered by
+    _prepare_evidence_facts (the one definition of offerable evidence), in
+    its order. Regrounding and, since PR 62, the trace's team check read it.
+    PR 62: the links are read in one statement (get_evidence_links), so the
+    trace's statement count does not grow with the cited links; before, one
+    read per link."""
+    linked_evidence = await uow.proposal.list_evidence_for_claim(claim.id)
+    candidate_links = await uow.compliance.get_evidence_links(
+        [link_row.evidence_link_id for link_row in linked_evidence]
+    )
+    still_valid = await _prepare_evidence_facts(
+        uow, candidate_links, seen_evidence_ids=set(), start_index=1
+    )
+    by_id = {link.id: link for link in candidate_links}
+    return [by_id[fact.evidence_link_id] for fact in still_valid if fact.evidence_link_id in by_id]
+
+
 async def _ground_persisted_claim(
     uow: UnitOfWork, claim: ProposalClaim, tender_id: uuid.UUID
 ) -> tuple[GroundingResult, list[uuid.UUID]]:
@@ -1245,26 +1464,43 @@ async def _ground_persisted_claim(
     the two writes last under the claim's lock also grounded last."""
     requirement_links = await uow.proposal.list_requirements_for_claim(claim.id)
     resolved_requirement_ids = [r.requirement_id for r in requirement_links]
-
-    linked_evidence = await uow.proposal.list_evidence_for_claim(claim.id)
-    candidate_links: list[EvidenceLink] = []
-    for link_row in linked_evidence:
-        link = await uow.compliance.get_evidence_link(link_row.evidence_link_id)
-        if link is not None:
-            candidate_links.append(link)
-    still_valid = await _prepare_evidence_facts(
-        uow, candidate_links, seen_evidence_ids=set(), start_index=1
-    )
-    resolved_evidence_link_ids = [
-        fact.evidence_link_id for fact in still_valid if fact.evidence_link_id is not None
-    ]
+    counting_links = await _counting_evidence_for_claim(uow, claim)
+    resolved_evidence_link_ids = [link.id for link in counting_links]
 
     compliance_status = await _compliance_status_by_requirement(uow, tender_id)
+    team = (
+        await _persisted_claim_team_check(
+            uow, claim, await _team_people_in_uow(uow, tender_id), counting_links
+        )
+        if claim.is_factual
+        else NO_PEOPLE
+    )
 
     grounding = enforce_claim_grounding(
-        claim, resolved_requirement_ids, resolved_evidence_link_ids, compliance_status
+        claim, resolved_requirement_ids, resolved_evidence_link_ids, compliance_status, team=team
     )
     return grounding, resolved_evidence_link_ids
+
+
+async def _persisted_claim_team_check(
+    uow: UnitOfWork,
+    claim: ProposalClaim,
+    people_on_bid: dict[uuid.UUID, TeamPerson],
+    counting_links: list[EvidenceLink],
+) -> TeamCheck:
+    """PR 62 (D2.8): the team check for a stored claim, now: its stored text,
+    the people it is linked to (cited, or named when drafted), the bid's
+    people as _team_people_in_uow reads them now (a rename, a deselection, an
+    archive or an unverified profile all change the answer) and the excerpts
+    of its cited evidence that counts now. Shared by regrounding and the
+    trace."""
+    linked = await uow.proposal.list_employees_for_claim(claim.id)
+    return check_team_claim(
+        claim.claim_text,
+        cited=[link.employee_knowledge_item_id for link in linked],
+        people_on_bid=people_on_bid,
+        evidence_excerpts=_stored_excerpts(counting_links),
+    )
 
 
 async def reground_claim(uow: UnitOfWork, claim_id: uuid.UUID) -> RegroundingResult:

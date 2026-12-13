@@ -213,7 +213,7 @@ async def test_facts_from_team_only_includes_human_selected_matches():
     assert employee_facts[0].employee_knowledge_item_id == knowledge_item.id
     assert employee_facts[0].label == "employee_1"
     assert employee_facts[0].excerpt == (
-        "Senior Network Engineer, selected for role: Network Engineer"
+        "Dana Whitfield, Senior Network Engineer, selected for role: Network Engineer"
     )
     assert len(evidence_facts) == 1
     assert evidence_facts[0].label == "evidence_1"
@@ -814,7 +814,7 @@ async def test_facts_from_team_leaves_out_an_archived_selected_employee_and_thei
         facts = await proposal_service._facts_from_team(uow, tender_id)
 
     assert [(f.kind, f.label, f.excerpt) for f in facts] == [
-        ("employee", "employee_1", "Kept Engineer, selected for role: Site Lead"),
+        ("employee", "employee_1", "Kept, Kept Engineer, selected for role: Site Lead"),
         ("evidence", "evidence_1", "Kept track record."),
     ]
 

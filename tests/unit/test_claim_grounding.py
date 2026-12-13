@@ -21,6 +21,7 @@ import uuid
 
 from tenderos_backend.agents.schemas.proposal import ProposalClaimDraft
 from tenderos_backend.domain.services.proposal_service import enforce_claim_grounding
+from tenderos_backend.domain.team_claims import NO_PEOPLE, TeamCheck
 
 
 def _claim(**overrides) -> ProposalClaimDraft:
@@ -36,7 +37,7 @@ def _claim(**overrides) -> ProposalClaimDraft:
 def test_non_factual_claim_is_not_required_even_with_no_evidence():
     claim = _claim(is_factual=False)
 
-    result = enforce_claim_grounding(claim, [], [], {})
+    result = enforce_claim_grounding(claim, [], [], {}, team=NO_PEOPLE)
 
     assert result.status == "not_required"
 
@@ -44,7 +45,7 @@ def test_non_factual_claim_is_not_required_even_with_no_evidence():
 def test_factual_claim_with_no_evidence_is_unsupported_not_dropped():
     claim = _claim(is_factual=True)
 
-    result = enforce_claim_grounding(claim, [], [], {})
+    result = enforce_claim_grounding(claim, [], [], {}, team=NO_PEOPLE)
 
     assert result.status == "unsupported"
 
@@ -52,7 +53,7 @@ def test_factual_claim_with_no_evidence_is_unsupported_not_dropped():
 def test_factual_claim_with_evidence_is_grounded():
     claim = _claim(is_factual=True, claim_type="experience")
 
-    result = enforce_claim_grounding(claim, [], [uuid.uuid4()], {})
+    result = enforce_claim_grounding(claim, [], [uuid.uuid4()], {}, team=NO_PEOPLE)
 
     assert result.status == "grounded"
 
@@ -62,7 +63,11 @@ def test_compliance_claim_matching_affirmative_status_is_grounded():
     claim = _claim(is_factual=True, claim_type="compliance")
 
     result = enforce_claim_grounding(
-        claim, [requirement_id], [uuid.uuid4()], {requirement_id: "fully_compliant"}
+        claim,
+        [requirement_id],
+        [uuid.uuid4()],
+        {requirement_id: "fully_compliant"},
+        team=NO_PEOPLE,
     )
 
     assert result.status == "grounded"
@@ -76,7 +81,7 @@ def test_compliance_claim_disagreeing_with_approved_status_is_needs_review_despi
     claim = _claim(is_factual=True, claim_type="compliance")
 
     result = enforce_claim_grounding(
-        claim, [requirement_id], [uuid.uuid4()], {requirement_id: "non_compliant"}
+        claim, [requirement_id], [uuid.uuid4()], {requirement_id: "non_compliant"}, team=NO_PEOPLE
     )
 
     assert result.status == "needs_review"
@@ -89,7 +94,7 @@ def test_compliance_claim_for_requirement_with_no_approved_decision_is_needs_rev
     requirement_id = uuid.uuid4()
     claim = _claim(is_factual=True, claim_type="compliance")
 
-    result = enforce_claim_grounding(claim, [requirement_id], [uuid.uuid4()], {})
+    result = enforce_claim_grounding(claim, [requirement_id], [uuid.uuid4()], {}, team=NO_PEOPLE)
 
     assert result.status == "needs_review"
 
@@ -101,6 +106,83 @@ def test_non_factual_claim_in_compliance_type_still_not_required():
     requirement_id = uuid.uuid4()
     claim = _claim(is_factual=False, claim_type="compliance")
 
-    result = enforce_claim_grounding(claim, [requirement_id], [], {requirement_id: "non_compliant"})
+    result = enforce_claim_grounding(
+        claim, [requirement_id], [], {requirement_id: "non_compliant"}, team=NO_PEOPLE
+    )
 
     assert result.status == "not_required"
+
+
+# PR 62 (D2): the team branch. The TeamCheck is built by hand here, as the
+# caller's result; tests/unit/test_team_claims.py pins how it is computed.
+_ASHA = uuid.uuid4()
+_RAVI = uuid.uuid4()
+_BACKED = TeamCheck(people=(_ASHA,), record_checked=True)
+
+
+def test_one_person_backed_by_their_record_is_grounded_with_no_evidence():
+    claim = _claim(claim_text="Asha Rao will serve as Technical Lead.", claim_type="team")
+
+    result = enforce_claim_grounding(claim, [], [], {}, team=_BACKED)
+
+    assert result.status == "grounded"
+
+
+def test_cited_evidence_does_not_let_a_sentence_say_more_than_the_record():
+    claim = _claim(claim_text="Asha has delivered 20 SSO projects.", claim_type="team")
+    team = TeamCheck(
+        people=(_ASHA,),
+        record_checked=True,
+        unbacked_words=("delivered", "20", "sso", "projects"),
+    )
+
+    result = enforce_claim_grounding(claim, [], [uuid.uuid4()], {}, team=team)
+
+    assert result.status == "unsupported"
+
+
+def test_the_check_is_type_blind_an_experience_claim_about_a_person_is_checked():
+    claim = _claim(claim_text="Asha has delivered 20 SSO projects.", claim_type="experience")
+    team = TeamCheck(people=(_ASHA,), record_checked=True, unbacked_words=("delivered",))
+
+    assert enforce_claim_grounding(claim, [], [uuid.uuid4()], {}, team=team).status == (
+        "unsupported"
+    )
+
+
+def test_a_person_who_does_not_count_makes_the_claim_unsupported_whatever_it_cites():
+    claim = _claim(claim_text="Asha Rao will serve as Technical Lead.", claim_type="team")
+    team = TeamCheck(people=(_ASHA,), failing_people=((_ASHA, "unverified"),), record_checked=True)
+
+    result = enforce_claim_grounding(claim, [], [uuid.uuid4()], {}, team=team)
+
+    assert result.status == "unsupported"
+
+
+def test_two_people_are_not_record_grounded_and_keep_the_evidence_rule():
+    claim = _claim(
+        claim_text="Asha will serve as Project Manager, and Ravi as Technical Lead.",
+        claim_type="team",
+    )
+    team = TeamCheck(people=(_ASHA, _RAVI), record_checked=False)
+
+    assert enforce_claim_grounding(claim, [], [], {}, team=team).status == "unsupported"
+    assert enforce_claim_grounding(claim, [], [uuid.uuid4()], {}, team=team).status == "grounded"
+
+
+def test_a_narrative_claim_about_a_person_is_still_not_required():
+    claim = _claim(claim_text="We are pleased to introduce Asha.", is_factual=False)
+    team = TeamCheck(people=(_ASHA,), failing_people=((_ASHA, "not_selected"),))
+
+    assert enforce_claim_grounding(claim, [], [], {}, team=team).status == "not_required"
+
+
+def test_a_record_backed_compliance_claim_still_meets_the_compliance_position_check():
+    requirement_id = uuid.uuid4()
+    claim = _claim(claim_text="Asha Rao will serve as Technical Lead.", claim_type="compliance")
+
+    result = enforce_claim_grounding(
+        claim, [requirement_id], [], {requirement_id: "non_compliant"}, team=_BACKED
+    )
+
+    assert result.status == "needs_review"

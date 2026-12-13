@@ -3,7 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as apiClient from "../api/client";
-import type { ClaimEvidenceTraceResponse, ProposalClaimTraceResponse } from "../api/client";
+import type {
+  ClaimEvidenceTraceResponse,
+  ClaimPersonTraceResponse,
+  ProposalClaimTraceResponse,
+} from "../api/client";
 import { TraceabilityDrawer } from "./TraceabilityDrawer";
 
 // Restyle batch 5. The drawer is a modal dialog: these pin its focus
@@ -227,6 +231,109 @@ describe("TraceabilityDrawer (restyle batch 5)", () => {
     await screen.findByText("Site lead. [contact hidden]. Ten years on metro depots.");
     expect(screen.getAllByText("Contact details hidden.")).toHaveLength(1);
     expect(screen.getByText("Excerpt plain.")).toBeInTheDocument();
+  });
+
+  // PR 62 (D6): the people a claim cites or names, as the server judged them.
+  function person(overrides: Partial<ClaimPersonTraceResponse> = {}): ClaimPersonTraceResponse {
+    return {
+      knowledge_item_id: "p1",
+      name: "Asha Rao",
+      current_title: "Senior Architect",
+      selected_roles: ["Technical Lead"],
+      counts: true,
+      reason: null,
+      cited: true,
+      ...overrides,
+    };
+  }
+
+  it("says a one-person sentence is backed by that person's selection and record", async () => {
+    traceProposalClaim.mockResolvedValue(
+      trace({
+        claim_type: "team",
+        grounding_status: "grounded",
+        evidence: [],
+        people: [person()],
+        record_checked: true,
+        unbacked_words: [],
+      }),
+    );
+    render(<TraceabilityDrawer claimId="c1" onClose={vi.fn()} />);
+
+    expect(await screen.findByRole("heading", { name: "People" })).toBeInTheDocument();
+    expect(screen.getByText("Asha Rao, Senior Architect")).toBeInTheDocument();
+    expect(screen.getByText("Selected for Technical Lead")).toBeInTheDocument();
+    expect(screen.getByText("Counts now")).toBeInTheDocument();
+    expect(screen.getByText("Backed by the selection and record of Asha Rao.")).toBeInTheDocument();
+  });
+
+  it("does not call a record-backed claim backed while it is at needs review", async () => {
+    // A compliance claim backed by the person's record still meets its
+    // requirement's compliance position, and can stop at needs_review.
+    traceProposalClaim.mockResolvedValue(
+      trace({
+        claim_type: "compliance",
+        grounding_status: "needs_review",
+        evidence: [],
+        people: [person()],
+        record_checked: true,
+        unbacked_words: [],
+      }),
+    );
+    render(<TraceabilityDrawer claimId="c1" onClose={vi.fn()} />);
+
+    expect(await screen.findByRole("heading", { name: "People" })).toBeInTheDocument();
+    expect(screen.getByText("Counts now")).toBeInTheDocument();
+    expect(screen.queryByText(/^Backed by the selection/)).toBeNull();
+  });
+
+  it("names why a person no longer counts and the words nothing backs", async () => {
+    traceProposalClaim.mockResolvedValue(
+      trace({
+        people: [
+          person({ selected_roles: [], counts: false, reason: "not_selected", cited: false }),
+        ],
+        record_checked: true,
+        unbacked_words: ["lead", "technical"],
+      }),
+    );
+    render(<TraceabilityDrawer claimId="c1" onClose={vi.fn()} />);
+
+    expect(
+      await screen.findByText("Not selected on this bid · Named in the text, not cited"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Not selected for a role on this bid")).toBeInTheDocument();
+    expect(
+      screen.getByText("Not in the record, the selection or the cited evidence: lead, technical."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Counts now")).toBeNull();
+    expect(screen.queryByText(/^Backed by the selection/)).toBeNull();
+  });
+
+  it("says a sentence about two people is checked against cited evidence only", async () => {
+    traceProposalClaim.mockResolvedValue(
+      trace({
+        people: [person(), person({ knowledge_item_id: "p2", name: "Ravi Iyer" })],
+        record_checked: false,
+      }),
+    );
+    render(<TraceabilityDrawer claimId="c1" onClose={vi.fn()} />);
+
+    expect(
+      await screen.findByText(
+        "A sentence about more than one person is checked against cited evidence only.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText("Counts now")).toHaveLength(2);
+    expect(screen.queryByText(/^Backed by the selection/)).toBeNull();
+  });
+
+  it("shows no People block for a trace without people (a server before PR 62)", async () => {
+    traceProposalClaim.mockResolvedValue(trace());
+    render(<TraceabilityDrawer claimId="c1" onClose={vi.fn()} />);
+
+    await screen.findByRole("heading", { name: "Claim trace" });
+    expect(screen.queryByRole("heading", { name: "People" })).toBeNull();
   });
 
   it("returns focus to the trigger when unmounted", async () => {

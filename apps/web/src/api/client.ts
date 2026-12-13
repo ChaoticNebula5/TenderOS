@@ -2757,6 +2757,22 @@ export interface ClaimEvidenceTraceResponse {
   document_superseded?: boolean;
 }
 
+// PR 62: why a person does not back a claim, as the server judges it now.
+export type ClaimPersonReason =
+  "not_on_bid" | "not_selected" | "missing" | "expired" | "withdrawn" | "unverified";
+
+// PR 62: one person a claim cites or names. cited is false for a person
+// found only by their full name in the text and not linked to the claim.
+export interface ClaimPersonTraceResponse {
+  knowledge_item_id: string;
+  name: string | null;
+  current_title: string | null;
+  selected_roles: string[];
+  counts: boolean;
+  reason: ClaimPersonReason | null;
+  cited: boolean;
+}
+
 export interface ProposalClaimTraceResponse {
   claim_id: string;
   claim_text: string;
@@ -2776,6 +2792,13 @@ export interface ProposalClaimTraceResponse {
   position_status?: string;
   retired_at?: string | null;
   current?: boolean;
+  // PR 62: the people the claim cites or names, each judged now; whether
+  // its words were checked against one person's record; for a factual
+  // claim, the words nothing backed. Always sent; optional only so existing
+  // test fixtures need no change.
+  people?: ClaimPersonTraceResponse[];
+  record_checked?: boolean;
+  unbacked_words?: string[];
 }
 
 export function listProposalSections(tenderId: string): Promise<ProposalSectionResponse[]> {

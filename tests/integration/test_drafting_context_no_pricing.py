@@ -207,7 +207,11 @@ async def test_a_bid_with_pricing_findings_offers_drafting_none_of_them():
     ]
     team = by_section["Proposed Team"]
     assert [(f.label, f.kind, f.excerpt) for f in team] == [
-        ("employee_1", "employee", "Commercial Manager, selected for role: Commercial Lead"),
+        (
+            "employee_1",
+            "employee",
+            "Dana Whitfield, Commercial Manager, selected for role: Commercial Lead",
+        ),
         ("evidence_1", "evidence", _TEAM_EVIDENCE),
     ]
 

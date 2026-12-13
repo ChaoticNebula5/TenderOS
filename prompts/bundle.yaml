@@ -17,7 +17,13 @@
 # send-back call; the note itself is fenced in the user prompt) and
 # requirement_extraction_missed.md (added after requirement_extraction.md on
 # a Requirements send-back: return only what was missed).
-bundle_version: "v3"
+#
+# v4 (PR 62): v3's fourteen files byte for byte except proposal_drafting.md,
+# which gains one rule: introduce each selected person by the name in their
+# fact, in one sentence for each role they are selected for, with only their
+# title and that role, in one of three phrasings. Every proposal_drafting cache
+# key changes; no other agent's does.
+bundle_version: "v4"
 
 agents:
   requirement_extraction:

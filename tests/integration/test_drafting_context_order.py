@@ -239,12 +239,12 @@ async def test_the_same_bid_written_in_another_order_gives_the_same_prompt_for_e
     positions = _positions(
         team,
         [
-            "Programme Manager, selected for role: Delivery Manager",
+            "Casey Ford, Programme Manager, selected for role: Delivery Manager",
             _excerpt("ev-cf-a"),
             _excerpt("ev-cf-b"),
-            "Delivery Lead, selected for role: Delivery Manager",
-            "Lead Architect, selected for role: Solution Architect",
-            "Principal Architect, selected for role: Solution Architect",
+            "Drew Hale, Delivery Lead, selected for role: Delivery Manager",
+            "Avery Lin, Lead Architect, selected for role: Solution Architect",
+            "Blake Moss, Principal Architect, selected for role: Solution Architect",
             _excerpt("ev-bm-a"),
             _excerpt("ev-bm-b"),
         ],

@@ -111,10 +111,11 @@ def test_the_new_files_are_lf_text_with_no_em_dash() -> None:
         assert data.endswith(b"\n"), name
 
 
-def test_the_live_bundle_is_v3_and_drafting_accepts_it() -> None:
-    bundle = _bundle()
-    assert bundle["bundle_version"] == "v3"
-    assert bundle["bundle_version"] in ANSWER_SCHEMA_BUNDLES
+# PR 62: the live bundle moved to v4, which keeps v3's files byte for byte
+# but proposal_drafting.md; test_prompt_bundle_v4.py pins it there. v3 stays
+# one drafting accepts.
+def test_drafting_still_accepts_v3() -> None:
+    assert "v3" in ANSWER_SCHEMA_BUNDLES
 
 
 def test_every_registered_template_exists_in_v3() -> None:

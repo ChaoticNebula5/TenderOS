@@ -28,7 +28,11 @@ import pytest
 from drafting_answers import narrative_answer, narrative_draft
 from fastapi.testclient import TestClient
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
-from tenderos_backend.agents.schemas.proposal import ProposalSectionAnswer
+from tenderos_backend.agents.schemas.proposal import (
+    ProposalClaimDraft,
+    ProposalSectionAnswer,
+    ProposalSectionDraft,
+)
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import proposal_service
 from tenderos_worker.jobs import operations as operation_jobs
@@ -510,3 +514,85 @@ async def test_list_generate_and_patch_reject_a_caller_outside_the_organization(
     )
     assert patch_resp.status_code == 403, patch_resp.text
     assert patch_resp.json()["error"]["code"] == "ORG_ACCESS_DENIED"
+
+
+async def test_the_trace_names_the_sentences_person_for_every_trace_role(
+    client: TestClient, register_actor, add_member_with_role
+):
+    """PR 62 (D6): the trace's people block over HTTP. A name and a title are
+    every member's already (GET /employees/{id} is on all seven roles), so a
+    proposal writer, outside the personal-details roles, gets the same block
+    as an admin, and neither gets the person's email: the block carries no
+    contact detail."""
+    admin_headers, _, org_id = register_actor()
+    tender = client.post(
+        f"/organizations/{org_id}/tenders",
+        json={"name": "Proposal Route Test Bid 13"},
+        headers=admin_headers,
+    ).json()
+    tender_id = uuid.UUID(tender["id"])
+    email = f"{uuid.uuid4()}@example.com"
+    async with UnitOfWork() as uow:
+        item, _ = await uow.knowledge.create_employee(
+            organization_id=uuid.UUID(org_id),
+            name="Asha Rao",
+            content_fingerprint=str(uuid.uuid4()),
+            title="Asha Rao",
+            email=email,
+            current_title="Senior Architect",
+        )
+        await uow.knowledge.update_employee(item.id, profile_review_status="verified")
+        role = await uow.talent.create_role_requirement(
+            tender_id=tender_id, role_name="Technical Lead", content_fingerprint=str(uuid.uuid4())
+        )
+        match = await uow.talent.create_role_match(
+            role_requirement_id=role.id, employee_knowledge_item_id=item.id
+        )
+        await uow.talent.update_role_match(match.id, human_selected=True)
+        await uow.commit()
+    async with UnitOfWork() as uow:
+        facts = await proposal_service._facts_from_team(uow, tender_id)
+    text = "Asha Rao, Senior Architect, will serve as Technical Lead."
+    section = await proposal_service.persist_section_and_claims(
+        tender_id,
+        "Proposed Team",
+        ProposalSectionDraft(
+            content=text,
+            claims=[
+                ProposalClaimDraft(
+                    claim_text=text,
+                    claim_type="team",
+                    is_factual=True,
+                    employee_refs=["employee_1"],
+                )
+            ],
+        ),
+        facts,
+        {},
+    )
+    claim_id = client.get(f"/proposal/sections/{section.id}/claims", headers=admin_headers).json()[
+        0
+    ]["id"]
+    writer_email = f"{uuid.uuid4()}@example.com"
+    writer_headers, _, _ = register_actor(email=writer_email)
+    add_member_with_role(admin_headers, org_id, writer_email, "proposal_writer")
+
+    for headers in (admin_headers, writer_headers):
+        response = client.get(f"/proposal/claims/{claim_id}/trace", headers=headers)
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["grounding_status"] == "grounded"
+        assert body["people"] == [
+            {
+                "knowledge_item_id": str(item.id),
+                "name": "Asha Rao",
+                "current_title": "Senior Architect",
+                "selected_roles": ["Technical Lead"],
+                "counts": True,
+                "reason": None,
+                "cited": True,
+            }
+        ]
+        assert (body["record_checked"], body["unbacked_words"]) == (True, [])
+        assert email not in response.text
