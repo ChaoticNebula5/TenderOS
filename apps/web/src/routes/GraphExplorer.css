@@ -19,7 +19,7 @@
   padding: var(--space-3);
   border: 1px solid var(--status-failed);
   border-radius: var(--radius-md);
-  background: linear-gradient(var(--status-failed-tint), var(--status-failed-tint)), var(--surface);
+  background: linear-gradient(var(--status-failed-tint), var(--status-failed-tint)), var(--bg);
 }
 
 .graph__contradictions h2 {

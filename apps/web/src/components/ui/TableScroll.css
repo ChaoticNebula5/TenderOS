@@ -26,13 +26,13 @@
 }
 
 .table-scroll td:first-child {
-  background: var(--surface);
+  background: var(--bg);
 }
 
 /* Keep the row-hover tint (index.css, tbody tr:hover) visible on the
    sticky cell too: the tint layered over the opaque surface. */
 .table-scroll tbody tr:hover td:first-child {
-  background: linear-gradient(var(--rule-2), var(--rule-2)), var(--surface);
+  background: linear-gradient(var(--rule-2), var(--rule-2)), var(--bg);
 }
 
 /* Optional sticky last column (row actions). Same opaque background and
@@ -47,9 +47,9 @@
 }
 
 .table-scroll--sticky-last td:last-child {
-  background: var(--surface);
+  background: var(--bg);
 }
 
 .table-scroll--sticky-last tbody tr:hover td:last-child {
-  background: linear-gradient(var(--rule-2), var(--rule-2)), var(--surface);
+  background: linear-gradient(var(--rule-2), var(--rule-2)), var(--bg);
 }

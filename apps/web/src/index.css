@@ -24,7 +24,7 @@ html {
 
 body {
   margin: 0;
-  background: var(--surface);
+  background: var(--bg);
   color: var(--ink);
   font-family: var(--font-ui);
   font-size: var(--text-body);
@@ -76,7 +76,7 @@ a:hover {
 
 /* Focus ring on :focus-visible only - keyboard focus, not mouse clicks. */
 :focus-visible {
-  outline: var(--focus-ring-width) solid var(--accent);
+  outline: var(--focus-ring-width) solid var(--amber);
   outline-offset: var(--focus-ring-offset);
 }
 
@@ -152,7 +152,7 @@ select {
 
 input[type="checkbox"],
 input[type="radio"] {
-  accent-color: var(--accent);
+  accent-color: var(--amber);
 }
 
 input[type="file"] {
