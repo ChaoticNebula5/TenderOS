@@ -53,6 +53,12 @@ JOB_TIMEOUT_SECONDS: dict[str, int] = {
     # not measured: 900 s is wide margin for that, and it bounds how long
     # a build blocks the bid's document writes (KNOWN_LIMITATIONS).
     "submission_pack": 900,
+    # PR 63. No model call: at most claim_regrounding.MAX_PASSES passes over
+    # the bid's claims citing requirements (27 on the largest development
+    # bid), each claim one short transaction, and the waits between passes
+    # (claim_regrounding.PASS_WAITS_SECONDS, 15.5 s in all). A design number,
+    # not measured: 300 s is wide margin for that.
+    "claim_regrounding": 300,
 }
 LEASE_MARGIN = timedelta(seconds=60)
 
@@ -145,29 +151,85 @@ async def request_operation(
     created and finished faster than this loop runs, which is a bug."""
     for _ in range(2):
         async with UnitOfWork() as uow:
-            created = await uow.operations.create_queued(
-                organization_id, tender_id, kind, requested_by, target_id
+            request = await _create_or_find_in(
+                uow, organization_id, tender_id, kind, requested_by, target_id, on_created
             )
-            if created is not None:
-                await uow.outbox.create(
-                    aggregate_type=AGGREGATE_ASYNC_OPERATION,
-                    aggregate_id=created.id,
-                    event_type=EVENT_OPERATION_REQUESTED,
-                    payload=operation_requested_payload(created.id, kind),
-                    idempotency_key=operation_requested_idempotency_key(created.id),
-                )
-                await _status_event(uow, created.id, "queued")
-                if on_created is not None:
-                    await on_created(uow, created)
+            if request is None:
+                continue
+            if request.created:
                 await uow.commit()
                 # PR 30: the request's own line, so one operation reads end
                 # to end in the logs (the request id comes from the context).
-                logger.info("operation %s requested: %s on tender %s", created.id, kind, tender_id)
-                return OperationRequest(operation=created, created=True)
-            active = await uow.operations.get_active(tender_id, kind, target_id)
-            if active is not None:
-                return OperationRequest(operation=active, created=False)
+                logger.info(
+                    "operation %s requested: %s on tender %s", request.operation.id, kind, tender_id
+                )
+            return request
     raise RuntimeError(f"could not create or find an active {kind} operation for {tender_id}")
+
+
+async def request_operation_in(
+    uow: UnitOfWork,
+    organization_id: uuid.UUID,
+    tender_id: uuid.UUID,
+    kind: str,
+    requested_by: uuid.UUID | None,
+    target_id: uuid.UUID | None = None,
+) -> OperationRequest:
+    """PR 63: request_operation inside the caller's transaction, which
+    commits it. For a write that must leave its operation queued exactly
+    when its own change commits (claim_regrounding.note_compliance_answer_
+    changed): the operation, its OperationRequested event and its queued
+    status event are written in that transaction, or the active one is
+    returned.
+
+    The two attempts are request_operation's, inside one transaction: under
+    READ COMMITTED each statement sees what committed before it, so when the
+    active operation finished between the refused insert and the lookup, the
+    second insert succeeds."""
+    for _ in range(2):
+        request = await _create_or_find_in(
+            uow, organization_id, tender_id, kind, requested_by, target_id, None
+        )
+        if request is not None:
+            if request.created:
+                logger.info(
+                    "operation %s requested: %s on tender %s", request.operation.id, kind, tender_id
+                )
+            return request
+    raise RuntimeError(f"could not create or find an active {kind} operation for {tender_id}")
+
+
+async def _create_or_find_in(
+    uow: UnitOfWork,
+    organization_id: uuid.UUID,
+    tender_id: uuid.UUID,
+    kind: str,
+    requested_by: uuid.UUID | None,
+    target_id: uuid.UUID | None,
+    on_created: OnCreated | None,
+) -> OperationRequest | None:
+    """One attempt of both: insert a queued operation with its events, or
+    find the active one. None when neither (the active one finished in
+    between)."""
+    created = await uow.operations.create_queued(
+        organization_id, tender_id, kind, requested_by, target_id
+    )
+    if created is not None:
+        await uow.outbox.create(
+            aggregate_type=AGGREGATE_ASYNC_OPERATION,
+            aggregate_id=created.id,
+            event_type=EVENT_OPERATION_REQUESTED,
+            payload=operation_requested_payload(created.id, kind),
+            idempotency_key=operation_requested_idempotency_key(created.id),
+        )
+        await _status_event(uow, created.id, "queued")
+        if on_created is not None:
+            await on_created(uow, created)
+        return OperationRequest(operation=created, created=True)
+    active = await uow.operations.get_active(tender_id, kind, target_id)
+    if active is not None:
+        return OperationRequest(operation=active, created=False)
+    return None
 
 
 async def claim_operation(operation_id: uuid.UUID, lease: timedelta) -> AsyncOperation | None:

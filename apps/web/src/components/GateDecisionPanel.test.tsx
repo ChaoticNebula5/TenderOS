@@ -1289,3 +1289,89 @@ describe("sign-off send-back", () => {
     expect(screen.getByText("Add the 2025 contract.", { exact: false })).toBeInTheDocument();
   });
 });
+
+// PR 63: claims grounded again after a compliance change. While that runs
+// the sign-off's Approve waits; a blocker the waiver cannot pass says so;
+// both of the server's refusals are shown in its own words. Fake data.
+describe("PR 63: claims being checked again, and a blocker that cannot be waived", () => {
+  const WAITS =
+    "Claims are being checked again after a compliance change. Approve when the check has finished.";
+  const UNWAIVABLE = "Some blockers cannot be waived. Resolve them first; each says how.";
+
+  function gateWithUnwaivable(): FinalReadinessGateResponse {
+    const gate = finalReadinessGate({ ready: false });
+    gate.summary.blockers.push({
+      category: "claims_not_regrounded",
+      target_type: "tender",
+      target_id: "44444444-4444-4444-4444-444444444444",
+      message: "A compliance answer changed, and the proposal's claims could not be checked.",
+      waivable: false,
+    });
+    return gate;
+  }
+
+  it("holds Approve back while the claims are being checked again, and only Approve", () => {
+    render(
+      <GateDecisionPanel
+        gate={finalReadinessGate({ ready: true })}
+        onDecided={vi.fn()}
+        claimsRegrounding
+      />,
+    );
+
+    expect(screen.getByText(WAITS)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Request changes" })).toBeEnabled();
+  });
+
+  it("offers Approve as before when nothing is being checked again", () => {
+    render(<GateDecisionPanel gate={finalReadinessGate({ ready: true })} onDecided={vi.fn()} />);
+
+    expect(screen.queryByText(WAITS)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+  });
+
+  it("does not hold back another gate's Approve", () => {
+    render(
+      <GateDecisionPanel gate={complianceReviewGate()} onDecided={vi.fn()} claimsRegrounding />,
+    );
+
+    expect(screen.queryByText(WAITS)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+  });
+
+  it("says a blocker cannot be waived only when one cannot", () => {
+    render(<GateDecisionPanel gate={gateWithUnwaivable()} onDecided={vi.fn()} />);
+    expect(screen.getByText(UNWAIVABLE)).toBeInTheDocument();
+    cleanup();
+
+    render(<GateDecisionPanel gate={finalReadinessGate({ ready: false })} onDecided={vi.fn()} />);
+    expect(screen.queryByText(UNWAIVABLE)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      "CLAIMS_REGROUNDING",
+      "Claims are being checked again after a compliance change. Try again in a moment.",
+    ],
+    [
+      "READINESS_NOT_WAIVABLE",
+      "Readiness has a blocker that cannot be waived. Resolve it first; the blocker says how.",
+    ],
+  ])("shows the server's own sentence for a 409 %s", async (code, message) => {
+    const user = userEvent.setup();
+    decideGate.mockRejectedValue(new apiClient.ApiError(409, { error: { code, message } }));
+    render(<GateDecisionPanel gate={gateWithUnwaivable()} onDecided={vi.fn()} />);
+
+    await user.click(screen.getByRole("checkbox", { name: "Waive outstanding blockers" }));
+    await user.type(screen.getByRole("textbox"), "Going ahead.");
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(
+      screen.queryByText("This gate's readiness is stale or unresolved blockers block approval."),
+    ).not.toBeInTheDocument();
+    expect(decideGate).toHaveBeenCalledTimes(1);
+  });
+});

@@ -41,6 +41,7 @@ HistoryActionKey = Literal[
     "bid_reopened",
     "bid_details_edited",
     "submission_pack_requested",
+    "claims_check_again_requested",
     "document_added",
     "document_processed_again",
     "document_kind_changed",

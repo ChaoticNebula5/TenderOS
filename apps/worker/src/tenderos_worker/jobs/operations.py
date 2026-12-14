@@ -32,6 +32,7 @@ from tenderos_backend.db.models.reanalysis_claim import (
 )
 from tenderos_backend.db.session import engine
 from tenderos_backend.domain.services import (
+    claim_regrounding,
     commercial_service,
     compliance_service,
     graph_service,
@@ -229,6 +230,17 @@ async def _run_submission_pack(operation: AsyncOperation) -> bool:
     return True
 
 
+async def _run_claim_regrounding(operation: AsyncOperation) -> bool:
+    """PR 63: ground the bid's claims citing requirements again after a
+    compliance answer changed (claim_regrounding.run_claim_regrounding). No
+    model call. It finishes its own operation, in the transaction that
+    reads the bid's version under its row lock (and, at the pass cap,
+    requests the follow-up there too), so it returns True: run_operation
+    must not finish it again."""
+    await claim_regrounding.run_claim_regrounding(operation)
+    return True
+
+
 # kind -> the work. Every kind in async_operation.OPERATION_KINDS has one
 # (tests/unit/test_operation_kind_tables.py). A handler that returns True
 # has finished its operation itself (the submission pack); the others
@@ -238,6 +250,7 @@ _HANDLERS: dict[str, Callable[[AsyncOperation], Awaitable[bool | None]]] = {
     "proposal_generation": _run_proposal_generation,
     "commercial_validation": _run_commercial_validation,
     "submission_pack": _run_submission_pack,
+    "claim_regrounding": _run_claim_regrounding,
     "compliance_check": _run_compliance_check,
     "reanalysis_rerun": _run_reanalysis_rerun,
 }

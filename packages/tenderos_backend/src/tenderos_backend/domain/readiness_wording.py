@@ -52,6 +52,7 @@ TITLES: dict[str, str] = {
     rb.REANALYSIS_NOT_APPLIED: "Knowledge change not applied",
     rb.REQUIREMENT_SOURCE_NEEDS_REVIEW: "Requirements to check against their file",
     rb.STALE_GRAPH_PROJECTION: "Links out of date",
+    rb.CLAIMS_NOT_REGROUNDED: "Claims not checked again",
 }
 
 # A blocker stored before PR 55 whose category this table does not know.
@@ -291,6 +292,14 @@ def _sentence(stored: Mapping[str, Any]) -> str:
         if reason == "item_selected":
             return f"{failed} It is selected for this bid. {again}"
         return f"{failed} It is not selected for this bid. {again}"
+    if category == rb.CLAIMS_NOT_REGROUNDED:
+        # PR 63: not waivable (rb.NOT_WAIVABLE), so the sentence offers only
+        # its remedy, never the waiver.
+        return (
+            "A compliance answer changed, and the proposal's claims could not be checked "
+            "against it again, so whether each is still supported is not known. "
+            "Check them again on this page."
+        )
     if category == rb.REQUIREMENT_SOURCE_NEEDS_REVIEW:
         # PR 57, PR 57b. Each sentence says what is true of the source NOW,
         # and none says how it came to be: a requirement can hold the mark

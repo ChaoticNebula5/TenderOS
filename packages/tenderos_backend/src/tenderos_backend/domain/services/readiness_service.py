@@ -25,6 +25,7 @@ from tenderos_backend.db.unit_of_work import UnitOfWork
 # because callers and tests have always read them from this module.
 from tenderos_backend.domain.readiness_blockers import (
     ANALYSED,
+    CLAIMS_NOT_REGROUNDED,
     COMPLIANCE_DECISION_PREDATES_EDIT,
     COMPLIANT_DECISION_WITHOUT_VALID_EVIDENCE,
     CRITICAL_REDTEAM_FINDING,
@@ -44,6 +45,7 @@ from tenderos_backend.domain.readiness_blockers import (
     report_content_hash,
 )
 from tenderos_backend.domain.readiness_blockers import blocker as _blocker
+from tenderos_backend.domain.services.claim_regrounding import CLAIM_REGROUNDING_KIND
 from tenderos_backend.domain.services.compliance_service import analysed_current_wording
 from tenderos_backend.domain.services.graph_service import (
     GraphStaleError,
@@ -962,6 +964,21 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
                     **decision,
                 )
             )
+
+        # ------------------------------------------------------------
+        # 17. Claims not grounded again after a compliance change (PR 63).
+        # A compliance answer's change leaves the bid's claim_regrounding
+        # operation queued (claim_regrounding.py); while one is queued or
+        # running nothing is shown here (the sign-off refuses with
+        # CLAIMS_REGROUNDING instead, so this list does not flicker for the
+        # second a pass takes). The newest one failed, with none active: the
+        # claims' grounding is unknown since the change, so this blocks, and
+        # it is not waivable (readiness_blockers.NOT_WAIVABLE): its remedy
+        # is Check again. A later operation that succeeds clears it; a
+        # failure moves no state version and needs none, as for item 12.
+        latest_regrounding = await uow.operations.latest(tender_id, CLAIM_REGROUNDING_KIND)
+        if latest_regrounding is not None and latest_regrounding.status == "failed":
+            blockers.append(_blocker(CLAIMS_NOT_REGROUNDED, "tender", tender_id, reason="failed"))
 
     # ------------------------------------------------------------
     # 7. Stale graph projection (reuses graph_service.check_freshness

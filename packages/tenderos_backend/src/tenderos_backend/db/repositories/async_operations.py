@@ -69,6 +69,19 @@ class AsyncOperationRepository:
         )
         return list(result.scalars().all())
 
+    async def latest(self, tender_id: uuid.UUID, kind: str) -> AsyncOperation | None:
+        """PR 63: the bid's newest operation of a bid-wide kind, any status
+        (readiness's claims_not_regrounded reads whether it failed). Newest
+        by created_at, then id, so two rows created in one instant still
+        give one answer; idx_async_operations_tender_kind_created serves it."""
+        result = await self._session.execute(
+            select(AsyncOperation)
+            .where(AsyncOperation.tender_id == tender_id, AsyncOperation.kind == kind)
+            .order_by(AsyncOperation.created_at.desc(), AsyncOperation.id.desc())
+            .limit(1)
+        )
+        return result.scalar_one_or_none()
+
     async def count_created_since(
         self, tender_id: uuid.UUID, kinds: tuple[str, ...], window: timedelta
     ) -> int:

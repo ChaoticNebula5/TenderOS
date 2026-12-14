@@ -149,6 +149,14 @@ class TenderRepository:
             return
         await self.increment_state_version(tender_id)
 
+    def bumped_in_transaction(self, tender_id: uuid.UUID) -> bool:
+        """PR 63: whether this transaction has already moved the tender's
+        state version (and so holds its row lock). claim_regrounding.
+        note_compliance_answer_changed requires it: its operation must be
+        created or joined after the writer's bump, never before (the
+        regrounding finish's lock order)."""
+        return tender_id in self._bumped_in_transaction
+
     async def increment_state_version(self, tender_id: uuid.UUID) -> None:
         """Move tenders.state_version by one on every call, for a caller that
         uses the new version as an event's identity: set_knowledge_selection

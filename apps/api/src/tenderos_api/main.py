@@ -51,6 +51,7 @@ from tenderos_api.rate_limit import (
 )
 from tenderos_api.routes import (
     auth,
+    claim_regrounding,
     commercial,
     compliance,
     document_files,
@@ -450,6 +451,7 @@ app.include_router(readiness.router)
 app.include_router(reanalysis.router)
 app.include_router(operations.router)
 app.include_router(submission_pack.router)
+app.include_router(claim_regrounding.router)
 
 
 @app.get("/health/live")

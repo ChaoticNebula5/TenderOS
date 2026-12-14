@@ -303,6 +303,12 @@ ACTION_ROLES: dict[str, frozenset[Role]] = {
     # keeps each a subset of that intersection).
     "build_submission_pack": frozenset({Role.BID_MANAGER, Role.ADMIN}),
     "view_submission_pack": frozenset({Role.BID_MANAGER, Role.ADMIN}),
+    # PR 63: Check again, when the proposal's claims could not be grounded
+    # again after a compliance answer changed (the claims_not_regrounded
+    # blocker). The bid manager runs the bid; the admin may do anything.
+    # Not the approver: the blocker cannot be waived, and the person who
+    # signs off is not the one who clears what holds the sign-off back.
+    "reground_claims": frozenset({Role.BID_MANAGER, Role.ADMIN}),
 }
 
 # PR 47: the actions that only read. The read-access matrix test

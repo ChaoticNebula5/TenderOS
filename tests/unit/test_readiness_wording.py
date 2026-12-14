@@ -347,6 +347,13 @@ ROWS = {
         "The links between requirements, evidence and the proposal could not be checked: the "
         "graph store did not answer. Check readiness again.",
     ),
+    # PR 63: not waivable, so the sentence names only its remedy.
+    (rb.CLAIMS_NOT_REGROUNDED, "failed"): (
+        _b(rb.CLAIMS_NOT_REGROUNDED, "tender", "failed"),
+        "Claims not checked again",
+        "A compliance answer changed, and the proposal's claims could not be checked against it "
+        "again, so whether each is still supported is not known. Check them again on this page.",
+    ),
 }
 
 
@@ -355,9 +362,10 @@ def test_the_table_covers_exactly_what_can_be_stored():
     assert set(ROWS) == allowed
     # PR 57: one more category with one reason (31 and 15 before it).
     # PR 57b: two more reasons for it.
-    assert len(ROWS) == 34
+    # PR 63: one more category with one reason (34 and 16 before it).
+    assert len(ROWS) == 35
     assert set(TITLES) == set(rb.REASONS), "a title per category"
-    assert len(rb.REASONS) == 16
+    assert len(rb.REASONS) == 17
 
 
 @pytest.mark.parametrize("key", sorted(ROWS, key=str), ids=lambda key: f"{key[0]}:{key[1]}")

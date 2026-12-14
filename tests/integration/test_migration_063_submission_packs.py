@@ -37,11 +37,7 @@ from alembic.config import Config
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
 from tenderos_backend.core.config import settings
-from tenderos_backend.db.models.async_operation import (
-    BID_WIDE_OPERATION_KINDS,
-    OPERATION_KINDS,
-    TARGETED_OPERATION_KINDS,
-)
+from tenderos_backend.db.models.async_operation import TARGETED_OPERATION_KINDS
 from tenderos_backend.db.models.submission_pack import PACK_STATES
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -226,15 +222,27 @@ def _migration() -> ModuleType:
     return module
 
 
+# 063's bid-wide kinds, as it wrote them. PR 63 (migration 064) adds
+# claim_regrounding to the model's bid-wide kinds, so the model is compared
+# with 064's copy (test_migration_064_claim_regrounding_operation.py) and
+# 063's copy stays history.
+_BID_WIDE_KINDS_AT_063 = (
+    "redteam_run",
+    "proposal_generation",
+    "commercial_validation",
+    "submission_pack",
+)
+
+
 def test_the_migration_keeps_copies_of_the_models_lists():
     """A migration imports no application code, so its lists are copies."""
     migration = _migration()
-    assert migration._BID_WIDE_KINDS == BID_WIDE_OPERATION_KINDS
+    assert migration._BID_WIDE_KINDS == _BID_WIDE_KINDS_AT_063
     assert migration._TARGETED_KINDS == TARGETED_OPERATION_KINDS
-    assert migration._KINDS == OPERATION_KINDS
+    assert migration._KINDS == _BID_WIDE_KINDS_AT_063 + TARGETED_OPERATION_KINDS
     assert migration._PACK_STATES == PACK_STATES
     # Written by hand: what 063 adds, and what its downgrade restores.
-    assert BID_WIDE_OPERATION_KINDS[-1] == "submission_pack"
+    assert _BID_WIDE_KINDS_AT_063[-1] == "submission_pack"
     assert migration._KINDS_BEFORE == (
         "redteam_run",
         "proposal_generation",

@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
-import { ApiError, generateReadiness, getReadiness } from "../api/client";
-import type { ReadinessBlocker, ReadinessReportResponse } from "../api/client";
+import {
+  ApiError,
+  CLAIMS_NOT_REGROUNDED,
+  generateReadiness,
+  getReadiness,
+  requestClaimRegrounding,
+} from "../api/client";
+import type { OperationResponse, ReadinessBlocker, ReadinessReportResponse } from "../api/client";
 import { BlockerText } from "../components/BlockerText";
 import { GateDecisionPanel } from "../components/GateDecisionPanel";
 import { SubmissionPackPanel } from "../components/SubmissionPackPanel";
@@ -12,6 +18,7 @@ import { Notice } from "../components/ui/Notice";
 import { formatDate } from "../format/date";
 import { humanize } from "../format/humanize";
 import { useLatestRunGate } from "../hooks/useLatestRunGate";
+import { useTenderOperation } from "../hooks/useTenderOperation";
 import { useReportRunStatus } from "../shell/runStatus";
 import "./Readiness.css";
 
@@ -133,6 +140,41 @@ export function Readiness() {
   );
   useReportRunStatus(runStatus);
 
+  // PR 63: the bid's claim_regrounding operation, followed from load (a
+  // compliance change may have queued one) and after Check again. While it
+  // is queued or running the sign-off's Approve waits (the server refuses it,
+  // CLAIMS_REGROUNDING). When it ends, the stored report still shows what it
+  // showed, so the page says to generate one rather than generating itself.
+  const [regroundingNotice, setRegroundingNotice] = useState<string | null>(null);
+  const regrounding = useTenderOperation(
+    tenderId,
+    "claim_regrounding",
+    async (operation: OperationResponse) => {
+      setRegroundingNotice(
+        operation.status === "failed"
+          ? (operation.error_message ?? "Checking the claims again failed.")
+          : "Claims checked again. Generate a report to see the current state.",
+      );
+    },
+  );
+
+  async function handleCheckAgain() {
+    if (!tenderId) return;
+    setError(null);
+    setRegroundingNotice(null);
+    try {
+      await regrounding.start(() => requestClaimRegrounding(tenderId));
+    } catch (err) {
+      setError(
+        err instanceof ApiError && err.status === 403
+          ? "Only a bid manager or an admin can check the claims again."
+          : err instanceof ApiError
+            ? `Check again failed (${err.status})`
+            : "Check again failed",
+      );
+    }
+  }
+
   async function refreshReport() {
     if (!tenderId) return;
     try {
@@ -192,6 +234,7 @@ export function Readiness() {
           {error}
         </Notice>
       )}
+      {regroundingNotice && <Notice variant="info">{regroundingNotice}</Notice>}
 
       <div className="action-row readiness__actions">
         <Button
@@ -259,6 +302,18 @@ export function Readiness() {
                       </span>
                     )}
                   </BlockerText>
+                  {/* PR 63: this blocker's remedy, which the waiver cannot
+                      replace. */}
+                  {group.blocker.category === CLAIMS_NOT_REGROUNDED && (
+                    <Button
+                      variant="secondary"
+                      onClick={handleCheckAgain}
+                      busy={regrounding.busy}
+                      busyLabel="Checking..."
+                    >
+                      Check again
+                    </Button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -282,7 +337,11 @@ export function Readiness() {
 
       <h2>Final readiness gate</h2>
       {gate ? (
-        <GateDecisionPanel gate={gate} onDecided={handleGateDecided} />
+        <GateDecisionPanel
+          gate={gate}
+          onDecided={handleGateDecided}
+          claimsRegrounding={regrounding.busy}
+        />
       ) : (
         <p>No open final readiness gate for this tender yet.</p>
       )}

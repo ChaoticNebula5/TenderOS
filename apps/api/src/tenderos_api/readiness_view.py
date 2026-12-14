@@ -73,6 +73,7 @@ def blocker_view(stored: dict[str, Any], names: dict[UUID, str]) -> ReadinessBlo
         added_at=stored.get("added_at"),
         added_line=readiness_wording.added_line(stored, added_by_name),
         stored_wording=readiness_blockers.is_stored_wording(stored),
+        waivable=stored["category"] not in readiness_blockers.NOT_WAIVABLE,
     )
 
 

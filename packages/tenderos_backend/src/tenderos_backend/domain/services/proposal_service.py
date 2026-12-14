@@ -27,7 +27,9 @@ from tenderos_backend.db.models.requirement import Requirement
 from tenderos_backend.db.models.talent import RoleMatch
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.claim_positions import LocatedClaim, relocate_claims
+from tenderos_backend.domain.services import operation_service
 from tenderos_backend.domain.services.cited_sources import EvidenceSource, evidence_sources_in_uow
+from tenderos_backend.domain.services.claim_regrounding import CLAIM_REGROUNDING_KIND
 from tenderos_backend.domain.services.commercial_service import pricing_finding_evidence_fingerprint
 from tenderos_backend.domain.team_claims import NO_PEOPLE, TeamCheck, TeamPerson, check_team_claim
 
@@ -607,6 +609,17 @@ class GroundableClaim(Protocol):
 #   - a claim with two or more people is not checked against the record and
 #     goes on as before, so it needs cited evidence that counts.
 # The compliance-position check then runs for every basis.
+#
+# PR 63: that check reads `compliance_status_by_requirement`, so a stored
+# claim's answer moves when an entry's status or approval, a requirement's
+# scope, or a merge or split changes. Each of those writes queues the bid's
+# claim_regrounding operation (domain/services/claim_regrounding.py), which
+# calls this again for every current factual claim citing a requirement;
+# until then the sign-off is refused. Drafting passes a map read when its
+# run began; persist_section_and_claims reads it again after its bump and
+# queues the same operation when it changed. Nothing else it reads is a
+# compliance write: a cited link's own validity changing still regrounds
+# only through a reanalysis or a re-draft.
 def enforce_claim_grounding(
     claim: GroundableClaim,
     resolved_requirement_ids: list[uuid.UUID],
@@ -758,7 +771,13 @@ async def persist_section_and_claims(
     retired (D6), and one it returns again is revived; either bumps, since
     the claim leaves or rejoins the graph. A move alone does not: a span is
     not on the graph. Lock order: the section (the rewrite's UPDATE), the
-    draft's claims in draft order, the retired claims, then the bid.
+    draft's claims in draft order, the retired claims, then the bid, then
+    (PR 63) the bid's claim_regrounding operation when one is requested.
+
+    PR 63: after the bump, the answers are read again. When a new factual
+    claim citing a requirement was grounded on `compliance_status_by_
+    requirement` and the answers read now differ from it, a claim_regrounding
+    check is requested in this transaction (see the comment at the bump).
 
     PR 59 (B10, D13): `in_place_only`, on a Final check send-back, never
     makes version + 1. When the section exists and could not be rewritten in
@@ -814,6 +833,9 @@ async def persist_section_and_claims(
         # PR 58: the fingerprints this draft returns, for the first-occurrence
         # rule and for retiring the rest after an in-place rewrite.
         drafted_fingerprints: set[str] = set()
+        # PR 63: whether a new factual claim citing a requirement was grounded
+        # on the caller's map (the answers as the run read them when it began).
+        grounded_on_given_answers = False
         for claim_draft in draft.claims:
             requirement_ids, evidence_ids, employee_ids = await materialize_claim_links(
                 prepared, claim_draft
@@ -850,6 +872,8 @@ async def persist_section_and_claims(
                     compliance_status_by_requirement,
                     team=team,
                 )
+                if claim_draft.is_factual and requirement_ids:
+                    grounded_on_given_answers = True
                 claim = await uow.proposal.create_proposal_claim(
                     section_id=section.id,
                     claim_text=claim_draft.claim_text,
@@ -951,6 +975,23 @@ async def persist_section_and_claims(
             # Part C's State-version invariant: "proposal claim change" is
             # one of the listed graph-relevant mutations.
             await uow.tenders.bump_state_version(tender.id)
+            # PR 63: the new claims above were grounded on the answers the
+            # run read when it began. Read them again now, with the bid's
+            # row held by the bump: every compliance write that bumped before
+            # this one has committed (this bump waited for it), and every
+            # later one waits here and queues its own check after this
+            # commit. When they differ, an answer changed while the run
+            # drafted, possibly after its check finished quiet, so a check
+            # is requested here (bid, then operation row: the finish's
+            # order). A claim found again is not re-checked here: it was
+            # grounded just above on the answers as they are now, and the
+            # job waits on its claim lock.
+            if grounded_on_given_answers:
+                answers_now = await _compliance_status_by_requirement(uow, tender.id)
+                if answers_now != compliance_status_by_requirement:
+                    await operation_service.request_operation_in(
+                        uow, tender.organization_id, tender.id, CLAIM_REGROUNDING_KIND, None
+                    )
         await uow.commit()
         return section
 
@@ -1432,6 +1473,9 @@ class RegroundingResult:
     status: str
     reason: str
     evidence_link_ids_considered: list[uuid.UUID]
+    # PR 63: whether this call wrote a new grounding_status (and so bumped
+    # the bid). The claim_regrounding job counts its own bumps from it.
+    changed: bool = False
 
 
 async def _counting_evidence_for_claim(uow: UnitOfWork, claim: ProposalClaim) -> list[EvidenceLink]:
@@ -1557,7 +1601,8 @@ async def reground_claim(uow: UnitOfWork, claim_id: uuid.UUID) -> RegroundingRes
         uow, claim, section.tender_id
     )
 
-    if claim.grounding_status != grounding.status:
+    changed = claim.grounding_status != grounding.status
+    if changed:
         await uow.proposal.update_proposal_claim(claim_id, grounding_status=grounding.status)
         await uow.tenders.bump_state_version(section.tender_id)
 
@@ -1565,4 +1610,5 @@ async def reground_claim(uow: UnitOfWork, claim_id: uuid.UUID) -> RegroundingRes
         status=grounding.status,
         reason=grounding.reason,
         evidence_link_ids_considered=resolved_evidence_link_ids,
+        changed=changed,
     )

@@ -279,6 +279,41 @@ def proposal_changed_idempotency_key(
     return f"proposal_changed:{claim_id}:{state_version}{_attempt_suffix(attempt)}"
 
 
+# PR 63: a change grounding reads, to a compliance answer or to a
+# requirement's scope (domain/services/claim_regrounding.py's census), written
+# in the writer's own transaction beside the claim_regrounding operation it
+# creates or joins. A record, not a trigger: not routed by
+# outbox_dispatcher.py (it falls to _default_dispatch, like ComplianceChanged
+# above); the operation does the work. Keyed on the bid's state version the
+# write just moved to: every writer bumps before it writes this, so the
+# version names the change.
+EVENT_COMPLIANCE_ANSWER_CHANGED = "ComplianceAnswerChanged"
+
+
+def compliance_answer_changed_payload(
+    tender_id: uuid.UUID, requirement_ids: list[uuid.UUID], cause: str, state_version: int
+) -> dict:
+    return {
+        "tender_id": str(tender_id),
+        "requirement_ids": sorted(str(i) for i in requirement_ids),
+        "cause": cause,
+        "state_version": state_version,
+    }
+
+
+def compliance_answer_changed_idempotency_key(tender_id: uuid.UUID, state_version: int) -> str:
+    return f"compliance_answer_changed:{tender_id}:{state_version}"
+
+
+def claim_regrounding_changed_idempotency_key(
+    claim_id: uuid.UUID, operation_id: uuid.UUID, pass_number: int
+) -> str:
+    """PR 63: a claim_regrounding pass's ProposalChanged event, written only
+    when the claim's status moved. Keyed by the operation and the pass, so
+    it never meets the reanalysis job's state-version keys."""
+    return f"proposal_changed:{claim_id}:regrounding:{operation_id}:{pass_number}"
+
+
 # B14's own workflow-task/run progress events - what the SSE route (GET
 # .../events/stream, apps/api/routes/workflow.py) actually polls the outbox
 # for. Written from inside db/repositories/workflow.py's own methods

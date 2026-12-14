@@ -268,6 +268,27 @@ class ProposalRepository:
         )
         return list(result.scalars().all())
 
+    async def current_factual_claim_ids_citing_requirements(
+        self, tender_id: uuid.UUID
+    ) -> list[uuid.UUID]:
+        """PR 63: the claims a compliance answer's change can move, for the
+        claim_regrounding job's pass: the bid's current claims
+        (claim_is_current, readiness's set) that are factual and cite at least
+        one requirement. One query, in id order, so a pass takes them in the
+        same order every time."""
+        result = await self._session.execute(
+            select(ProposalClaim.id)
+            .join(ProposalSection, ProposalSection.id == ProposalClaim.section_id)
+            .where(
+                ProposalSection.tender_id == tender_id,
+                claim_is_current(),
+                ProposalClaim.is_factual.is_(True),
+                exists().where(ProposalClaimRequirement.proposal_claim_id == ProposalClaim.id),
+            )
+            .order_by(ProposalClaim.id)
+        )
+        return list(result.scalars().all())
+
     async def list_proposal_claims_for_section(self, section_id: uuid.UUID) -> list[ProposalClaim]:
         """Every claim of the section row, retired ones included (the list
         route shows each with its position). PR 58: in reading order, by

@@ -44,8 +44,9 @@ from typing import Any
 
 from tenderos_backend.core.hashing import sha256_hex
 
-# The sixteen categories, in alphabetical order (their order here means
+# The seventeen categories, in alphabetical order (their order here means
 # nothing). Each is described where readiness_service.py computes it.
+CLAIMS_NOT_REGROUNDED = "claims_not_regrounded"
 COMPLIANCE_DECISION_PREDATES_EDIT = "compliance_decision_predates_edit"
 COMPLIANT_DECISION_WITHOUT_VALID_EVIDENCE = "compliant_decision_without_valid_evidence"
 CRITICAL_REDTEAM_FINDING = "critical_redteam_finding"
@@ -95,7 +96,18 @@ REASONS: dict[str, tuple[str | None, ...]] = {
     # columns that make replaced and text_gone true.
     REQUIREMENT_SOURCE_NEEDS_REVIEW: ("not_a_source", "replaced", "text_gone"),
     STALE_GRAPH_PROJECTION: ("behind", "unreachable"),
+    # PR 63: the bid's newest claim_regrounding operation failed, and none
+    # is active.
+    CLAIMS_NOT_REGROUNDED: ("failed",),
 }
+
+# PR 63: the categories the sign-off's waiver cannot pass. Every other
+# category is waivable, as before; a waiver over a blocker here is refused
+# (routes/gates.py, READINESS_NOT_WAIVABLE), and without one the sign-off is
+# refused as for any blocker (READINESS_NOT_WAIVED). claims_not_regrounded
+# means the claims' grounding is unknown since a compliance change, so no
+# one can judge it to waive it; its remedy is Check again.
+NOT_WAIVABLE: frozenset[str] = frozenset({CLAIMS_NOT_REGROUNDED})
 
 # The kinds a fact can be. None is always allowed.
 CODE = "code"  # a short identifier from the code's own lists, never a sentence

@@ -68,6 +68,10 @@ _KIND_ACTIONS = {
     # PR 61: a build produces the pack, which only view_submission_pack
     # reads (pricing and personal details inside it).
     "submission_pack": "view_submission_pack",
+    # PR 63: a regrounding rewrites the proposal claims' support, which
+    # every member reads, so every member may follow one (the sign-off
+    # panel follows it to hold Approve back while it runs).
+    "claim_regrounding": "view_bid",
 }
 
 
@@ -81,6 +85,7 @@ OperationKind = Literal[
     "submission_pack",
     "compliance_check",
     "reanalysis_rerun",
+    "claim_regrounding",
 ]
 
 
