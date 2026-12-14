@@ -24,6 +24,7 @@ from tenderos_backend.domain.events.outbox_events import (
     requirement_verification_requested_payload,
 )
 from tenderos_backend.domain.requirement_source import causes_holding, settle
+from tenderos_backend.domain.services import claim_regrounding
 from tenderos_backend.domain.services.cited_sources import CitedSource, cited_sources_in_uow
 from tenderos_backend.ingestion.chunk import carried_overlap, normalize_text
 
@@ -961,6 +962,22 @@ async def patch_requirement(
             or any(before[key] != after[key] for key in ("category", "mandatory", "verified"))
         ):
             await uow.tenders.bump_state_version(updated.tender_id)
+        if rejected_changed or approval_cleared:
+            # PR 63 (W4 of claim_regrounding's census): set aside or restored
+            # changes which entries grounding reads (a set-aside
+            # requirement's entry leaves the status map), and a cleared
+            # approval leaves it too. A category, mandatory or verdict
+            # change alone is not read by grounding and writes nothing here.
+            # Both cases bumped just above; this runs after it.
+            if not rejected_changed:
+                cause = claim_regrounding.CAUSE_REQUIREMENT_EDIT
+            elif after["rejected_at"] is None:
+                cause = claim_regrounding.CAUSE_RESTORE
+            else:
+                cause = claim_regrounding.CAUSE_SET_ASIDE
+            await claim_regrounding.note_compliance_answer_changed(
+                uow, updated.tender_id, [updated.id], cause
+            )
         await uow.audit.create(
             organization_id=organization_id,
             actor_type="user",
@@ -1220,6 +1237,12 @@ async def merge_requirements(
         # now: the graph changed (plan item 95). The next projection rebuilds
         # the bid's subgraph from these rows.
         await uow.tenders.bump_state_version(tender_id)
+        # PR 63 (W5): the claims' links and the kept entry now name the
+        # survivor, so the claims citing it are grounded again. After the
+        # bump, in this transaction.
+        await claim_regrounding.note_compliance_answer_changed(
+            uow, tender_id, [survivor.id, *other_ids], claim_regrounding.CAUSE_MERGE
+        )
         await uow.commit()
         return merged
 
@@ -1386,6 +1409,15 @@ async def split_requirement(
         # New nodes and edges, and the first part's flags may have changed:
         # the graph changed (plan item 95).
         await uow.tenders.bump_state_version(tender_id)
+        # PR 63 (W6): the claims' links were copied to the new parts, and
+        # each part's entry may be reopened. After the bump, in this
+        # transaction.
+        await claim_regrounding.note_compliance_answer_changed(
+            uow,
+            tender_id,
+            [part.id for part in created],
+            claim_regrounding.CAUSE_SPLIT,
+        )
         await uow.commit()
         return created
 

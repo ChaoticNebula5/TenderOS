@@ -17,6 +17,7 @@ import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
 from readiness_facts import add_parsed_document, project_and_review
+from regrounding_bid import check_claims_again
 from sqlalchemy import select
 from tenderos_backend.agents.schemas.compliance import ComplianceProposal
 from tenderos_backend.db.models.audit import AuditEvent
@@ -86,6 +87,10 @@ async def _approved_gap(client: TestClient, headers: dict, tender_id: uuid.UUID)
         f"/compliance/{entry.id}/approve", json={"status": "non_compliant"}, headers=headers
     )
     assert response.status_code == 200, response.text
+    # PR 63: the analysis and the approval queued the bid's claim check, and
+    # the sign-off waits while it is queued. No worker runs here, so it is
+    # run as the operations worker would (the bid has no claims to change).
+    await check_claims_again(tender_id)
     return requirement.id
 
 

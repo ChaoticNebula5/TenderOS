@@ -177,6 +177,32 @@ class PricingCheckRunningAPIError(APIError):
         )
 
 
+class ClaimsRegroundingAPIError(APIError):
+    # PR 63: a claim_regrounding operation is queued or running for the bid
+    # (a compliance answer changed and its claims are being grounded again),
+    # so the sign-off's approval is refused. Not waivable: it is a wait.
+    def __init__(self) -> None:
+        super().__init__(
+            409,
+            "CLAIMS_REGROUNDING",
+            "Claims are being checked again after a compliance change. Try again in a moment.",
+        )
+
+
+class ReadinessNotWaivableError(APIError):
+    # PR 63: the sign-off was asked to waive a blocker that cannot be waived
+    # (readiness_blockers.NOT_WAIVABLE: claims_not_regrounded, whose remedy
+    # is Check again on the Readiness page).
+    def __init__(self, codes: list[str]) -> None:
+        super().__init__(
+            409,
+            "READINESS_NOT_WAIVABLE",
+            "Readiness has a blocker that cannot be waived. "
+            "Resolve it first; the blocker says how.",
+            details={"blockers": codes},
+        )
+
+
 class SubmissionPackBuildingAPIError(APIError):
     # PR 61: a submission pack build is queued or running for the bid, and
     # this would remove, replace or re-kind one of its files.

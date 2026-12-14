@@ -24,6 +24,11 @@ interface GateDecisionPanelProps {
   // does, shown while the gate is pending (the finding-resolution and
   // cost-budget gates, whose screens have no table explaining them).
   description?: string;
+  // PR 63: the bid's claims are being grounded again after a compliance
+  // answer changed (a claim_regrounding operation is queued or running, as
+  // the Readiness page follows it). The sign-off's Approve waits: the server
+  // refuses it meanwhile (409 CLAIMS_REGROUNDING).
+  claimsRegrounding?: boolean;
 }
 
 type Decision = "approve" | "reject" | "request_changes";
@@ -166,6 +171,7 @@ function GateDecisionPanelForGate({
   gate,
   onDecided,
   description,
+  claimsRegrounding = false,
   shownGateId,
 }: GateDecisionPanelProps & { shownGateId: RefObject<string> }) {
   const [notes, setNotes] = useState("");
@@ -260,7 +266,8 @@ function GateDecisionPanelForGate({
         // and no waiver). The others - IDEMPOTENCY_IN_PROGRESS,
         // IDEMPOTENCY_CONFLICT - carry their own message in the API's error
         // envelope, shown as is (GATE_ALREADY_DECIDED has its own branch
-        // above since Q7).
+        // above since Q7). So do PR 63's CLAIMS_REGROUNDING (wait, then
+        // approve) and READINESS_NOT_WAIVABLE (resolve the blocker first).
         setError(
           errorCode(err) === "READINESS_NOT_WAIVED"
             ? "This gate's readiness is stale or unresolved blockers block approval."
@@ -374,6 +381,11 @@ function GateDecisionPanelForGate({
   }
 
   const needsWaiver = gate.gate_type === "final_readiness" && !gate.summary.ready;
+  // PR 63: a blocker the waiver cannot pass, as the gate's snapshot holds
+  // it (the server checks the report it computes at the approval).
+  const hasUnwaivable =
+    gate.gate_type === "final_readiness" && gate.summary.blockers.some((b) => b.waivable === false);
+  const approveWaits = isSignOff && claimsRegrounding;
 
   return (
     <section className="gate-panel">
@@ -383,6 +395,17 @@ function GateDecisionPanelForGate({
         <Notice variant="failed" alert>
           {error}
         </Notice>
+      )}
+      {approveWaits && (
+        <p className="gate-panel__hint">
+          Claims are being checked again after a compliance change. Approve when the check has
+          finished.
+        </p>
+      )}
+      {hasUnwaivable && (
+        <p className="gate-panel__hint">
+          Some blockers cannot be waived. Resolve them first; each says how.
+        </p>
       )}
       {needsWaiver && (
         <label className="gate-panel__waive">
@@ -446,7 +469,7 @@ function GateDecisionPanelForGate({
               key={decision}
               variant={variant}
               onClick={() => handleDecide(decision)}
-              disabled={submitting}
+              disabled={submitting || (decision === "approve" && approveWaits)}
               busy={pendingDecision === decision}
             >
               {label}

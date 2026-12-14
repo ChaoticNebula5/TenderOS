@@ -50,3 +50,24 @@ def test_pack_roles_hold_pricing_and_personal_details():
         assert ACTION_ROLES[action] == frozenset({Role.BID_MANAGER, Role.ADMIN}), action
     assert "view_submission_pack" in READ_ACTIONS
     assert "build_submission_pack" not in READ_ACTIONS
+
+
+def test_claim_regrounding_is_a_bid_wide_kind_with_its_own_numbers():
+    """Written by hand (PR 63): one active regrounding per bid (a writer
+    joins it), a 300 s job (six passes and 15.5 s of waits fit inside it),
+    and every member may follow one; Check again is the bid manager's and
+    the admin's, and is not a read."""
+    from tenderos_backend.domain.services.claim_regrounding import (
+        CLAIM_REGROUNDING_KIND,
+        MAX_PASSES,
+        PASS_WAITS_SECONDS,
+    )
+
+    assert CLAIM_REGROUNDING_KIND == "claim_regrounding"
+    assert "claim_regrounding" in BID_WIDE_OPERATION_KINDS
+    assert JOB_TIMEOUT_SECONDS["claim_regrounding"] == 300
+    assert _KIND_ACTIONS["claim_regrounding"] == "view_bid"
+    assert ACTION_ROLES["reground_claims"] == frozenset({Role.BID_MANAGER, Role.ADMIN})
+    assert "reground_claims" not in READ_ACTIONS
+    assert MAX_PASSES == len(PASS_WAITS_SECONDS) + 1 == 6
+    assert sum(PASS_WAITS_SECONDS) < JOB_TIMEOUT_SECONDS["claim_regrounding"] / 10

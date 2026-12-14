@@ -10,7 +10,9 @@ from tenderos_backend.core.log_context import bind_log_context
 from tenderos_backend.db.models.user import User
 from tenderos_backend.db.models.workflow import ApprovalGate
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain.readiness_blockers import NOT_WAIVABLE
 from tenderos_backend.domain.services import (
+    claim_regrounding,
     gate_service,
     gate_summary_service,
     readiness_service,
@@ -25,11 +27,13 @@ from tenderos_api.dependencies import (
     require_permission_with_org,
 )
 from tenderos_api.errors import (
+    ClaimsRegroundingAPIError,
     GateAlreadyDecidedError,
     GateTargetUpdatesError,
     NoteTooLongError,
     OrgAccessDeniedError,
     ReadinessChangedError,
+    ReadinessNotWaivableError,
     ReadinessNotWaivedError,
     SendBackLimitReachedError,
     SendBackNoteRequiredError,
@@ -61,6 +65,15 @@ logger = logging.getLogger(__name__)
 # Which W2 check refused the final gate's approval (READINESS_CHANGED).
 REPORT_CHANGED = "report_changed"
 VERSION_MOVED = "version_moved"
+
+
+async def _refuse_while_regrounding(uow: UnitOfWork, gate: ApprovalGate) -> None:
+    """PR 63: the sign-off's second regrounding check, in record_decision's
+    transaction, right before its conditional write (refuse_before_write).
+    A compliance write that committed before readiness read the bid's
+    version left its operation queued, which this sees; one that committed
+    after moved the version, which the conditional write refuses."""
+    await claim_regrounding.refuse_while_regrounding_in(uow, gate.tender_id)
 
 
 def _report_facts(result: readiness_service.ReadinessResult | None) -> dict[str, Any] | None:
@@ -405,6 +418,16 @@ async def decide_gate(
         # read or generated, so a refused request stores no report.
         if body.waive and not (body.notes or "").strip():
             raise WaiverReasonRequiredError()
+        # PR 63: refused while the bid's claims are being grounded again
+        # after a compliance change (their statuses may be about to move).
+        # Checked here, before readiness is read or generated, so a refused
+        # request stores no report, and again in the decision's own
+        # transaction (refuse_before_write, below), for a write landing in
+        # between. Not waivable: a wait, not a readiness judgement.
+        try:
+            await claim_regrounding.refuse_while_regrounding(gate.tender_id)
+        except claim_regrounding.ClaimsRegroundingError as exc:
+            raise ClaimsRegroundingAPIError() from exc
         latest = await readiness_service.get_latest_readiness(gate.tender_id)
         fresh = await readiness_service.evaluate_readiness(gate.tender_id)
         if latest is None or fresh.report_id != latest.report_id:
@@ -413,6 +436,12 @@ async def decide_gate(
         required_version = fresh.tender_state_version
         if not fresh.ready and not body.waive:
             raise ReadinessNotWaivedError()
+        # PR 63: a waiver cannot pass a blocker in NOT_WAIVABLE. Reached only
+        # with a waiver (or a ready report, which has no blockers), so every
+        # other category is waived exactly as before.
+        not_waivable = sorted({str(b["category"]) for b in fresh.blockers} & NOT_WAIVABLE)
+        if not_waivable:
+            raise ReadinessNotWaivableError(not_waivable)
         # PR 55: the decision records which report was approved. Before, the
         # record held the waived blockers and nothing that said which report
         # they came from.
@@ -468,7 +497,16 @@ async def decide_gate(
             require_tender_state_version=required_version,
             before_commit=store_response,
             send_back_to=body.send_back_to,
+            refuse_before_write=(
+                _refuse_while_regrounding
+                if gate.gate_type == "final_readiness" and body.decision == "approve"
+                else None
+            ),
         )
+    except claim_regrounding.ClaimsRegroundingError as exc:
+        # PR 63: the in-transaction check. Nothing was written, and the
+        # idempotency dependency releases the key.
+        raise ClaimsRegroundingAPIError() from exc
     except gate_service.GateAlreadyDecidedError as exc:
         # Q7: who decided and when, for the panel to say so.
         raise GateAlreadyDecidedError(

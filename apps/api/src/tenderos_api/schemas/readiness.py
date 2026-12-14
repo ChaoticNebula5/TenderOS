@@ -44,6 +44,9 @@ _BlockerCategory = Literal[
     # PR 57: requirements whose source document is not one TenderOS reads
     # requirements from. One blocker per document and reason.
     "requirement_source_needs_review",
+    # PR 63: the bid's claims could not be grounded again after a compliance
+    # change (its newest claim_regrounding operation failed). Not waivable.
+    "claims_not_regrounded",
 ]
 
 
@@ -91,6 +94,11 @@ class ReadinessBlocker(BaseModel):
     added_at: datetime | None = None
     added_line: str | None = None
     stored_wording: bool = False
+    # PR 63: False for a category the sign-off's waiver cannot pass
+    # (readiness_blockers.NOT_WAIVABLE, today claims_not_regrounded), so the
+    # panel can say so before an approval is refused READINESS_NOT_WAIVABLE.
+    # Computed on every answer from the category, never stored.
+    waivable: bool = True
 
 
 class ReadinessCounts(BaseModel):

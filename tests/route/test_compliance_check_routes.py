@@ -33,6 +33,7 @@ from tenderos_backend.db.models.workflow import ApprovalGate, WorkflowTask
 from tenderos_backend.db.session import get_session
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import operation_service
+from tenderos_backend.domain.services.claim_regrounding import CLAIM_REGROUNDING_KIND
 
 pytestmark = pytest.mark.asyncio
 
@@ -74,20 +75,27 @@ def _check(client: TestClient, requirement_id: str, headers: dict, key: str | No
 
 
 async def _stored(tender_id: str) -> dict[str, int]:
-    """What a request leaves: the bid's operations, its request history
-    rows, and every idempotency record (the tables are emptied per test)."""
+    """What a request leaves: the bid's compliance_check operations, its
+    request history rows, and every idempotency record (the tables are
+    emptied per test). PR 63: and, counted apart, the bid's claim_regrounding
+    operations, which a set-aside or a restore queues (no worker runs here),
+    so a request is never credited with one of those."""
     tid = uuid.UUID(tender_id)
     async with get_session() as session:
 
         async def count(stmt) -> int:
             return (await session.execute(stmt)).scalar_one()
 
-        return {
-            "operations": await count(
+        def operations(kind: str):
+            return (
                 select(func.count())
                 .select_from(AsyncOperation)
-                .where(AsyncOperation.tender_id == tid)
-            ),
+                .where(AsyncOperation.tender_id == tid, AsyncOperation.kind == kind)
+            )
+
+        return {
+            "operations": await count(operations("compliance_check")),
+            "regroundings": await count(operations(CLAIM_REGROUNDING_KIND)),
             "history": await count(
                 select(func.count())
                 .select_from(AuditEvent)
@@ -100,8 +108,8 @@ async def _stored(tender_id: str) -> dict[str, int]:
         }
 
 
-NOTHING = {"operations": 0, "history": 0, "keys": 0}
-ONE = {"operations": 1, "history": 1, "keys": 1}
+NOTHING = {"operations": 0, "regroundings": 0, "history": 0, "keys": 0}
+ONE = {"operations": 1, "regroundings": 0, "history": 1, "keys": 1}
 
 
 async def test_the_roles_named_here_are_every_role():
@@ -167,7 +175,12 @@ async def test_a_second_request_gets_the_same_operation_and_writes_no_second_his
     assert double_click.json()["operation_id"] == operation_id
     assert colleague.json()["operation_id"] == operation_id
     # One operation, one history row: three keys, each with the same answer.
-    assert await _stored(bid["tender"]) == {"operations": 1, "history": 1, "keys": 3}
+    assert await _stored(bid["tender"]) == {
+        "operations": 1,
+        "regroundings": 0,
+        "history": 1,
+        "keys": 3,
+    }
     async with get_session() as session:
         row = (
             await session.execute(
@@ -236,7 +249,9 @@ async def test_a_set_aside_requirement_is_refused_until_it_is_restored(
     assert refused.json()["error"]["message"] == (
         "This requirement is set aside. Restore it, then check its compliance."
     )
-    assert await _stored(bid["tender"]) == NOTHING
+    # The set-aside queued the bid's claim check (PR 63); the refused
+    # request stored nothing.
+    assert await _stored(bid["tender"]) == {**NOTHING, "regroundings": 1}
 
     restored = client.patch(
         f"/requirements/{requirement_id}", json={"action": "restore"}, headers=headers
@@ -245,7 +260,8 @@ async def test_a_set_aside_requirement_is_refused_until_it_is_restored(
     accepted = _check(client, requirement_id, headers, key)
 
     assert accepted.status_code == 202, accepted.text
-    assert await _stored(bid["tender"]) == ONE
+    # The restore joined the claim check still queued.
+    assert await _stored(bid["tender"]) == {**ONE, "regroundings": 1}
 
 
 async def test_a_requirement_set_aside_while_its_check_is_active_still_answers_with_that_check(
@@ -269,7 +285,12 @@ async def test_a_requirement_set_aside_while_its_check_is_active_still_answers_w
 
     assert second.status_code == 202, second.text
     assert second.json()["operation_id"] == first.json()["operation_id"]
-    assert await _stored(bid["tender"]) == {"operations": 1, "history": 1, "keys": 2}
+    assert await _stored(bid["tender"]) == {
+        "operations": 1,
+        "regroundings": 1,
+        "history": 1,
+        "keys": 2,
+    }
 
 
 async def test_a_check_is_refused_while_the_runs_compliance_step_is_running(

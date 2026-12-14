@@ -19,6 +19,7 @@ from tenderos_backend.core.hashing import sha256_hex
 from tenderos_backend.db.integrity import violated_constraint
 from tenderos_backend.db.models.compliance import ComplianceEntry
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain.services import claim_regrounding
 from tenderos_backend.domain.services.cited_sources import EvidenceSource, evidence_sources_in_uow
 from tenderos_backend.domain.services.requirement_service import (
     _mark_decision_predates_edit,
@@ -512,6 +513,14 @@ async def persist_compliance_decision(
         # an otherwise-fresh graph stale for no actual change.
         if materially_changed:
             await uow.tenders.bump_state_version(tender_id)
+            # PR 63 (W1 of claim_regrounding's census): the status or the
+            # approval may have moved, so the bid's claims citing
+            # requirements are grounded again. After the bump, in this
+            # transaction. An evidence-only change comes here too: harmless,
+            # the regrounding then changes nothing.
+            await claim_regrounding.note_compliance_answer_changed(
+                uow, tender_id, [requirement_id], claim_regrounding.CAUSE_ANALYSIS
+            )
 
         if proposal.clarification_required:
             question = proposal.clarification_question or (
@@ -700,6 +709,11 @@ async def approve_compliance_entry_in_uow(
             after={"human_approved": True, "status": updated.status},
         )
         await uow.tenders.bump_state_version(tender.id)
+        # PR 63 (W2): newly approved, so the entry joins the status map
+        # grounding reads. After the bump, in this transaction.
+        await claim_regrounding.note_compliance_answer_changed(
+            uow, tender.id, [entry.requirement_id], claim_regrounding.CAUSE_APPROVE
+        )
     return updated
 
 
@@ -797,6 +811,12 @@ async def override_compliance_entry(
         # approved entry changes no graph (plan item 95).
         if before["status"] != updated.status or not before["human_approved"]:
             await uow.tenders.bump_state_version(tender.id)
+            # PR 63 (W3): the status or the approval grounding reads moved.
+            # After the bump, in this transaction. A reasoning-only override
+            # of an approved entry bumps nothing and writes nothing here.
+            await claim_regrounding.note_compliance_answer_changed(
+                uow, tender.id, [entry.requirement_id], claim_regrounding.CAUSE_OVERRIDE
+            )
         await uow.commit()
         return updated
 

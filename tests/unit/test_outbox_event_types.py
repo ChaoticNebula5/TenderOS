@@ -32,7 +32,9 @@ def test_all_event_types_is_every_event_constant():
     constants = {value for name, value in vars(outbox_events).items() if name.startswith("EVENT_")}
     assert set(ALL_EVENT_TYPES) == constants
     assert list(ALL_EVENT_TYPES) == sorted(ALL_EVENT_TYPES)
-    assert len(ALL_EVENT_TYPES) == len(constants) == 17
+    # PR 63: one more, ComplianceAnswerChanged (17 before it).
+    assert "ComplianceAnswerChanged" in ALL_EVENT_TYPES
+    assert len(ALL_EVENT_TYPES) == len(constants) == 18
 
 
 def _event_type_arguments(path: Path) -> list[tuple[int, ast.expr]]:

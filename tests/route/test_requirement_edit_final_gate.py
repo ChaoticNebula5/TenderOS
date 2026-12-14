@@ -17,6 +17,7 @@ import pytest
 import pytest_asyncio
 from fastapi.testclient import TestClient
 from readiness_facts import add_parsed_document, project_and_review
+from regrounding_bid import check_claims_again
 from sqlalchemy import select
 from tenderos_backend.agents.schemas.compliance import ComplianceProposal
 from tenderos_backend.db.models.document import DocumentChunk
@@ -84,6 +85,10 @@ async def _approved_decision(
         [],
     )
     _approve_entry(client, headers, entry.id)
+    # PR 63: each compliance write below and here queues the bid's claim
+    # check, and the sign-off waits while it is queued. No worker runs here,
+    # so each is run as the operations worker would (no claims to change).
+    await check_claims_again(tender_id)
     return requirement.id, entry.id
 
 
@@ -157,6 +162,7 @@ async def test_the_final_gate_refuses_an_approval_given_for_the_old_text_until_i
     gate_id = await _final_gate(tender_id)
 
     _edit_text(client, headers, requirement_id)
+    await check_claims_again(tender_id)
 
     entry = client.get(f"/compliance/{entry_id}", headers=headers).json()
     assert entry["human_approved"] is False
@@ -176,6 +182,7 @@ async def test_the_final_gate_refuses_an_approval_given_for_the_old_text_until_i
 
     approved_entry = _approve_entry(client, headers, entry_id)
     assert approved_entry["requirement_changed_at"] is None
+    await check_claims_again(tender_id)
     await project_and_review(tender_id)
     assert _generate(client, headers, tender_id)["ready"] is True
 
@@ -194,6 +201,7 @@ async def test_the_final_gate_goes_ahead_on_a_waiver_that_records_the_blocker(
     requirement_id, _entry_id = await _approved_decision(client, headers, tender_id)
     gate_id = await _final_gate(tender_id)
     _edit_text(client, headers, requirement_id)
+    await check_claims_again(tender_id)
     await project_and_review(tender_id)
     _generate(client, headers, tender_id)
 

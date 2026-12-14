@@ -254,6 +254,7 @@ async def record_decision(
     require_tender_state_version: int | None = None,
     before_commit: Callable[[UnitOfWork, ApprovalGate], Awaitable[None]] | None = None,
     send_back_to: str | None = None,
+    refuse_before_write: Callable[[UnitOfWork, ApprovalGate], Awaitable[None]] | None = None,
 ) -> tuple[ApprovalGate, bool]:
     """Record a gate decision. Returns (gate, is_new_decision).
 
@@ -292,6 +293,14 @@ async def record_decision(
     require_tender_state_version (plan item 93): the decision is recorded
     only if the gate's tender is still at that version, in the same
     conditional UPDATE; otherwise TenderStateMovedError, nothing written.
+
+    refuse_before_write (PR 63): run in this transaction after the gate's
+    lock and the decider's checks, right before that conditional write, for
+    a pending gate only (a replay never reaches it); it raises to refuse,
+    and nothing is written. The final gate's approval passes the claims
+    regrounding check: a compliance write that committed before readiness
+    read the version has its operation visible here, and one that committed
+    after moved the version, which the conditional write refuses.
 
     PR 16 (plan item 21's limits 1 and 2 for this route): one transaction.
     The gate is read with its row locked, so a second decision or a cancel
@@ -400,6 +409,12 @@ async def record_decision(
             if send_back_to is not None:
                 decision_payload["send_back_to"] = send_back_to
 
+        if refuse_before_write is not None:
+            # PR 63: the route's check that must see the bid as this
+            # transaction does (the sign-off refusing while the bid's claims
+            # are being grounded again). It raises to refuse; nothing has
+            # been written yet.
+            await refuse_before_write(uow, gate)
         updated = await uow.gates.record_decision(
             gate_id=gate_id,
             decided_by=decided_by,

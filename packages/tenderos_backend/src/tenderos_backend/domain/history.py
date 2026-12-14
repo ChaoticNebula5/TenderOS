@@ -106,6 +106,11 @@ HISTORY_ACTIONS: dict[str, Shown] = {
     # was asked for, though only the bid manager and admin may open one.
     # Its target is the bid, so it has no label.
     "submission_pack_request": Shown("submission_pack_requested", "bid"),
+    # PR 63: a person asked for the proposal's claims to be checked again
+    # against the bid's compliance answers (Check again, after a regrounding
+    # failed). Whether it worked is the operation's status and the readiness
+    # report; this line says only that it was asked for.
+    "claim_regrounding_request": Shown("claims_check_again_requested", "bid"),
     # Documents: every member's (decision 10), a workbook included. The
     # label is the file name; a document record holds no figure.
     "upload_client_docs": Shown("document_added", "documents"),

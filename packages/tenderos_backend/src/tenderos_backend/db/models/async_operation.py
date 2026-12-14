@@ -19,11 +19,17 @@ from tenderos_backend.db.models.base import Base, CreatedAtMixin, UUIDPrimaryKey
 # PR 61 (migration 063): submission_pack builds the bid's submission pack,
 # one zip, so it is bid-wide: one active per bid by uq_async_operation_active,
 # whose two null targets conflict (NULLS NOT DISTINCT).
+#
+# PR 63 (migration 064): claim_regrounding grounds the bid's claims citing
+# requirements again after a compliance answer changes. A write creates or
+# joins it in its own transaction (domain/services/claim_regrounding.py);
+# nobody asks for it except through the Check again route.
 BID_WIDE_OPERATION_KINDS = (
     "redteam_run",
     "proposal_generation",
     "commercial_validation",
     "submission_pack",
+    "claim_regrounding",
 )
 TARGETED_OPERATION_KINDS = ("compliance_check", "reanalysis_rerun")
 OPERATION_KINDS = BID_WIDE_OPERATION_KINDS + TARGETED_OPERATION_KINDS

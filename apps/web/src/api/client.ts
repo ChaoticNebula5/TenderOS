@@ -769,6 +769,7 @@ export type HistoryActionKey =
   | "bid_reopened"
   | "bid_details_edited"
   | "submission_pack_requested"
+  | "claims_check_again_requested"
   | "document_added"
   | "document_processed_again"
   | "document_kind_changed"
@@ -1542,6 +1543,30 @@ export interface ReadinessBlocker {
   added_at?: string | null;
   added_line?: string | null;
   stored_wording?: boolean;
+  // PR 63: false for a blocker the sign-off's waiver cannot pass (today
+  // claims_not_regrounded; the server's readiness_blockers.NOT_WAIVABLE).
+  // Absent reads as true: a summary stored before PR 63 has none.
+  waivable?: boolean;
+}
+
+// PR 63: the readiness blocker for claims that could not be grounded again
+// after a compliance answer changed. Its remedy is Check again, on the
+// Readiness page.
+export const CLAIMS_NOT_REGROUNDED = "claims_not_regrounded";
+
+// PR 63: the sign-off refused while the bid's claims are being grounded again
+// (409 CLAIMS_REGROUNDING), and an approval refused because a blocker cannot
+// be waived (409 READINESS_NOT_WAIVABLE, details.blockers the categories).
+export const CLAIMS_REGROUNDING = "CLAIMS_REGROUNDING";
+export const READINESS_NOT_WAIVABLE = "READINESS_NOT_WAIVABLE";
+
+// PR 63: Check again (POST /tenders/{id}/claim-regrounding), for the bid
+// manager and the admin (403 otherwise). Answers 202 with the
+// claim_regrounding operation, the active one when one is queued or running.
+export function requestClaimRegrounding(tenderId: string): Promise<OperationResponse> {
+  return apiFetch<OperationResponse>(`/tenders/${tenderId}/claim-regrounding`, {
+    method: "POST",
+  });
 }
 
 export interface FinalReadinessGateResponse extends GateResponseBase {
@@ -3043,14 +3068,17 @@ export type OperationStatus = "queued" | "running" | "succeeded" | "failed";
 // bid can have one active operation of each of the first four, and one per
 // target of the last two. PR 61: submission_pack builds the bid's
 // submission pack; following one needs the pack's own read (bid manager,
-// admin).
+// admin). PR 63: claim_regrounding grounds the proposal's claims again
+// after a compliance answer changed; every member may follow it, and the
+// sign-off is refused while it is queued or running.
 export type OperationKind =
   | "redteam_run"
   | "proposal_generation"
   | "commercial_validation"
   | "submission_pack"
   | "compliance_check"
-  | "reanalysis_rerun";
+  | "reanalysis_rerun"
+  | "claim_regrounding";
 
 export type TargetedOperationKind = "compliance_check" | "reanalysis_rerun";
 
