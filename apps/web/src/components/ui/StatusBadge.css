@@ -30,30 +30,30 @@
 
 .status-badge--ready {
   color: var(--status-ready);
-  background: linear-gradient(var(--status-ready-tint), var(--status-ready-tint)), var(--surface);
+  background: linear-gradient(var(--status-ready-tint), var(--status-ready-tint)), var(--bg);
 }
 
 .status-badge--running {
   color: var(--status-running);
   background:
-    linear-gradient(var(--status-running-tint), var(--status-running-tint)), var(--surface);
+    linear-gradient(var(--status-running-tint), var(--status-running-tint)), var(--bg);
 }
 
 .status-badge--warning {
   color: var(--status-warning);
   background:
-    linear-gradient(var(--status-warning-tint), var(--status-warning-tint)), var(--surface);
+    linear-gradient(var(--status-warning-tint), var(--status-warning-tint)), var(--bg);
 }
 
 .status-badge--blocked {
   color: var(--status-blocked);
   background:
-    linear-gradient(var(--status-blocked-tint), var(--status-blocked-tint)), var(--surface);
+    linear-gradient(var(--status-blocked-tint), var(--status-blocked-tint)), var(--bg);
 }
 
 .status-badge--failed {
   color: var(--status-failed);
-  background: linear-gradient(var(--status-failed-tint), var(--status-failed-tint)), var(--surface);
+  background: linear-gradient(var(--status-failed-tint), var(--status-failed-tint)), var(--bg);
 }
 
 /* Neutral: an ink tint, so a neutral badge has a box like the other tones
