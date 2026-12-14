@@ -70,10 +70,10 @@ async function readWatch(page: Page) {
 }
 
 async function storeChoice(page: Page, value: string) {
-  await page.evaluate(([key, choice]) => window.localStorage.setItem(key, choice), [
-    THEME_KEY,
-    value,
-  ]);
+  await page.evaluate(
+    ([key, choice]) => window.localStorage.setItem(key, choice),
+    [THEME_KEY, value],
+  );
 }
 
 test.beforeEach(async ({ page }) => {
@@ -96,9 +96,7 @@ test("a dark system gives the dark ground, with no stored choice", async ({ page
   expect((await readWatch(page)).violations).toEqual([]);
 });
 
-test("a stored light choice wins over a dark system, before the body exists", async ({
-  page,
-}) => {
+test("a stored light choice wins over a dark system, before the body exists", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await openLogin(page);
   await storeChoice(page, "light");

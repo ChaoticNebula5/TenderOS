@@ -58,7 +58,13 @@ function declarations(body: string): [string, string][] {
     .filter((part) => part.length > 0)
     .map((part) => {
       const colon = part.indexOf(":");
-      return [part.slice(0, colon).trim(), part.slice(colon + 1).trim().replace(/\s+/g, " ")];
+      return [
+        part.slice(0, colon).trim(),
+        part
+          .slice(colon + 1)
+          .trim()
+          .replace(/\s+/g, " "),
+      ];
     });
 }
 
@@ -75,7 +81,8 @@ const EXPECTED_SHAPE = [
 
 const [lightBlock, darkSystemBlock, darkChosenBlock, constantsBlock, transitionBlock] = allBlocks;
 
-const withoutScheme = (list: [string, string][]) => list.filter(([name]) => name !== "color-scheme");
+const withoutScheme = (list: [string, string][]) =>
+  list.filter(([name]) => name !== "color-scheme");
 const asMap = (list: [string, string][]) => new Map(list);
 
 const lightTokens = asMap(withoutScheme(declarations(lightBlock.body)));
@@ -181,7 +188,10 @@ const PILL_PAIRS: Pair[] = [
   { fg: "--ink-2", bg: "--sunk", min: 4.5 },
 ];
 // The focus ring is --amber; a field's outline is --control-border.
-const LINE_PAIRS = on(["--amber", "--slate", "--alarm", "--ink-3", "--control-border", "--alarm-fill"], 3);
+const LINE_PAIRS = on(
+  ["--amber", "--slate", "--alarm", "--ink-3", "--control-border", "--alarm-fill"],
+  3,
+);
 const PAPER_PAIRS = on(
   ["--paper-ink", "--paper-ink-2", "--paper-2", "--paper-amber", "--paper-slate", "--paper-alarm"],
   4.5,
@@ -244,13 +254,21 @@ describe("bar fills", () => {
   });
 
   it("stay above 2:1 in light, where the label beside them carries the fact", () => {
-    expect(failures("light", fills.map((pair) => ({ ...pair, min: 2 })))).toEqual([]);
+    expect(
+      failures(
+        "light",
+        fills.map((pair) => ({ ...pair, min: 2 })),
+      ),
+    ).toEqual([]);
   });
 });
 
 describe("the transition block", () => {
   it("only points at tokens defined above it", () => {
-    const pointers = transition.map(([name, value]) => [name, /^var\((--[a-z0-9-]+)\)$/.exec(value)?.[1]]);
+    const pointers = transition.map(([name, value]) => [
+      name,
+      /^var\((--[a-z0-9-]+)\)$/.exec(value)?.[1],
+    ]);
     expect(pointers.filter(([, target]) => target === undefined)).toEqual([]);
     const known = (target: string) => lightTokens.has(target) || constants.has(target);
     expect(pointers.filter(([, target]) => !known(target as string))).toEqual([]);
@@ -284,7 +302,10 @@ describe("stylesheets outside tokens.css", () => {
         return stripComments(readFileSync(path, "utf8"))
           .split("\n")
           .filter((line) => RAW_COLOUR.test(line))
-          .filter((line) => !ALLOWED.some((allowed) => allowed.file === file && line.includes(allowed.text)))
+          .filter(
+            (line) =>
+              !ALLOWED.some((allowed) => allowed.file === file && line.includes(allowed.text)),
+          )
           .map((line) => `${file}: ${line.trim()}`);
       });
     expect(found).toEqual([]);

@@ -35,20 +35,17 @@
 
 .status-badge--running {
   color: var(--status-running);
-  background:
-    linear-gradient(var(--status-running-tint), var(--status-running-tint)), var(--bg);
+  background: linear-gradient(var(--status-running-tint), var(--status-running-tint)), var(--bg);
 }
 
 .status-badge--warning {
   color: var(--status-warning);
-  background:
-    linear-gradient(var(--status-warning-tint), var(--status-warning-tint)), var(--bg);
+  background: linear-gradient(var(--status-warning-tint), var(--status-warning-tint)), var(--bg);
 }
 
 .status-badge--blocked {
   color: var(--status-blocked);
-  background:
-    linear-gradient(var(--status-blocked-tint), var(--status-blocked-tint)), var(--bg);
+  background: linear-gradient(var(--status-blocked-tint), var(--status-blocked-tint)), var(--bg);
 }
 
 .status-badge--failed {
