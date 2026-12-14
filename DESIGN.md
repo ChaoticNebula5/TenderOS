@@ -29,30 +29,30 @@ colors-dark:
   paper-ink: "#221B12"
 typography:
   display-xl:
-    fontFamily: "Newsreader, Georgia, 'Times New Roman', serif"
+    fontFamily: "Newsreader, 'Noto Sans Devanagari', 'Noto Sans Tamil', Georgia, 'Times New Roman', serif"
     fontSize: "3.25rem"
     fontWeight: 300
     lineHeight: 1.04
     letterSpacing: "-0.028em"
   display-lg:
-    fontFamily: "Newsreader, Georgia, 'Times New Roman', serif"
+    fontFamily: "Newsreader, 'Noto Sans Devanagari', 'Noto Sans Tamil', Georgia, 'Times New Roman', serif"
     fontSize: "3rem"
     fontWeight: 300
     lineHeight: 1.05
     letterSpacing: "-0.025em"
   display-md:
-    fontFamily: "Newsreader, Georgia, 'Times New Roman', serif"
+    fontFamily: "Newsreader, 'Noto Sans Devanagari', 'Noto Sans Tamil', Georgia, 'Times New Roman', serif"
     fontSize: "2.5rem"
     fontWeight: 300
     lineHeight: 1.05
   display-sm:
-    fontFamily: "Newsreader, Georgia, 'Times New Roman', serif"
+    fontFamily: "Newsreader, 'Noto Sans Devanagari', 'Noto Sans Tamil', Georgia, 'Times New Roman', serif"
     fontSize: "1.75rem"
     fontWeight: 400
     lineHeight: 1.15
     letterSpacing: "-0.015em"
   display-xs:
-    fontFamily: "Newsreader, Georgia, 'Times New Roman', serif"
+    fontFamily: "Newsreader, 'Noto Sans Devanagari', 'Noto Sans Tamil', Georgia, 'Times New Roman', serif"
     fontSize: "1.4375rem"
     fontWeight: 400
     letterSpacing: "-0.01em"
@@ -207,9 +207,9 @@ tick uses `--control-border` (3.17 to 3.45, measured), meeting WCAG 1.4.11.
 
 | Token | Light | Dark | Means |
 |---|---|---|---|
-| `--amber` | `#855620` | `#D9A05E` | Met, approved, verified; links; the italic word in a title; the focus ring |
+| `--amber` | `#855620` | `#D9A05E` | Met, approved, verified; links; the italic word in a title or outcome line; the focus ring |
 | `--slate` | `#3B5E64` | `#93B7BC` | Partly met, needs review, TenderOS working |
-| `--alarm` | `#A03B27` | `#E58068` | Not met, no evidence, failed; the destructive button's fill |
+| `--alarm` | `#A03B27` | `#E58068` | Not met, no evidence, failed; the italic word in an outcome line that reports something still open; the destructive button's fill |
 
 Each has a soft fill for the ground of its pill: `--amber-soft` (light
 10%, dark 20%), `--slate-soft` (13%, 17%) and `--alarm-soft` (12%, 18%),
@@ -334,7 +334,8 @@ finding, and a resolved one shows "Resolved".
 
 ## Typography
 
-**Display font:** Newsreader (Georgia, "Times New Roman", serif).
+**Display font:** Newsreader, then Noto Sans Devanagari and Noto Sans
+Tamil, then Georgia, "Times New Roman", serif.
 **UI font:** Archivo, then Noto Sans Devanagari and Noto Sans Tamil, then
 system-ui.
 
@@ -342,9 +343,26 @@ Newsreader is for page titles, section titles, card titles and an empty
 state's heading. Archivo is for everything an operator reads in a row or
 types: tables, forms, labels, buttons, numbers.
 
-**The italic amber word.** A page title may set one word in Newsreader
-italic in `--amber`: the word that says what the page is about. One per
-title, never two. **Not yet built** (the italic face is not yet loaded).
+**The italic.** Newsreader italic has three uses, and no others:
+
+- **The italic word.** One word or short phrase in a page title ("Two
+  things *need you* today.") or in a decision's outcome line
+  ("Requirements *confirmed.*", "Approved. *Carrying on.*", "Sent back to
+  *TenderOS.*"): what the page is about, or how the decision came out. One
+  per line, never two, at the line's weight (300). In `--amber`; in
+  `--alarm` when the line reports something still open (Sign-off's "Two
+  things are *still open.*"); in `--paper-amber` when the line is on paper
+  (Signed's "Approved for *submission.*").
+- **A quoted document excerpt** (Review's evidence quote, 15px), in
+  `--paper-ink-2` on its paper slip, at 400.
+- **The signer's name on the sign-off record** (Signed, 26px), in
+  `--paper-ink`, at 400.
+
+The italic face is loaded (weights 300 and 400); each use arrives with its
+rebuilt screen. The italic never sets figures that must line up (table
+columns, totals, counts): its 7 is wider than its other figures
+(Numerals). Figures inside quoted or running text, such as an evidence
+excerpt, are fine.
 
 ### Display steps
 
@@ -375,39 +393,81 @@ when its screen is built.
 
 ### Numerals (measured)
 
-Archivo **has** a `tnum` feature, but its default figures are
-**proportional** (digit advances 521 to 574 units, measured with fontTools
-on Archivo Regular). So every table, count, money value and date sets
-`font-variant-numeric: tabular-nums`, or columns will not align.
-Newsreader's default figures are already tabular (all 1133 units,
-measured). Both fonts include the rupee sign U+20B9 (measured).
+Measured with fontTools on the files in `public/fonts/`, at each weight
+the `@font-face` rules allow.
+
+- **Archivo** has a `tnum` feature, but its default figures are
+  **proportional** (digit advances 521 to 574 units at weight 400, 595 to
+  597 at 700; one width with `tnum`, 568 to 598). So every table, count,
+  money value and date sets `font-variant-numeric: tabular-nums`, or
+  columns will not align.
+- **Newsreader upright** figures are already tabular at every weight and
+  optical size: one width per instance. At weights 300 to 400, 1133 units
+  at text size (opsz 16) and 1200 at display size (opsz 72); at 500, 1175
+  and 1240; at the smallest optical size (opsz 6), 1300, and 1350 at 500.
+- **Newsreader italic** figures are not: at text size (opsz 16) and
+  display size (opsz 72) its 7 is 1300 units against 1133 or 1200 for the
+  others, with or without `tnum` (at opsz 6 all ten are 1300). Hence the
+  rule on the italic above.
+- **The rupee sign U+20B9** comes from the face the text is set in, from
+  that face's latin-ext file: in Archivo text from
+  `archivo-latin-ext.woff2`, in Newsreader text from
+  `newsreader-latin-ext.woff2` or, in the italic,
+  `newsreader-italic-latin-ext.woff2`. Each has the glyph. The Noto files
+  have it too, but in both stacks the Latin face comes first, so ₹ never
+  fetches a Noto file.
 
 ### Indian scripts
 
-Names, places and quoted tender text can be in Hindi or Tamil. The UI
-stack names Noto Sans Devanagari and Noto Sans Tamil after Archivo, so a
-line in those scripts falls back to a matched face instead of whatever the
-system has. **Not yet built:** the stack names them; the files are not yet
-loaded, so today the system's own face is used.
+Names, places and quoted tender text can be in Hindi or Tamil. Both
+stacks name Noto Sans Devanagari and Noto Sans Tamil after their Latin
+face (Archivo in the UI, Newsreader in titles), so a word in those scripts
+gets a matched face instead of whatever the system has. There is no serif
+Devanagari or Tamil, so a Hindi word in a title is set in the sans.
+
+Both families are loaded, weights 300 to 600 (each file's axis runs 100
+to 900, so a weight-300 title gets Noto at 300), each with Google's
+unicode-range for its script, so a page fetches one only when it shows
+that script (Devanagari 120,056 bytes, Tamil 50,468). The Noto files hold
+no Latin letters or digits and their ranges do not reach them, so Latin
+text and figures beside a Hindi or Tamil word stay in Archivo or
+Newsreader.
 
 ### Font loading
 
 - Self-hosted woff2 in `apps/web/public/fonts/`, declared by `@font-face`
-  rules in `tokens.css`, `font-display: swap`, Latin and Latin Extended
-  subsets with U+20B9. Both families are SIL Open Font License; the OFL
-  text ships next to the files. No runtime request to a font host, and no
-  font package.
-- **Loaded today:** Archivo 400 to 600, Newsreader 300.
-- **Not yet built:** Newsreader 400 and its italic, and the two Noto
-  families. Any added file re-runs the numerals check above: a subsetter
-  can silently drop `tnum` or U+20B9.
+  rules in `tokens.css`, `font-display: swap`. Each file is a Google Fonts
+  file, unmodified and renamed only. All four families are SIL Open Font
+  License; each OFL text ships next to the files. No runtime request to a
+  font host, and no font package.
+- **Loaded:** Archivo 400 to 700; Newsreader upright 300 to 500 and italic
+  300 to 400; Noto Sans Devanagari and Noto Sans Tamil 300 to 600. Every
+  file is variable: Newsreader keeps its optical-size axis, so a display
+  size gets the display cut. Archivo and Newsreader come as a Latin and a
+  Latin Extended file each, the Noto families as one file for their
+  script.
+- **What a page fetches:** Login, a first visit, fetches only
+  `archivo-latin.woff2` (34,928 bytes), which `index.html` preloads. A
+  page with a Newsreader title adds `newsreader-latin.woff2` (132,000); the
+  italic adds `newsreader-italic-latin.woff2` (146,872) when a page has
+  italic text; a Hindi or Tamil word adds its Noto file.
+  `e2e/fonts.spec.ts` checks Login's list and the Noto files.
+- `styles/fonts.test.ts` checks that every rule's file exists, every file
+  is used by one rule, every family has its OFL text, and no Noto range
+  reaches Basic Latin. Any added or replaced file re-runs the numerals
+  check above: a subsetter can silently drop `tnum` or U+20B9.
 
 ### Named Rules
 
 **The Tabular Rule.** Any column of numbers is tabular and right-aligned.
 
-**The One Italic Rule.** One italic amber word per page title, and nowhere
-else.
+**The One Italic Rule.** One italic word or short phrase per page title or
+decision outcome line, in `--amber` (`--alarm` when the line reports
+something still open, `--paper-amber` on paper); besides that, only a
+quoted document excerpt and the signer's name on the sign-off record, both
+in the paper inks. Nowhere else. The italic never sets figures that must
+line up (table columns, totals, counts); figures inside quoted or running
+text are fine.
 
 ## Layout
 
@@ -816,6 +876,14 @@ in force are restated here with their numbers, because code cites them.
     snaps to the nearest when its screen is built.
 19. **Transition names keep old screens working** while screens are rebuilt
     one at a time, and are removed with the last one.
+20. **One variable file per subset,** as Google serves them, keeping
+    Newsreader's optical-size axis. The first page with a Newsreader title
+    fetches 132,000 bytes instead of the 58,212 of the weight-300 file it
+    replaces.
+21. **The Noto families are in the display stack too,** after Newsreader,
+    so a Hindi or Tamil bid name in a title gets Noto, not a system face,
+    and their rules claim 300 to 600, so a title's weight 300 is drawn at
+    300.
 
 ## History
 
