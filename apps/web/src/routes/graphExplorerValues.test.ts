@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatDate } from "../format/date";
 import {
   contradictionParts,
   graphValue,
@@ -230,9 +231,10 @@ describe("propertyValue", () => {
       kind: "text",
       text: "30 Nov 2026",
     });
-    const at = propertyValue("selected_at", "2026-10-10T08:35:00Z");
-    expect(at.kind).toBe("text");
-    expect(at.text).toMatch(/^10 Oct 2026, \d{2}:\d{2}$/);
+    expect(propertyValue("selected_at", "2026-10-10T08:35:00Z")).toEqual({
+      kind: "text",
+      text: formatDate("2026-10-10T08:35:00Z"),
+    });
     expect(propertyValue("confidence", 0.8999999761581421)).toEqual({ kind: "text", text: "90%" });
   });
 

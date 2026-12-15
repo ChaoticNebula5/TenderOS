@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as apiClient from "../api/client";
 import type { EmployeeResponse } from "../api/client";
+import { formatDate } from "../format/date";
 import { EmployeeProfile } from "./EmployeeProfile";
 
 // Restyle batch 6. Pins what full-flow.spec.ts :495-498 reads: the
@@ -161,7 +162,7 @@ describe("EmployeeProfile (restyle batch 6)", () => {
       "Review status": "Needs review",
       "Bid eligible": "no",
     });
-    expect(rows["Last verified"]).toMatch(/^12 Oct 2026, /);
+    expect(rows["Last verified"]).toBe(formatDate("2026-10-12T06:30:00Z"));
     expect(container.querySelector(".status-badge--blocked")).toHaveTextContent("Unavailable");
     expect(container.textContent).not.toMatch(/partially_available|needs_review|unavailable\b/);
   });

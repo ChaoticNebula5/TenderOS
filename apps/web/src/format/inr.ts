@@ -1,79 +1,79 @@
 // The one INR formatter (DESIGN.md Copy rules, decision 5). Every money
-// value on screen goes through formatInr; nothing else in src formats money.
+// value on screen goes through formatInr; nothing else in src formats rupees.
 //
-// Two modes:
-// - "full": exact amount with Indian digit grouping, "₹1,20,00,000". Whole
-//   amounts show no decimals; anything else shows exactly two (paise).
-// - "compact": for tables and cards. Below one lakh it is the full figure;
-//   from one lakh it is lakhs to one decimal ("₹45.0 L") or crores to two
-//   ("₹1.20 Cr"), with the unit picked AFTER rounding (pickCompactUnit).
+// Two modes, named for what they show:
+// - "words": for sentences, facts and cards. "₹96 crore", "₹1.2 crore",
+//   "₹42 lakh": at most two decimals, trailing zeros dropped. Below one lakh
+//   it is the full figure.
+// - "figures": for table columns, where amounts are compared. The whole
+//   amount with Indian digit grouping, "₹1,20,00,000", with paise only when
+//   the amount is not whole.
 //
-// null, undefined, NaN and ±Infinity all return "-", the placeholder the
-// screens already use for a missing value (BidDashboard.tsx client column).
+// The value is the API's decimal string ("1500000.00"), never a number. A
+// bid's estimated value is numeric(16,2), and at the top of that range the
+// amount in paise passes 2^53, so a float would show the wrong paise. The
+// digits are read into a BigInt count of paise and every step after that is
+// whole-number arithmetic.
+//
+// null, undefined and anything that is not plain digits return "-", the
+// placeholder the screens use for a missing value.
 
-export type InrMode = "compact" | "full";
-
-export interface CompactUnit {
-  divisor: number;
-  suffix: "L" | "Cr";
-  decimals: number;
-}
-
-export const LAKH = 100_000;
-export const CRORE = 10_000_000;
+export type InrMode = "words" | "figures";
 
 const PLACEHOLDER = "-";
 
-function grouped(value: number, decimals: number): string {
-  return new Intl.NumberFormat("en-IN", {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  }).format(value);
+// What the API writes: digits, an optional minus, an optional decimal part.
+// Never an exponent (the server's money schema writes plain digits).
+const DECIMAL = /^(-?)(\d+)(?:\.(\d+))?$/;
+
+const PAISE_PER_RUPEE = 100n;
+const PAISE_PER_LAKH = 100_000n * PAISE_PER_RUPEE;
+const PAISE_PER_CRORE = 10_000_000n * PAISE_PER_RUPEE;
+
+const GROUPED = new Intl.NumberFormat("en-IN");
+
+// A count of hundredths as a grouped figure. Both modes end here: an amount
+// in paise is hundredths of a rupee, and an amount in words is hundredths of
+// a lakh or a crore. They differ only in whether a trailing zero stays.
+function wholeAndHundredths(hundredths: bigint): [string, string] {
+  return [GROUPED.format(hundredths / 100n), String(hundredths % 100n).padStart(2, "0")];
 }
 
-// Rounds to paise once, so every later decision (whole or not, below a
-// lakh or not, negative or zero) is made on the number that is displayed.
-function toPaise(value: number): number {
-  return Math.round(value * 100) / 100;
+// Half up, on a value that is never negative.
+function divideRounded(value: bigint, by: bigint): bigint {
+  return (value + by / 2n) / by;
 }
 
-/**
- * Picks the compact unit for a rupee amount that is at least one lakh.
- *
- * Contract:
- * - `rupees` is non-negative and >= LAKH (100000). formatInr guarantees
- *   this; amounts below a lakh never reach here.
- * - Returns lakhs ({ divisor: LAKH, suffix: "L", decimals: 1 }) or crores
- *   ({ divisor: CRORE, suffix: "Cr", decimals: 2 }).
- * - Must promote to crores when the amount, rounded to one decimal in
- *   lakhs, would reach 100.0 - so 9999999 is "₹1.00 Cr", never "₹100.0 L".
- */
-export function pickCompactUnit(rupees: number): CompactUnit {
-  // Decide on the ROUNDED lakhs figure, the one the screen would show.
-  // Comparing raw rupees against CRORE is wrong for 99,95,000-99,99,999:
-  // below a crore, yet "100.0 L" once rounded to one decimal.
-  // Math.round(x * 10) / 10 rounds half up, matching Intl for the
-  // non-negative values this receives.
-  const roundedLakhs = Math.round((rupees / LAKH) * 10) / 10;
-  if (roundedLakhs < 100) {
-    return { divisor: LAKH, suffix: "L", decimals: 1 };
-  }
-  return { divisor: CRORE, suffix: "Cr", decimals: 2 };
+// A sheet's total can carry more than two decimals; it is rounded to paise
+// once, here, so every later choice (whole or not, below a lakh or not, zero
+// or not) is made on the amount that is displayed.
+function paiseOf(whole: string, decimals: string): bigint {
+  const paise = BigInt(whole + decimals.slice(0, 2).padEnd(2, "0"));
+  return decimals.charAt(2) >= "5" ? paise + 1n : paise;
 }
 
-export function formatInr(value: number | null | undefined, mode: InrMode): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) {
-    return PLACEHOLDER;
-  }
-  const abs = toPaise(Math.abs(value));
-  // Sign from the rounded amount, so -0.001 renders "₹0", not "-₹0".
-  const sign = value < 0 && abs > 0 ? "-" : "";
+function inFigures(paise: bigint): string {
+  const [rupees, rest] = wholeAndHundredths(paise);
+  return rest === "00" ? rupees : `${rupees}.${rest}`;
+}
 
-  if (mode === "full" || abs < LAKH) {
-    const decimals = Number.isInteger(abs) ? 0 : 2;
-    return `${sign}₹${grouped(abs, decimals)}`;
-  }
+// The unit is chosen AFTER rounding: 99,99,999 is 99.99999 lakh, which two
+// decimals turn into 100, so it is "1 crore" and never "100 lakh".
+function inWords(paise: bigint): string {
+  const lakhs = divideRounded(paise * 100n, PAISE_PER_LAKH);
+  const [amount, unit] =
+    lakhs < 100n * 100n ? [lakhs, "lakh"] : [divideRounded(paise * 100n, PAISE_PER_CRORE), "crore"];
+  const [whole, rest] = wholeAndHundredths(amount);
+  const decimals = rest.replace(/0+$/, "");
+  return `${whole}${decimals === "" ? "" : `.${decimals}`} ${unit}`;
+}
 
-  const unit = pickCompactUnit(abs);
-  return `${sign}₹${grouped(abs / unit.divisor, unit.decimals)} ${unit.suffix}`;
+export function formatInr(value: string | null | undefined, mode: InrMode): string {
+  const match = DECIMAL.exec(value ?? "");
+  if (!match) return PLACEHOLDER;
+  const paise = paiseOf(match[2], match[3] ?? "");
+  // Sign from the rounded amount, so "-0.001" is "₹0", not "-₹0".
+  const sign = match[1] === "-" && paise > 0n ? "-" : "";
+  const amount = mode === "words" && paise >= PAISE_PER_LAKH ? inWords(paise) : inFigures(paise);
+  return `${sign}₹${amount}`;
 }

@@ -14131,3 +14131,13 @@ A database clock can step back (see the entry on Postgres's `now()` above). A ru
 - **A token lives up to 10 seconds past its expiry.** An access token works for 15 minutes and 10 seconds, and a login's 7-day limit is 7 days and 10 seconds, because refresh reads the limit from the token alone.
 - **A clock that steps back more than 10 seconds** still makes the API refuse tokens it has just issued, until it catches up. The largest step seen here is 1.62 seconds.
 - **An occasional 401 in the end-to-end run stays on watch.** A clock step is its likely cause and is now allowed for, but no failure was caught with the clock measured at the same moment.
+
+## [Phase 4 screens, PR 68, 2026-12-15] Money in words and times in IST: what stays open
+
+The web app's formatters now write money as "₹1.2 crore" or "₹1,20,00,000" and every time in IST (DESIGN.md, Copy rules). What this leaves open:
+
+- **No screen shows a bid's value, due date or days left yet.** `formatInr`, `formatDue` and `formatDaysLeft` are used by tests only, until the screens that show them are rebuilt.
+- **Dates the server writes into sentences are longer than the web's.** The server always writes the year, and "IST" after a time ("3 Dec 2026, 14:05 IST"); the web leaves out the current year, and leaves out IST for a viewer in India. Readiness sentences and the submission pack are the server's. The month names are the same three letters on both sides, kept in two lists that no test compares.
+- **Some server text carries raw values.** A pricing finding's note gives amounts as plain numbers with no rupee sign or grouping, and an evidence passage built from a certificate gives its dates as `2027-03-31`.
+- **"overdue" means only that the deadline has passed.** TenderOS does not know whether a signed-off bid was uploaded to the portal, so a screen that lists signed-off or closed bids has to decide whether to show it.
+- **Days left do not tick.** They are worked out when a screen draws, so one left open past midnight in India, or past the due time, shows the old words until it draws again.
