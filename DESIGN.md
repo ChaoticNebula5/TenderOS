@@ -757,7 +757,20 @@ screens keep theirs until rebuilt:
 - **Live regions:** processing updates are announced politely; errors keep
   `role="alert"`.
 - **Labels:** every control's accessible name equals its visible label.
-- **Phone width:** no sideways page scroll at 380px.
+- **Phone width:** no sideways page scroll at 380px. A part that scrolls
+  sideways on purpose (a wide table) carries `data-scroll-x`, has an
+  accessible name, and is a Tab stop or holds one, so the arrow keys can
+  scroll it.
+- **Checked in a browser:** every rebuilt screen is listed, state by state,
+  in `apps/web/e2e/support/screens.ts`. Each state is checked with axe (WCAG
+  2 A and AA) in both themes at 1440 and 380px, for its Tab path and focus
+  rings at both widths, for sideways scroll at 380px, for motion under
+  `reduce`, and for Content Security Policy violations. A result axe cannot
+  decide counts as a failure. An exception covers one finding on one state,
+  with a reason and the date it was approved. `motion.test.ts` checks the
+  stylesheets for motion outside the media query. Live regions and the 44px
+  target are not checked by these, and axe checks only that a name contains
+  the visible label, not that it equals it.
 
 ## Copy rules
 

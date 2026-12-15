@@ -1,0 +1,472 @@
+import type { Page } from "@playwright/test";
+
+import {
+  axeFindings,
+  checkState,
+  dialogFindings,
+  keyboardFindings,
+  motionFindings,
+  setTheme,
+  stateFindings,
+  widthFindings,
+} from "./support/checks.js";
+import type { Finding } from "./support/findings.js";
+import { openFixture } from "./support/fixturePage.js";
+import { expect, settle, test } from "./support/harnessTest.js";
+import { addMember, addPerson, registerPerson } from "./support/people.js";
+import { findState } from "./support/screens.js";
+
+// Shows that each screen check can fail. A good page gives no finding; a page
+// broken in one way gives that finding and no other. Without this, a check
+// that stopped looking would pass on every screen.
+
+const PHONE = { width: 380, height: 844 };
+
+const GOOD_BODY = `
+  <a class="skip" href="#content">Skip to content</a>
+  <main id="content" tabindex="-1">
+    <h1>Good</h1>
+    <label>Name <input></label>
+    <label>Notes <textarea wrap="off">${"A long line, scrolled inside its own field. ".repeat(4)}</textarea></label>
+    <h2 id="table-title">Wide table</h2>
+    <div data-scroll-x class="scroll" role="region" aria-labelledby="table-title" tabindex="0">
+      <div class="wide">wide</div>
+    </div>
+    <div data-scroll-x class="scroll" role="region" aria-label="Wide row">
+      <button>First cell</button>
+      <div class="wide">wide</div>
+    </div>
+    <div data-scroll-x class="scroll">Fits at this width</div>
+    <button>Save</button>
+  </main>`;
+const GOOD_CSS = `
+  .scroll { overflow-x: auto; padding: 8px; }
+  .wide { width: 900px; }
+  .skip { position: absolute; top: 8px; left: 8px; transform: translateY(-200%); }
+  .skip:focus-visible { transform: none; }`;
+const GOOD_STOPS = [
+  'textbox "Name"',
+  'textbox "Notes"',
+  'region "Wide table"',
+  'button "First cell"',
+  'button "Save"',
+];
+
+// "rule at target", so a proof names both and nothing extra can slip in.
+const brief = (findings: Finding[]) => findings.map((f) => `${f.rule} at ${f.target}`);
+
+const tabThrough = (page: Page, stops: string[]) =>
+  keyboardFindings(page, { skipLink: null, stops });
+
+test("a good page gives no finding", async ({ page, trap }) => {
+  await page.setViewportSize(PHONE);
+  await openFixture(page, { body: GOOD_BODY, css: GOOD_CSS });
+
+  expect(await axeFindings(page)).toEqual([]);
+  expect(await widthFindings(page)).toEqual([]);
+  expect(await keyboardFindings(page, { skipLink: "Skip to content", stops: GOOD_STOPS })).toEqual(
+    [],
+  );
+  expect(await motionFindings(page, trap)).toEqual([]);
+});
+
+test("axe: a rule of each WCAG level it has, and text it cannot decide", async ({ page }) => {
+  await openFixture(page, {
+    body: `<main><h1>Broken</h1><input class="bare"><p class="faint">Faint</p>
+      <p><label>Email <input class="mail" autocomplete="nonsense"></label></p>
+      <p><button class="misnamed" aria-label="Submit">Send</button></p>
+      <button class="tiny one" aria-label="One"></button><button class="tiny two" aria-label="Two"></button>
+      <p class="shaded">Shaded</p></main>`,
+    css: `.faint { color: #bbb; }
+      .tiny { min-width: 0; min-height: 0; width: 10px; height: 10px; padding: 0; border: 0; }
+      .shaded { background-image: linear-gradient(#fff, #999); }`,
+  });
+
+  const findings = await axeFindings(page);
+  expect(brief(findings).sort()).toEqual([
+    "autocomplete-valid at .mail",
+    "color-contrast (undecided) at .shaded",
+    "color-contrast at .faint",
+    "label at .bare",
+    "label-content-name-mismatch at .misnamed",
+    "target-size at .one",
+    "target-size at .two",
+  ]);
+  expect(findings.find((f) => f.rule === "label")?.sentence).toContain("must have labels");
+});
+
+test("axe: a mouse left on a button does not stop it deciding", async ({ page }) => {
+  await openFixture(page, {
+    body: "<main><h1>Good</h1><button>Save</button></main>",
+    css: "button:hover { background-image: linear-gradient(#fff, #999); }",
+  });
+  await page.getByRole("button").hover();
+
+  expect(await axeFindings(page)).toEqual([]);
+});
+
+test("width: a page wider than the phone", async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await openFixture(page, {
+    // What scrolls in a marked part is not what makes the page wide.
+    body: `<main><div data-scroll-x class="scroll" aria-label="Wide" tabindex="0">
+      <div class="wide">wide</div></div><div class="block">Wide</div></main>`,
+    css: `${GOOD_CSS} .block { width: 600px; }`,
+  });
+
+  const findings = await widthFindings(page);
+  expect(brief(findings)).toEqual(["page-too-wide at div.block"]);
+  expect(findings[0].sentence).toBe("The page is 616 px wide in a 380 px window.");
+});
+
+test.describe("width: a part that scrolls sideways", () => {
+  const wide = '<div class="wide">wide</div>';
+  for (const [name, region, rules] of [
+    ["is not marked", `<div class="scroll" tabindex="0">${wide}</div>`, ["unmarked-scroller"]],
+    [
+      "has no name",
+      `<div data-scroll-x class="scroll" tabindex="0">${wide}</div>`,
+      ["scroller-without-name"],
+    ],
+    [
+      "cannot be reached",
+      `<div data-scroll-x class="scroll" aria-label="Wide">${wide}</div>`,
+      ["scroller-not-reachable"],
+    ],
+  ] as const) {
+    test(name, async ({ page }) => {
+      await page.setViewportSize(PHONE);
+      await openFixture(page, { body: `<main>${region}</main>`, css: GOOD_CSS });
+
+      expect(brief(await widthFindings(page))).toEqual(
+        rules.map((rule) => `${rule} at div.scroll`),
+      );
+    });
+  }
+
+  test("does not move with the arrow key", async ({ page }) => {
+    await page.setViewportSize(PHONE);
+    await openFixture(page, {
+      body: GOOD_BODY,
+      css: GOOD_CSS,
+      js: 'document.querySelector(".scroll").onkeydown = (event) => event.preventDefault();',
+    });
+
+    expect(brief(await widthFindings(page))).toEqual(["scroller-stuck at div.scroll"]);
+  });
+});
+
+test.describe("keyboard: the focus ring", () => {
+  for (const [name, css, sentence] of [
+    ["is missing", "outline: none;", "no focus ring (outline-style is none)"],
+    ["is too thin", "outline-width: 1px;", "1 px, not 2"],
+    ["is another colour", "outline-color: #00f;", "not --amber"],
+    ["leaves the window", "position: absolute; left: 0;", "cut off by the edge of the window"],
+  ] as const) {
+    test(name, async ({ page }) => {
+      await openFixture(page, {
+        body: '<main><button>One</button><button class="broken">Two</button></main>',
+        css: `.broken:focus-visible { ${css} }`,
+      });
+
+      const findings = await tabThrough(page, ['button "One"', 'button "Two"']);
+      expect(brief(findings)).toEqual(['focus-ring at button "Two"']);
+      expect(findings[0].sentence).toContain(sentence);
+    });
+  }
+
+  test("is clipped by a parent", async ({ page }) => {
+    await openFixture(page, {
+      body: '<main><div class="tight"><button>One</button></div></main>',
+      css: ".tight { overflow: hidden; } .tight button { display: block; }",
+    });
+
+    const findings = await tabThrough(page, ['button "One"']);
+    expect(brief(findings)).toEqual(['focus-ring at button "One"']);
+    expect(findings[0].sentence).toBe("Its focus ring is cut off by div.tight.");
+  });
+
+  test("is not clipped by a parent the control is placed outside of", async ({ page }) => {
+    await openFixture(page, {
+      body: '<main><div class="tight"><button class="over">One</button><button class="pinned">Two</button></div></main>',
+      css: `.tight { overflow: hidden; height: 4px; } .over { position: absolute; top: 100px; }
+        .pinned { position: fixed; top: 200px; }`,
+    });
+
+    expect(await tabThrough(page, ['button "One"', 'button "Two"'])).toEqual([]);
+  });
+});
+
+test("keyboard: controls Tab is right to pass by give no finding", async ({ page }) => {
+  await openFixture(page, {
+    body: `<main><button disabled>Off</button><div inert><button>Inert</button></div>
+      <button hidden>Hidden</button><button class="unseen">Unseen</button>
+      <label><input type="radio" name="size" checked>Small</label>
+      <label><input type="radio" name="size">Large</label>
+      <div role="menu" aria-label="Actions"><button role="menuitem">Open</button>
+        <button role="menuitem" tabindex="-1">Close</button></div></main>`,
+    css: ".unseen { visibility: hidden; }",
+  });
+
+  expect(await tabThrough(page, ['radio "Small" [checked]', 'menuitem "Open"'])).toEqual([]);
+});
+
+test("keyboard: an open dialog that goes round, with the page behind it out of reach", async ({
+  page,
+}) => {
+  await openFixture(page, {
+    body: `<main><button>Behind</button></main><div role="dialog" aria-modal="true" aria-label="Confirm">
+      <button id="one">One</button><button id="two">Two</button></div>`,
+    js: `const one = document.getElementById("one");
+      const two = document.getElementById("two");
+      document.onkeydown = (event) => {
+        if (event.key !== "Tab") return;
+        event.preventDefault();
+        (document.activeElement === one ? two : one).focus();
+      };`,
+  });
+
+  expect(await tabThrough(page, ['button "One"', 'button "Two"'])).toEqual([]);
+});
+
+test("keyboard: an order on screen that Tab does not follow", async ({ page }) => {
+  await openFixture(page, {
+    body: '<main class="row"><button class="late">Second</button><button>First</button></main>',
+    css: ".row { display: flex; } .late { order: 1; }",
+  });
+
+  // As a person reads it, left to right.
+  const findings = await tabThrough(page, ['button "First"', 'button "Second"']);
+  expect(findings.map((f) => f.sentence)).toEqual([
+    'Tab stop 1 is button "Second"; the registry says button "First".',
+  ]);
+});
+
+test("keyboard: a control Tab never reaches", async ({ page }) => {
+  await openFixture(page, {
+    body: '<main><button>One</button><button class="lost" tabindex="-1">Two</button></main>',
+  });
+
+  expect(brief(await tabThrough(page, ['button "One"']))).toEqual(["not-reached at button.lost"]);
+});
+
+test("keyboard: a tabindex above 0", async ({ page }) => {
+  await openFixture(page, {
+    body: '<main><button>One</button><button class="first" tabindex="1">Two</button></main>',
+  });
+
+  // Walked from the top of the page, Tab passes it by altogether.
+  expect(brief(await tabThrough(page, ['button "One"']))).toEqual([
+    "not-reached at button.first",
+    "tabindex-above-0 at button.first",
+  ]);
+});
+
+test("keyboard: a part of the page Tab cannot leave", async ({ page }) => {
+  await openFixture(page, {
+    body: "<main><button>One</button><button>Two</button><button id='three'>Three</button><button>Four</button></main>",
+    js: `document.getElementById("three").onkeydown = (event) => {
+      if (event.key !== "Tab") return;
+      event.preventDefault();
+      event.target.previousElementSibling.focus();
+    };`,
+  });
+
+  const findings = await tabThrough(page, [
+    'button "One"',
+    'button "Two"',
+    'button "Three"',
+    'button "Four"',
+  ]);
+  expect(findings.map((f) => f.rule)).toEqual(["focus-trapped", "tab-order", "not-reached"]);
+});
+
+test("keyboard: a skip link that is not first, and one that leads nowhere", async ({ page }) => {
+  const skipLink = "Skip to content";
+  await openFixture(page, {
+    body: '<button>Before</button><a href="#content">Skip to content</a><main id="content" tabindex="-1">x</main>',
+  });
+  expect(
+    (await keyboardFindings(page, { skipLink, stops: ['button "Before"'] })).map((f) => f.sentence),
+  ).toEqual(['Tab stop 1 is button "Before"; the registry says link "Skip to content".']);
+
+  await openFixture(page, {
+    body: '<a href="#gone">Skip to content</a><main id="content" tabindex="-1">x</main>',
+  });
+  expect(brief(await keyboardFindings(page, { skipLink, stops: [] }))).toEqual([
+    'skip-link at link "Skip to content"',
+  ]);
+});
+
+test.describe("dialog", () => {
+  const body = (dialog: string) =>
+    `<main><button id="show">Show</button>${dialog}<button>Behind</button></main>`;
+  const inside = "<button id='one'>One</button><button>Two</button>";
+  const check = (page: Page) =>
+    dialogFindings(page, { opener: page.getByRole("button", { name: "Show" }), name: "Confirm" });
+  const native = body(`<dialog id="box" aria-label="Confirm">${inside}</dialog>`);
+  const drawn = body(
+    `<div id="box" role="dialog" aria-modal="true" aria-label="Confirm" hidden>${inside}</div>`,
+  );
+  const elements =
+    'const show = document.getElementById("show"); const box = document.getElementById("box"); const one = document.getElementById("one");';
+
+  test("a native modal dialog gives no finding", async ({ page }) => {
+    await openFixture(page, {
+      body: native,
+      js: `${elements} show.onclick = () => box.showModal();`,
+    });
+
+    expect(await check(page)).toEqual([]);
+  });
+
+  for (const [name, markup, js, rules] of [
+    ["does not open", native, "", ["does-not-open"]],
+    [
+      "opens with focus left outside, lets Tab out, and ignores Escape",
+      drawn,
+      "show.onclick = () => { box.hidden = false; };",
+      ["focus-stays-out", "focus-escapes", "focus-escapes", "escape-ignored"],
+    ],
+    [
+      "does not return focus",
+      native,
+      "show.onclick = () => box.showModal(); box.onclose = () => document.activeElement.blur();",
+      ["focus-not-returned"],
+    ],
+  ] as const) {
+    test(name, async ({ page }) => {
+      await openFixture(page, { body: markup, js: `${elements} ${js}` });
+
+      expect(brief(await check(page))).toEqual(rules.map((rule) => `${rule} at dialog "Confirm"`));
+    });
+  }
+});
+
+test("motion: an animation that is still running", async ({ page, trap }) => {
+  await openFixture(page, {
+    body: '<main><p class="pulse">x</p></main>',
+    css: "@keyframes pulse { to { opacity: 0.5; } } .pulse { animation: pulse 1s infinite; }",
+  });
+
+  // Its start is usually reported too, but Chromium may report it later.
+  expect(brief(await motionFindings(page, trap))).toContain("still-running at p.pulse");
+});
+
+test("motion: a transition and two animations that have already ended", async ({ page, trap }) => {
+  await openFixture(page, {
+    body: '<main><button class="fade">Go</button><p class="nudge">x</p><p class="blink">x</p></main>',
+    css: `.fade { color: #000; transition: color 60ms; } .fade:focus { color: #800; }
+      @keyframes blink { to { opacity: 0.5; } } .blink { animation: blink 60ms; }`,
+    js: 'document.querySelector(".nudge").animate([{ opacity: 0 }, { opacity: 1 }], 60);',
+  });
+  await page.getByRole("button").focus();
+  await expect.poll(() => page.evaluate(() => document.getAnimations().length)).toBe(0);
+
+  expect(brief(await motionFindings(page, trap)).sort()).toEqual([
+    "started at button.fade",
+    "started at p.blink",
+    "started at p.nudge",
+  ]);
+  // Read once: the next state on the same page starts clean.
+  expect(await motionFindings(page, trap)).toEqual([]);
+});
+
+test("motion: a page that does not ask for reduced motion is refused", async ({ page, trap }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await openFixture(page, { body: "<main>x</main>" });
+
+  await expect(motionFindings(page, trap)).rejects.toThrow("does not ask for reduced motion");
+});
+
+test("CSP: a violation is kept after the page is left", async ({ page, trap }) => {
+  await openFixture(page, { body: '<main><p style="color: red">x</p></main>' });
+  await settle(page);
+  await openFixture(page, { body: "<main>Clean</main>" });
+
+  expect(trap.takeCsp()).toEqual(["style-src-attr inline"]);
+});
+
+test("CSP: a violation nobody asked about fails the test", async ({ page }) => {
+  test.fail();
+  await openFixture(page, { body: '<main><p style="color: red">x</p></main>' });
+});
+
+test("theme: a theme stored in the browser is refused, not checked twice", async ({ page }) => {
+  await page.goto("/login");
+  await page.evaluate(() => localStorage.setItem("tenderos.theme", "light"));
+  await page.reload();
+
+  await setTheme(page, "light");
+  await expect(setTheme(page, "dark")).rejects.toThrow('The page is in "light", not dark');
+});
+
+test("a whole state: Login broken in every way is reported in every way", async ({
+  page,
+  trap,
+}) => {
+  // The violation comes first, on a test page: one on the real Login would be
+  // reported to nginx, and CI fails a run whose log holds a report.
+  await openFixture(page, { body: '<main><p style="color: red">x</p></main>' });
+  await settle(page);
+
+  const [screen, state] = findState("login", "log-in");
+  await page.goto(screen.path);
+  await expect(page.getByRole("heading", { name: screen.heading })).toBeVisible();
+  await page.evaluate(() => {
+    const wide = document.createElement("div");
+    wide.textContent = "Wide";
+    wide.style.width = "900px";
+    document.querySelector("main")!.append(document.createElement("input"), wide);
+    wide.animate([{ opacity: 0.9 }, { opacity: 1 }], 60);
+  });
+
+  const size = page.viewportSize();
+  const findings = await stateFindings(page, trap, screen, state);
+  // The test that called it goes on with the window and theme it had.
+  expect(page.viewportSize()).toEqual(size);
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "light");
+  const seen = (check: string) =>
+    findings.filter((f) => f.check === check).map((f) => `${f.rule}, ${f.seenAt}`);
+  expect(seen("axe")).toEqual(
+    ["light 1440", "light 380", "dark 1440", "dark 380"].map((at) => `label, ${at}`),
+  );
+  expect(seen("width")).toEqual(["page-too-wide, light 380", "page-too-wide, dark 380"]);
+  expect(seen("keyboard")).toEqual(["tab-order, 1440", "tab-order, 380"]);
+  expect(seen("motion")).toEqual(["started, undefined"]);
+  expect(seen("csp")).toEqual(["style-src-attr, undefined"]);
+});
+
+test("a state is refused from a spec the registry does not name", async ({ page, trap }) => {
+  await expect(checkState(page, trap, "login", "log-in")).rejects.toThrow(
+    "The registry says harness.spec.ts checks this state, not harness-proofs.spec.ts.",
+  );
+  await expect(checkState(page, trap, "login", "nowhere")).rejects.toThrow('No state "nowhere"');
+});
+
+test("people: a second person joins with a role, and an unknown one is refused", async ({
+  page,
+  trap,
+}) => {
+  const organization = `E2E Harness Org ${Date.now()}`;
+  await registerPerson(page.context(), { name: "First Person", organization });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: /^Log out/ })).toBeVisible();
+
+  const second = await addPerson(page, trap, { role: "approver", name: "Second Person" });
+  const shown = second.page.getByLabel("Organization").locator("option:checked");
+  await expect(shown).toHaveText(organization);
+  // Their role there is the one asked for: an approver may not add people.
+  await expect(addMember(second.page, { email: second.email, role: "admin" })).rejects.toThrow(
+    "Adding a person as admin answered 403",
+  );
+  await expect(
+    addMember(page, { email: "e2e-never-registered@example.com", role: "approver" }),
+  ).rejects.toThrow("Adding a person as approver answered 404");
+
+  // Their browser asks for reduced motion and is watched, like the first one.
+  expect(await motionFindings(second.page, trap)).toEqual([]);
+  await openFixture(second.page, { body: '<main><p style="color: red">x</p></main>' });
+  await settle(second.page);
+  expect(trap.takeCsp()).toEqual(["style-src-attr inline"]);
+});

@@ -1,5 +1,6 @@
-import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+
+import { expect, test } from "./support/harnessTest.js";
 
 // The theme, in a real browser against the production nginx build and its
 // Content Security Policy. The app follows the system light or dark setting;
@@ -12,7 +13,8 @@ import type { Page } from "@playwright/test";
 //   3. a stored "light" under a dark system gives light, and the attribute is
 //      set before the body exists, so a dark page never flashes first;
 //   4. a junk stored value is ignored, so the system setting applies;
-//   5. no Content Security Policy violation on any of these loads.
+//   5. no Content Security Policy violation on any of these loads, which
+//      harnessTest's `test` checks at the end of each one.
 // src/styles/themeBoot.test.ts covers the same script's cases without a
 // browser; this spec is the one that runs it under the real CSP.
 
@@ -21,20 +23,15 @@ const LIGHT_GROUND = "rgb(243, 239, 231)";
 const DARK_GROUND = "rgb(21, 17, 13)";
 
 type Watch = {
-  violations: string[];
   records: string[];
 };
 
 // Runs in every page before the page's own scripts. It records, in order,
 // each data-theme change on <html> and each element the parser adds to
-// <html>, so check 3 can ask which came first. It also records every
-// securitypolicyviolation event the document fires.
+// <html>, so check 3 can ask which came first.
 function watchThePage() {
-  const watch: Watch = { violations: [], records: [] };
+  const watch: Watch = { records: [] };
   (window as unknown as { __themeWatch: Watch }).__themeWatch = watch;
-  document.addEventListener("securitypolicyviolation", (event) => {
-    watch.violations.push(`${event.violatedDirective} ${event.blockedURI}`);
-  });
   new MutationObserver((mutations) => {
     for (const mutation of mutations) {
       if (mutation.type === "attributes") {
@@ -85,7 +82,6 @@ test("a light system gives the light ground, with no stored choice", async ({ pa
   await openLogin(page);
   expect(await page.locator("html").getAttribute("data-theme")).toBeNull();
   expect(await ground(page)).toBe(LIGHT_GROUND);
-  expect((await readWatch(page)).violations).toEqual([]);
 });
 
 test("a dark system gives the dark ground, with no stored choice", async ({ page }) => {
@@ -93,7 +89,6 @@ test("a dark system gives the dark ground, with no stored choice", async ({ page
   await openLogin(page);
   expect(await page.locator("html").getAttribute("data-theme")).toBeNull();
   expect(await ground(page)).toBe(DARK_GROUND);
-  expect((await readWatch(page)).violations).toEqual([]);
 });
 
 test("a stored light choice wins over a dark system, before the body exists", async ({ page }) => {
@@ -111,7 +106,6 @@ test("a stored light choice wins over a dark system, before the body exists", as
   const bodyAdded = watch.records.indexOf("added:BODY");
   expect(themeSet, watch.records.join(", ")).toBeGreaterThanOrEqual(0);
   expect(bodyAdded, watch.records.join(", ")).toBeGreaterThan(themeSet);
-  expect(watch.violations).toEqual([]);
 });
 
 test("a junk stored value is ignored, so the system setting applies", async ({ page }) => {
@@ -123,5 +117,4 @@ test("a junk stored value is ignored, so the system setting applies", async ({ p
 
   expect(await page.locator("html").getAttribute("data-theme")).toBeNull();
   expect(await ground(page)).toBe(DARK_GROUND);
-  expect((await readWatch(page)).violations).toEqual([]);
 });
