@@ -271,8 +271,11 @@
   --text-quote: 1.0625rem;
 
   /* Controls on the canvas: buttons and segments, chips, pills, decision
-     options. */
+     options. --button-side is a button's side padding, --button-text its
+     text size. */
   --button-height: 44px;
+  --button-side: 18px;
+  --button-text: 0.875rem;
   --chip-height: 36px;
   --pill-height: 24px;
   --option-height: 46px;

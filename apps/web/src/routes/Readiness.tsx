@@ -238,7 +238,7 @@ export function Readiness() {
   }
 
   return (
-    <main>
+    <main className="old-density">
       <h1>Readiness</h1>
 
       {error && (

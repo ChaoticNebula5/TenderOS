@@ -1,38 +1,41 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ComponentProps, MouseEvent, ReactNode } from "react";
 import { buttonClassName } from "./buttonClassName";
 import type { ButtonVariant } from "./buttonClassName";
 
-// The one button (DESIGN.md Components, "Buttons"): primary (amber fill,
-// one per region), secondary (raise fill, control border), quiet (text
-// only, row actions), danger (failed hue text and border, never a fill).
-// One size, 32px - DESIGN.md specifies no other.
+// The one button (DESIGN.md, "Buttons"). An icon goes in as a child before the
+// words. Navigation that looks like a button is a link with buttonClassName.
 //
-// busy: the action is in flight. It sets aria-busy, swaps in busyLabel
-// (the present participle the screen already shows, "Creating..."), and
-// DISABLES the button. Disabling is load-bearing, not cosmetic: the E2E
-// waits on toBeEnabled() after long actions (full-flow.spec.ts steps 9 and 11,
-// proposal and red team); a busy-but-enabled button would let those waits
-// pass early. The busy label also changes the button's accessible name, so a
-// locator by the idle name stops matching the moment it is clicked: the E2E
-// waits for the server's answer before it navigates, never for the label.
+// busy: the action is in flight. The button shows busyLabel ("Creating...")
+// and does nothing when pressed, but keeps focus and its Tab stop, so a person
+// on the keyboard is not sent back to the top of the page. `disabled` would
+// drop the focus, so busy uses aria-disabled and stops the press itself: the
+// browser still sends a click to an aria-disabled button, and Enter in a
+// form's field submits by clicking it. Busy also wins over `disabled`, for a
+// caller that passes both while it works.
 //
 // type defaults to "button", not the browser's "submit", so a Button
 // dropped into a form never submits it by accident; submit buttons say
 // type="submit" explicitly.
 
-interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface ButtonProps extends ComponentProps<"button"> {
   variant?: ButtonVariant;
   busy?: boolean;
   busyLabel?: ReactNode;
+}
+
+function stopPress(event: MouseEvent) {
+  event.preventDefault();
+  event.stopPropagation();
 }
 
 export function Button({
   variant = "secondary",
   busy = false,
   busyLabel,
-  disabled,
+  disabled = false,
   type = "button",
   className,
+  onClick,
   children,
   ...rest
 }: ButtonProps) {
@@ -41,8 +44,10 @@ export function Button({
       {...rest}
       type={type}
       className={buttonClassName(variant, className)}
-      disabled={disabled || busy}
+      disabled={disabled && !busy}
+      aria-disabled={busy || undefined}
       aria-busy={busy || undefined}
+      onClick={busy ? stopPress : onClick}
     >
       {busy && busyLabel !== undefined ? busyLabel : children}
     </button>

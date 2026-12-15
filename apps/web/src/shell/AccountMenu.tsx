@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import type { MeResponse } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { Button } from "../components/ui/Button";
+import { SelectField } from "../components/ui/FormFields";
 import { initials } from "../format/initials";
 import { roleWords } from "../format/role";
 import { ThemeControl } from "../theme/ThemeControl";
@@ -23,9 +24,10 @@ export function AccountMenu({ me }: { me: MeResponse }) {
   const [signingOut, setSigningOut] = useState(false);
   const account = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const choosing = useRef(false);
   const id = useId();
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, key: page } = useLocation();
   const announce = useAnnounce();
 
   const name = me.user.display_name;
@@ -52,9 +54,21 @@ export function AccountMenu({ me }: { me: MeResponse }) {
     };
   }, [open]);
 
+  // The page under it changed, by Back or Forward for one: left open, the
+  // panel would cover the new page. Focus inside it goes to the button, or it
+  // would go with the panel. Choosing an organisation also changes the page,
+  // and is the one change that leaves the panel open.
+  useEffect(() => {
+    if (choosing.current) {
+      choosing.current = false;
+      return;
+    }
+    if (account.current?.contains(document.activeElement)) button.current?.focus();
+    setOpen(false);
+  }, [page]);
+
   // Focus moved to another control: left open, the panel would cover it.
-  // Focus that went nowhere (another window, a button that went busy, the page
-  // body) leaves it open.
+  // Focus that went nowhere (another window, the page body) leaves it open.
   function handleBlur(event: FocusEvent<HTMLDivElement>) {
     const next = event.relatedTarget;
     if (next === null || next === document.body || event.currentTarget.contains(next)) return;
@@ -67,6 +81,7 @@ export function AccountMenu({ me }: { me: MeResponse }) {
   // the next one. From Home it replaces the entry, so Back still goes back.
   function handleOrganizationChange(nextId: string) {
     selectOrganization(nextId);
+    choosing.current = true;
     navigate("/", { replace: pathname === "/" });
     const next = me.memberships.find((m) => m.organization_id === nextId);
     if (next) announce(`Now in ${next.organization_name}`);
@@ -109,34 +124,23 @@ export function AccountMenu({ me }: { me: MeResponse }) {
           </div>
 
           {me.memberships.length >= 2 && (
-            <div className="account__organization">
-              <label htmlFor={`${id}-organization`}>Organisation you are working in</label>
-              <select
-                id={`${id}-organization`}
-                aria-describedby={`${id}-organization-note`}
-                value={organizationId ?? ""}
-                onChange={(event) => handleOrganizationChange(event.target.value)}
-              >
-                {me.memberships.map((m) => (
-                  <option key={m.organization_id} value={m.organization_id}>
-                    {m.organization_name}
-                  </option>
-                ))}
-              </select>
-              <p id={`${id}-organization-note`}>
-                Choosing one opens its Home page. TenderOS remembers the one you last picked.
-              </p>
-            </div>
+            <SelectField
+              label="Organisation you are working in"
+              help="Choosing one opens its Home page. TenderOS remembers the one you last picked."
+              value={organizationId ?? ""}
+              onChange={(event) => handleOrganizationChange(event.target.value)}
+            >
+              {me.memberships.map((m) => (
+                <option key={m.organization_id} value={m.organization_id}>
+                  {m.organization_name}
+                </option>
+              ))}
+            </SelectField>
           )}
 
           <ThemeControl />
 
-          <Button
-            className="account__sign-out"
-            busy={signingOut}
-            busyLabel="Signing out..."
-            onClick={() => void handleSignOut()}
-          >
+          <Button busy={signingOut} busyLabel="Signing out..." onClick={() => void handleSignOut()}>
             Sign out
           </Button>
         </div>

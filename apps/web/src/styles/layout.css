@@ -47,6 +47,17 @@
   outline: none;
 }
 
+/* A screen that is not rebuilt yet: its shared buttons keep their old height,
+   padding, corner and text size. It goes on the screen's own <main>, so one
+   screen drops it without touching another (styles/oldDensity.test.ts lists
+   which still have it). 1em is the size of the text around the button. */
+.old-density {
+  --button-height: var(--control-height);
+  --button-side: var(--button-pad-x);
+  --button-text: 1em;
+  --radius-button: var(--radius-md);
+}
+
 /* Adjacent actions (carry-over 4): one gap rule for every row of buttons,
    instead of per-screen margins. Wraps at phone width. */
 .action-row {

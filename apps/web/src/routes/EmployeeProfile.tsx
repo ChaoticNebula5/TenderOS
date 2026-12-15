@@ -139,7 +139,7 @@ export function EmployeeProfile() {
 
   if (error && !employee) {
     return (
-      <main>
+      <main className="old-density">
         <h1>Employee profile</h1>
         <Notice variant="failed" alert>
           {error}
@@ -150,7 +150,7 @@ export function EmployeeProfile() {
 
   if (!employee) {
     return (
-      <main aria-busy="true">
+      <main className="old-density" aria-busy="true">
         <h1>Employee profile</h1>
         <p className="employee__loading">Loading the profile...</p>
       </main>
@@ -161,7 +161,7 @@ export function EmployeeProfile() {
   const linkFailures = employee.project_link_failures ?? [];
 
   return (
-    <main>
+    <main className="old-density">
       <h1>{employee.name}</h1>
 
       {error && (

@@ -108,7 +108,7 @@ export function GraphExplorer() {
   }
 
   return (
-    <main>
+    <main className="old-density">
       <h1>Graph explorer</h1>
 
       {error && (

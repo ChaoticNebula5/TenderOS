@@ -139,7 +139,7 @@ export function RequirementRegister() {
   const gateFirst = gate?.status === "pending";
 
   return (
-    <main>
+    <main className="old-density">
       <h1>Requirement register</h1>
 
       {error && (

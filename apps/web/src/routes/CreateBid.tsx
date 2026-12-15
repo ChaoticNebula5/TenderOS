@@ -54,7 +54,7 @@ export function CreateBid() {
   // getByLabel("Name", exact) and clicks the page's only button named
   // "Create bid".
   return (
-    <main className="form-column">
+    <main className="old-density form-column">
       <h1>Create bid</h1>
       <form onSubmit={handleSubmit}>
         <Field label="Name">

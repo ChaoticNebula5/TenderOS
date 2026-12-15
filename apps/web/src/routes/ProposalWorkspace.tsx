@@ -140,7 +140,7 @@ export function ProposalWorkspace() {
   }
 
   return (
-    <main>
+    <main className="old-density">
       <h1>Proposal workspace</h1>
 
       {error && (

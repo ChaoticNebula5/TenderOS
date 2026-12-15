@@ -8,7 +8,9 @@ import "./Button.css";
 // Own file, not Button.tsx: react-refresh/only-export-components
 // (eslint.config.js) warns when a component file also exports a function.
 
-export type ButtonVariant = "primary" | "secondary" | "quiet" | "danger";
+// quiet and danger are for screens that are not rebuilt yet.
+export type ButtonVariant =
+  "primary" | "secondary" | "destructive" | "text" | "text-alarm" | "quiet" | "danger";
 
 export function buttonClassName(variant: ButtonVariant = "secondary", extra?: string): string {
   return extra ? `btn btn--${variant} ${extra}` : `btn btn--${variant}`;

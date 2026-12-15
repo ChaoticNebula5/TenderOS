@@ -9,6 +9,7 @@ import type {
   PricingDocumentResponse,
   PricingFindingResponse,
 } from "../api/client";
+import { expectBusy, expectFree } from "../components/ui/testBusy";
 import { CommercialFindings } from "./CommercialFindings";
 
 // B17 Phase 1 - see KNOWN_LIMITATIONS.md, "[owner: B17] CommercialFindings.
@@ -376,28 +377,23 @@ describe("CommercialFindings (restyle batch 4)", () => {
     await waitFor(() => expect(getOperation).toHaveBeenCalledTimes(1));
     // Accepted and running: one operation re-validates every document, so
     // every row is busy, the same as after a reload. Nothing re-read yet.
-    expect(buttons[0]).toHaveAttribute("aria-busy", "true");
-    expect(buttons[1]).toHaveAttribute("aria-busy", "true");
+    expectBusy(buttons[0]);
+    expectBusy(buttons[1]);
     // Visible, not only in the DOM: the quiet button has no other busy look.
     expect(buttons[0]).toHaveTextContent("Re-validating...");
     expect(buttons[1]).toHaveTextContent("Re-validating...");
-    expect(buttons[0]).toBeDisabled();
-    expect(buttons[1]).toBeDisabled();
     expect(listPricingFindings).toHaveBeenCalledTimes(1);
 
     // Finished: the findings are re-read, and the buttons stay busy until
     // that read has answered.
     pushStatus();
     await waitFor(() => expect(listPricingFindings).toHaveBeenCalledTimes(2));
-    expect(buttons[0]).toBeDisabled();
-    expect(buttons[0]).toHaveAttribute("aria-busy", "true");
+    expectBusy(buttons[0]);
 
     resolveReread([typed("f9", {})]);
     await screen.findByText("note f9");
-    await waitFor(() => expect(buttons[0]).toBeEnabled());
-    expect(buttons[1]).toBeEnabled();
-    expect(buttons[0]).not.toHaveAttribute("aria-busy");
-    expect(buttons[1]).not.toHaveAttribute("aria-busy");
+    await waitFor(() => expectFree(buttons[0]));
+    expectFree(buttons[1]);
     expect(buttons[0]).toHaveTextContent("Re-validate");
   });
 
@@ -412,7 +408,7 @@ describe("CommercialFindings (restyle batch 4)", () => {
 
     await user.click(await screen.findByRole("button", { name: "Re-validate" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("The model did not answer in time.");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Re-validate" })).toBeEnabled());
+    await waitFor(() => expectFree(screen.getByRole("button", { name: "Re-validate" })));
   });
 
   it("reattaches on load: a re-validation already running shows every Re-validate busy until it finishes", async () => {
@@ -430,18 +426,17 @@ describe("CommercialFindings (restyle batch 4)", () => {
     const buttons = await screen.findAllByRole("button", { name: /^Re-validat/ });
     expect(getActiveOperation).toHaveBeenCalledWith("tender-a", "commercial_validation");
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
-    await waitFor(() => expect(buttons[0]).toHaveAttribute("aria-busy", "true"));
-    expect(buttons[1]).toHaveAttribute("aria-busy", "true");
+    await waitFor(() => expectBusy(buttons[0]));
+    expectBusy(buttons[1]);
     expect(buttons[1]).toHaveTextContent("Re-validating...");
-    expect(buttons[0]).toBeDisabled();
     expect(validatePricingDocument).not.toHaveBeenCalled();
     expect(mintOperationEventsTicket).toHaveBeenCalledWith("op-tender-a");
 
     await waitFor(() => expect(getOperation).toHaveBeenCalledTimes(1));
     pushStatus();
     await screen.findByText("note f1");
-    await waitFor(() => expect(buttons[0]).toBeEnabled());
-    expect(buttons[1]).not.toHaveAttribute("aria-busy");
+    await waitFor(() => expectFree(buttons[0]));
+    expectFree(buttons[1]);
   });
 });
 

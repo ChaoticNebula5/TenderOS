@@ -147,7 +147,7 @@ export function TeamWorkspace() {
   const gateFirst = gate?.status === "pending";
 
   return (
-    <main>
+    <main className="old-density">
       <h1>Team workspace</h1>
 
       {error && (

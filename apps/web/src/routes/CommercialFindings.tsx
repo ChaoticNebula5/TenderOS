@@ -184,7 +184,7 @@ export function CommercialFindings() {
   const gateFirst = gate?.status === "pending";
 
   return (
-    <main>
+    <main className="old-density">
       <h1>Commercial findings</h1>
 
       {error && (

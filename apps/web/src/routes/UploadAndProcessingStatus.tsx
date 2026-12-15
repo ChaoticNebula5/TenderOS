@@ -417,7 +417,7 @@ export function UploadAndProcessingStatus() {
   // tender bar's workflow nav (shell/TenderLayout.tsx) links every step
   // from every tender screen. No E2E locator or vitest used those links.
   return (
-    <main>
+    <main className="old-density">
       <h1>Upload and processing status</h1>
 
       {error && (

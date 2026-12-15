@@ -174,7 +174,7 @@ export function ComplianceMatrix() {
   const gateFirst = gate?.status === "pending";
 
   return (
-    <main>
+    <main className="old-density">
       <h1>Compliance matrix</h1>
 
       {error && (

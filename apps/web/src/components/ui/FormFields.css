@@ -1,0 +1,63 @@
+/* The new screens' fields (DESIGN.md, "Fields"). index.css styles a bare
+   input with a selector as strong as (0,1,1), so the control's rules name the
+   field around it too. */
+
+.form-field__label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--ink-3);
+  font-size: var(--text-data);
+  font-weight: 600;
+}
+
+.form-field .form-field__control {
+  display: block;
+  width: 100%;
+  min-height: var(--button-height);
+  padding: 10px 12px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-field);
+  background-color: var(--bg);
+  color: var(--ink);
+  font-size: var(--text-body);
+  line-height: 1.5;
+}
+
+.form-field textarea.form-field__control {
+  resize: vertical;
+}
+
+.form-field .form-field__control[aria-invalid="true"] {
+  border-color: var(--alarm);
+}
+
+.form-field .form-field__control:disabled {
+  background-color: var(--sunk);
+  color: var(--ink-3);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.form-field__help,
+.form-field__error {
+  margin: 6px 0 0;
+  font-size: var(--text-label);
+}
+
+.form-field__help {
+  color: var(--ink-3);
+}
+
+.form-field__error {
+  display: flex;
+  gap: 6px;
+  color: var(--alarm);
+}
+
+/* Centred on the first line of the words. */
+.form-field__icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: calc((var(--leading-body) * 1em - 14px) / 2);
+}

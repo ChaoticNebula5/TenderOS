@@ -1,127 +1,140 @@
-/* Button variants - DESIGN.md Components "Buttons" and frontmatter
-   button-primary / button-secondary. Builds on the bare-button base in
-   index.css (hover/press overlay, disabled dimming); only what differs per
-   variant is here.
+/* The button's looks (DESIGN.md, "Buttons"). Height, side padding, corner and
+   text size come from tokens, which .old-density (styles/layout.css) sets back
+   on a screen that is not rebuilt yet.
 
-   Specificity note: index.css hovers with button:hover:not(:disabled),
-   (0,2,1). A variant's own hover therefore repeats :hover:not(:disabled) so
-   it wins, rather than reaching for !important. */
+   index.css styles a bare button, hover and press included, with selectors as
+   strong as (0,2,1). The rules here for a state are (0,3,0), so they win. */
 
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  min-height: var(--control-height);
-  padding: var(--control-pad-y) var(--button-pad-x);
+  min-height: var(--button-height);
+  padding: 0 var(--button-side);
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-button);
   font: inherit;
-  font-weight: 500;
-  line-height: 1.25;
+  font-size: var(--button-text);
+  font-weight: 600;
+  line-height: 1;
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
 }
 
-/* index.css gives a:focus-visible the 2px badge radius; a link styled as a
-   button keeps the button's own corner. */
+.btn > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+/* index.css gives a focused link a small corner; a link that looks like a
+   button keeps the button's. */
 .btn:focus-visible {
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-button);
 }
 
-/* Primary: amber fill, one per region. Hover is the precomputed 8% lighter
-   amber, not the ink overlay. */
-.btn--primary {
-  background-color: var(--accent);
-  color: var(--on-accent);
-}
-
-.btn--primary:hover:not(:disabled) {
-  background-color: var(--accent-hover);
+/* index.css's hover and press tint. Only quiet still uses it. */
+.btn:not(.btn--quiet):hover,
+.btn:not(.btn--quiet):active,
+.btn[aria-disabled="true"]:hover,
+.btn[aria-disabled="true"]:active {
   background-image: none;
 }
 
-/* Secondary: raised fill with a 3:1 control border (WCAG 1.4.11). */
+/* One per region. */
+.btn--primary {
+  background-color: var(--ink);
+  color: var(--on-ink);
+}
+
+.btn--primary:hover:not(:disabled, [aria-disabled="true"]) {
+  background-color: var(--amber);
+}
+
 .btn--secondary {
-  border-color: var(--control-border);
-  background-color: var(--surface-raise);
+  border-color: var(--rule);
+  background-color: transparent;
   color: var(--ink);
 }
 
-/* Quiet: for row actions. ink-2 at rest, ink + the ink overlay on hover.
-   Not amber: amber would make every row action read as a link.
-   Polish pass (decided): a 1px --control-border on a transparent fill, so a
-   quiet action reads as a control - before, it was text alone, and on the
-   import review row "Approve" looked like plain text beside the outlined
-   danger "Reject". The border is the same 3:1 boundary as inputs and
-   secondary buttons (WCAG 1.4.11); quiet still has no fill, so it stays
-   lighter than secondary. */
+.btn--secondary:hover:not(:disabled, [aria-disabled="true"]) {
+  border-color: var(--ink-3);
+  background-color: var(--sunk);
+}
+
+/* The last press of a confirm, never the first. */
+.btn--destructive {
+  background-color: var(--alarm);
+  color: var(--on-ink);
+}
+
+.btn--destructive:hover:not(:disabled, [aria-disabled="true"]) {
+  background-color: var(--ink);
+}
+
+.btn--text,
+.btn--text-alarm {
+  padding: 0 var(--space-1);
+  border: 0;
+  background-color: transparent;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 4px;
+}
+
+.btn--text-alarm {
+  color: var(--alarm);
+}
+
+.btn--text:hover:not(:disabled, [aria-disabled="true"]),
+.btn--text-alarm:hover:not(:disabled, [aria-disabled="true"]) {
+  text-decoration-color: currentColor;
+}
+
+/* Quiet and danger are the old screens' own, for actions in a table row. A
+   rebuilt screen uses neither, and they go with the last old screen. */
 .btn--quiet {
   border-color: var(--control-border);
   background-color: transparent;
   color: var(--ink-2);
 }
 
-.btn--quiet:hover:not(:disabled) {
+.btn--quiet:hover:not(:disabled, [aria-disabled="true"]) {
   color: var(--ink);
 }
 
-/* Danger: failed hue for text and border, never a fill; hover adds the
-   failed tint instead of the neutral ink overlay. */
 .btn--danger {
   border-color: var(--status-failed);
   background-color: transparent;
   color: var(--status-failed);
 }
 
-.btn--danger:hover:not(:disabled) {
+.btn--danger:hover:not(:disabled, [aria-disabled="true"]) {
   background-color: var(--status-failed-tint);
-  background-image: none;
 }
 
-/* Disabled: ink-3 text, fill unchanged, the whole control at 50%
-   (DESIGN.md Buttons, States). index.css sets this for bare buttons;
-   restated so the variants' colour does not override it. */
+/* Disabled: --ink-3 at full opacity, so the words stay readable. A filled
+   button also loses its fill. */
 .btn:disabled {
   color: var(--ink-3);
-  opacity: 0.5;
+  opacity: 1;
   cursor: not-allowed;
 }
 
-/* Disabled PRIMARY only: deviates from DESIGN.md's literal "ink-3 text"
-   (Buttons, States). ink-3 on a 50% amber fill measured 1.10:1, an
-   unreadable label; on-accent at 50% measured 2.49:1, at 60% 3.06:1. So
-   on-accent text and 0.6 opacity. Secondary, quiet and danger keep the
-   rule above. :not([aria-busy]) leaves the busy state's own rule alone. */
-.btn--primary:disabled:not([aria-busy="true"]) {
-  color: var(--on-accent);
-  opacity: 0.6;
+.btn--primary:disabled,
+.btn--destructive:disabled {
+  background-color: var(--sunk);
 }
 
-/* Busy is its own state in DESIGN.md, not "disabled": the button is
-   disabled for behaviour (Button.tsx explains why), but its label is the
-   one thing the operator reads while waiting ("Creating..."). Dimmed like
-   disabled, a busy primary measured 1.10:1; so busy keeps its variant's
-   colours at full opacity. These selectors (0,3,0) outrank both
-   .btn:disabled and index.css's button:disabled (0,1,1). */
-.btn[aria-busy="true"]:disabled {
-  opacity: 1;
+.btn--quiet:disabled,
+.btn--danger:disabled {
+  opacity: 0.5;
+}
+
+/* Busy keeps its own colours: its label is what a person reads while waiting. */
+.btn[aria-busy="true"] {
   cursor: progress;
-}
-
-.btn--primary[aria-busy="true"]:disabled {
-  color: var(--on-accent);
-}
-
-.btn--secondary[aria-busy="true"]:disabled {
-  color: var(--ink);
-}
-
-.btn--quiet[aria-busy="true"]:disabled {
-  color: var(--ink-2);
-}
-
-.btn--danger[aria-busy="true"]:disabled {
-  color: var(--status-failed);
 }

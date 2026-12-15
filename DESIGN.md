@@ -562,21 +562,30 @@ specification.
 
 ### Buttons
 
+**Built** (`components/ui/Button.tsx`).
+
 - **Primary:** `--ink` fill, `--on-ink` text; hover fills `--amber`. One
-  per region. **Not yet built** in this form.
+  per region.
 - **Secondary:** transparent, `--rule` outline, `--ink` text; hover
   `--sunk` fill and `--ink-3` outline.
-- **Destructive:** `--alarm` fill, `--on-ink` text; hover fills `--ink`.
-- **Size:** 44px high (`--button-height`), 18px side padding, Archivo 600
-  14px, 7px radius. Labels never wrap.
-- **Disabled primary:** `--sunk` fill, `--ink-3` text.
+- **Destructive:** `--alarm` fill, `--on-ink` text; hover fills `--ink`. The
+  last press of a confirm, never the first.
+- **Text:** no fill or outline, `--ink` text with a `--rule` underline that
+  takes the text's colour on hover. In `--alarm` for one that leads to
+  something taken away.
+- **Size:** 44px high (`--button-height`), text buttons too; 18px side
+  padding (`--button-side`), 4px on a text button; Archivo 600 14px; 7px
+  radius. Labels never wrap. An icon in a button is 16px.
+- **Disabled:** `--ink-3` text, and `--sunk` in place of a fill.
 - **Busy:** the label changes to its present participle where one exists
-  ("Generating...") and the button carries `aria-busy`.
-
-**Built today** (`components/ui/Button.tsx`): primary, secondary, quiet and
-danger at 32px, recoloured through the transition names: primary is an
-amber fill that darkens to ink on hover, quiet carries a
-`--control-border` outline, danger is alarm text and border.
+  ("Generating...") and the button carries `aria-busy`. It keeps focus and
+  its place in the Tab order, and a press does nothing: it is
+  `aria-disabled`, never `disabled`, because a browser takes focus away from
+  a disabled button.
+- **A link that looks like one** is a link with `buttonClassName`.
+- **On a screen not yet rebuilt** a button keeps its old 32px size (In
+  transition), and may be quiet (a `--control-border` outline) or danger
+  (alarm text and outline). New work uses neither.
 
 ### Status badge and pill
 
@@ -595,11 +604,16 @@ amber fill that darkens to ink on hover, quiet carries a
 
 ### Fields
 
-`--bg` ground, a `--control-border` line, 9px radius, 10px by 12px
-padding, Archivo 14px. Label above, help below, error below in `--alarm`
-with its icon. **Built today** (`components/ui/Field.tsx`): the label
-wraps the control, so accessible names equal the visible label; the hint
-sits outside it.
+**Built** (`components/ui/FormFields.tsx`): a text box, a list and a text
+area. `--bg` ground, a `--control-border` line, 9px radius, 10px by 12px
+padding, Archivo 14px, 44px high or more. The label is above in Archivo 600
+13px, `--ink-3`, and is the whole accessible name. Help and then error are
+below and are the control's description. An error is in `--alarm` with its
+icon, turns the line alarm and sets `aria-invalid`. When Tab arrives at a
+text area, all of it comes into view.
+
+`components/ui/Field.tsx` is today's screens' version, where the label wraps
+the control. It goes with the last of them.
 
 ### Chips and segmented controls
 
@@ -704,7 +718,8 @@ two or more, the theme, and Sign out.
 - **A disclosure, not an ARIA menu.** The button carries `aria-expanded`,
   and `aria-controls` while the panel is on the page. The panel comes right
   after it, so Tab walks in and on. Escape closes it and returns focus to
-  the button. Tabbing out or pressing anywhere else closes it too.
+  the button. Tabbing out or pressing anywhere else closes it too, and so
+  does a change of page under it, by Back or Forward for one.
 - **Initials:** two for a name in Latin, Greek or Cyrillic letters; one
   written letter, vowel sign and joined consonants included, for any other
   script, because two can read as a word.
@@ -897,7 +912,11 @@ and they go when it lands:
   amber, slate or alarm (Status mapping). New code never reads them.
 - **Old density.** Today's control height, paddings and radii
   (`--control-height`, `--control-pad-*`, `--button-pad-x`, `--radius-sm`,
-  `--radius-md`) keep their values, so old screens keep their layout.
+  `--radius-md`) keep their values, so old screens keep their layout. The
+  shared button is 44px, and `.old-density` (`styles/layout.css`) sets it
+  back to the old size. The class is on each old screen's own `<main>`, so
+  rebuilding one screen takes it off that screen alone;
+  `styles/oldDensity.test.ts` lists the screens that still have it.
 - **One raw colour outside `tokens.css`:** the traceability drawer's scrim,
   `rgba(0, 0, 0, 0.55)` in `components/TraceabilityDrawer.css`, listed by
   name in the test. It goes when the drawer is rebuilt.

@@ -22,6 +22,12 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
+  /* Left out: the tests, and the two files only tests import. */
   "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]
+  "exclude": [
+    "src/**/*.test.ts",
+    "src/**/*.test.tsx",
+    "src/components/ui/cssRule.ts",
+    "src/components/ui/testBusy.ts"
+  ]
 }

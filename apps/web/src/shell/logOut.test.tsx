@@ -8,6 +8,7 @@ import { LOGOUT_MARKER_KEY, getAccessToken, me, startSession } from "../api/clie
 import { AuthProvider } from "../auth/AuthContext";
 import { RequireAuth } from "../auth/RequireAuth";
 import { person } from "../auth/testPeople";
+import { expectBusy } from "../components/ui/testBusy";
 import { Login } from "../routes/Login";
 import { AppShell } from "./AppShell";
 
@@ -176,7 +177,7 @@ describe("Sign out in the account menu", () => {
     expect(localStorage.getItem(LOGOUT_MARKER_KEY)).toBeNull();
   });
 
-  it("is disabled and shows it is working until logout() finishes, then lands", async () => {
+  it("is busy and shows it is working until logout() finishes, then lands", async () => {
     let answer: (response: Response) => void = () => {};
     answerLogout = () => new Promise<Response>((resolve) => (answer = resolve));
     const user = userEvent.setup();
@@ -185,8 +186,7 @@ describe("Sign out in the account menu", () => {
     await signOut(user);
 
     const busy = await screen.findByRole("button", { name: "Signing out..." });
-    expect(busy).toBeDisabled();
-    expect(busy).toHaveAttribute("aria-busy", "true");
+    expectBusy(busy);
     // Still waiting, on the same screen. The access token is already gone and
     // the marker set, so a tab closed now stays signed out (plan item 39's
     // review; the marker since plan item 34, option 2).
@@ -235,7 +235,7 @@ describe("Sign out in the account menu", () => {
     renderSignedInAt("/tenders/t1");
 
     await signOut(user);
-    expect(await screen.findByRole("button", { name: "Signing out..." })).toBeDisabled();
+    expectBusy(await screen.findByRole("button", { name: "Signing out..." }));
 
     await waitFor(() => expect(screen.getByTestId("path")).toHaveTextContent("/login"), {
       timeout: 7_000,
@@ -262,7 +262,7 @@ describe("Sign out in the account menu", () => {
     const user = userEvent.setup();
     renderSignedInAt("/tenders/t1");
     await signOut(user);
-    expect(await screen.findByRole("button", { name: "Signing out..." })).toBeDisabled();
+    expectBusy(await screen.findByRole("button", { name: "Signing out..." }));
 
     // The screen's next poll, with storage already empty.
     await user.click(screen.getByRole("button", { name: "make a request" }));
