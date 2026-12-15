@@ -10,12 +10,14 @@ B13) - the fourth instance, retrofitted to the new view_gates action here.
 
 import io
 import uuid
+from datetime import datetime, timedelta
 
 import docx
 import pytest
 from fastapi.testclient import TestClient
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
 from tenderos_backend.agents.schemas.requirements import ExtractionOutput
+from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.orchestration.nodes import requirement_extraction
 from tenderos_worker.jobs.ingestion import parse_and_embed_document
 from tenderos_worker.jobs.workflow import run_workflow
@@ -102,6 +104,39 @@ async def test_list_gates_returns_the_real_open_gate(
         "submission_item_count",
         "clarification_count",
     }
+
+
+async def test_list_gates_is_in_the_order_they_opened_not_the_clocks(
+    client: TestClient, register_actor, monkeypatch
+):
+    """The tender bar and the processing screen take the last gate of a
+    status from this list. The second gate here is stamped an hour before
+    the first, as a database clock that steps back would leave it."""
+    headers, _, org_id = register_actor()
+    _tender_id, run_id = await _tender_with_open_requirement_gate(
+        client, headers, org_id, monkeypatch
+    )
+    reopened_id = uuid.uuid4()
+    async with UnitOfWork() as uow:
+        [first] = await uow.gates.list_for_run(uuid.UUID(run_id))
+        reopened = await uow.gates.create(
+            reopened_id,
+            first.tender_id,
+            first.workflow_run_id,
+            f"{first.gate_key}:sb-1",
+            first.gate_type,
+            first.request_payload,
+        )
+        reopened.requested_at = first.requested_at - timedelta(hours=1)
+        await uow.commit()
+
+    response = client.get(f"/workflow-runs/{run_id}/gates", headers=headers)
+
+    assert response.status_code == 200, response.text
+    listed = response.json()
+    assert [gate["gate_id"] for gate in listed] == [str(first.id), str(reopened_id)]
+    stamps = [datetime.fromisoformat(gate["requested_at"]) for gate in listed]
+    assert stamps[1] < stamps[0]
 
 
 async def test_get_gate_returns_the_real_gate(client: TestClient, register_actor, monkeypatch):

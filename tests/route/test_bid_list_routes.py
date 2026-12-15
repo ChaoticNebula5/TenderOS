@@ -11,13 +11,15 @@ tests/unit/test_bid_progress.py, so here each case checks the wiring.
 
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select, update
 from tenderos_api.schemas.readiness import ReadinessCounts
 from tenderos_backend.db.models.document import Document
 from tenderos_backend.db.models.tender import Tender
+from tenderos_backend.db.models.workflow import ApprovalGate
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.orchestration.gates import build_gate_payload, derive_gate_key
 
@@ -338,6 +340,55 @@ async def test_changes_requested_names_the_review_that_asked(client: TestClient,
     )
 
 
+async def _stamp_before(gate_id: uuid.UUID, earlier: uuid.UUID) -> None:
+    """Stamps this gate an hour before `earlier`, which opened first: what a
+    database clock that steps back leaves behind."""
+    async with UnitOfWork() as uow:
+        stamped = select(ApprovalGate.requested_at).where(ApprovalGate.id == earlier)
+        await uow.session.execute(
+            update(ApprovalGate)
+            .where(ApprovalGate.id == gate_id)
+            .values(requested_at=stamped.scalar_subquery() - timedelta(hours=1))
+        )
+        await uow.commit()
+
+
+async def test_the_newest_review_that_asked_is_named_whatever_the_clock_said(
+    client: TestClient, register_actor
+):
+    headers, user_id, org_id = register_actor()
+    tender_id = await _bid(org_id)
+    _run_id, (first, second) = await _run(
+        tender_id,
+        "changes_requested",
+        "awaiting_compliance_review",
+        G("requirement_review", _REQUIREMENT_SUMMARY, "changes_requested", user_id),
+        G("compliance_review", {}, "changes_requested", user_id),
+    )
+    await _stamp_before(second, first)
+
+    outcome = _item(client, org_id, headers, tender_id)["outcome"]
+
+    assert (outcome["kind"], outcome["gate_type"]) == ("changes_requested", "compliance_review")
+
+
+async def test_a_run_with_no_step_takes_its_phase_from_the_newest_review_opened(
+    client: TestClient, register_actor
+):
+    headers, user_id, org_id = register_actor()
+    tender_id = await _bid(org_id)
+    _run_id, (first, second) = await _run(
+        tender_id,
+        "running",
+        None,
+        G("requirement_review", _REQUIREMENT_SUMMARY, "approved", user_id),
+        G("compliance_review", {}, "approved", user_id),
+    )
+    await _stamp_before(second, first)
+
+    assert _item(client, org_id, headers, tender_id)["phase"]["number"] == 2
+
+
 async def test_a_reviewers_stop_is_stopped(client: TestClient, register_actor):
     headers, user_id, org_id = register_actor()
     tender_id = await _bid(org_id)
@@ -440,10 +491,8 @@ async def test_bid_phase_during_a_redo(client: TestClient, register_actor):
 
 async def test_bid_phase_at_the_reopened_sign_off(client: TestClient, register_actor):
     """PR 60 (D19): two sign-offs, the first sent back and the reopened one
-    pending. The gates open in one transaction here, so their requested_at
-    ties and their row order is not theirs to give: the redo flag reads any
-    sent-back sign-off, not the latest, and at the reopened sign-off the
-    step reads 3 either way."""
+    pending. The redo flag reads any sent-back sign-off, not the latest, and
+    at the reopened sign-off the step reads 3 either way."""
     headers, user_id, org_id = register_actor()
     tender_id = await _bid(org_id)
     sign_off = {"ready": False, "blockers": [], "counts": None, "degraded_stages": []}

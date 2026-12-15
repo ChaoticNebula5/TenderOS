@@ -1,7 +1,7 @@
 import uuid
 from datetime import timedelta
 
-from sqlalchemy import and_, delete, exists, func, select, tuple_, update
+from sqlalchemy import and_, delete, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -211,8 +211,8 @@ class OutboxRepository:
         backstop (WorkflowRepository.list_waiting_runs_with_a_decided_gate)
         reads that one row for as long as the run waits, with no age limit,
         and no other gate's: "newest" here is the backstop's own order,
-        requested_at then id, so the two cannot disagree (the retention test
-        checks them against each other). A decision for a gate the run has
+        opened_seq, so the two cannot disagree (the retention test checks
+        them against each other). A decision for a gate the run has
         already passed goes like any other row (observed 2026-11-11: all 366
         rows the first rule kept on the dev data were such). Every other
         reader of dispatched rows needs them for at most 6 hours (the queued
@@ -229,8 +229,7 @@ class OutboxRepository:
                 ~exists(
                     select(newer_gate.id).where(
                         newer_gate.workflow_run_id == ApprovalGate.workflow_run_id,
-                        tuple_(newer_gate.requested_at, newer_gate.id)
-                        > tuple_(ApprovalGate.requested_at, ApprovalGate.id),
+                        newer_gate.opened_seq > ApprovalGate.opened_seq,
                     )
                 ),
             )

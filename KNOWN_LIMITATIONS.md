@@ -13573,6 +13573,11 @@ Resolves the entry above, "A rate-limited request (429) is shown as
   and `scripts/e2e_step11_timeline.py` (a diagnostic report). Comparisons
   of a stamp with `now()` (leases, retry delays, the reaper's caps) can be
   off by up to about 1.2 s, small against their minutes.
+  **Corrected 2026-12-15:** this list was incomplete. That reaper query also
+  chose each run's newest gate by `requested_at`, and so did four other
+  reads, so the clock could decide something. They now order by
+  `opened_seq` (migration 065); the entry "Gates and tokens no longer
+  depend on an exact clock" says what is still open.
 - **Production:** a server whose clock is slewed (NTP) rather than stepped
   should not do this. Not measured.
 - **The stream's poll reads the whole outbox table**, before item 54 and
@@ -14113,3 +14118,16 @@ Every rebuilt screen is now listed in `apps/web/e2e/support/screens.ts` and chec
 - **No screen uses either yet.** Controls a role cannot use are still shown and answer 403, as before.
 - **The web's list is as old as its last `/auth/me`.** After an admin changes someone's role, an open tab keeps the old list until it reads `/auth/me` again. That can show or hide the wrong control, never allow the wrong action: every request checks the role as it is then.
 - **An action on the list is about the role, not the item.** The role may take it, but a particular bid, review or claim can still refuse it. The flags on the item itself (`can_decide`, `allowed_decisions`, `can_rerun`) answer that.
+
+## [Phase 4, 2026-12-15] Gates and tokens no longer depend on an exact clock: what stays open
+
+A database clock can step back (see the entry on Postgres's `now()` above). A run's gates are now ordered by `approval_gates.opened_seq` (migration 065), a number Postgres gives each gate as it opens, so the gates read, the Home read, the re-drive tool, the run reaper and the outbox cleanup agree on which gate is newest. A token's times may be up to 10 seconds off the API's clock. What this leaves open:
+
+- **A run whose gates were out of order before migration 065 keeps that order.** The migration numbers existing gates by `requested_at`, then id, because nothing else stored says when they opened. The local development database had none: 1,608 gates in 335 runs, checked three ways.
+- **Two more "newest" reads still follow the clock. One follow-up before launch changes both.**
+  - **The newest operation of a kind** (`AsyncOperationRepository.latest`). Readiness reads the newest claims check to decide whether to block. If a check that succeeded is followed within about a second by one that failed, and the clock steps back between them, the blocker does not show.
+  - **A bid's newest run** (`list_runs_for_tender`, `latest_runs_for_tenders`, `latest_approved_sign_off`). It decides which run every screen shows and which sign-off the submission pack carries. A second run would have to start within the step of the first; runs normally start minutes apart.
+- **About ten test files still compare rows in `created_at` order** across separate transactions, so a clock step on the local Docker VM can fail them. The same follow-up makes them pick rows by id or content. Until then, one such failure that passes on its own is this, not a change in the app.
+- **A token lives up to 10 seconds past its expiry.** An access token works for 15 minutes and 10 seconds, and a login's 7-day limit is 7 days and 10 seconds, because refresh reads the limit from the token alone.
+- **A clock that steps back more than 10 seconds** still makes the API refuse tokens it has just issued, until it catches up. The largest step seen here is 1.62 seconds.
+- **An occasional 401 in the end-to-end run stays on watch.** A clock step is its likely cause and is now allowed for, but no failure was caught with the clock measured at the same moment.
