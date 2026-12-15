@@ -4,7 +4,11 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as apiClient from "../api/client";
-import type { ImportBatchResponse, ImportItemDetailResponse } from "../api/client";
+import type {
+  ImportBatchResponse,
+  ImportItemDetailResponse,
+  ImportItemFieldChange,
+} from "../api/client";
 import { formatDate } from "../format/date";
 import { TalentImportReview } from "./TalentImportReview";
 
@@ -83,6 +87,14 @@ function item(overrides: Partial<ImportItemDetailResponse> = {}): ImportItemDeta
   };
 }
 
+// One line of the API's change list: nothing on file, nothing in the resume,
+// no change, and the email not another employee's, unless a test says so.
+function fieldChange(
+  overrides: Partial<ImportItemFieldChange> & { field: string },
+): ImportItemFieldChange {
+  return { on_file: null, from_resume: null, changes: false, held_by_other: false, ...overrides };
+}
+
 const NEEDS_REVIEW = item({
   id: "i2",
   source_ref: "resume_rowan_quill.docx",
@@ -114,15 +126,15 @@ const NEEDS_REVIEW = item({
     // Plan item 80: the API's own change list (resume_merge_fields), which
     // the panel renders as is.
     changes: [
-      { field: "email", on_file: null, from_resume: null, changes: false },
-      {
+      fieldChange({ field: "email" }),
+      fieldChange({
         field: "current_title",
         on_file: "Junior Surveyor",
         from_resume: "Surveyor",
         changes: true,
-      },
-      { field: "professional_location", on_file: "Pune", from_resume: null, changes: false },
-      { field: "years_experience", on_file: null, from_resume: 1, changes: true },
+      }),
+      fieldChange({ field: "professional_location", on_file: "Pune" }),
+      fieldChange({ field: "years_experience", from_resume: 1, changes: true }),
     ],
   },
 });
@@ -712,20 +724,23 @@ describe("plan item 80: approving a resume merges it", () => {
         target_employee: {
           ...NEEDS_REVIEW.target_employee!,
           changes: [
-            {
+            fieldChange({
               field: "email",
               on_file: "rowan@example.test",
               from_resume: "Rowan@Example.test",
-              changes: false,
-            },
-            {
+            }),
+            fieldChange({
               field: "current_title",
               on_file: "Junior Surveyor",
               from_resume: "Surveyor",
-              changes: false,
-            },
-            { field: "professional_location", on_file: "Pune", from_resume: "Goa", changes: true },
-            { field: "years_experience", on_file: 2, from_resume: 3, changes: true },
+            }),
+            fieldChange({
+              field: "professional_location",
+              on_file: "Pune",
+              from_resume: "Goa",
+              changes: true,
+            }),
+            fieldChange({ field: "years_experience", on_file: 2, from_resume: 3, changes: true }),
           ],
         },
       },
@@ -1159,6 +1174,8 @@ describe("plan item 112: employee-master and certification approval", () => {
     const changes = within(row).getByLabelText("Changes on approval");
     expect(changes).toHaveTextContent("Not set → EMP-9 (changes)");
     expect(changes).toHaveTextContent("Analyst → Lead Analyst (changes)");
+    // The sheet has no status, and the backend says it is not a change.
+    expect(changes).toHaveTextContent("active (kept)");
     expect(
       within(row)
         .queryAllByRole("button")

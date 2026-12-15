@@ -2,8 +2,8 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as apiClient from "../api/client";
-import type { MeResponse } from "../api/client";
 import { AuthProvider } from "./AuthContext";
+import { person } from "./testPeople";
 import { useAuth } from "./useAuth";
 
 // B17 - closes this fix's own coverage gap, found during a CodeRabbit-
@@ -26,10 +26,7 @@ vi.mock("../api/client", async (importOriginal) => {
 
 const me = vi.mocked(apiClient.me);
 
-const MEMBER: MeResponse = {
-  user: { id: "u1", email: "person@example.com", display_name: "Pat Person", is_active: true },
-  memberships: [{ organization_id: "org-1", organization_name: "Example Org", role: "member" }],
-};
+const MEMBER = person();
 
 // Renders meResponse's own three states directly - refresh() is fired by
 // AuthProvider's own mount effect, not a click here, so there's no button

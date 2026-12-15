@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MeResponse } from "./api/client";
 import { AppRoutes } from "./App";
 import { AuthContext } from "./auth/authContextValue";
+import { person } from "./auth/testPeople";
 
 // Restyle batch 2 moved RequireAuth from one wrapper per route to a single
 // layout route around the app shell (App.tsx). destinationPreservation.test
@@ -18,13 +19,14 @@ import { AuthContext } from "./auth/authContextValue";
 // nav around it.
 //
 // The compliance screen's two load calls are stubbed (it is the deep-link
-// target); nothing else on that route reaches the network.
+// target), and the bid list's one; nothing else here reaches the network.
 vi.mock("./api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./api/client")>();
   return {
     ...actual,
     listCompliance: vi.fn().mockResolvedValue([]),
     listWorkflowRuns: vi.fn().mockResolvedValue([]),
+    listTenders: vi.fn().mockResolvedValue([]),
   };
 });
 
@@ -32,10 +34,7 @@ afterEach(() => {
   cleanup();
 });
 
-const MEMBER: MeResponse = {
-  user: { id: "u1", email: "person@example.com", display_name: "Pat Person", is_active: true },
-  memberships: [{ organization_id: "org-1", organization_name: "Example Org", role: "member" }],
-};
+const MEMBER = person();
 
 // Same stand-in for AuthProvider as destinationPreservation.test.tsx: the
 // button flips meResponse from null to a member, which is what a successful
@@ -88,5 +87,28 @@ describe("AppRoutes: the shell's layout route keeps deep links", () => {
       "href",
       "/tenders/t1/compliance",
     );
+  });
+});
+
+// The class is what sets the width and the space above the title
+// (styles/layout.css).
+describe("AppRoutes: how wide each page is", () => {
+  it.each([
+    ["/", "Bids", "frame frame--home"],
+    ["/tenders/new", "Create bid", "frame"],
+    ["/tenders/t1/compliance", "Compliance matrix", "page page--bid"],
+  ])("%s", async (path, heading, className) => {
+    const user = userEvent.setup();
+    const { container } = render(
+      <MemoryRouter initialEntries={[path]}>
+        <AuthHarness>
+          <AppRoutes />
+        </AuthHarness>
+      </MemoryRouter>,
+    );
+    await user.click(screen.getByText("simulate sign-in"));
+
+    expect(await screen.findByRole("heading", { level: 1, name: heading })).toBeInTheDocument();
+    expect(container.querySelector("#content")).toHaveAttribute("class", className);
   });
 });

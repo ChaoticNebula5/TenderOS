@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AuthProvider } from "../auth/AuthContext";
 import { RequireAuth } from "../auth/RequireAuth";
+import { person } from "../auth/testPeople";
 import { Login } from "../routes/Login";
 import {
   ApiError,
@@ -359,10 +360,7 @@ describe("where the tokens are kept", () => {
   });
 });
 
-const MEMBER = {
-  user: { id: "u1", email: "person@example.com", display_name: "Pat Person", is_active: true },
-  memberships: [{ organization_id: "org-1", organization_name: "Example Org", role: "admin" }],
-};
+const MEMBER = person();
 
 function SessionProbe() {
   const location = useLocation();

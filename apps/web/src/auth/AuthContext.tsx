@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   ApiError,
   LOGOUT_MARKER_KEY,
   clearTokens,
+  currentSession,
   endSessionInThisTab,
   getAccessToken,
   isLoggingOut,
@@ -12,6 +13,7 @@ import {
   me,
   removeLegacyTokens,
   restoreSession,
+  setForbiddenHandler,
   setSessionExpiredHandler,
 } from "../api/client";
 import type { MeResponse } from "../api/client";
@@ -23,6 +25,13 @@ import {
   rememberOrganization,
 } from "./organizationChoice";
 
+// PR 69: when /auth/me is read again while a person works, so a role an admin
+// changed reaches this tab. Coming back to the window reads it when the last
+// read is older than the first; a screen that polls into a 403 reads it at
+// once and then no more often than the second. Design numbers, not measured.
+const FOCUS_READ_AFTER_MS = 60_000;
+const FORBIDDEN_READ_EVERY_MS = 30_000;
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [meResponse, setMeResponse] = useState<MeResponse | null | undefined>(undefined);
   const [loggedOut, setLoggedOut] = useState(false);
@@ -31,6 +40,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // AuthProvider stays mounted across a log out and the next sign-in in the
   // same tab, so a pick counts only for the user who made it.
   const [picked, setPicked] = useState<{ userId: string; organizationId: string } | null>(null);
+  // When /auth/me was last read, and last read because of a 403 (null: not in
+  // this session). Date.now(), because performance.now() may stop while the
+  // computer sleeps.
+  const lastRead = useRef(0);
+  const lastForbiddenRead = useRef<number | null>(null);
 
   const refresh = useCallback(async () => {
     // Plan item 34, option 2: tokens from before the cookie are never read.
@@ -72,6 +86,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // real session rejection to every consumer of meResponse.
       setMeResponse(await retryTransient(() => me()));
       setLoggedOut(false);
+      lastRead.current = Date.now();
+      lastForbiddenRead.current = null;
     } catch (err) {
       // Only a real auth rejection (401/403) means the token itself is
       // bad - clear it and treat as logged out. Any other failure
@@ -88,8 +104,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Plan item 34, options 3 and 2: marks the log out, clears this tab's
   // access token, then revokes the session on the server, whether or not
-  // that call works (client.ts, logout()). The top bar's Log out button
-  // calls it (plan item 39).
+  // that call works (client.ts, logout()). Sign out in the account menu calls
+  // it (plan item 39).
   //
   // An access token after the wait means a poll landed the user on /login
   // during it and they signed in again: that new session is theirs to keep.
@@ -147,15 +163,72 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return pickOrganization(memberships, pickedByThisUser ?? readRememberedOrganization(userId));
   }, [userId, memberships, picked]);
 
-  // A remembered organisation the person no longer belongs to (they were
-  // removed from it) is replaced by the one now shown, so the next load does
-  // not try it again.
+  // With nothing remembered, or an organisation the person no longer belongs to
+  // (they were removed from it), the one now shown is remembered, so the next
+  // load does not try that one again. One they do belong to is left alone: it
+  // is a pick made after this render, which writing here would undo.
   useEffect(() => {
     if (userId === null || organizationId === null) return;
-    if (readRememberedOrganization(userId) !== organizationId) {
-      rememberOrganization(userId, organizationId);
+    const remembered = readRememberedOrganization(userId);
+    if (memberships.some((m) => m.organization_id === remembered)) return;
+    rememberOrganization(userId, organizationId);
+  }, [userId, organizationId, memberships]);
+
+  // PR 69: reads /auth/me again without the person noticing. Unlike refresh(),
+  // a failure keeps the list this tab has; only a 401 that cannot be refreshed
+  // ends the session, as for any request. An answer for a session that has
+  // since ended is dropped, or it would sign the person back in on screen.
+  //
+  // shown is what is on screen. A layout effect, so it is never behind it.
+  const shown = useRef({ meResponse, organizationId });
+  useLayoutEffect(() => {
+    shown.current = { meResponse, organizationId };
+  }, [meResponse, organizationId]);
+  const reading = useRef(false);
+  const readAgain = useCallback(async () => {
+    // Not before the first read has answered, and not while signing out.
+    if (reading.current || !shown.current.meResponse || !getAccessToken()) return;
+    reading.current = true;
+    lastRead.current = Date.now();
+    const session = currentSession();
+    try {
+      const fresh = await me();
+      if (session !== currentSession()) return;
+      // The same answer changes nothing, so no screen reloads.
+      const before = shown.current;
+      if (JSON.stringify(before.meResponse) === JSON.stringify(fresh)) return;
+      setMeResponse((last) => (last ? fresh : last));
+      // This tab stays in the organisation it shows while the person belongs
+      // to it. Matched against what the browser remembers, it would move when
+      // another tab had picked a different one since.
+      setPicked((last) => {
+        const mine = last?.userId === fresh.user.id ? last : before;
+        const organizationId = pickOrganization(fresh.memberships, mine.organizationId);
+        return organizationId === null ? null : { userId: fresh.user.id, organizationId };
+      });
+    } catch {
+      // Tried again on the next focus or 403.
+    } finally {
+      reading.current = false;
     }
-  }, [userId, organizationId]);
+  }, []);
+
+  useEffect(() => {
+    const onFocus = () => {
+      if (Date.now() - lastRead.current > FOCUS_READ_AFTER_MS) void readAgain();
+    };
+    window.addEventListener("focus", onFocus);
+    setForbiddenHandler(() => {
+      const last = lastForbiddenRead.current;
+      if (last !== null && Date.now() - last < FORBIDDEN_READ_EVERY_MS) return;
+      lastForbiddenRead.current = Date.now();
+      void readAgain();
+    });
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      setForbiddenHandler(null);
+    };
+  }, [readAgain]);
 
   // Picks one of the person's organisations and remembers it. Any other id is
   // ignored, so a caller can pass a bid's organisation without checking first.

@@ -6,8 +6,9 @@ import { expect, test } from "./support/harnessTest.js";
 // Content Security Policy. The app follows the system light or dark setting;
 // public/theme-boot.js, a classic script in the document head, applies a
 // stored choice (localStorage "tenderos.theme", "light" or "dark") before the
-// page draws. No control in the app writes that key yet, so these checks set
-// it from the test. Five checks, all on the Login page (no sign-in needed):
+// page draws. These checks set that key themselves; shell.spec.ts sets it with
+// the app's theme control. Five checks, all on the Login page (no sign-in
+// needed):
 //   1. a light system gives the light ground;
 //   2. a dark system gives the dark ground;
 //   3. a stored "light" under a dark system gives light, and the attribute is

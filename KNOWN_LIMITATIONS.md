@@ -14085,7 +14085,7 @@ A stored claim's grounding reads a compliance answer in one way: a factual compl
 
 The app's colours are the "Paper trail" tokens in `apps/web/src/styles/tokens.css`, in light and dark. With nothing stored the page follows the system setting; a stored choice (`localStorage` key `tenderos.theme`, `light` or `dark`) is applied before the page draws by `public/theme-boot.js`. `DESIGN.md` is rewritten for the new system. What this leaves open:
 
-- **No theme control in the app yet.** Nothing in the app writes `tenderos.theme`, so a person cannot choose a theme other than their system's. The boot script reads the key, and the end-to-end theme spec sets it from the test; the control (System, Light, Dark) comes with the new header.
+- **No theme control in the app yet.** Nothing in the app writes `tenderos.theme`, so a person cannot choose a theme other than their system's. The boot script reads the key, and the end-to-end theme spec sets it from the test; the control (System, Light, Dark) comes with the new header. Resolved by PR 69: the account menu in the header has it.
 - **Screens not yet rebuilt are recoloured, not redesigned.** Every existing screen reads the old colour names, which now point at the new tokens (DESIGN.md, "In transition"). Their layout, 32px density, flat panels, markup and copy are unchanged. They were designed for a dark ground only, and in light their look is checked by screenshots, not by design: the contrast of every token pair is tested, the look of each old screen is not.
 - **Five status hues became three.** Ready shows amber, running, warning and blocked show slate, and failed shows alarm, so running, warning and blocked now differ by icon and label only. Every badge already carries both. Which value takes which colour for good is decided when the status map is rebuilt.
 - **The fonts the new type scale names are not loaded yet.** Newsreader 400 and its italic, and Noto Sans Devanagari and Tamil, are named in the stacks but not shipped as files, so the browser falls back to what it has.
@@ -14115,8 +14115,8 @@ Every rebuilt screen is now listed in `apps/web/e2e/support/screens.ts` and chec
 
 `GET /auth/me` now gives each membership the actions its role may take, and `GET /auth/role-permissions` gives every role with its actions to any signed-in person. Both are read from `rbac.ACTION_ROLES` on each request. What this leaves open:
 
-- **No screen uses either yet.** Controls a role cannot use are still shown and answer 403, as before.
-- **The web's list is as old as its last `/auth/me`.** After an admin changes someone's role, an open tab keeps the old list until it reads `/auth/me` again. That can show or hide the wrong control, never allow the wrong action: every request checks the role as it is then.
+- **No screen uses either yet.** Controls a role cannot use are still shown and answer 403, as before. PR 69 adds the hook that reads the list (`useCan`); each screen starts using it when it is rebuilt.
+- **The web's list is as old as its last `/auth/me`.** After an admin changes someone's role, an open tab keeps the old list until it reads `/auth/me` again. That can show or hide the wrong control, never allow the wrong action: every request checks the role as it is then. Narrowed by PR 69: the tab reads it again when its window gets focus, if the last read is over 60 seconds old, and after a 403, at most every 30 seconds.
 - **An action on the list is about the role, not the item.** The role may take it, but a particular bid, review or claim can still refuse it. The flags on the item itself (`can_decide`, `allowed_decisions`, `can_rerun`) answer that.
 
 ## [Phase 4, 2026-12-15] Gates and tokens no longer depend on an exact clock: what stays open
@@ -14141,3 +14141,16 @@ The web app's formatters now write money as "₹1.2 crore" or "₹1,20,00,000" a
 - **Some server text carries raw values.** A pricing finding's note gives amounts as plain numbers with no rupee sign or grouping, and an evidence passage built from a certificate gives its dates as `2027-03-31`.
 - **"overdue" means only that the deadline has passed.** TenderOS does not know whether a signed-off bid was uploaded to the portal, so a screen that lists signed-off or closed bids has to decide whether to show it.
 - **Days left do not tick.** They are worked out when a screen draws, so one left open past midnight in India, or past the due time, shows the old words until it draws again.
+
+## [Phase 4 screens, PR 69, 2026-12-15] The header, the account menu and the theme control: what stays open
+
+Every signed-in page has the new header: the wordmark, Home, Talent, and a menu with the person's role, their organisations, the theme and Sign out. The five pages outside a bid use the 1120 px frame. The web also reads `/auth/me` again while a person works, so a changed role reaches an open tab. What this leaves open:
+
+- **Home opens a page titled "Bids".** `/` is still the old bid list. The title and the page change when Home is rebuilt.
+- **`useCan` can answer for the wrong organisation for a moment.** When a person opens a link to a bid in another of their organisations, the app moves to that organisation only once the bid has loaded, and until then `useCan` answers for the last one. No screen uses it inside a bid yet. To be fixed with the bid's overview in PR 77, before one does. The API checks every request against the bid's own organisation either way.
+- **On a closed organisation list, each arrow key switches at once.** That is how a browser's own list works. The note under the list says that choosing opens the organisation's Home, and the menu stays open with focus on the list, so a person can go on to the one they want.
+- **On a phone, Tab reaches the nav before the account button drawn above it.** Below 760 px the nav has a row of its own, and one document order cannot match both layouts (DESIGN.md, "Keyboard order").
+- **Reading the role again when a window gets focus is not in the end-to-end run.** Headless Chromium sends no focus event when a tab is returned to. Unit tests cover it with a focus event they send themselves, and it was checked once in a visible browser, outside the run, by switching tabs.
+- **Opening Talent with an empty library has a dated exception.** axe cannot decide what the old table's headers are for when it has no rows. The exception covers the registry's two Talent states and goes when Talent is rebuilt; the harness fails if it goes stale.
+- **A theme chosen where the browser blocks storage lasts until the page is reloaded.** The control shows the choice and nothing says it was not kept.
+- **Login still says "Log in" and "Organization".** The menu says "Sign out" and "Organisation". Login's words change when it is rebuilt.

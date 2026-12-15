@@ -289,8 +289,8 @@ describe("a confirm that lands while Re-verify's re-read is in flight", () => {
       }),
     );
     listWorkflowRuns.mockResolvedValue([]);
-    verifyRequirement.mockResolvedValue(a);
-    patchRequirement.mockResolvedValue({ ...b, human_reviewed: true });
+    verifyRequirement.mockResolvedValue({ ...a, citations: [] });
+    patchRequirement.mockResolvedValue({ ...b, human_reviewed: true, citations: [] });
     renderScreen();
 
     const rowA = (await screen.findByText("A-1")).closest("tr")!;

@@ -1,5 +1,6 @@
 import { checkState } from "./support/checks.js";
 import { expect, test } from "./support/harnessTest.js";
+import { signInAs } from "./support/people.js";
 import { HARNESS_SPEC, SCREENS } from "./support/screens.js";
 
 // The checks every rebuilt screen passes, over every state in the registry
@@ -12,8 +13,10 @@ for (const screen of SCREENS) {
     if (state.checkedBy !== HARNESS_SPEC) continue;
 
     test(`${screen.name}, ${state.id}: every screen check passes`, async ({ page, trap }) => {
+      if (screen.signedInAs) await signInAs(page.context(), screen.signedInAs);
       await page.goto(screen.path);
       await expect(page.getByRole("heading", { name: screen.heading })).toBeVisible();
+      await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
       await state.reach?.(page);
       await checkState(page, trap, screen.id, state.id);
     });

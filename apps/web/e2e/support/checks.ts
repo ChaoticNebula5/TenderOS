@@ -44,27 +44,72 @@ export async function setTheme(page: Page, theme: Theme): Promise<void> {
 
 // ---------------------------------------------------------------- axe
 
-export async function axeFindings(page: Page): Promise<Finding[]> {
+type AxeRules = Awaited<ReturnType<AxeBuilder["analyze"]>>["violations"];
+type AxeNode = AxeRules[number]["nodes"][number];
+
+const axeTarget = (node: AxeNode) => node.target.flat().join(" ");
+
+function toFindings(rules: AxeRules, undecided: boolean): Finding[] {
+  return rules.flatMap((rule) =>
+    rule.nodes.map((node) => {
+      const reason = [...node.none, ...node.all, ...node.any][0]?.message ?? "";
+      return {
+        check: "axe" as const,
+        rule: undecided ? `${rule.id} (undecided)` : rule.id,
+        target: axeTarget(node),
+        sentence: undecided
+          ? `axe could not decide "${rule.help}". ${reason}`.trim()
+          : `${rule.help}. ${reason}`.trim(),
+      };
+    }),
+  );
+}
+
+// floating: the selector of an open panel that lies over the page.
+export async function axeFindings(page: Page, floating?: string): Promise<Finding[]> {
   // Off every control: axe cannot decide the contrast of a button whose hover
   // shading is showing.
   await page.mouse.move(0, 0);
   const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
 
-  const toFindings = (rules: typeof results.violations, undecided: boolean): Finding[] =>
-    rules.flatMap((rule) =>
-      rule.nodes.map((node) => {
-        const reason = [...node.none, ...node.all, ...node.any][0]?.message ?? "";
-        return {
-          check: "axe" as const,
-          rule: undecided ? `${rule.id} (undecided)` : rule.id,
-          target: node.target.flat().join(" "),
-          sentence: undecided
-            ? `axe could not decide "${rule.help}". ${reason}`.trim()
-            : `${rule.help}. ${reason}`.trim(),
-        };
-      }),
-    );
-  return [...toFindings(results.violations, false), ...toFindings(results.incomplete, true)];
+  const covered = results.incomplete
+    .filter((rule) => rule.id === "color-contrast")
+    .flatMap((rule) => rule.nodes)
+    .filter((node) => node.any.some((check) => check.data?.messageKey === "bgOverlap"))
+    .map(axeTarget);
+  const findings = [
+    ...toFindings(results.violations, false),
+    ...toFindings(results.incomplete, true),
+  ];
+  if (!floating || covered.length === 0) return findings;
+  return lookUnder(page, floating, findings, new Set(covered));
+}
+
+// axe cannot decide the contrast of text a panel covers. This asks again about
+// that text with the panel hidden, and takes the second answer: a pass, a
+// failure or still undecided. Text the second look does not mention, the
+// panel's own for one, keeps the first answer, so nothing goes unsaid.
+async function lookUnder(
+  page: Page,
+  floating: string,
+  findings: Finding[],
+  covered: Set<string>,
+): Promise<Finding[]> {
+  const panel = page.locator(floating);
+  await panel.evaluate((el: HTMLElement) => (el.style.visibility = "hidden"));
+  const again = await new AxeBuilder({ page }).withRules(["color-contrast"]).analyze();
+  await panel.evaluate((el: HTMLElement) => el.style.removeProperty("visibility"));
+
+  const passed = new Set(again.passes.flatMap((rule) => rule.nodes).map(axeTarget));
+  const second = [...toFindings(again.violations, false), ...toFindings(again.incomplete, true)];
+  return findings.flatMap((finding) => {
+    if (finding.rule !== "color-contrast (undecided)" || !covered.has(finding.target)) {
+      return [finding];
+    }
+    const answer = second.filter((other) => other.target === finding.target);
+    if (answer.length > 0) return answer;
+    return passed.has(finding.target) ? [] : [finding];
+  });
 }
 
 // ---------------------------------------------------------------- width
@@ -401,6 +446,93 @@ export async function dialogFindings(
   return findings;
 }
 
+// ---------------------------------------------------------------- disclosures
+
+// A button and the panel it opens, where focus is free to leave: the account
+// menu for one. Starts with the panel closed. Opens it with the keyboard,
+// closes it every way it must close, and leaves it closed when it behaves.
+export async function disclosureFindings(
+  page: Page,
+  { opener, panel }: { opener: Locator; panel: Locator },
+): Promise<Finding[]> {
+  const findings: Finding[] = [];
+  const target = stopName(await opener.ariaSnapshot());
+  const add = (rule: string, sentence: string) =>
+    findings.push({ check: "disclosure", rule, target, sentence });
+  if (await panel.isVisible()) throw new Error(`${target} has its panel open before the check.`);
+
+  const expanded = () => opener.getAttribute("aria-expanded");
+  const opensWith = async (key: string) => {
+    await opener.focus();
+    await page.keyboard.press(key);
+    return becomesTrue(() => panel.isVisible());
+  };
+  const closes = () => becomesTrue(() => panel.isHidden());
+  const focusIn = () =>
+    panel.evaluateAll((panels) => panels.some((el) => el.contains(document.activeElement)));
+
+  if ((await expanded()) !== "false") {
+    add("says-the-wrong-state", `Closed, it says aria-expanded="${await expanded()}".`);
+  }
+  for (const key of ["Space", "Enter"]) {
+    if (!(await opensWith(key))) {
+      add("does-not-open", `${key} does not open it.`);
+      return findings;
+    }
+    if (key === "Space") {
+      await page.keyboard.press(key);
+      if (!(await closes())) {
+        add("does-not-close", "Its button does not close it again.");
+        return findings;
+      }
+    }
+  }
+  if ((await expanded()) !== "true") {
+    add("says-the-wrong-state", `Open, it says aria-expanded="${await expanded()}".`);
+  }
+  const named = await panel.evaluate(
+    (el, id) => el.id !== "" && el.id === id,
+    await opener.getAttribute("aria-controls"),
+  );
+  if (!named) add("names-another-panel", "Its aria-controls is not the panel it opens.");
+
+  // Escape from inside the panel: pressed on the button, focus would be there
+  // already and prove nothing.
+  await page.keyboard.press("Tab");
+  const tabEnters = await focusIn();
+  if (!tabEnters) add("tab-misses-it", "The next Tab after the button is not in the panel.");
+  await page.keyboard.press("Escape");
+  if (!(await closes())) {
+    add("escape-ignored", "Escape does not close it.");
+    return findings;
+  }
+  await settle(page);
+  if (tabEnters && !(await opener.evaluate((el) => el === document.activeElement))) {
+    add("focus-not-returned", "Escape does not return focus to the button.");
+  }
+
+  await opensWith("Enter");
+  await page.keyboard.press("Tab");
+  const controls = await panel
+    .locator("a[href], button, input, select, textarea, summary, [tabindex='0']")
+    .count();
+  for (let i = 0; i <= controls && (await focusIn()); i++) await page.keyboard.press("Tab");
+  if (!(await closes())) {
+    add("open-after-tab", "It stays open after Tab has left it, over the page.");
+    await opener.click();
+  }
+
+  await opensWith("Enter");
+  // The page's bottom left corner: its margin, not a control.
+  const { height } = page.viewportSize() ?? DESKTOP;
+  await page.mouse.click(2, height - 2);
+  if (!(await closes())) {
+    add("open-after-click", "It stays open after a click elsewhere on the page.");
+    await opener.click();
+  }
+  return findings;
+}
+
 // ---------------------------------------------------------------- motion
 
 export async function motionFindings(page: Page, trap: Trap): Promise<Finding[]> {
@@ -451,7 +583,7 @@ export async function stateFindings(
       await page.setViewportSize(viewport);
       await settle(page);
       const seenAt = `${theme} ${viewport.width}`;
-      const found = await axeFindings(page);
+      const found = await axeFindings(page, state.floating);
       if (viewport === PHONE) found.push(...(await widthFindings(page)));
       findings.push(...found.map((finding) => ({ ...finding, seenAt })));
       if (SHOTS_FOLDER) await saveShot(page, SHOTS_FOLDER, screen, state, theme, viewport.width);
@@ -459,6 +591,7 @@ export async function stateFindings(
   }
   for (const viewport of [DESKTOP, PHONE]) {
     await page.setViewportSize(viewport);
+    if (viewport === PHONE && state.closesOnTab) await state.reach?.(page);
     const found = await keyboardFindings(page, { skipLink: screen.skipLink, stops: state.stops });
     findings.push(...found.map((finding) => ({ ...finding, seenAt: `${viewport.width}` })));
   }

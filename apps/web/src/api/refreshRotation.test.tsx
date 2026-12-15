@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AuthProvider } from "../auth/AuthContext";
+import { person } from "../auth/testPeople";
 import { useAuth } from "../auth/useAuth";
 import {
   LOGOUT_MARKER_KEY,
@@ -433,19 +434,7 @@ function SessionProbe() {
 describe("the auth context's logout", () => {
   it("calls /auth/logout, clears the token and the marker, and ends the session", async () => {
     stubFetch((call) => {
-      if (call.path === "/auth/me") {
-        return json(200, {
-          user: {
-            id: "u1",
-            email: "person@example.com",
-            display_name: "Pat Person",
-            is_active: true,
-          },
-          memberships: [
-            { organization_id: "org-1", organization_name: "Example Org", role: "admin" },
-          ],
-        });
-      }
+      if (call.path === "/auth/me") return json(200, person());
       return new Response(null, { status: 204 });
     });
     const user = userEvent.setup();

@@ -7,13 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOGOUT_MARKER_KEY, getAccessToken, me, startSession } from "../api/client";
 import { AuthProvider } from "../auth/AuthContext";
 import { RequireAuth } from "../auth/RequireAuth";
+import { person } from "../auth/testPeople";
 import { Login } from "../routes/Login";
 import { AppShell } from "./AppShell";
 
-// Plan item 39: the Log out button, end to end inside the browser. The real
+// Plan item 39: signing out, end to end inside the browser. The real
 // AuthProvider, client, RequireAuth, shell and Login, with only fetch stubbed,
 // so these fail if any link between the click and the login screen breaks.
-// AppShell.test.tsx keeps the shell's element rules.
+// AccountMenu.test.tsx covers the menu Sign out is in.
 //
 // Plan item 34, option 2: the refresh token is an HttpOnly cookie, so the
 // client cannot clear it; the api's answer to /auth/logout does. A marker in
@@ -71,17 +72,7 @@ beforeEach(() => {
         if (!(init?.headers as Record<string, string>)["Authorization"]) {
           return json(401, { detail: "Not authenticated" });
         }
-        return json(200, {
-          user: {
-            id: "u1",
-            email: "person@example.com",
-            display_name: "Pat Person",
-            is_active: true,
-          },
-          memberships: [
-            { organization_id: "org-1", organization_name: "Example Org", role: "member" },
-          ],
-        });
+        return json(200, person());
       }
       throw new Error(`unexpected call to ${path}`);
     }),
@@ -143,14 +134,19 @@ function renderSignedInAt(path: string) {
   );
 }
 
-// The button's name is "Log out <email>" (AppShell.test.tsx pins it).
-const LOG_OUT = /^Log out/;
-const logOutButton = () => screen.findByRole("button", { name: LOG_OUT });
+// On every signed-in page; Sign out is in the panel it opens.
+const ACCOUNT = "PP, account: Pat Person";
+const accountButton = () => screen.findByRole("button", { name: ACCOUNT });
+
+async function signOut(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await accountButton());
+  await user.click(screen.getByRole("button", { name: "Sign out" }));
+}
 
 async function expectOnLoginSignedOut() {
   expect(await screen.findByRole("heading", { name: "TenderOS" })).toBeInTheDocument();
   expect(screen.getByTestId("path")).toHaveTextContent("/login");
-  expect(screen.queryByRole("button", { name: LOG_OUT })).toBeNull();
+  expect(screen.queryByRole("button", { name: ACCOUNT })).toBeNull();
   expect(screen.queryByText("Pat Person")).toBeNull();
   expect(getAccessToken()).toBeNull();
 }
@@ -163,12 +159,12 @@ async function logInThroughTheForm(user: ReturnType<typeof userEvent.setup>) {
   await user.click(within(form).getByRole("button", { name: "Log in" }));
 }
 
-describe("the Log out button", () => {
+describe("Sign out in the account menu", () => {
   it("calls /auth/logout, lands on the login screen, and clears the marker on 204", async () => {
     const user = userEvent.setup();
     renderSignedInAt("/tenders/t1");
 
-    await user.click(await logOutButton());
+    await signOut(user);
 
     await expectOnLoginSignedOut();
     expect(callsTo("/auth/logout")).toHaveLength(1);
@@ -186,9 +182,9 @@ describe("the Log out button", () => {
     const user = userEvent.setup();
     renderSignedInAt("/tenders/t1");
 
-    await user.click(await logOutButton());
+    await signOut(user);
 
-    const busy = await screen.findByRole("button", { name: "Logging out..." });
+    const busy = await screen.findByRole("button", { name: "Signing out..." });
     expect(busy).toBeDisabled();
     expect(busy).toHaveAttribute("aria-busy", "true");
     // Still waiting, on the same screen. The access token is already gone and
@@ -221,7 +217,7 @@ describe("the Log out button", () => {
     const user = userEvent.setup();
     renderSignedInAt("/tenders/t1");
 
-    await user.click(await logOutButton());
+    await signOut(user);
 
     await expectOnLoginSignedOut();
     expect(callsTo("/auth/logout")).toHaveLength(1);
@@ -238,8 +234,8 @@ describe("the Log out button", () => {
     const user = userEvent.setup();
     renderSignedInAt("/tenders/t1");
 
-    await user.click(await logOutButton());
-    expect(await screen.findByRole("button", { name: "Logging out..." })).toBeDisabled();
+    await signOut(user);
+    expect(await screen.findByRole("button", { name: "Signing out..." })).toBeDisabled();
 
     await waitFor(() => expect(screen.getByTestId("path")).toHaveTextContent("/login"), {
       timeout: 7_000,
@@ -250,7 +246,7 @@ describe("the Log out button", () => {
   it("does not send the next login back to the page logged out from", async () => {
     const user = userEvent.setup();
     renderSignedInAt("/tenders/t1");
-    await user.click(await logOutButton());
+    await signOut(user);
     await expectOnLoginSignedOut();
 
     await logInThroughTheForm(user);
@@ -265,8 +261,8 @@ describe("the Log out button", () => {
     answerLogout = () => new Promise<Response>((resolve) => (answer = resolve));
     const user = userEvent.setup();
     renderSignedInAt("/tenders/t1");
-    await user.click(await logOutButton());
-    expect(await screen.findByRole("button", { name: "Logging out..." })).toBeDisabled();
+    await signOut(user);
+    expect(await screen.findByRole("button", { name: "Signing out..." })).toBeDisabled();
 
     // The screen's next poll, with storage already empty.
     await user.click(screen.getByRole("button", { name: "make a request" }));
@@ -292,7 +288,7 @@ describe("the Log out button", () => {
     answerLogout = () => new Promise<Response>((resolve) => (answer = resolve));
     const user = userEvent.setup();
     renderSignedInAt("/tenders/t1");
-    await user.click(await logOutButton());
+    await signOut(user);
     await user.click(await screen.findByRole("button", { name: "make a request" }));
     await screen.findByRole("heading", { name: "TenderOS" });
 
@@ -307,7 +303,7 @@ describe("the Log out button", () => {
     // Give the old logout() every chance to end the new session.
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(screen.getByText("dashboard screen")).toBeInTheDocument();
-    expect(screen.getByText("Pat Person")).toBeInTheDocument();
+    expect(await accountButton()).toBeInTheDocument();
     expect(getAccessToken()).toBe("access-2");
   });
 
@@ -325,7 +321,7 @@ describe("the Log out button", () => {
       answerLogout = logoutAnswer;
       const user = userEvent.setup();
       renderSignedInAt("/");
-      await user.click(await logOutButton());
+      await signOut(user);
       await expectOnLoginSignedOut();
       await logInThroughTheForm(user);
 
@@ -348,7 +344,7 @@ describe("the Log out button", () => {
   it("another tab's log out (the marker's storage event) lands this tab on login", async () => {
     const user = userEvent.setup();
     renderSignedInAt("/tenders/t1");
-    await logOutButton();
+    await accountButton();
 
     window.dispatchEvent(
       new StorageEvent("storage", { key: LOGOUT_MARKER_KEY, newValue: "2026-11-13T10:00:00Z" }),
@@ -369,7 +365,7 @@ describe("the Log out button", () => {
     ["localStorage cleared", { key: null }],
   ])("ignores a storage event for %s", async (_name, init) => {
     renderSignedInAt("/tenders/t1");
-    await logOutButton();
+    await accountButton();
 
     window.dispatchEvent(new StorageEvent("storage", init));
 

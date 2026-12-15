@@ -1,5 +1,6 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { UserEvent } from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -7,6 +8,7 @@ import * as apiClient from "../api/client";
 import type { BidListItemResponse, MeResponse } from "../api/client";
 import { AuthProvider } from "../auth/AuthContext";
 import { organizationKey } from "../auth/organizationChoice";
+import { membership, person } from "../auth/testPeople";
 import { useAuth } from "../auth/useAuth";
 import { AppShell, PageContent } from "./AppShell";
 import { TenderLayout } from "./TenderLayout";
@@ -32,31 +34,20 @@ const getTender = vi.mocked(apiClient.getTender);
 
 const USER_ID = "u1";
 
-function person(...organizations: [string, string][]): MeResponse {
-  return personAs(USER_ID, "Pat Person", ...organizations);
-}
-
 function personAs(
   userId: string,
   displayName: string,
   ...organizations: [string, string][]
 ): MeResponse {
-  return {
-    user: {
-      id: userId,
-      email: `${userId}@example.com`,
-      display_name: displayName,
-      is_active: true,
-    },
-    memberships: organizations.map(([organization_id, organization_name]) => ({
-      organization_id,
-      organization_name,
-      role: "bid_manager",
-    })),
-  };
+  return person(
+    { id: userId, email: `${userId}@example.com`, display_name: displayName },
+    organizations.map(([organization_id, organization_name]) =>
+      membership({ organization_id, organization_name }),
+    ),
+  );
 }
 
-const TWO = person(["org-1", "First Org"], ["org-2", "Second Org"]);
+const TWO = personAs(USER_ID, "Pat Person", ["org-1", "First Org"], ["org-2", "Second Org"]);
 
 function tender(organizationId: string): BidListItemResponse {
   return {
@@ -134,6 +125,14 @@ function remembered(): string | null {
   return localStorage.getItem(organizationKey(USER_ID));
 }
 
+const LIST = "Organisation you are working in";
+
+// Picks an organisation in the account menu, and leaves the menu open.
+async function pickOrganizationInMenu(user: UserEvent, organizationId: string) {
+  await user.click(screen.getByRole("button", { name: "PP, account: Pat Person" }));
+  await user.selectOptions(screen.getByRole("combobox", { name: LIST }), organizationId);
+}
+
 beforeEach(() => {
   apiClient.startSession("fake-access-token");
   vi.mocked(apiClient.listWorkflowRuns).mockResolvedValue([]);
@@ -168,29 +167,22 @@ describe("the organisation the app shows", () => {
     renderAt("/");
 
     expect(await screen.findByText("showing org-1 at /")).toBeInTheDocument();
-    expect(remembered()).toBe("org-1");
+    // Written after the screen is drawn, so a moment after the text is there.
+    await waitFor(() => expect(remembered()).toBe("org-1"));
   });
 
-  it("is picked in the header, remembered, and opens that organisation's Bids", async () => {
+  it("is picked in the account menu, remembered, and opens that organisation's Home", async () => {
     me.mockResolvedValue(TWO);
     const user = userEvent.setup();
     renderAt("/talent");
     expect(await screen.findByText("showing org-1 at /talent")).toBeInTheDocument();
 
-    await user.selectOptions(screen.getByRole("combobox", { name: "Organization" }), "org-2");
+    await pickOrganizationInMenu(user, "org-2");
 
     expect(await screen.findByText("showing org-2 at /")).toBeInTheDocument();
     expect(remembered()).toBe("org-2");
-    expect(screen.getByRole("option", { name: "Second Org" })).toBeInTheDocument();
-  });
-
-  it("has no switcher for a person in one organisation", async () => {
-    me.mockResolvedValue(person(["org-1", "First Org"]));
-
-    renderAt("/");
-
-    expect(await screen.findByText("showing org-1 at /")).toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "Organization" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: LIST })).toHaveDisplayValue("Second Org");
+    expect(screen.getByText("Bid manager at Second Org")).toBeInTheDocument();
   });
 });
 
@@ -217,9 +209,9 @@ describe("the next person to sign in, in the same tab", () => {
       renderAt("/");
       expect(await screen.findByText("showing org-1 at /")).toBeInTheDocument();
 
-      await user.selectOptions(screen.getByRole("combobox", { name: "Organization" }), "org-2");
+      await pickOrganizationInMenu(user, "org-2");
       expect(await screen.findByText("showing org-2 at /")).toBeInTheDocument();
-      await user.click(screen.getByRole("button", { name: "Log out Pat Person" }));
+      await user.click(screen.getByRole("button", { name: "Sign out" }));
       expect(await screen.findByText("showing none at /")).toBeInTheDocument();
 
       me.mockResolvedValue(personB);
@@ -236,11 +228,18 @@ describe("a bid's URL", () => {
   it("switches to the bid's organisation when the person belongs to it, and remembers it", async () => {
     me.mockResolvedValue(TWO);
     getTender.mockResolvedValue(tender("org-2"));
+    const written = vi.spyOn(Storage.prototype, "setItem");
 
     renderAt("/tenders/t9");
 
     expect(await screen.findByText("showing org-2 at /tenders/t9")).toBeInTheDocument();
     expect(remembered()).toBe("org-2");
+    // Once the bid's organisation is remembered, the last one is never written
+    // back over it, not even for a moment: another tab could read it then.
+    const writes = written.mock.calls
+      .filter(([key]) => key === organizationKey(USER_ID))
+      .map(([, value]) => value);
+    expect(writes.slice(writes.indexOf("org-2"))).toEqual(["org-2"]);
   });
 
   it("leaves the selection alone when the person does not belong to the bid's organisation", async () => {

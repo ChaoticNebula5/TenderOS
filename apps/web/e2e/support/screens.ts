@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import type { ScreenException } from "./findings.js";
+import type { SignedInAs } from "./people.js";
 
 // The screens under the harness: every rebuilt screen, with each state that
 // looks or behaves differently. A PR that rebuilds a screen adds it here.
@@ -20,6 +21,12 @@ export type ScreenState = {
   checkedBy: string;
   // From the screen as it opens to this state. Only for HARNESS_SPEC states.
   reach?: (page: Page) => Promise<void>;
+  // For a state that closes when Tab leaves it, an open menu for one. The first
+  // Tab walk ends it, so reach() is run again before the second.
+  closesOnTab?: true;
+  // The selector of an open panel that lies over the page. Contrast is then
+  // also checked on the text under it, with the panel hidden.
+  floating?: string;
   // Every Tab stop after the skip link, in reading order: role, name and
   // state as Playwright's aria snapshot writes them. This list is what says
   // the order is right, so read it against the screen in review.
@@ -34,9 +41,47 @@ export type Screen = {
   heading: string;
   // The skip link's text, or null for a screen that has none.
   skipLink: string | null;
+  // Who harness.spec.ts signs in first: a new person in this many
+  // organisations, all of them empty. Left out: no one.
+  signedInAs?: SignedInAs;
   states: ScreenState[];
   exceptions: ScreenException[];
 };
+
+const SKIP_LINK = "Skip to content";
+// The header's Tab stops, up to the account button.
+const HEADER = ['link "TenderOS"', 'link "Home"', 'link "Talent"'];
+const ACCOUNT = 'button "AR, account: Asha Rao"';
+// What the account panel holds after the organisation list.
+const ACCOUNT_PANEL = [
+  'button "System" [pressed]',
+  'button "Light"',
+  'button "Dark"',
+  'button "Sign out"',
+];
+
+async function openAccountMenu(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "account: Asha Rao" }).click();
+  await page.getByRole("button", { name: "Sign out" }).waitFor();
+}
+
+const TALENT_STOPS = [
+  'link "Import batches and review queue"',
+  'button "Capability statement"',
+  'region "Knowledge library"',
+];
+
+// Both of Talent's states, until the screen is rebuilt.
+const emptyTalentTable = (state: string): ScreenException => ({
+  state,
+  check: "axe",
+  rule: "th-has-data-cells (undecided)",
+  target: "table",
+  reason:
+    "The library has no rows in this state, so axe cannot tell what its headers are for. " +
+    "It is the old screen's own table, not the header, and goes when Talent is rebuilt.",
+  approved: "2026-12-15",
+});
 
 export const SCREENS: Screen[] = [
   {
@@ -94,6 +139,62 @@ export const SCREENS: Screen[] = [
     ],
     exceptions: [],
   },
+  // The header and the account menu, on the two pages the nav lists. The page
+  // under them is still the old one: each is rebuilt in a PR of its own.
+  {
+    id: "home",
+    name: "Home",
+    path: "/",
+    heading: "Bids",
+    skipLink: SKIP_LINK,
+    signedInAs: "two organisations",
+    states: [
+      {
+        id: "menu-closed",
+        checkedBy: HARNESS_SPEC,
+        stops: [...HEADER, ACCOUNT, 'link "Create bid"'],
+      },
+      {
+        id: "menu-open",
+        checkedBy: HARNESS_SPEC,
+        reach: openAccountMenu,
+        closesOnTab: true,
+        floating: ".account__panel",
+        stops: [
+          ...HEADER,
+          `${ACCOUNT} [expanded]`,
+          'combobox "Organisation you are working in"',
+          ...ACCOUNT_PANEL,
+          'link "Create bid"',
+        ],
+      },
+    ],
+    exceptions: [],
+  },
+  {
+    id: "talent",
+    name: "Talent",
+    path: "/talent",
+    heading: "Talent and knowledge library",
+    skipLink: SKIP_LINK,
+    signedInAs: "one organisation",
+    states: [
+      {
+        id: "menu-closed",
+        checkedBy: HARNESS_SPEC,
+        stops: [...HEADER, ACCOUNT, ...TALENT_STOPS],
+      },
+      {
+        id: "menu-open",
+        checkedBy: HARNESS_SPEC,
+        reach: openAccountMenu,
+        closesOnTab: true,
+        floating: ".account__panel",
+        stops: [...HEADER, `${ACCOUNT} [expanded]`, ...ACCOUNT_PANEL, ...TALENT_STOPS],
+      },
+    ],
+    exceptions: [emptyTalentTable("menu-closed"), emptyTalentTable("menu-open")],
+  },
 ];
 
 export function findState(screenId: string, stateId: string): [Screen, ScreenState] {
@@ -126,6 +227,9 @@ export function registryProblems(
 
     for (const state of screen.states) {
       const where = `${screen.id}, ${state.id}`;
+      if (state.closesOnTab && !state.reach) {
+        problems.push(`${where}: closesOnTab needs a reach to open it again`);
+      }
       if (state.checkedBy === HARNESS_SPEC) continue;
       if (state.reach) problems.push(`${where}: reach is only for states ${HARNESS_SPEC} checks`);
       const source = readSpec(state.checkedBy);

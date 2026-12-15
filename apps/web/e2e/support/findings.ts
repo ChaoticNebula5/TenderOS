@@ -2,7 +2,7 @@
 // Pure: no page and no browser, so findings.test.ts drives it under vitest.
 // checks.ts produces findings; screens.ts declares the exceptions.
 
-export type Check = "axe" | "width" | "keyboard" | "dialog" | "motion" | "csp";
+export type Check = "axe" | "width" | "keyboard" | "dialog" | "disclosure" | "motion" | "csp";
 
 export type Finding = {
   check: Check;

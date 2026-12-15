@@ -1,3 +1,4 @@
+import { expect } from "@playwright/test";
 import type { APIResponse, BrowserContext, Page } from "@playwright/test";
 
 import type { Trap } from "./harnessTest.js";
@@ -27,12 +28,14 @@ async function answered(response: APIResponse, what: string): Promise<unknown> {
   return response.json();
 }
 
+type Registered = { email: string; token: string; organizationId: string };
+
 // Registers a person, with an organization of their own as sign-up always
 // makes one, and leaves this browser context signed in by its cookie.
 export async function registerPerson(
   context: BrowserContext,
   { name, organization }: { name: string; organization: string },
-): Promise<{ email: string }> {
+): Promise<Registered> {
   const unique = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const email = `e2e-person-${unique}@example.com`;
   const response = await context.request.post("/api/auth/register", {
@@ -44,8 +47,36 @@ export async function registerPerson(
       display_name: name,
     },
   });
-  await answered(response, "Registering");
-  return { email };
+  const { access_token: token, organization_id: organizationId } = (await answered(
+    response,
+    "Registering",
+  )) as { access_token: string; organization_id: string };
+  return { email, token, organizationId };
+}
+
+export type SignedInAs = "one organisation" | "two organisations";
+
+// Signs a new person in to this browser context, for harness.spec.ts: Asha
+// Rao, an admin of their own organisation, and in the other case a bid manager
+// in a second one as well. Both are empty.
+export async function signInAs(context: BrowserContext, who: SignedInAs): Promise<void> {
+  const { email } = await registerPerson(context, {
+    name: "Asha Rao",
+    organization: "Konark Infra Systems",
+  });
+  if (who === "one organisation") return;
+
+  const other = await context.browser()!.newContext();
+  const { token, organizationId } = await registerPerson(other, {
+    name: "Vikram Menon",
+    organization: "Vikram Menon's organisation",
+  });
+  const response = await other.request.post(`/api/organizations/${organizationId}/memberships`, {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { email, role: "bid_manager" },
+  });
+  await answered(response, "Adding a person to a second organisation");
+  await other.close();
 }
 
 type Me = {
@@ -102,9 +133,17 @@ export async function addPerson(
   });
   const { organizationName } = await addMember(page, { email, role });
 
-  // They now belong to two organizations and the app opens on their own.
+  // They now belong to two organizations and the app opens on their own. The
+  // role line changes with the pick, and the menu is closed again after it.
   const theirs = await context.newPage();
   await theirs.goto("/");
-  await theirs.getByLabel("Organization").selectOption({ label: organizationName });
+  const account = theirs.getByRole("button", { name: `account: ${name}` });
+  await account.click();
+  await theirs
+    .getByLabel("Organisation you are working in")
+    .selectOption({ label: organizationName });
+  await expect(theirs.getByText(`at ${organizationName}`)).toBeVisible();
+  await expect(theirs).toHaveURL("/");
+  await account.click();
   return { page: theirs, name, email };
 }

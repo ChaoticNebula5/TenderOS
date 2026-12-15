@@ -4,9 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as apiClient from "../api/client";
 import { ApiError } from "../api/client";
-import type { GateResponse, GateType, MeResponse, WorkflowRunResponse } from "../api/client";
+import type { GateResponse, GateType, WorkflowRunResponse } from "../api/client";
 import { AppRoutes } from "../App";
 import { AuthContext } from "../auth/authContextValue";
+import { membership, person } from "../auth/testPeople";
 import { GATE_SCREENS, gateScreenPath } from "./gateScreens";
 
 // Plan item 73: no gate can pause a run without a screen. For every entry
@@ -63,10 +64,7 @@ class QuietEventSource {
   }
 }
 
-const MEMBER: MeResponse = {
-  user: { id: "u1", email: "person@example.com", display_name: "Pat Person", is_active: true },
-  memberships: [{ organization_id: "org-1", organization_name: "Example Org", role: "admin" }],
-};
+const MEMBER = person({}, [membership({ role: "admin" })]);
 
 const WAITING_RUN: WorkflowRunResponse = {
   id: "run-1",
@@ -82,7 +80,9 @@ const WAITING_RUN: WorkflowRunResponse = {
 
 // A pending gate of each type, with a summary of the right shape (fake
 // values).
-const SUMMARIES: Record<GateType, Record<string, unknown>> = {
+type SummaryOf<T extends GateType> = Extract<GateResponse, { gate_type: T }>["summary"];
+
+const SUMMARIES: { [T in GateType]: SummaryOf<T> } = {
   requirement_review: {
     requirement_count: 2,
     mandatory_count: 1,

@@ -4,6 +4,7 @@ import {
   axeFindings,
   checkState,
   dialogFindings,
+  disclosureFindings,
   keyboardFindings,
   motionFindings,
   setTheme,
@@ -103,6 +104,36 @@ test("axe: a mouse left on a button does not stop it deciding", async ({ page })
   await page.getByRole("button").hover();
 
   expect(await axeFindings(page)).toEqual([]);
+});
+
+test("axe: text under an open panel is checked as well, with the panel hidden", async ({
+  page,
+}) => {
+  await openFixture(page, {
+    body: `<main><h1>Under</h1><p class="fine">Fine</p><p class="faint">Faint</p>
+      <p class="shaded">Shaded</p>
+      <div class="panel"><p class="own">Own</p><div class="lid"></div></div></main>`,
+    css: `.faint { color: #bbb; }
+      .shaded { background-image: linear-gradient(#fff, #999); }
+      .panel { position: absolute; inset: 0 0 auto 0; height: 400px; background: #fff; }
+      .own { margin-top: 300px; }
+      .lid { position: absolute; inset: 250px 0 0 0; background: #fff; }`,
+  });
+
+  // Without the panel named, nothing under it is decided.
+  expect(brief(await axeFindings(page)).sort()).toEqual(
+    [".faint", ".fine", ".own", ".shaded", "h1"].map(
+      (target) => `color-contrast (undecided) at ${target}`,
+    ),
+  );
+  // With it, each gets an answer of its own. The panel's own covered text is
+  // not let off because the panel was hidden.
+  expect(brief(await axeFindings(page, ".panel")).sort()).toEqual([
+    "color-contrast (undecided) at .own",
+    "color-contrast (undecided) at .shaded",
+    "color-contrast at .faint",
+  ]);
+  await expect(page.locator(".panel")).toBeVisible();
 });
 
 test("width: a page wider than the phone", async ({ page }) => {
@@ -343,6 +374,80 @@ test.describe("dialog", () => {
   }
 });
 
+test.describe("disclosure", () => {
+  const button = (controls = "box") =>
+    `<button id="show" aria-expanded="false" aria-controls="${controls}">Show</button>`;
+  const panel = '<div id="box" hidden><button>One</button><button>Two</button></div>';
+  const body = (parts: string) => `<main>${parts}<button>After</button></main>`;
+
+  // A panel that does everything right, in parts a proof can leave out.
+  const outside = "e.target !== show && !box.contains(e.target)";
+  const GOOD = {
+    set: 'const set = (open) => { box.hidden = !open; show.setAttribute("aria-expanded", open); };',
+    button: "show.onclick = () => set(box.hidden);",
+    escape:
+      'document.onkeydown = (e) => { if (e.key === "Escape" && !box.hidden) { set(false); show.focus(); } };',
+    tab: `document.addEventListener("focusin", (e) => { if (${outside}) set(false); });`,
+    click: `document.addEventListener("pointerdown", (e) => { if (${outside}) set(false); });`,
+  };
+  const elements =
+    'const show = document.getElementById("show"); const box = document.getElementById("box");';
+
+  async function check(page: Page, markup: string, parts: typeof GOOD) {
+    await openFixture(page, { body: markup, js: [elements, ...Object.values(parts)].join("\n") });
+    return disclosureFindings(page, {
+      opener: page.getByRole("button", { name: "Show" }),
+      panel: page.locator("#box"),
+    });
+  }
+
+  test("a panel that does everything right gives no finding, and is left closed", async ({
+    page,
+  }) => {
+    expect(await check(page, body(button() + panel), GOOD)).toEqual([]);
+    await expect(page.locator("#box")).toBeHidden();
+  });
+
+  for (const [name, markup, broken, rule] of [
+    ["does not open", body(button() + panel), { button: "" }, "does-not-open"],
+    [
+      "opens with Space only",
+      body(button() + panel),
+      { button: 'show.onkeydown = (e) => { if (e.key === " ") set(box.hidden); };' },
+      "does-not-open",
+    ],
+    [
+      "does not close from its button",
+      body(button() + panel),
+      { button: "show.onclick = () => set(true);" },
+      "does-not-close",
+    ],
+    [
+      "does not say it is open",
+      body(button() + panel),
+      { set: "const set = (open) => { box.hidden = !open; };" },
+      "says-the-wrong-state",
+    ],
+    ["names another panel", body(button("other") + panel), {}, "names-another-panel"],
+    ["is not next in Tab's path", body(panel + button()), {}, "tab-misses-it"],
+    ["ignores Escape", body(button() + panel), { escape: "" }, "escape-ignored"],
+    [
+      "does not return focus",
+      body(button() + panel),
+      { escape: 'document.onkeydown = (e) => { if (e.key === "Escape") set(false); };' },
+      "focus-not-returned",
+    ],
+    ["stays open when Tab leaves", body(button() + panel), { tab: "" }, "open-after-tab"],
+    ["stays open after a click outside", body(button() + panel), { click: "" }, "open-after-click"],
+  ] as const) {
+    test(name, async ({ page }) => {
+      const findings = await check(page, markup, { ...GOOD, ...broken });
+
+      expect(brief(findings)).toEqual([`${rule} at button "Show"`]);
+    });
+  }
+});
+
 test("motion: an animation that is still running", async ({ page, trap }) => {
   await openFixture(page, {
     body: '<main><p class="pulse">x</p></main>',
@@ -451,10 +556,15 @@ test("people: a second person joins with a role, and an unknown one is refused",
   const organization = `E2E Harness Org ${Date.now()}`;
   await registerPerson(page.context(), { name: "First Person", organization });
   await page.goto("/");
-  await expect(page.getByRole("button", { name: /^Log out/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "FP, account: First Person" })).toBeVisible();
 
   const second = await addPerson(page, trap, { role: "approver", name: "Second Person" });
-  const shown = second.page.getByLabel("Organization").locator("option:checked");
+  const account = second.page.getByRole("button", { name: "SP, account: Second Person" });
+  // Handed over with the menu closed, on that organization's Home.
+  await expect(account).toHaveAttribute("aria-expanded", "false");
+  await account.click();
+  await expect(second.page.getByText(`Approver at ${organization}`)).toBeVisible();
+  const shown = second.page.getByLabel("Organisation you are working in").locator("option:checked");
   await expect(shown).toHaveText(organization);
   // Their role there is the one asked for: an approver may not add people.
   await expect(addMember(second.page, { email: second.email, role: "admin" })).rejects.toThrow(

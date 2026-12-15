@@ -1,0 +1,13 @@
+{
+  /* The vitest tests under src/, which tsconfig.app.json leaves out. Vitest
+     strips types without checking them, so only this finds a fixture that no
+     longer matches the API's types. The app's own settings, plus Node's types
+     for the tests that read files. e2e/ has its own (tsconfig.e2e.json). */
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.test.tsbuildinfo",
+    "types": ["vite/client", "node"]
+  },
+  "include": ["src", "vitest.setup.ts"],
+  "exclude": []
+}

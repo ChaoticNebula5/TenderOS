@@ -36,6 +36,13 @@ function gate(status: string, pending: number): GateResponse {
   } as GateResponse;
 }
 
+// The counts as they are now. Every gate type has them but the final
+// readiness one, so the type is checked first.
+function liveCounts(shown: GateResponse | null) {
+  if (shown?.gate_type !== "compliance_review") throw new Error("not the compliance gate");
+  return shown.live_summary;
+}
+
 function useGate(initial: GateResponse | null) {
   return useState<GateResponse | null>(initial);
 }
@@ -48,7 +55,7 @@ describe("refreshPendingGate", () => {
     await act(() => refreshPendingGate(result.current[0], result.current[1]));
 
     expect(getGate).toHaveBeenCalledWith("g1");
-    expect(result.current[0]?.live_summary).toEqual({
+    expect(liveCounts(result.current[0])).toEqual({
       compliance_entry_count: 2,
       pending_count: 0,
       high_risk_count: 0,
@@ -89,7 +96,7 @@ describe("refreshPendingGate", () => {
 
     await act(() => refreshPendingGate(result.current[0], result.current[1]));
 
-    expect(result.current[0]?.live_summary).toEqual({
+    expect(liveCounts(result.current[0])).toEqual({
       compliance_entry_count: 2,
       pending_count: 2,
       high_risk_count: 0,
