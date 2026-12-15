@@ -11,7 +11,8 @@
     "format": "prettier --check .",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "shots": "node --experimental-strip-types --disable-warning=ExperimentalWarning e2e/support/shots.ts"
   },
   "dependencies": {
     "react": "^19.3.1",
@@ -19,6 +20,7 @@
     "react-router-dom": "^7.18.5"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@eslint/js": "^9.18.0",
     "@playwright/test": "^1.64.1",
     "@testing-library/jest-dom": "^7.0.1",

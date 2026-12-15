@@ -1,0 +1,110 @@
+import type { APIResponse, BrowserContext, Page } from "@playwright/test";
+
+import type { Trap } from "./harnessTest.js";
+
+// People for the specs, made through the API: the first person of an
+// organization, and a second one added to it with a role, for the states a
+// screen shows to someone who may look but not decide.
+
+export type Role =
+  | "admin"
+  | "approver"
+  | "bid_manager"
+  | "commercial_reviewer"
+  | "proposal_writer"
+  | "solution_architect"
+  | "talent_reviewer";
+
+export type Person = { page: Page; name: string; email: string };
+
+// Already an audited value in .secrets.baseline (golden-path.spec.ts's).
+const TEST_USER_PHRASE = "correct horse battery staple 1";
+
+async function answered(response: APIResponse, what: string): Promise<unknown> {
+  if (!response.ok()) {
+    throw new Error(`${what} answered ${response.status()}: ${await response.text()}`);
+  }
+  return response.json();
+}
+
+// Registers a person, with an organization of their own as sign-up always
+// makes one, and leaves this browser context signed in by its cookie.
+export async function registerPerson(
+  context: BrowserContext,
+  { name, organization }: { name: string; organization: string },
+): Promise<{ email: string }> {
+  const unique = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const email = `e2e-person-${unique}@example.com`;
+  const response = await context.request.post("/api/auth/register", {
+    headers: { "X-TenderOS-Client": "web" },
+    data: {
+      email,
+      password: TEST_USER_PHRASE,
+      organization_name: organization,
+      display_name: name,
+    },
+  });
+  await answered(response, "Registering");
+  return { email };
+}
+
+type Me = {
+  user: { id: string };
+  memberships: { organization_id: string; organization_name: string; role: Role }[];
+};
+
+// The access token a signed-in page holds, and who it belongs to.
+async function signedInAs(page: Page): Promise<{ token: string; me: Me }> {
+  const token = await page.evaluate(() => sessionStorage.getItem("tenderos_access_token"));
+  if (token === null) throw new Error("No one is signed in on this page.");
+  const response = await page.request.get("/api/auth/me", {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return { token, me: (await answered(response, "Reading who is signed in")) as Me };
+}
+
+// Adds an already registered person to the organization the page shows. The
+// person on the page has to be one of its admins.
+export async function addMember(
+  page: Page,
+  { email, role }: { email: string; role: Role },
+): Promise<{ organizationName: string }> {
+  const { token, me } = await signedInAs(page);
+  const shown = await page.evaluate(
+    (userId) => localStorage.getItem(`tenderos.organization.${userId}`),
+    me.user.id,
+  );
+  const organization =
+    me.memberships.find((membership) => membership.organization_id === shown) ?? me.memberships[0];
+  const response = await page.request.post(
+    `/api/organizations/${organization.organization_id}/memberships`,
+    { headers: { Authorization: `Bearer ${token}` }, data: { email, role } },
+  );
+  await answered(response, `Adding a person as ${role}`);
+  return { organizationName: organization.organization_name };
+}
+
+// A second person in their own browser, added to the first person's
+// organization with the role and looking at it. The trap watches their
+// browser too, and closes it at the end of the test.
+export async function addPerson(
+  page: Page,
+  trap: Trap,
+  { role, name = "Second Person" }: { role: Role; name?: string },
+): Promise<Person> {
+  // Playwright gives it the config's settings, reduced motion among them.
+  const context = await page.context().browser()!.newContext();
+  await trap.watch(context);
+
+  const { email } = await registerPerson(context, {
+    name,
+    organization: `${name}'s own organization`,
+  });
+  const { organizationName } = await addMember(page, { email, role });
+
+  // They now belong to two organizations and the app opens on their own.
+  const theirs = await context.newPage();
+  await theirs.goto("/");
+  await theirs.getByLabel("Organization").selectOption({ label: organizationName });
+  return { page: theirs, name, email };
+}

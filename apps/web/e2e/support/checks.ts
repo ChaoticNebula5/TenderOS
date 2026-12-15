@@ -1,0 +1,519 @@
+import { appendFileSync, mkdirSync } from "node:fs";
+import { basename, join } from "node:path";
+import { AxeBuilder } from "@axe-core/playwright";
+import { test } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+
+import { failOnFindings, firstDifference, stopName } from "./findings.js";
+import type { Finding } from "./findings.js";
+import { settle } from "./harnessTest.js";
+import type { Trap } from "./harnessTest.js";
+import { findState } from "./screens.js";
+import type { Screen, ScreenState } from "./screens.js";
+
+// The checks every rebuilt screen passes, on the page as it stands. Each
+// returns what it found; checkState runs them all on one registered state and
+// fails once with the whole list. harness-proofs.spec.ts shows each of them
+// failing on a page broken for it.
+
+export type Theme = "light" | "dark";
+
+const THEMES: Theme[] = ["light", "dark"];
+const DESKTOP = { width: 1440, height: 900 };
+const PHONE = { width: 380, height: 844 };
+
+// WCAG 2.0, 2.1 and 2.2, levels A and AA. axe has no rule of its own for 2.2
+// level A today; the tag is here for when it does.
+const WCAG_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"];
+
+// Set by support/shots.ts: checkState then also saves screenshots there.
+const SHOTS_FOLDER = process.env.HARNESS_SHOTS;
+
+// Switches the system setting in place and makes sure the page followed it.
+// A theme stored in the browser wins over the system's, and the checks would
+// then run twice on the same colours without saying so.
+export async function setTheme(page: Page, theme: Theme): Promise<void> {
+  await page.emulateMedia({ colorScheme: theme });
+  const applied = await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
+  if (applied !== theme) {
+    throw new Error(
+      `The page is in "${applied}", not ${theme}: is a theme stored in this browser?`,
+    );
+  }
+}
+
+// ---------------------------------------------------------------- axe
+
+export async function axeFindings(page: Page): Promise<Finding[]> {
+  // Off every control: axe cannot decide the contrast of a button whose hover
+  // shading is showing.
+  await page.mouse.move(0, 0);
+  const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
+
+  const toFindings = (rules: typeof results.violations, undecided: boolean): Finding[] =>
+    rules.flatMap((rule) =>
+      rule.nodes.map((node) => {
+        const reason = [...node.none, ...node.all, ...node.any][0]?.message ?? "";
+        return {
+          check: "axe" as const,
+          rule: undecided ? `${rule.id} (undecided)` : rule.id,
+          target: node.target.flat().join(" "),
+          sentence: undecided
+            ? `axe could not decide "${rule.help}". ${reason}`.trim()
+            : `${rule.help}. ${reason}`.trim(),
+        };
+      }),
+    );
+  return [...toFindings(results.violations, false), ...toFindings(results.incomplete, true)];
+}
+
+// ---------------------------------------------------------------- width
+
+// Run at phone width. The page itself must not scroll sideways. A part of it
+// may, if it is marked data-scroll-x, has a name, and works from the keyboard.
+export async function widthFindings(page: Page): Promise<Finding[]> {
+  const findings: Finding[] = await page.evaluate(() => {
+    const found: { check: "width"; rule: string; target: string; sentence: string }[] = [];
+    const describe = (el: Element) =>
+      el.id ? `#${el.id}` : [el.tagName.toLowerCase(), ...el.classList].join(".");
+    const add = (rule: string, target: string, sentence: string) =>
+      found.push({ check: "width", rule, target, sentence });
+
+    const root = document.documentElement;
+    const everything = [...document.body.querySelectorAll<HTMLElement>("*")];
+    const scrollers = everything.filter(
+      (el) =>
+        ["auto", "scroll"].includes(getComputedStyle(el).overflowX) &&
+        el.scrollWidth > el.clientWidth + 1 &&
+        !(el instanceof HTMLTextAreaElement),
+    );
+
+    if (root.scrollWidth > root.clientWidth) {
+      const past = everything.find(
+        (el) =>
+          el.getBoundingClientRect().right > root.clientWidth + 0.5 &&
+          !scrollers.some((scroller) => scroller !== el && scroller.contains(el)),
+      );
+      add(
+        "page-too-wide",
+        past ? describe(past) : "html",
+        `The page is ${root.scrollWidth} px wide in a ${root.clientWidth} px window.`,
+      );
+    }
+    for (const el of scrollers) {
+      if (!el.hasAttribute("data-scroll-x")) {
+        add(
+          "unmarked-scroller",
+          describe(el),
+          "It scrolls sideways and is not marked data-scroll-x.",
+        );
+      }
+    }
+    return found;
+  });
+
+  for (const region of await page.locator("[data-scroll-x]:visible").all()) {
+    findings.push(...(await scrollRegionFindings(region)));
+  }
+  return findings;
+}
+
+async function scrollRegionFindings(region: Locator): Promise<Finding[]> {
+  const { target, overflows, named, reachable } = await region.evaluate((el: HTMLElement) => {
+    const labelledBy = el.getAttribute("aria-labelledby");
+    const label = labelledBy
+      ? document.getElementById(labelledBy)?.textContent
+      : el.getAttribute("aria-label");
+    const inside = [
+      ...el.querySelectorAll<HTMLElement>("a[href], button, input, select, [tabindex]"),
+    ];
+    return {
+      target: el.id ? `#${el.id}` : [el.tagName.toLowerCase(), ...el.classList].join("."),
+      overflows: el.scrollWidth > el.clientWidth + 1,
+      named: (label ?? "").trim() !== "",
+      // Chromium lets Tab into any scroller that holds no control. Other
+      // browsers do not, so the page has to say so itself.
+      reachable: el.tabIndex >= 0 || inside.some((child) => child.tabIndex >= 0),
+    };
+  });
+  if (!overflows) return [];
+
+  const add = (rule: string, sentence: string): Finding => ({
+    check: "width",
+    rule,
+    target,
+    sentence,
+  });
+  const findings: Finding[] = [];
+  if (!named) findings.push(add("scroller-without-name", "It scrolls sideways and has no name."));
+  if (!reachable) {
+    return [...findings, add("scroller-not-reachable", "Tab cannot reach it or anything in it.")];
+  }
+
+  const before = await region.evaluate((el: HTMLElement) => {
+    const first = [
+      ...el.querySelectorAll<HTMLElement>("a[href], button, input, select, [tabindex]"),
+    ];
+    (el.tabIndex >= 0 ? el : first.find((child) => child.tabIndex >= 0))?.focus();
+    el.scrollLeft = 0;
+    return el.scrollLeft;
+  });
+  // Chromium can pass over the first press after a page has loaded.
+  const moved = await becomesTrue(async () => {
+    await region.page().keyboard.press("ArrowRight");
+    return region.evaluate((el, start) => el.scrollLeft > start, before);
+  });
+  // The press scrolls over several frames, and goes on from 0 if it is put
+  // back while it does. Left scrolled, the region would fail a later check.
+  await becomesTrue(async () => {
+    await region.evaluate((el) => (el.scrollLeft = 0));
+    await region.page().waitForTimeout(100);
+    return region.evaluate((el) => el.scrollLeft === 0);
+  });
+  if (!moved) findings.push(add("scroller-stuck", "The right arrow key does not scroll it."));
+  return findings;
+}
+
+// ---------------------------------------------------------------- keyboard
+
+// Sends the next Tab to the top of the page. blur() is not enough: after a
+// click, Tab goes on from the place that was clicked.
+async function startFromTheTop(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    document.body.tabIndex = -1;
+    document.body.focus();
+    document.body.removeAttribute("tabindex");
+    window.scrollTo(0, 0);
+  });
+}
+
+type Stop = { name: string; ring: string | null; repeated: boolean };
+
+// Presses Tab once. Null when focus has left the page's controls.
+async function nextStop(page: Page): Promise<Stop | null> {
+  await page.keyboard.press("Tab");
+  const seen = await page.evaluate(() => {
+    const el = document.activeElement;
+    if (!(el instanceof HTMLElement) || el === document.body) return null;
+
+    const visited = ((window as unknown as { __visited?: Set<Element> }).__visited ??= new Set());
+    const repeated = visited.has(el);
+    visited.add(el);
+
+    // What is wrong with the focus ring, or null.
+    const ringProblem = (): string | null => {
+      const style = getComputedStyle(el);
+      const width = parseFloat(style.outlineWidth);
+      // The style comes first: Chromium gives "outline: none" a width of 3px.
+      if (style.outlineStyle !== "solid") {
+        return `It has no focus ring (outline-style is ${style.outlineStyle}).`;
+      }
+      if (width < 2) return `Its focus ring is ${width} px, not 2.`;
+
+      const sample = document.createElement("span");
+      sample.style.color = "var(--amber)";
+      document.body.append(sample);
+      const amber = getComputedStyle(sample).color;
+      sample.remove();
+      if (style.outlineColor !== amber) {
+        return `Its focus ring is ${style.outlineColor}, not --amber (${amber}).`;
+      }
+
+      const out = width + parseFloat(style.outlineOffset);
+      const box = el.getBoundingClientRect();
+      const ring = {
+        left: box.left - out,
+        top: box.top - out,
+        right: box.right + out,
+        bottom: box.bottom + out,
+      };
+      const cutBy = (left: number, top: number, right: number, bottom: number) =>
+        ring.left < left - 0.5 ||
+        ring.top < top - 0.5 ||
+        ring.right > right + 0.5 ||
+        ring.bottom > bottom + 0.5;
+
+      const root = document.documentElement;
+      if (cutBy(0, 0, root.clientWidth, root.clientHeight)) {
+        return "Its focus ring is cut off by the edge of the window.";
+      }
+      let position = style.position;
+      for (let up = el.parentElement; up && up !== document.body; up = up.parentElement) {
+        if (position === "fixed") break;
+        const parent = getComputedStyle(up);
+        // An absolutely placed element is not clipped by a static parent.
+        if (position === "absolute" && parent.position === "static") continue;
+        position = parent.position;
+        if (parent.overflowX === "visible" && parent.overflowY === "visible") continue;
+        const clip = up.getBoundingClientRect();
+        if (cutBy(clip.left, clip.top, clip.right, clip.bottom)) {
+          const name = [up.tagName.toLowerCase(), ...up.classList].join(".");
+          return `Its focus ring is cut off by ${name}.`;
+        }
+      }
+      return null;
+    };
+    return { ring: ringProblem(), repeated };
+  });
+  if (seen === null) return null;
+  return { name: stopName(await page.locator(":focus").ariaSnapshot()), ...seen };
+}
+
+export async function keyboardFindings(
+  page: Page,
+  { skipLink, stops }: { skipLink: string | null; stops: readonly string[] },
+): Promise<Finding[]> {
+  const findings: Finding[] = [];
+  const add = (rule: string, target: string, sentence: string) =>
+    findings.push({ check: "keyboard", rule, target, sentence });
+  const expected = skipLink === null ? [...stops] : [`link "${skipLink}"`, ...stops];
+
+  await startFromTheTop(page);
+  await page.evaluate(() => delete (window as unknown as { __visited?: unknown }).__visited);
+  const path: string[] = [];
+  for (;;) {
+    const stop = await nextStop(page);
+    if (stop === null) break;
+    if (stop.repeated) {
+      // An open modal dialog goes round from its last control to its first.
+      if (stop.name !== path[0]) {
+        add(
+          "focus-trapped",
+          stop.name,
+          "Tab came back to it without reaching the end of the page.",
+        );
+      }
+      break;
+    }
+    path.push(stop.name);
+    if (stop.ring !== null) add("focus-ring", stop.name, stop.ring);
+  }
+
+  const difference = firstDifference(expected, path);
+  if (difference !== null) add("tab-order", path.join(" > ") || "(no stops)", difference);
+
+  // A control a person can see and use, but Tab never reached. Inside a
+  // composite (a menu, a radio group) the arrow keys move between items.
+  const missed = await page.evaluate(() => {
+    const visited = (window as unknown as { __visited?: Set<Element> }).__visited ?? new Set();
+    const modal = document.querySelector("dialog:modal, [aria-modal='true']");
+    const controls = (modal ?? document.body).querySelectorAll<HTMLElement>(
+      "a[href], button, input:not([type='hidden']), select, textarea, summary, [tabindex='0']",
+    );
+    const composite =
+      "[role='menu'], [role='radiogroup'], [role='tablist'], [role='listbox'], [role='toolbar']";
+    const radioReached = (el: HTMLElement) =>
+      el instanceof HTMLInputElement &&
+      el.type === "radio" &&
+      [...visited].some((seen) => seen instanceof HTMLInputElement && seen.name === el.name);
+    return [...controls]
+      .filter(
+        (el) =>
+          !visited.has(el) &&
+          el.checkVisibility({ visibilityProperty: true }) &&
+          !el.matches(":disabled") &&
+          !el.closest("[inert]") &&
+          !el.closest(composite) &&
+          !radioReached(el),
+      )
+      .map((el) => [el.tagName.toLowerCase(), ...el.classList].join("."));
+  });
+  for (const target of missed) add("not-reached", target, "Tab never reaches this control.");
+
+  const jumps = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("[tabindex]")]
+      .filter((el) => el.tabIndex > 0)
+      .map((el) => [el.tagName.toLowerCase(), ...el.classList].join(".")),
+  );
+  for (const target of jumps) {
+    add("tabindex-above-0", target, "A tabindex above 0 takes it out of reading order.");
+  }
+
+  if (skipLink !== null && path[0] === expected[0]) {
+    await startFromTheTop(page);
+    await page.keyboard.press("Tab");
+    const address = page.url();
+    await page.keyboard.press("Enter");
+    const landed = await becomesTrue(() =>
+      page.evaluate(() => {
+        const id = location.hash.slice(1);
+        return id !== "" && document.activeElement?.id === id;
+      }),
+    );
+    if (!landed) add("skip-link", expected[0], "It does not move focus to the content.");
+    await page.evaluate((url) => history.replaceState(history.state, "", url), address);
+  }
+  await startFromTheTop(page);
+  return findings;
+}
+
+// ---------------------------------------------------------------- dialogs
+
+// Opens the dialog from its button with the keyboard, walks round it both
+// ways, closes it with Escape. Leaves it closed when it behaves.
+export async function dialogFindings(
+  page: Page,
+  { opener, name }: { opener: Locator; name: string },
+): Promise<Finding[]> {
+  const findings: Finding[] = [];
+  const add = (rule: string, sentence: string) =>
+    findings.push({ check: "dialog", rule, target: `dialog "${name}"`, sentence });
+  const dialog = page.getByRole("dialog", { name });
+
+  await opener.focus();
+  await page.keyboard.press("Enter");
+  if (!(await becomesTrue(() => dialog.isVisible()))) {
+    add("does-not-open", "Enter on its button does not open it.");
+    return findings;
+  }
+  const holdsFocus = () => dialog.evaluate((el) => el.contains(document.activeElement));
+  if (!(await becomesTrue(holdsFocus))) add("focus-stays-out", "Opening it leaves focus outside.");
+
+  const controls = await dialog
+    .locator("a[href], button, input, select, textarea, summary, [tabindex='0']")
+    .count();
+  for (const key of ["Tab", "Shift+Tab"]) {
+    for (let i = 0; i < controls + 2; i++) {
+      await page.keyboard.press(key);
+      // Nothing focused is fine: from its last control a native dialog lets
+      // Tab out to the browser's own buttons. A control behind it is not.
+      const behind = await dialog.evaluate(
+        (el) => document.activeElement !== document.body && !el.contains(document.activeElement),
+      );
+      if (behind) {
+        const stop = stopName(await page.locator(":focus").ariaSnapshot());
+        add("focus-escapes", `${key} reaches ${stop} on the page behind it.`);
+        break;
+      }
+    }
+  }
+
+  await page.keyboard.press("Escape");
+  if (!(await becomesTrue(() => dialog.isHidden()))) {
+    add("escape-ignored", "Escape does not close it.");
+    return findings;
+  }
+  // The page's own handlers run first: one of them may take focus away again.
+  await settle(page);
+  if (!(await becomesTrue(() => opener.evaluate((el) => el === document.activeElement)))) {
+    add("focus-not-returned", "Closing it does not return focus to the button that opened it.");
+  }
+  return findings;
+}
+
+// ---------------------------------------------------------------- motion
+
+export async function motionFindings(page: Page, trap: Trap): Promise<Finding[]> {
+  await settle(page);
+  const { reduced, running } = await page.evaluate(() => ({
+    reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
+    running: document.getAnimations().map((animation) => {
+      const target = animation.effect instanceof KeyframeEffect ? animation.effect.target : null;
+      return target ? [target.tagName.toLowerCase(), ...target.classList].join(".") : "document";
+    }),
+  }));
+  if (!reduced)
+    throw new Error("The page does not ask for reduced motion, so this proves nothing.");
+
+  const started = [...new Set(trap.takeMotion())];
+  return [
+    ...running.map((target) => ({
+      check: "motion" as const,
+      rule: "still-running",
+      target,
+      sentence: "An animation is running although the person asked for reduced motion.",
+    })),
+    ...started.map((what) => ({
+      check: "motion" as const,
+      rule: "started",
+      target: what.slice(what.lastIndexOf(" on ") + 4),
+      sentence: `It started although the person asked for reduced motion: ${what}.`,
+    })),
+  ];
+}
+
+// ---------------------------------------------------------------- a state
+
+// Every check on one state, before its exceptions.
+export async function stateFindings(
+  page: Page,
+  trap: Trap,
+  screen: Screen,
+  state: ScreenState,
+): Promise<Finding[]> {
+  const findings: Finding[] = [];
+  const size = page.viewportSize() ?? DESKTOP;
+  const wasDark = await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches);
+
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    for (const viewport of [DESKTOP, PHONE]) {
+      await page.setViewportSize(viewport);
+      await settle(page);
+      const seenAt = `${theme} ${viewport.width}`;
+      const found = await axeFindings(page);
+      if (viewport === PHONE) found.push(...(await widthFindings(page)));
+      findings.push(...found.map((finding) => ({ ...finding, seenAt })));
+      if (SHOTS_FOLDER) await saveShot(page, SHOTS_FOLDER, screen, state, theme, viewport.width);
+    }
+  }
+  for (const viewport of [DESKTOP, PHONE]) {
+    await page.setViewportSize(viewport);
+    const found = await keyboardFindings(page, { skipLink: screen.skipLink, stops: state.stops });
+    findings.push(...found.map((finding) => ({ ...finding, seenAt: `${viewport.width}` })));
+  }
+
+  await page.setViewportSize(size);
+  await setTheme(page, wasDark ? "dark" : "light");
+  // Last, so that anything the checks above set moving counts too.
+  findings.push(...(await motionFindings(page, trap)));
+  for (const violation of trap.takeCsp()) {
+    findings.push({
+      check: "csp",
+      rule: violation.split(" ")[0],
+      target: violation.split(" ").slice(1).join(" "),
+      sentence: "The browser blocked it under the Content Security Policy.",
+    });
+  }
+  return findings;
+}
+
+// What a spec calls, at the moment its page shows the state.
+export async function checkState(
+  page: Page,
+  trap: Trap,
+  screenId: string,
+  stateId: string,
+): Promise<void> {
+  const [screen, state] = findState(screenId, stateId);
+  const spec = basename(test.info().file);
+  if (spec !== state.checkedBy) {
+    throw new Error(`The registry says ${state.checkedBy} checks this state, not ${spec}.`);
+  }
+  failOnFindings(screen, stateId, await stateFindings(page, trap, screen, state));
+}
+
+async function saveShot(
+  page: Page,
+  folder: string,
+  screen: Screen,
+  state: ScreenState,
+  theme: Theme,
+  width: number,
+): Promise<void> {
+  mkdirSync(folder, { recursive: true });
+  const file = `${screen.id}.${state.id}-${theme}-${width}.png`;
+  await page.screenshot({ path: join(folder, file), fullPage: true });
+  const row = [file, screen.name, state.id, theme, width].join("\t");
+  appendFileSync(join(folder, "INDEX.txt"), `${row}\n`);
+}
+
+// Asks until the answer is yes, for up to two seconds.
+async function becomesTrue(ask: () => Promise<boolean>): Promise<boolean> {
+  const end = Date.now() + 2_000;
+  for (;;) {
+    if (await ask()) return true;
+    if (Date.now() > end) return false;
+    await new Promise((wait) => setTimeout(wait, 50));
+  }
+}

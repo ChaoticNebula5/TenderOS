@@ -1,5 +1,6 @@
-import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+
+import { expect, test } from "./support/harnessTest.js";
 
 // The self-hosted fonts, in a real browser against the production nginx
 // build and its Content Security Policy (font-src 'self'). Two checks:
@@ -8,29 +9,15 @@ import type { Page } from "@playwright/test";
 //   2. a page showing a Devanagari name and a Tamil name fetches the two
 //      Noto files and draws each name with its own Noto face, while the
 //      Latin digits beside the Tamil name still come from Archivo.
-// Neither load may raise a CSP violation. src/styles/fonts.test.ts checks
-// the @font-face rules against public/fonts/ without a browser; this spec
-// is the one that shows the browser fetching only what a page needs.
+// Neither load may raise a CSP violation, which harnessTest's `test` checks at
+// the end of each one. src/styles/fonts.test.ts checks the @font-face rules
+// against public/fonts/ without a browser; this spec is the one that shows
+// the browser fetching only what a page needs.
 
 // Already an audited value in .secrets.baseline (golden-path.spec.ts's).
 const TEST_USER_PHRASE = "correct horse battery staple 1";
 const DEVANAGARI_NAME = "अनन्या शर्मा";
 const TAMIL_BID_NAME = "சென்னை குடிநீர் திட்டம்";
-
-type Watch = { violations: string[] };
-
-// Runs in every page before the page's own scripts.
-function watchThePage() {
-  const watch: Watch = { violations: [] };
-  (window as unknown as { __fontWatch: Watch }).__fontWatch = watch;
-  document.addEventListener("securitypolicyviolation", (event) => {
-    watch.violations.push(`${event.violatedDirective} ${event.blockedURI}`);
-  });
-}
-
-async function violations(page: Page) {
-  return page.evaluate(() => (window as unknown as { __fontWatch: Watch }).__fontWatch.violations);
-}
 
 // Every /fonts/ response the page gets, as "file status".
 function recordFontResponses(page: Page): string[] {
@@ -76,10 +63,6 @@ function listDrawn(drawn: Drawn[]): string {
   return drawn.map((font) => `${font.family}: ${font.glyphs}`).join(", ");
 }
 
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(watchThePage);
-});
-
 test("Login fetches only archivo-latin.woff2, and no Noto file", async ({ page }) => {
   const fontResponses = recordFontResponses(page);
   await page.goto("/login");
@@ -94,7 +77,6 @@ test("Login fetches only archivo-latin.woff2, and no Noto file", async ({ page }
       "list on purpose, and DESIGN.md's Font loading with it.",
   ).toEqual(["archivo-latin.woff2 200"]);
   expect(await loadedFamilies(page)).toEqual(["Archivo"]);
-  expect(await violations(page)).toEqual([]);
 });
 
 test("a Devanagari and a Tamil name fetch and draw with their Noto faces", async ({ page }) => {
@@ -151,6 +133,4 @@ test("a Devanagari and a Tamil name fetch and draw with their Noto faces", async
     .filter((font) => font.family.startsWith("Archivo"))
     .reduce((sum, font) => sum + font.glyphs, 0);
   expect(archivoGlyphs, listDrawn(bidFonts)).toBeGreaterThanOrEqual(suffix.length);
-
-  expect(await violations(page)).toEqual([]);
 });
