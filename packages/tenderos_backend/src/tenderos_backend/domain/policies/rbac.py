@@ -331,3 +331,10 @@ READ_ACTIONS: frozenset[str] = frozenset(
         "view_submission_pack",
     }
 )
+
+
+def actions_for(role: Role) -> list[str]:
+    """The names of the actions this role may take, sorted (PR 67). Read from
+    ACTION_ROLES on every call, so whatever serves it cannot differ from what
+    the permission checks enforce."""
+    return sorted(action for action, roles in ACTION_ROLES.items() if role in roles)

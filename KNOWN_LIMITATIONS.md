@@ -14105,3 +14105,11 @@ Every rebuilt screen is now listed in `apps/web/e2e/support/screens.ts` and chec
 - **Content cut off by `overflow: hidden` is not reported at 380 px.** The width check sees a page that scrolls sideways and a part that scrolls without its mark, not a part that hides what does not fit.
 - **The dialog check has run on test pages only.** No listed screen has a dialog yet, and a dialog's check is a call its own spec makes, not part of the per-state checks.
 - **Five older specs have no violation trap of their own.** They move to the shared one as their screens are rebuilt. Until then CI's check of nginx's log, which fails the run on any reported violation, covers them.
+
+## [Phase 4 screens, PR 67, 2026-12-15] What a role may do, served to the web: what stays open
+
+`GET /auth/me` now gives each membership the actions its role may take, and `GET /auth/role-permissions` gives every role with its actions to any signed-in person. Both are read from `rbac.ACTION_ROLES` on each request. What this leaves open:
+
+- **No screen uses either yet.** Controls a role cannot use are still shown and answer 403, as before.
+- **The web's list is as old as its last `/auth/me`.** After an admin changes someone's role, an open tab keeps the old list until it reads `/auth/me` again. That can show or hide the wrong control, never allow the wrong action: every request checks the role as it is then.
+- **An action on the list is about the role, not the item.** The role may take it, but a particular bid, review or claim can still refuse it. The flags on the item itself (`can_decide`, `allowed_decisions`, `can_rerun`) answer that.
