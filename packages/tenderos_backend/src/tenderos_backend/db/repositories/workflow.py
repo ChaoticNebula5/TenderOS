@@ -392,8 +392,9 @@ class WorkflowRepository:
         return {run.tender_id: run for run in result.scalars().all()}
 
     async def gate_briefs_for_runs(self, run_ids: list[uuid.UUID]) -> list[GateBrief]:
-        """PR 51, the Home read: every gate of these runs, oldest first, in
-        one statement, with the snapshot summary but not the targets."""
+        """PR 51, the Home read: every gate of these runs, each run's in the
+        order they opened (opened_seq, not the clock), in one statement, with
+        the snapshot summary but not the targets."""
         if not run_ids:
             return []
         result = await self._session.execute(
@@ -408,7 +409,7 @@ class WorkflowRepository:
                 ApprovalGate.decided_at,
             )
             .where(ApprovalGate.workflow_run_id.in_(run_ids))
-            .order_by(ApprovalGate.requested_at, ApprovalGate.id)
+            .order_by(ApprovalGate.opened_seq)
         )
         return [
             GateBrief(
@@ -643,7 +644,10 @@ class WorkflowRepository:
             func.row_number()
             .over(
                 partition_by=ApprovalGate.workflow_run_id,
-                order_by=(ApprovalGate.requested_at.desc(), ApprovalGate.id.desc()),
+                # Not requested_at: were an older, decided gate to look newest
+                # after a clock step, this rule could fail a run a person is
+                # reviewing, or never end a lost one.
+                order_by=ApprovalGate.opened_seq.desc(),
             )
             .label("newest_first"),
         ).subquery("latest_gate")

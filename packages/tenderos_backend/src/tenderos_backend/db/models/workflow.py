@@ -3,8 +3,10 @@ from datetime import datetime
 
 from sqlalchemy import (
     TIMESTAMP,
+    BigInteger,
     CheckConstraint,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     UniqueConstraint,
@@ -224,6 +226,7 @@ class ApprovalGate(UUIDPrimaryKeyMixin, Base):
             name="ck_approval_gate_status",
         ),
         UniqueConstraint("workflow_run_id", "gate_key", name="uq_gate_key"),
+        UniqueConstraint("workflow_run_id", "opened_seq", name="uq_gate_opened_seq"),
         CheckConstraint(
             "decided_by_role IS NULL OR "
             f"(decided_by IS NOT NULL AND decided_by_role IN ({_ROLE_VALUES}))",
@@ -249,7 +252,15 @@ class ApprovalGate(UUIDPrimaryKeyMixin, Base):
     # and for a gate decided before migration 053 ("role not recorded").
     decided_by_role: Mapped[str | None] = mapped_column(nullable=True)
     decision_payload: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # When the gate opened, for people to read and for how long it has waited.
+    # Never for order: the database's clock can step back. Order by
+    # opened_seq.
     requested_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True), nullable=False, server_default=func.now()
     )
+    # Migration 065: the order a run's gates opened in, numbered by the
+    # database at the insert. A run has one gate open at a time, so insert
+    # order is opening order. Compare it only between gates of one run; the
+    # numbers are shared by every run and gaps mean nothing.
+    opened_seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True), nullable=False)
     decided_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)

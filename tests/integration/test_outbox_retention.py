@@ -134,10 +134,10 @@ async def _waiting_run_with_gates(
 ) -> tuple[uuid.UUID, list[uuid.UUID], dict[uuid.UUID, uuid.UUID]]:
     """A waiting_for_human run with a current job (so the gate backstop
     considers it), with one gate per (status, requested_ago). Every decided
-    gate has its GateDecisionRecorded dispatched a month ago. Gates given the
-    same requested_ago get the same requested_at (one transaction, one
-    now()), so their id decides which is newest. Returns the run id, the gate
-    ids in the order given, and each decided gate's event id."""
+    gate has its GateDecisionRecorded dispatched a month ago. The gates open
+    in the order given, whatever their requested_ago, so the last is the
+    newest. Returns the run id, the gate ids in that order, and each decided
+    gate's event id."""
     email = f"retention-{uuid.uuid4().hex[:8]}@example.com"
     _registered, tender = await register_org_and_tender(email, f"{email} org", f"{email} tender")
     gate_ids = [uuid.uuid4() for _ in gates]
@@ -237,9 +237,9 @@ async def test_a_gate_decision_stays_while_its_run_waits_and_goes_once_it_does_n
 
 async def test_only_the_decision_for_the_gate_a_waiting_run_is_at_now_is_kept():
     """A waiting run keeps only its newest gate's decision, newest in the
-    gate backstop's own order (requested_at, then id), and that is exactly
-    the row list_waiting_runs_with_a_decided_gate reads. A decision for a gate
-    the run has already passed goes."""
+    gate backstop's own order (opened_seq), and that is exactly the row
+    list_waiting_runs_with_a_decided_gate reads. A decision for a gate the run
+    has already passed goes."""
     # A: two decided gates a day apart; the later one is where the run is.
     run_a, (a_passed, a_now), events_a = await _waiting_run_with_gates(
         ("approved", DAY * 2), ("approved", DAY)
@@ -248,9 +248,11 @@ async def test_only_the_decision_for_the_gate_a_waiting_run_is_at_now_is_kept():
     run_b, (b_passed, _b_pending), events_b = await _waiting_run_with_gates(
         ("approved", DAY * 2), ("pending", DAY)
     )
-    # C: two decided gates with the same requested_at: the larger id is newest.
-    run_c, gates_c, events_c = await _waiting_run_with_gates(("approved", DAY), ("approved", DAY))
-    c_now, c_passed = max(gates_c), min(gates_c)
+    # C: the clock stepped back, so the gate opened last has the earlier
+    # requested_at. It is still the newest.
+    run_c, (c_passed, c_now), events_c = await _waiting_run_with_gates(
+        ("approved", DAY), ("approved", DAY * 2)
+    )
 
     read_by_the_backstop = {(run_a, a_now), (run_c, c_now)}
     assert await _gates_the_backstop_reads(run_a, run_b, run_c) == read_by_the_backstop

@@ -247,7 +247,7 @@ def sign_off_sent_back(gates: Sequence[GateLike]) -> bool:
     """PR 60 (D19): whether any of the run's sign-offs was sent back. On a
     run with no outcome yet, or one that failed, this means a sign-off redo
     has started: the run is in it, or at its reopened sign-off. Any, not the
-    latest: the gates' order follows the clock, and nothing here needs it."""
+    latest: the order the gates opened in does not matter here."""
     return any(g.gate_type == "final_readiness" and g.status == "changes_requested" for g in gates)
 
 

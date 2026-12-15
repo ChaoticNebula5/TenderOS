@@ -237,7 +237,8 @@ describe("useLatestRunGate", () => {
 
   // PR 59: a review sent back stays as decided and opens again as a new gate
   // of the same type. The screen shows the reopened one, wherever the list
-  // puts it (the list is in requested_at order, a database clock's).
+  // puts it (the API lists gates in the order they opened; this hook does not
+  // rely on that).
   it.each([
     ["after", ["g-com", "g-com-sb1"]],
     ["before", ["g-com-sb1", "g-com"]],

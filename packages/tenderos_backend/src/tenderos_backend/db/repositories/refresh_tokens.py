@@ -144,7 +144,8 @@ class RefreshTokenRepository:
         re-run a `LIMIT ... FOR UPDATE` subquery once per outer row and
         delete more than the limit (that method's comment has the
         measurement). An expired row has nothing left to detect: its JWT is
-        expired too, so it is refused before any row is read.
+        expired too. For the few seconds security.TOKEN_CLOCK_LEEWAY still
+        accepts that JWT, its row is gone, so the answer is the same 401.
         """
         if batch_size < 1:
             raise ValueError("batch_size must be at least 1")

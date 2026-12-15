@@ -82,10 +82,13 @@ class GateRepository:
         return result.scalar_one_or_none()
 
     async def list_for_run(self, workflow_run_id: uuid.UUID) -> list[ApprovalGate]:
+        """The run's gates in the order they opened, so the last is the one
+        it reached last. By opened_seq, never by requested_at: that clock can
+        step back and put a later gate first."""
         result = await self._session.execute(
             select(ApprovalGate)
             .where(ApprovalGate.workflow_run_id == workflow_run_id)
-            .order_by(ApprovalGate.requested_at)
+            .order_by(ApprovalGate.opened_seq)
         )
         return list(result.scalars().all())
 

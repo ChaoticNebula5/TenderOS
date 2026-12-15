@@ -275,11 +275,19 @@ async def test_sign_off_send_back_through_the_real_graph():
     Picked at Team: talent runs again as the redo's own task, the Team review
     reopens (":sb-1", naming the sign-off), and nothing else before drafting
     reopens. Approving it goes on to drafting, the red team and readiness,
-    and the sign-off reopens (":sb-1"); approving that completes the run."""
+    and the sign-off reopens (":sb-1"); approving that completes the run.
+
+    Each reopened review is found by its key, never by its place in the
+    list: what this test is about is which reviews reopen."""
     registered, run = await _make_run()
     sign_off = await _run_to_sign_off(registered, run)
     async with UnitOfWork() as uow:
-        first_pass = [(g.gate_type, g.status) for g in await uow.gates.list_for_run(run.id)]
+        first_pass = {g.gate_type: g.gate_key for g in await uow.gates.list_for_run(run.id)}
+    team_again = f"{first_pass['resource_selection']}:sb-1"
+    sign_off_again = f"{sign_off.gate_key}:sb-1"
+
+    def reopened(gates) -> dict:
+        return {g.gate_key: g for g in gates if g.gate_key not in first_pass.values()}
 
     await gate_service.record_decision(
         gate_id=sign_off.id,
@@ -305,10 +313,10 @@ async def test_sign_off_send_back_through_the_real_graph():
     assert waiting.step == "awaiting_resource_selection"
     assert talent_redo is not None and talent_redo.status == "completed"
     assert others == [None, None, None]
-    new = gates[len(first_pass) :]
-    assert [(g.gate_type, g.status) for g in new] == [("resource_selection", "pending")]
-    [reopened_team] = new
-    assert reopened_team.gate_key.endswith(":sb-1")
+    new = reopened(gates)
+    assert {key: g.status for key, g in new.items()} == {team_again: "pending"}
+    reopened_team = new[team_again]
+    assert reopened_team.gate_type == "resource_selection"
     assert reopened_team.request_payload["reopened_from"] == str(sign_off.id)
 
     await _approve(registered, reopened_team)
@@ -316,13 +324,13 @@ async def test_sign_off_send_back_through_the_real_graph():
 
     async with UnitOfWork() as uow:
         gates = await uow.gates.list_for_run(run.id)
-    new = gates[len(first_pass) :]
-    assert [(g.gate_type, g.status) for g in new] == [
-        ("resource_selection", "approved"),
-        ("final_readiness", "pending"),
-    ]
-    reopened_sign_off = new[1]
-    assert reopened_sign_off.gate_key == f"{sign_off.gate_key}:sb-1"
+    new = reopened(gates)
+    assert {key: g.status for key, g in new.items()} == {
+        team_again: "approved",
+        sign_off_again: "pending",
+    }
+    reopened_sign_off = new[sign_off_again]
+    assert reopened_sign_off.gate_type == "final_readiness"
     assert reopened_sign_off.request_payload["reopened_from"] == str(sign_off.id)
     assert "kept_sections" in reopened_sign_off.request_payload
 

@@ -273,6 +273,66 @@ def test_me_rejects_an_unauthenticated_request(client: TestClient):
     assert response.status_code in (401, 403), response.text
 
 
+@pytest.mark.parametrize(("seconds_ahead", "status"), [(5, 200), (20, 401)])
+def test_an_access_token_issued_by_a_clock_slightly_ahead_is_accepted(
+    client: TestClient, register_actor, monkeypatch, seconds_ahead: int, status: int
+):
+    """The API's clock steps back after it issued a token: the token's `iat`
+    is now in the future. A few seconds is allowed, more is not."""
+    from tenderos_backend.core import security
+
+    _, user_id, _ = register_actor()
+    ahead = datetime.now(UTC) + timedelta(seconds=seconds_ahead)
+
+    class _ClockAhead(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return ahead
+
+    monkeypatch.setattr(security, "datetime", _ClockAhead)
+    token = security.create_access_token(uuid.UUID(user_id))
+
+    response = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+
+    assert response.status_code == status, response.text
+    if status == 200:
+        assert response.json()["user"]["id"] == user_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("seconds_past", "status"), [(5, 200), (20, 401)])
+async def test_a_logins_limit_moves_by_the_clock_leeway_and_no_further(
+    seconds_past: int, status: int
+):
+    """A login ends when its refresh family expires, which refresh reads from
+    the token alone, so the few seconds allowed on a token's times apply to
+    it too. The token here is a real, unused one, refused only for its age."""
+    from tenderos_backend.db.unit_of_work import UnitOfWork
+    from tenderos_backend.domain.services import auth_service
+
+    registered = await auth_service.register(
+        email=f"{uuid.uuid4()}@example.com",
+        password=_PASSWORD,
+        organization_name="Login Limit Org",
+        display_name="Test User",
+    )
+    async with UnitOfWork() as uow:
+        _row, token = await auth_service._issue_refresh_token(
+            uow,
+            registered.user.id,
+            uuid.uuid4(),
+            datetime.now(UTC) - timedelta(seconds=seconds_past),
+        )
+        await uow.commit()
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test", headers=WEB
+    ) as tab:
+        response = await tab.post("/auth/refresh", headers=_sends(token))
+
+    assert response.status_code == status, response.text
+
+
 def test_a_reused_refresh_token_is_refused_and_ends_the_family(client: TestClient, monkeypatch):
     """Through HTTP: after the grace window a spent token gets 401, and so
     does the newest token of its family, because reuse revoked it."""

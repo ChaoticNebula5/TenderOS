@@ -13,6 +13,15 @@ _hasher = PasswordHasher()
 
 TokenType = Literal["access", "refresh"]
 
+# How far a token's times may be off this process's clock. With none, a clock
+# that steps back makes the API refuse a token it issued a moment earlier,
+# because its `iat` is now in the future. 10 s is about six times the largest
+# step seen (1.62 s, the local Docker VM) and small against a 15-minute token.
+# PyJWT applies it to `iat`, `nbf` and `exp` alike, so a token also lives
+# this much longer; the one limit that moves is a login's 7 days, which
+# auth_service.refresh reads from `exp` alone.
+TOKEN_CLOCK_LEEWAY = timedelta(seconds=10)
+
 
 def hash_password(password: str) -> str:
     return _hasher.hash(password)
@@ -72,4 +81,8 @@ def hash_refresh_token(token: str) -> str:
 
 
 def decode_token(token: str) -> dict[str, object]:
-    return jwt.decode(token, settings.jwt_signing_key, algorithms=["HS256"])
+    """The token's claims, or a jwt.PyJWTError: a bad signature, an expired
+    token, or one not yet valid, each judged with TOKEN_CLOCK_LEEWAY."""
+    return jwt.decode(
+        token, settings.jwt_signing_key, algorithms=["HS256"], leeway=TOKEN_CLOCK_LEEWAY
+    )

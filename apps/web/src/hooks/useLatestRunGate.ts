@@ -87,9 +87,9 @@ export function useLatestRunGate(
 
   const pickGate = useCallback(
     // The latest of the chain: the highest send_back_number, a first
-    // opening (null) counting as 0. Never "the last in the list": the list
-    // is in the database's requested_at order, and a clock that steps back
-    // can put a reopened gate before the one it replaced.
+    // opening (null) counting as 0. The list is in the order the gates
+    // opened, so the last of this type is the same gate; the number says so
+    // without relying on that order.
     (gates: GateResponse[]) =>
       gates
         .filter((g) => g.gate_type === gateType)
