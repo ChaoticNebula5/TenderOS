@@ -422,11 +422,56 @@ export interface MeMembership {
   // PR 48: the organisation switcher labels each membership by name.
   organization_name: string;
   role: string;
+  // PR 67: what this role may do in this organisation, sorted by name. The
+  // api checks the role again on every request.
+  actions: PermissionAction[];
 }
 
 export interface MeResponse {
   user: UserResponse;
   memberships: MeMembership[];
+}
+
+// PR 67: every action name the api's role table uses (schemas/permissions.py;
+// tests/unit/test_permission_actions.py keeps the two equal). Names only:
+// which role may take which action comes from the api, never from here.
+export type PermissionAction =
+  | "approve_compliance"
+  | "approve_cost_budget"
+  | "build_submission_pack"
+  | "cancel_workflow_run"
+  | "create_bid"
+  | "decide_finding_resolution_gate"
+  | "edit_proposal"
+  | "final_readiness_approval"
+  | "generate_readiness"
+  | "manage_organization_knowledge"
+  | "manage_users_roles"
+  | "reground_claims"
+  | "resolve_commercial_finding"
+  | "resolve_redteam_finding"
+  | "review_requirements"
+  | "select_resource"
+  | "trigger_graph_projection"
+  | "upload_client_docs"
+  | "view_bid"
+  | "view_compliance_trace"
+  | "view_gates"
+  | "view_graph"
+  | "view_knowledge"
+  | "view_members"
+  | "view_personal_details"
+  | "view_pricing"
+  | "view_proposal_trace"
+  | "view_readiness"
+  | "view_submission_pack"
+  | "view_workflow";
+
+// PR 67: one row of GET /auth/role-permissions (every role, for any signed-in
+// person), kept in step with the api; no screen calls it yet.
+export interface RolePermissionsResponse {
+  role: string;
+  actions: PermissionAction[];
 }
 
 // PR 49: the answer to POST /organizations/{org_id}/memberships (adding a

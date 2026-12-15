@@ -470,6 +470,10 @@ READ_MATRIX: tuple[Read, ...] = (
         lambda w: f"/knowledge/import-batches/{w.batch_id}/holders",
         TALENT_LIBRARY,
     ),
+    # PR 67: every role with its actions. The same for every organization, so
+    # any signed-in person reads it (test_role_permissions.py has someone in
+    # no organization).
+    Read("GET", "/auth/role-permissions", lambda w: "/auth/role-permissions", ALL_ROLES),
 )
 
 # Reads with no row above, each with its reason.
@@ -514,6 +518,7 @@ AUTHORING_ACTION_EXCEPTIONS: dict[tuple[str, str], str] = {
 # Reads checked inside the route rather than by a permission dependency.
 CHECKED_IN_ROUTE: dict[tuple[str, str], str] = {
     ("GET", "/auth/me"): "no organization to check",
+    ("GET", "/auth/role-permissions"): "no organization to check; signed in is enough",
     ("GET", "/health/live"): "no organization to check",
     ("GET", "/health/ready"): "no organization to check",
     ("GET", "/metrics"): "no organization to check",

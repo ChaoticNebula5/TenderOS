@@ -4,6 +4,8 @@ from uuid import UUID
 from pydantic import AfterValidator, BaseModel, EmailStr
 from tenderos_backend.core.display_name import normalize_display_name
 
+from tenderos_api.schemas.permissions import PermissionAction
+
 # PR 48 (decision 3): a display name, under core/display_name.py's rule
 # (trimmed, 1 to 80 characters, no control character). One type for every
 # request that sets a name, so registration and PATCH /auth/me cannot differ;
@@ -53,6 +55,10 @@ class MeMembership(BaseModel):
     # PR 48: the organization switcher labels each membership by name.
     organization_name: str
     role: str
+    # PR 67: what this role may do in this organization, sorted by name, so a
+    # screen can hide a control that would answer 403. Every route still
+    # checks the role itself.
+    actions: list[PermissionAction]
 
 
 class MeResponse(BaseModel):

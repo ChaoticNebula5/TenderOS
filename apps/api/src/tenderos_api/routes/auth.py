@@ -1,6 +1,8 @@
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
+from tenderos_backend.core.enums import Role
 from tenderos_backend.db.models.user import User
+from tenderos_backend.domain.policies.rbac import actions_for
 from tenderos_backend.domain.services import auth_service
 
 from tenderos_api.dependencies import get_current_user
@@ -20,6 +22,7 @@ from tenderos_api.schemas.auth import (
     UpdateMeRequest,
     UserResponse,
 )
+from tenderos_api.schemas.permissions import PermissionAction, RolePermissionsResponse
 from tenderos_api.session_cookie import (
     clear_refresh_cookie,
     read_refresh_cookie,
@@ -110,17 +113,41 @@ async def _me_response(user: User) -> MeResponse:
     return MeResponse(
         user=UserResponse.model_validate(user, from_attributes=True),
         memberships=[
-            MeMembership(organization_id=m.organization_id, organization_name=name, role=m.role)
+            MeMembership(
+                organization_id=m.organization_id,
+                organization_name=name,
+                role=m.role,
+                actions=_permitted_actions(Role(m.role)),
+            )
             for m, name in memberships
         ],
     )
 
 
+def _permitted_actions(role: Role) -> list[PermissionAction]:
+    return [PermissionAction(action) for action in actions_for(role)]
+
+
 @router.get("/me", response_model=MeResponse)
 async def me(current_user: User = Depends(get_current_user)) -> MeResponse:
     """The signed-in user and their memberships, in the order they joined,
-    each with its organization's name (PR 48: the organization switcher)."""
+    each with its organization's name (PR 48: the organization switcher) and
+    the actions its role may take (PR 67)."""
     return await _me_response(current_user)
+
+
+# PR 67: for any signed-in person, not only an admin. The table is the same
+# for every organization and names no person, bid or price, so there is no
+# membership to check: someone in no organization may read it too.
+@router.get(
+    "/role-permissions",
+    response_model=list[RolePermissionsResponse],
+    dependencies=[Depends(get_current_user)],
+)
+async def role_permissions() -> list[RolePermissionsResponse]:
+    """Every role and the actions it may take, for the Organisation screen's
+    "What each role can do". Roles in the enum's order."""
+    return [RolePermissionsResponse(role=role, actions=_permitted_actions(role)) for role in Role]
 
 
 @router.patch("/me", response_model=MeResponse)

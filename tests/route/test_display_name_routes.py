@@ -54,9 +54,14 @@ def test_me_lists_memberships_with_organization_names(client: TestClient, regist
     body = client.get("/auth/me", headers=headers).json()
 
     assert body["user"]["display_name"] == "Route Test User"
-    assert body["memberships"] == [
-        {"organization_id": org_id, "organization_name": "Named Org", "role": "admin"}
-    ]
+    # PR 67: the fourth field, actions, is test_role_permissions.py's.
+    [membership] = body["memberships"]
+    del membership["actions"]
+    assert membership == {
+        "organization_id": org_id,
+        "organization_name": "Named Org",
+        "role": "admin",
+    }
 
 
 @pytest.mark.parametrize("display_name", ["", "   ", "y" * 81, "Asha\nRao"])
