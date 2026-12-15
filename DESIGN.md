@@ -785,18 +785,35 @@ screens keep theirs until rebuilt:
   is the useful part ("Upload failed (413): file is larger than the
   limit").
 - **Money is INR, through one shared formatter** (decision 5),
-  `apps/web/src/format/inr.ts`, on `Intl.NumberFormat('en-IN')`:
-  - `compact` for tables and cards: `₹1.20 Cr`, `₹45.0 L`, and below one
-    lakh the full figure;
-  - `full` for detail and anywhere an exact amount matters: `₹1,20,00,000`
-    (Indian digit grouping).
+  `formatInr` in `apps/web/src/format/inr.ts`:
+  - `words` in sentences, facts and cards: `₹96 crore`, `₹1.2 crore`,
+    `₹42 lakh`. At most two decimals, trailing zeros dropped, and the unit
+    chosen after rounding, so ₹99,99,999 is `₹1 crore` and never
+    "₹100 lakh". Never "Cr" or "L".
+  - `figures` in table columns, where amounts are compared:
+    `₹1,20,00,000` (Indian digit grouping), with paise only when the
+    amount is not whole.
+  - Below one lakh, always the full figure: `₹19,800`.
+  - It takes the API's decimal string and never a number, so no paise is
+    lost at the largest amounts.
   - An amount in another currency is never labelled with the rupee sign.
     Money written inside backend prose stays as the backend wrote it
     (decision 8).
-- **Dates:** `10 Oct 2026, 14:05` (en-IN), never a raw ISO string.
-  `formatDate` (`format/date.ts`) shows a timestamp in the viewer's own
-  zone, so an operator in India sees IST; `formatDay` shows a date-only
-  value with no clock time and no zone shift.
+- **Dates and times** (decision 22), through `apps/web/src/format/date.ts`,
+  never a raw ISO string:
+  - `formatDate`, an instant: always in IST, `18 Dec, 15:00`, with the year
+    when it is not the current year in IST (`22 Jan 2027, 15:00`). When the
+    viewer's browser is not set to Indian time, it ends in IST:
+    `18 Dec, 15:00 IST`.
+  - `formatDue`, a bid's due date: as above, or `18 Dec, time not set` when
+    the bid was given a date alone.
+  - `formatDaysLeft`, beside a due date: `18 days`, `1 day`, `due today`,
+    `overdue`, counted in IST calendar days. On the day itself it turns to
+    `overdue` when the due time comes, or when the day ends if no time was
+    set.
+  - `formatDay`, a date with no time: `31 Mar 2025`, always with the year.
+  - Month names are one fixed list of three letters, the server's own, so
+    September is `Sep` in every browser and never `Sept`.
 
 ## What the app will not do
 
@@ -849,9 +866,11 @@ in force are restated here with their numbers, because code cites them.
 4. **Newsreader scope (in force on today's screens):** page titles and
    empty-state headings only, and the wordmark is Archivo. Rebuilt screens
    follow Typography, which adds section and card titles.
-5. **INR (in force):** one shared formatter on `Intl.NumberFormat('en-IN')`
-   with `compact` (`₹1.20 Cr`) and `full` (`₹1,20,00,000`) modes; no new
-   dependency.
+5. **INR (in force, reworded for the canvas):** one shared formatter on
+   `Intl.NumberFormat('en-IN')`, with `words` (`₹1.2 crore`) for sentences,
+   facts and cards and `figures` (`₹1,20,00,000`) for table columns. The
+   `Cr` and `L` abbreviations are gone. Amounts stay decimal strings until
+   they are shown; no new dependency.
 6. **Gates (in force):** `rejected` is Failed and `changes_requested` is
    Blocked, mirroring the run's own coarse mapping, so a gate never
    disagrees with its run.
@@ -897,6 +916,10 @@ in force are restated here with their numbers, because code cites them.
     so a Hindi or Tamil bid name in a title gets Noto, not a system face,
     and their rules claim 300 to 600, so a title's weight 300 is drawn at
     300.
+22. **Every time is IST, for every viewer.** A deadline is an IST time, so
+    two people reading one screen must read the same hour. A viewer whose
+    browser is in another zone sees "IST" after the time. Days left count
+    IST calendar days, so the number changes at midnight in India.
 
 ## History
 

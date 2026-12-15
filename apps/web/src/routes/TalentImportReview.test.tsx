@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as apiClient from "../api/client";
 import type { ImportBatchResponse, ImportItemDetailResponse } from "../api/client";
+import { formatDate } from "../format/date";
 import { TalentImportReview } from "./TalentImportReview";
 
 // Restyle batch 6. Pins the DOM that full-flow.spec.ts :310-427 reads: the
@@ -347,7 +348,9 @@ describe("TalentImportReview (restyle batch 6)", () => {
     renderScreen();
     await openItems(user);
     expect(
-      within(itemsSection()).getByText(/^Resumes batch, created 10 Oct 2026/),
+      within(itemsSection()).getByText(
+        `Resumes batch, created ${formatDate("2026-10-10T08:00:00Z")}`,
+      ),
     ).toBeInTheDocument();
   });
 

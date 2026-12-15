@@ -1,40 +1,141 @@
-// The one date-time formatter (DESIGN.md Copy rules: "10 Oct 2026, 14:05",
-// en-IN, never a raw ISO string).
+// The one set of date formatters (DESIGN.md Copy rules, "Dates"). Never a raw
+// ISO string on screen.
 //
-// Timezone: the viewer's local zone by default - Intl uses the browser's
-// zone when timeZone is undefined, so an operator in Mumbai sees IST and
-// one abroad sees their own clock. `timeZone` is injectable (any IANA name,
-// e.g. "Asia/Kolkata", "UTC") so tests are deterministic on any machine.
+// Every time is shown in IST, whoever is looking, because a bid's deadline is
+// an IST time and two people reading one screen must read the same hour:
+// "18 Dec, 15:00", with the year when it is not the current year in IST. A
+// viewer whose browser is in another zone also sees " IST" after the time.
 //
-// null, undefined, and anything that does not parse to a real date
-// return "-", the screens' existing placeholder for a missing value.
+// null, undefined, and anything that does not parse to a real date return
+// "-", the screens' placeholder for a missing value.
+//
+// `now` and `viewerZone` default to the clock and the browser. They are
+// parameters so a test does not depend on the day or the machine it runs on.
 
 const PLACEHOLDER = "-";
 
-export function formatDate(value: string | Date | null | undefined, timeZone?: string): string {
-  if (value === null || value === undefined || value === "") return PLACEHOLDER;
+// The server's own list (readiness sentences, the submission pack). Not Intl's
+// names: en-IN gives "Sept" in Chromium, and another browser's locale data can
+// differ again.
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// Both IANA names for India. Browsers still report the older one.
+const IST_NAMES = new Set(["Asia/Kolkata", "Asia/Calcutta"]);
+
+// India has kept no daylight saving since 1945, so IST is always +05:30.
+const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export interface DateView {
+  now?: Date;
+  viewerZone?: string;
+}
+
+function parsed(value: string | Date | null | undefined): Date | null {
+  if (value === null || value === undefined || value === "") return null;
   const date = value instanceof Date ? value : new Date(value);
-  if (Number.isNaN(date.getTime())) return PLACEHOLDER;
-  return new Intl.DateTimeFormat("en-IN", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone,
-  }).format(date);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function browserZone(): string {
+  return new Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+// The same moment moved by India's offset, so that its UTC fields (getUTCDate,
+// getUTCHours and so on) read as the calendar and the clock in India. Only for
+// reading those fields; it is not the instant any more.
+function inIst(date: Date): Date {
+  return new Date(date.getTime() + IST_OFFSET_MS);
+}
+
+// "18 Dec", or "18 Dec 2027" when that is not this year in IST.
+function istDayText(date: Date, now: Date): string {
+  const ist = inIst(date);
+  const day = `${ist.getUTCDate()} ${MONTHS[ist.getUTCMonth()]}`;
+  const year = ist.getUTCFullYear();
+  return year === inIst(now).getUTCFullYear() ? day : `${day} ${year}`;
+}
+
+// "15:00", on a 24-hour clock with midnight as "00:00".
+function istTimeText(date: Date): string {
+  const ist = inIst(date);
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${two(ist.getUTCHours())}:${two(ist.getUTCMinutes())}`;
+}
+
+/** An instant: "18 Dec, 15:00", or "18 Dec, 15:00 IST" for a viewer elsewhere. */
+export function formatDate(
+  value: string | Date | null | undefined,
+  { now = new Date(), viewerZone = browserZone() }: DateView = {},
+): string {
+  const date = parsed(value);
+  if (date === null) return PLACEHOLDER;
+  const zone = IST_NAMES.has(viewerZone) ? "" : " IST";
+  return `${istDayText(date, now)}, ${istTimeText(date)}${zone}`;
+}
+
+/**
+ * A bid's due date, from submission_due_at and due_time_set. A due date given
+ * without a time is stored as the last second of its IST day, an hour nobody
+ * chose, so it reads "18 Dec, time not set" and never "23:59".
+ */
+export function formatDue(
+  dueAt: string | null | undefined,
+  timeSet: boolean | undefined,
+  view: DateView = {},
+): string {
+  if (timeSet === true) return formatDate(dueAt, view);
+  const date = parsed(dueAt);
+  if (date === null) return PLACEHOLDER;
+  return `${istDayText(date, view.now ?? new Date())}, time not set`;
+}
+
+function istDayNumber(date: Date): number {
+  return Math.floor(inIst(date).getTime() / DAY_MS);
+}
+
+/**
+ * How many IST calendar days from today to the due date: 0 on the day itself,
+ * negative after it, null when there is no due date. Midnight in India is what
+ * changes the number, not 24 hours.
+ */
+export function daysLeft(dueAt: string | null | undefined, now: Date = new Date()): number | null {
+  const date = parsed(dueAt);
+  return date === null ? null : istDayNumber(date) - istDayNumber(now);
+}
+
+/**
+ * The words beside a due date: "18 days", "1 day", "due today", "overdue".
+ * On the day itself a bid with a time is overdue once that time has come; one
+ * without a time is due until the day ends. null when there is no due date,
+ * so the caller shows nothing.
+ *
+ * "overdue" says only that the deadline has passed. TenderOS does not know
+ * whether a signed-off bid was uploaded, so a screen that shows signed-off or
+ * closed bids decides whether to show these words at all.
+ */
+export function formatDaysLeft(
+  dueAt: string | null | undefined,
+  timeSet: boolean | undefined,
+  now: Date = new Date(),
+): string | null {
+  const due = parsed(dueAt);
+  const days = daysLeft(dueAt, now);
+  if (due === null || days === null) return null;
+  const timeHasCome = timeSet === true && now.getTime() >= due.getTime();
+  if (days < 0 || (days === 0 && timeHasCome)) return "overdue";
+  if (days === 0) return "due today";
+  return days === 1 ? "1 day" : `${days} days`;
 }
 
 // A calendar date with no time ("2025-03-31" -> "31 Mar 2025"): the
 // backend's `date` columns (e.g. knowledge_items.valid_until,
 // employees.availability_as_of, a certification row's expiry date).
 //
-// Not formatDate: `new Date("2025-03-31")` is midnight UTC, so formatting
-// it in the viewer's zone shows the 30th anywhere west of UTC, and adds a
-// clock time the value never had. This one reads the three numbers itself
-// and formats them in UTC, so the day printed is the day stored, in every
-// zone. Batch 6, decided at plan review.
+// Not formatDate: that reads "2025-03-31" as midnight UTC and would print a
+// clock time, 05:30, that the value never had. This one prints the three
+// numbers it was given, so the day shown is the day stored, in every zone, and
+// it always shows the year.
 //
 // Only a strict YYYY-MM-DD that names a real day is accepted ("2025-02-30"
 // is rejected, where `new Date` would roll it to 2 March); anything else -
@@ -54,10 +155,5 @@ export function formatDay(value: string | null | undefined): string {
   ) {
     return PLACEHOLDER;
   }
-  return new Intl.DateTimeFormat("en-IN", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(date);
+  return `${day} ${MONTHS[month - 1]} ${year}`;
 }
