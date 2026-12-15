@@ -1,10 +1,19 @@
-import { cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AuthContext } from "../auth/authContextValue";
 import { membership, person } from "../auth/testPeople";
+import { expectBusy } from "../components/ui/testBusy";
 import { AppShell, PageContent } from "./AppShell";
 
 // The menu's own behaviour, in the real header with a stand-in session. What a
@@ -37,6 +46,15 @@ function Page() {
   );
 }
 
+// The browser's own Back and Forward: no press lands on the page, so focus
+// stays where it was.
+let travel: (steps: number) => void = () => {};
+function Browser() {
+  const navigate = useNavigate();
+  travel = (steps) => act(() => void navigate(steps));
+  return null;
+}
+
 function setUp({
   memberships = [FIRST],
   organizationId = "org-1",
@@ -51,6 +69,7 @@ function setUp({
   const selectOrganization = vi.fn();
   render(
     <MemoryRouter initialEntries={["/before", path]}>
+      <Browser />
       <AuthContext.Provider
         value={{
           meResponse: person({ display_name: "Asha Rao" }, memberships),
@@ -187,6 +206,52 @@ describe("the account menu", () => {
   });
 });
 
+describe("the account menu when the page changes under it", () => {
+  const isOpen = () => accountButton().getAttribute("aria-expanded") === "true";
+
+  it("closes on Back and on Forward, and focus inside it goes to its button", async () => {
+    const { user } = setUp({ path: "/talent" });
+    for (const [steps, where] of [
+      [-1, "at /before"],
+      [1, "at /talent"],
+    ] as const) {
+      await user.click(accountButton());
+      await user.tab();
+      expect(screen.getByRole("button", { name: "System" })).toHaveFocus();
+
+      travel(steps);
+
+      expect(screen.getByText(where)).toBeInTheDocument();
+      expect(isOpen()).toBe(false);
+      expect(accountButton()).toHaveFocus();
+    }
+  });
+
+  it("leaves focus alone when it was not in the menu", async () => {
+    const { user } = setUp({ path: "/talent" });
+    await user.click(accountButton());
+    (document.activeElement as HTMLElement).blur();
+
+    travel(-1);
+
+    expect(isOpen()).toBe(false);
+    expect(document.body).toHaveFocus();
+  });
+
+  it("closes on Back after an organisation was chosen, which itself leaves it open", async () => {
+    const { user } = setUp({ memberships: [FIRST, SECOND], path: "/talent" });
+    await user.click(accountButton());
+    await user.selectOptions(organizationList(), "org-2");
+    expect(screen.getByText("at /")).toBeInTheDocument();
+    expect(isOpen()).toBe(true);
+
+    travel(-1);
+
+    expect(screen.getByText("at /talent")).toBeInTheDocument();
+    expect(isOpen()).toBe(false);
+  });
+});
+
 describe("the organisation list in the menu", () => {
   it("is not there for a person in one organisation", async () => {
     const { user } = setUp();
@@ -244,11 +309,12 @@ describe("Sign out in the menu", () => {
 
     await user.click(screen.getByRole("button", { name: "Sign out" }));
     expect(logout).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: "Signing out..." })).toBeDisabled();
+    expectBusy(screen.getByRole("button", { name: "Signing out..." }));
+    expect(screen.getByRole("button", { name: "Signing out..." })).toHaveFocus();
 
     await user.keyboard("{Escape}");
     await user.click(accountButton());
-    expect(screen.getByRole("button", { name: "Signing out..." })).toBeDisabled();
+    expectBusy(screen.getByRole("button", { name: "Signing out..." }));
 
     finish();
     expect(await screen.findByRole("button", { name: "Sign out" })).toBeEnabled();

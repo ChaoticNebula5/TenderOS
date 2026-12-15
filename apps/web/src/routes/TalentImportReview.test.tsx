@@ -9,6 +9,7 @@ import type {
   ImportItemDetailResponse,
   ImportItemFieldChange,
 } from "../api/client";
+import { expectBusy } from "../components/ui/testBusy";
 import { formatDate } from "../format/date";
 import { TalentImportReview } from "./TalentImportReview";
 
@@ -424,8 +425,7 @@ describe("plan item 122: a failed resume says why and can be retried", () => {
     const batchReads = listImportBatches.mock.calls.length;
     await user.click(within(row).getByRole("button", { name: "Retry" }));
     expect(retryImportItem).toHaveBeenCalledWith("i4");
-    expect(within(row).getByRole("button", { name: "Retry" })).toHaveAttribute("aria-busy", "true");
-    expect(within(row).getByRole("button", { name: "Retry" })).toBeDisabled();
+    expectBusy(within(row).getByRole("button", { name: "Retry" }));
 
     listImportItems.mockResolvedValue([NEEDS_REVIEW, { ...FAILED_RESUME, status: "pending" }]);
     finish({ ...FAILED_RESUME, status: "pending", error_code: null, error_message: null });

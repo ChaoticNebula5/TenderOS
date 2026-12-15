@@ -190,7 +190,7 @@ describe("propertyValue", () => {
   it("names status values through their family, by key or by node label", () => {
     expect(propertyValue("status", "partially_compliant", ["Compliance"])).toEqual({
       kind: "text",
-      text: "Partly compliant",
+      text: "Partly met",
     });
     expect(propertyValue("grounding_status", "needs_review")).toEqual({
       kind: "text",

@@ -194,7 +194,7 @@ describe("GraphExplorer (restyle batch 5)", () => {
       d.querySelector("dd")!.textContent,
     ]);
     expect(rows).toEqual([
-      ["Status", "Partly compliant"],
+      ["Status", "Partly met"],
       ["Human approved", "No"],
       ["Confidence", "90%"],
       ["Id", "c-1"],

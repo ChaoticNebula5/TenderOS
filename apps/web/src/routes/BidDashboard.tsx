@@ -52,7 +52,7 @@ export function BidDashboard() {
   // "Talent library" moved to the top bar (AppShell, "Talent"). One
   // "Create bid" only - the empty state points at it rather than repeating it.
   return (
-    <main>
+    <main className="old-density">
       <div className="dashboard__header">
         <h1>Bids</h1>
         <Link to="/tenders/new" className={buttonClassName("primary")}>

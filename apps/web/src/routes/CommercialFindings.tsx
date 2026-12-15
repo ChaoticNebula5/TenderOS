@@ -184,7 +184,7 @@ export function CommercialFindings() {
   const gateFirst = gate?.status === "pending";
 
   return (
-    <main>
+    <main className="old-density">
       <h1>Commercial findings</h1>
 
       {error && (
@@ -273,8 +273,8 @@ export function CommercialFindings() {
                 >
                   <td>{humanize(finding.finding_type)}</td>
                   <td>
-                    {/* DESIGN.md:296-299: resolved shows "Resolved" whatever
-                        the severity; open shows its severity badge. */}
+                    {/* DESIGN.md, "Status mapping": resolved shows "Resolved"
+                        whatever the severity; open shows its severity badge. */}
                     <StatusBadge {...describeFinding(finding.resolved, finding.severity)} />
                   </td>
                   <td className="findings__note">

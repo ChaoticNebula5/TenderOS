@@ -3,13 +3,14 @@ import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // Motion is for people who have not asked for less of it (DESIGN.md,
-// Accessibility). This reads every stylesheet under src and fails on a
-// transition or an animation outside a
+// Accessibility). This reads every stylesheet under src, and the gallery's
+// under kit, and fails on a transition or an animation outside a
 // `@media (prefers-reduced-motion: no-preference)` block. e2e/support/checks.ts
 // checks the same thing on the running page, on the screens it knows; this
 // covers the styles no test happens to draw.
 
-const SRC = join(process.cwd(), "src");
+const WEB = process.cwd();
+const FOLDERS = ["src", "kit"];
 const MOTION = /^(?:-webkit-)?(?:transition|animation)(?:-[a-z-]+)?$/i;
 
 function stripComments(css: string): string {
@@ -67,12 +68,13 @@ function cssFiles(folder: string): string[] {
 
 describe("motion in the stylesheets", () => {
   it("sits inside a prefers-reduced-motion: no-preference block, in every file", () => {
-    const files = cssFiles(SRC);
-    // Read from the real folder: an empty list would pass.
-    expect(files.map((path) => relative(SRC, path).replace(/\\/g, "/"))).toContain("index.css");
+    const files = FOLDERS.flatMap((folder) => cssFiles(join(WEB, folder)));
+    const name = (path: string) => relative(WEB, path).replace(/\\/g, "/");
+    // Read from the real folders: an empty list would pass.
+    expect(files.map(name)).toEqual(expect.arrayContaining(["src/index.css", "kit/kit.css"]));
 
     const found = files.flatMap((path) =>
-      unguardedMotion(readFileSync(path, "utf8")).map((line) => `${relative(SRC, path)}: ${line}`),
+      unguardedMotion(readFileSync(path, "utf8")).map((line) => `${name(path)}: ${line}`),
     );
     expect(found).toEqual([]);
   });

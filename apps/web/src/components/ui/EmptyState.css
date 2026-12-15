@@ -1,23 +1,29 @@
-/* Empty state - Newsreader heading (One Serif Rule allows it here, DESIGN.md
-   Typography), one body sentence in ink-2, optional action. */
+/* Empty state (DESIGN.md, "Empty, loading and error states"). */
 
 .empty-state {
-  margin: var(--space-6) 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 40px var(--space-5);
+  border: 1.5px dashed var(--rule);
+  border-radius: var(--radius-card);
+  text-align: center;
 }
 
 .empty-state__title {
-  margin: 0 0 var(--space-2);
+  margin: 0;
   font-family: var(--font-display);
-  font-size: var(--text-section);
-  font-weight: 300;
-  line-height: var(--leading-section);
+  font-size: var(--display-xs);
+  font-weight: var(--display-xs-weight);
+  line-height: 1.3;
 }
 
 .empty-state__body {
   margin: 0;
-  color: var(--ink-2);
+  color: var(--ink-3);
 }
 
 .empty-state__action {
-  margin-top: var(--space-4);
+  margin-top: var(--space-3);
 }

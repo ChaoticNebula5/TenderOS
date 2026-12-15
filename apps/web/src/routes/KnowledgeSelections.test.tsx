@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as apiClient from "../api/client";
 import type { KnowledgeItemResponse, KnowledgeSelectionResponse } from "../api/client";
+import { expectBusy, expectFree } from "../components/ui/testBusy";
 import { KnowledgeSelections } from "./KnowledgeSelections";
 
 // Restyle batch 4. Pins the impact-preview DOM that full-flow.spec.ts
@@ -165,12 +166,12 @@ describe("KnowledgeSelections (restyle batch 4)", () => {
 
     const button = await screen.findByRole("button", { name: "Preview impact" });
     await user.click(button);
-    expect(button).toHaveAttribute("aria-busy", "true");
-    expect(button).toBeDisabled();
+    // This screen passes disabled as well: busy wins, so focus stays.
+    expectBusy(button);
+    expect(button).toHaveFocus();
     expect(screen.getByText("Loading...")).toBeInTheDocument();
     resolve(ROWS);
-    await waitFor(() => expect(button).toBeEnabled());
-    expect(button).not.toHaveAttribute("aria-busy");
+    await waitFor(() => expectFree(button));
   });
 
   it("shows the empty state only after the library answers empty", async () => {

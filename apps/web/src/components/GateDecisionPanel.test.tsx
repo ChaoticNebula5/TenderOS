@@ -15,6 +15,7 @@ import type {
 import * as apiClient from "../api/client";
 import { formatDate } from "../format/date";
 import { GateDecisionPanel } from "./GateDecisionPanel";
+import { expectBusy } from "./ui/testBusy";
 
 // Real ApiError class preserved, only decideGate mocked - GateDecisionPanel
 // does `err instanceof ApiError`, which breaks silently (falls to the
@@ -217,7 +218,7 @@ describe("GateSummary - each gate_type renders its own typed fields", () => {
 
   it("final_readiness - not ready, shows its blocker message", () => {
     render(<GateDecisionPanel gate={finalReadinessGate({ ready: false })} onDecided={vi.fn()} />);
-    expect(screen.getByText("Not ready")).toHaveClass("status-badge--blocked");
+    expect(screen.getByText("Not ready")).toHaveClass("status-badge--failed");
     expect(screen.getByText("REQ-001 has no resolved compliance decision.")).toBeInTheDocument();
   });
 
@@ -967,7 +968,7 @@ describe("restyle batch 3: status, decided line, busy state", () => {
     ).toBeInTheDocument();
   });
 
-  it("while a decision is in flight: the clicked button is aria-busy and all three are disabled", async () => {
+  it("while a decision is in flight: the clicked button is busy and keeps focus, and the other two are disabled", async () => {
     const user = userEvent.setup();
     let resolve: (gate: ComplianceReviewGateResponse) => void = () => {};
     decideGate.mockReturnValue(
@@ -981,14 +982,15 @@ describe("restyle batch 3: status, decided line, busy state", () => {
     await user.type(screen.getByLabelText("Notes (optional)"), "check the ISO entry");
     await user.click(screen.getByRole("button", { name: "Request changes" }));
 
-    expect(screen.getByRole("button", { name: "Request changes" })).toHaveAttribute(
-      "aria-busy",
-      "true",
-    );
+    const pressed = screen.getByRole("button", { name: "Request changes" });
+    expectBusy(pressed);
+    expect(pressed).toHaveFocus();
     expect(screen.getByRole("button", { name: "Approve" })).not.toHaveAttribute("aria-busy");
-    for (const name of ["Approve", "Request changes", "Reject"]) {
+    for (const name of ["Approve", "Reject"]) {
       expect(screen.getByRole("button", { name })).toBeDisabled();
     }
+    await user.click(pressed);
+    expect(decideGate).toHaveBeenCalledTimes(1);
 
     await act(async () => resolve(complianceReviewGate()));
     expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();

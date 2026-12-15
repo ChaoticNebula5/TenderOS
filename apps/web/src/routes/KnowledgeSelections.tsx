@@ -152,7 +152,7 @@ export function KnowledgeSelections() {
   const summary = impact !== null ? impactSummaryText(impact) : null;
 
   return (
-    <main>
+    <main className="old-density">
       <h1>Company knowledge selections</h1>
 
       {error && (

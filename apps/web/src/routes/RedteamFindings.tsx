@@ -172,7 +172,7 @@ export function RedteamFindings() {
   const gateFirst = gate?.status === "pending";
 
   return (
-    <main>
+    <main className="old-density">
       <h1>Red-team findings</h1>
 
       {error && (

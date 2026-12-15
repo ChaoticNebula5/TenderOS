@@ -475,7 +475,7 @@ export function TalentImportReview() {
   );
 
   return (
-    <main>
+    <main className="old-density">
       <h1>Talent import and review queue</h1>
 
       {error && (

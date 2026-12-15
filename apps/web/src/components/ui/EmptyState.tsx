@@ -1,15 +1,12 @@
 import type { ReactNode } from "react";
 import "./EmptyState.css";
 
-// The one empty state (DESIGN.md Components, "Empty, loading and error
-// states"): a Newsreader heading, one sentence saying what will fill this
-// space, and optionally the action that does it.
+// The one empty state (DESIGN.md, "Empty, loading and error states"): what
+// will be here, in a dashed box where it will be, and the action that puts it
+// there, if there is one.
 //
-// The heading is a <p> styled as a heading, not an <h2>/<h3>: the E2E finds
-// gate panels and blocker lists by heading text and sibling position
-// (full-flow.spec.ts (gatePanel()), step 13, readiness), and an extra heading inside a screen's
-// <main> is one more thing those locators could hit. The screen's own <h1>
-// stays the page's real heading.
+// The title is a <p> styled as a heading, not an <h2>: the list's own heading
+// is above it already, and specs on the old screens find parts by heading.
 
 interface EmptyStateProps {
   title: string;

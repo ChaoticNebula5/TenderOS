@@ -11,16 +11,21 @@ interface IconProps {
   className?: string;
 }
 
-function Svg({ className, children }: IconProps & { children: ReactNode }) {
+function Svg({
+  className,
+  grid = 16,
+  strokeWidth = 1.6,
+  children,
+}: IconProps & { grid?: number; strokeWidth?: number; children: ReactNode }) {
   return (
     <svg
       className={className}
-      viewBox="0 0 16 16"
+      viewBox={`0 0 ${grid} ${grid}`}
       width="1em"
       height="1em"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.6"
+      strokeWidth={strokeWidth}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -99,6 +104,24 @@ export function InfoIcon(props: IconProps) {
       <circle cx="8" cy="8" r="6.5" />
       <path d="M8 7.2v4" />
       <path d="M8 4.8v.1" />
+    </Svg>
+  );
+}
+
+// For a button's words, not a status: New bid, and Review. Drawn on a 24-unit
+// grid, as on the design.
+export function PlusIcon(props: IconProps) {
+  return (
+    <Svg {...props} grid={24} strokeWidth={2}>
+      <path d="M12 5v14M5 12h14" />
+    </Svg>
+  );
+}
+
+export function ArrowIcon(props: IconProps) {
+  return (
+    <Svg {...props} grid={24} strokeWidth={2}>
+      <path d="M5 12h14M13 6l6 6-6 6" />
     </Svg>
   );
 }

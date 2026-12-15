@@ -86,7 +86,7 @@ export function Login() {
   // same mode again - a no-op, as clicking a disabled one was.
   return (
     <div className="page">
-      <main className="login">
+      <main className="old-density login">
         <h1 className="wordmark wordmark--title">TenderOS</h1>
         <div className="action-row login__modes">
           <Button

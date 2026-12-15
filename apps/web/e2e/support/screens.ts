@@ -14,7 +14,14 @@ import type { SignedInAs } from "./people.js";
 //   "<state>") at the moment the path gets there. screens.test.ts fails if
 //   the call is missing.
 
+//
+// The component gallery's pages (kit/) are at the end. They are checked as
+// screens are, and are not part of the app.
+
 export const HARNESS_SPEC = "harness.spec.ts";
+
+// Where the specs find the gallery (support/kit.ts).
+export const KIT_FOLDER = "/__kit__/";
 
 export type ScreenState = {
   id: string;
@@ -44,6 +51,9 @@ export type Screen = {
   // Who harness.spec.ts signs in first: a new person in this many
   // organisations, all of them empty. Left out: no one.
   signedInAs?: SignedInAs;
+  // For a gallery page that shows something busy, which never finishes: do not
+  // wait for it to.
+  staysBusy?: true;
   states: ScreenState[];
   exceptions: ScreenException[];
 };
@@ -82,6 +92,27 @@ const emptyTalentTable = (state: string): ScreenException => ({
     "It is the old screen's own table, not the header, and goes when Talent is rebuilt.",
   approved: "2026-12-15",
 });
+
+// One page of the gallery, as it opens.
+function kitPage(part: string, heading: string, stops: string[], more?: Partial<Screen>): Screen {
+  return {
+    id: `kit-${part}`,
+    name: `Gallery, ${heading}`,
+    path: `${KIT_FOLDER}?part=${part}`,
+    heading,
+    skipLink: null,
+    states: [{ id: "every-state", checkedBy: HARNESS_SPEC, stops }],
+    exceptions: [],
+    ...more,
+  };
+}
+
+// The gallery's confirm that is busy, and the one that was refused.
+const CONFIRMS_SHOWN = [
+  'button "Removing..." [disabled]',
+  'button "Not now"',
+  'button "Run again"',
+];
 
 export const SCREENS: Screen[] = [
   {
@@ -195,6 +226,77 @@ export const SCREENS: Screen[] = [
     ],
     exceptions: [emptyTalentTable("menu-closed"), emptyTalentTable("menu-open")],
   },
+  // The gallery, in the order of kit/parts.ts. A busy button is a Tab stop, and
+  // one that is off is not.
+  kitPage(
+    "button",
+    "Buttons",
+    [
+      'button "Approve"',
+      'button "Approving..." [disabled]',
+      'button "Add"',
+      'button "Adding..." [disabled]',
+      'button "Remove"',
+      'button "Removing..." [disabled]',
+      'button "Keep mine"',
+      'button "Keeping..." [disabled]',
+      'button "Sign out"',
+      'button "Signing out..." [disabled]',
+      'button "Review"',
+      'link "New bid"',
+    ],
+    { staysBusy: true },
+  ),
+  kitPage("pill", "Pills", []),
+  kitPage("card", "Cards", ['button "Add"']),
+  kitPage("field", "Fields", [
+    'textbox "Name"',
+    'textbox "Organisation"',
+    'textbox "Email"',
+    'textbox "Work email" [invalid]',
+    'combobox "Role"',
+    'combobox "Second role"',
+    'combobox "Third role" [invalid]',
+    'textbox "Note"',
+    'textbox "Reason"',
+    'textbox "What should change" [invalid]',
+  ]),
+  kitPage("chip", "Chips and segmented controls", [
+    'button "Open" [pressed]',
+    'button "Closed"',
+    'button "All"',
+    'button "System" [pressed]',
+    'button "Light"',
+    'button "Dark"',
+  ]),
+  kitPage("notice", "Notices", ['link "the compliance matrix"']),
+  kitPage("confirm", "Confirm", [], {
+    staysBusy: true,
+    states: [
+      {
+        id: "working-and-refused",
+        checkedBy: HARNESS_SPEC,
+        stops: [...CONFIRMS_SHOWN, 'button "Remove Priya"'],
+      },
+      {
+        id: "asking",
+        checkedBy: HARNESS_SPEC,
+        reach: async (page) => {
+          await page.getByRole("button", { name: "Remove Priya" }).click();
+          await page.getByRole("group", { name: "Remove Priya Nair?" }).waitFor();
+        },
+        stops: [
+          ...CONFIRMS_SHOWN,
+          'button "Remove Priya"',
+          'button "Keep them"',
+          'button "Remove"',
+        ],
+      },
+    ],
+  }),
+  kitPage("empty", "Empty states", ['button "New bid"']),
+  kitPage("loading", "Loading", [], { staysBusy: true }),
+  kitPage("bar", "Tally and phase bar", []),
 ];
 
 export function findState(screenId: string, stateId: string): [Screen, ScreenState] {

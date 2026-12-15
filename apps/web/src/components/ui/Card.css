@@ -1,0 +1,26 @@
+/* Card (DESIGN.md, "Card"). What is in it sits in one column; a card that needs
+   another layout passes a class of its own. */
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border: 1px solid var(--rule-2);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.card__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--display-xs);
+  font-weight: var(--display-xs-weight);
+  line-height: var(--display-xs-leading);
+  letter-spacing: var(--display-xs-tracking);
+}
+
+.card p {
+  margin: 0;
+}

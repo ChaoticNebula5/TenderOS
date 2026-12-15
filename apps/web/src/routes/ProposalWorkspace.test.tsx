@@ -10,6 +10,7 @@ import type {
   ProposalClaimTraceResponse,
   ProposalSectionResponse,
 } from "../api/client";
+import { expectBusy } from "../components/ui/testBusy";
 import { ProposalWorkspace } from "./ProposalWorkspace";
 
 // Restyle batch 5. Pins the DOM full-flow.spec.ts reads on /proposal:
@@ -291,19 +292,19 @@ describe("ProposalWorkspace (Phase 4 Stage 2, async generation)", () => {
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
     await waitFor(() => expect(getOperation).toHaveBeenCalledTimes(1));
     // Accepted and running: busy, and no "Generate proposal" button to find.
-    expect(screen.getByRole("button", { name: "Generating..." })).toBeDisabled();
+    expectBusy(screen.getByRole("button", { name: "Generating..." }));
     expect(screen.queryByRole("button", { name: "Generate proposal" })).toBeNull();
     expect(listProposalSections).toHaveBeenCalledTimes(1);
 
     // Finished: the re-read starts, the button is still busy.
     pushStatus();
     await waitFor(() => expect(listProposalSections).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole("button", { name: "Generating..." })).toBeDisabled();
+    expectBusy(screen.getByRole("button", { name: "Generating..." }));
 
     // Sections answered, claims not yet: still busy.
     resolveSections([section("s1")]);
     await screen.findByRole("heading", { name: "Section s1" });
-    expect(screen.getByRole("button", { name: "Generating..." })).toBeDisabled();
+    expectBusy(screen.getByRole("button", { name: "Generating..." }));
 
     // Claims answered: only now is the button released, with the section and
     // its claim rows already on screen.
@@ -336,7 +337,7 @@ describe("ProposalWorkspace (Phase 4 Stage 2, async generation)", () => {
       .mockResolvedValueOnce(operation("succeeded"));
     renderScreen();
 
-    expect(await screen.findByRole("button", { name: "Generating..." })).toBeDisabled();
+    expectBusy(await screen.findByRole("button", { name: "Generating..." }));
     expect(getActiveOperation).toHaveBeenCalledWith("t1", "proposal_generation");
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
     expect(mintOperationEventsTicket).toHaveBeenCalledWith("op-1");

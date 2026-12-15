@@ -1,0 +1,17 @@
+/* Loading lines, the last one shorter, as a paragraph ends. */
+
+.skeleton-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.skeleton-lines__line {
+  height: 12px;
+  border-radius: var(--radius-slip);
+  background: var(--rule-2);
+}
+
+.skeleton-lines__line:last-child {
+  width: 60%;
+}

@@ -115,14 +115,15 @@ components:
 
 # Design System: TenderOS operator app
 
-> **Status: the colour tokens, the themes, the header with its account menu
-> and this record are built; the screens under the header are not yet
-> redesigned.** `apps/web/src/styles/tokens.css` holds every value below,
-> in light and dark, and the app follows the system setting unless a person
-> chooses a theme. Every screen that exists today is recoloured through the
-> transition names (see "In transition"), not redesigned: apart from the
-> page's width and margins outside a bid, its layout, density, markup and
-> copy are as they were. Each component and screen
+> **Status: the colour tokens, the themes, the header with its account
+> menu, the first shared components and this record are built; the screens
+> under the header are not yet redesigned.** `apps/web/src/styles/tokens.css`
+> holds every value below, in light and dark, and the app follows the system
+> setting unless a person chooses a theme. Every screen that exists today is
+> recoloured through the transition names (see "In transition"), not
+> redesigned: its layout, density and markup are as they were, apart from
+> the page's width and margins outside a bid. It does use the new button
+> colours, notices, empty states and status words. Each component and screen
 > below is marked **built** or **not yet built**. Nothing marked "not yet
 > built" may be described anywhere as if it exists (Copy rules).
 >
@@ -217,8 +218,8 @@ Each has a soft fill for the ground of its pill: `--amber-soft` (light
 10%, dark 20%), `--slate-soft` (13%, 17%) and `--alarm-soft` (12%, 18%),
 all translucent so they sit on any ground.
 
-A neutral state (not reviewed, skipped, draft) has no hue: `--ink-2` text
-on `--sunk`.
+A neutral state (not reviewed, skipped, draft) has no hue: `--ink` text on
+`--sunk`.
 
 ### Fills
 
@@ -272,27 +273,43 @@ Which state a backend value is in, and its words, are decided in one place:
 constraint or `Literal` in the backend; the grouping is this design's, the
 vocabulary is not.
 
-The map has six tones today. Until the status map is rebuilt for the new
-screens, they take these colours:
+The map has six tones, and each takes one colour: `ready` is amber;
+`running`, `warning` and `blocked` are slate; `failed` is alarm; `neutral`
+has no hue. Today's screens also show the tone as an icon
+(`StatusBadge`), so there the three slate tones look different.
 
-| Tone in `statusMap.ts` | Colour now | Typical values |
-|---|---|---|
-| `ready` | amber | approved, done, grounded, fully compliant, verified |
-| `running` | slate | queued, running, processing |
-| `warning` | slate | partly compliant, no evidence, stale, retrying |
-| `blocked` | slate | awaiting decision, waiting for review, needs review |
-| `failed` | alarm | rejected, failed, not compliant, unsupported |
-| `neutral` | no hue | cancelled, skipped, not reviewed, draft |
+**Built.** This is every word the map can show and its colour.
+`statusMap.test.ts` reads the table and fails if it and the map differ.
 
-Five old hues become three, and nothing is lost while this holds: every
-badge on a screen today shows an icon and a label beside its colour. Which
-value takes which colour for good (for example "No evidence" moving from
-slate to alarm) is decided per value when the status map is rebuilt, and
-recorded here then. **Not yet built.**
+| What | Amber | Slate | Alarm | No hue |
+|---|---|---|---|---|
+| Review gate | Approved | Changes requested, Awaiting decision | Rejected | |
+| Run | Done | Queued, Running, Waiting for review, Changes requested | Failed | Cancelled |
+| Task | Done | Queued, Running, Blocked, Retrying | Failed | Skipped |
+| Document | Parsed | Uploaded, Queued, Parsing | Failed | |
+| Finding | Resolved | | Critical, Major | Minor |
+| Claim | Grounded | Needs review | Unsupported | Not required |
+| Compliance | Met | Partly met | Not met, No evidence | Clarification needed, Not reviewed |
+| Import item | Approved | Queued, Extracted, Needs review | Rejected, Failed | |
+| Import batch | Done | Queued, Processing, Needs review, Done with failures | Failed | |
+| Proposal section | Approved | In review | | Draft |
+| Evidence validity | Valid | | Invalid, Expired | Unknown |
+| Library item | Active | Unverified | Expired | Archived |
+| Availability | Available | Partly available, Unavailable | | Unknown |
+| Employee profile | Verified | Needs review | Rejected | Stale, Archived |
+| Readiness | Ready | | Not ready | |
+| Mandatory requirement | Verified | Not verified yet | Verification failed | |
+| Optional requirement | Verified | | | Not verified yet, Verification failed |
+| Evidence, mandatory requirement | Verified | Not verified | | |
+| Evidence, optional requirement | Verified | | | Not verified |
+| Compliance decision | Approved | Reopened, Text changed | | Not approved |
+| Chosen person or item | Selected | | Removed from roster | Not selected |
+| Graph | Fresh | Stale | | |
 
-Still in force from the map: a rejected gate is Failed and a gate with
-changes requested is Blocked (decision 6); severity shows only on an open
-finding, and a resolved one shows "Resolved".
+A rejected gate is Failed and a gate with changes requested is Blocked
+(decision 6). Severity shows only on an open finding, and a resolved one
+shows "Resolved". Two words can share a colour (Critical and Major): the
+word tells them apart.
 
 ### Label map (visible text)
 
@@ -544,52 +561,83 @@ Each is one component, reused. "Built" means it exists in
 `apps/web/src/components/`; "not yet built" means this section is its
 specification.
 
+**The gallery** (`apps/web/kit/`) has a page for each shared component, with
+every state and made-up data. `npm run dev`, then `/kit/`. It is not part of
+the app, and nothing in `src/` imports it. The browser checks run on each of
+its pages as on a screen, so a new component gets a page there. What only
+today's screens use has none.
+
 ### Buttons
 
+**Built** (`components/ui/Button.tsx`).
+
 - **Primary:** `--ink` fill, `--on-ink` text; hover fills `--amber`. One
-  per region. **Not yet built** in this form.
+  per region.
 - **Secondary:** transparent, `--rule` outline, `--ink` text; hover
   `--sunk` fill and `--ink-3` outline.
-- **Destructive:** `--alarm` fill, `--on-ink` text; hover fills `--ink`.
-- **Size:** 44px high (`--button-height`), 18px side padding, Archivo 600
-  14px, 7px radius. Labels never wrap.
-- **Disabled primary:** `--sunk` fill, `--ink-3` text.
+- **Destructive:** `--alarm` fill, `--on-ink` text; hover fills `--ink`. The
+  last press of a confirm, never the first.
+- **Text:** no fill or outline, `--ink` text with a `--rule` underline that
+  takes the text's colour on hover. In `--alarm` for one that leads to
+  something taken away.
+- **Size:** 44px high (`--button-height`), text buttons too; 18px side
+  padding (`--button-side`), 4px on a text button; Archivo 600 14px; 7px
+  radius. Labels never wrap. An icon in a button is 16px.
+- **Disabled:** `--ink-3` text, and `--sunk` in place of a fill.
 - **Busy:** the label changes to its present participle where one exists
-  ("Generating...") and the button carries `aria-busy`.
-
-**Built today** (`components/ui/Button.tsx`): primary, secondary, quiet and
-danger at 32px, recoloured through the transition names: primary is an
-amber fill that darkens to ink on hover, quiet carries a
-`--control-border` outline, danger is alarm text and border.
+  ("Generating...") and the button carries `aria-busy`. It keeps focus and
+  its place in the Tab order, and a press does nothing: it is
+  `aria-disabled`, never `disabled`, because a browser takes focus away from
+  a disabled button.
+- **A link that looks like one** is a link with `buttonClassName`.
+- **On a screen not yet rebuilt** a button keeps its old 32px size (In
+  transition), and may be quiet (a `--control-border` outline) or danger
+  (alarm text and outline). New work uses neither.
 
 ### Status badge and pill
 
-- **Pill:** 24px high, 999px radius, Archivo 600 12px, 9px side padding;
-  the meaning colour's text on its soft fill, an icon before the word.
-  Neutral is `--ink-2` on `--sunk`. **Not yet built.**
-- **Built today** (`components/ui/StatusBadge.tsx`): icon and label in the
-  tone's colour on its tint, a `<span>`, never `<strong>`; neutral is a
-  hollow-circle icon on `--rule-2`. Icons are authored SVG in
-  `components/ui/icons.tsx`, `aria-hidden`.
+#### Pill
+
+**Built** (`components/ui/Pill.tsx`): 24px high, 999px radius, Archivo 600
+12px, 9px side padding; the meaning colour's text on its soft fill, and no
+icon. Neutral is `--ink` on `--sunk`. "Needs you" is `--on-ink` on `--ink`,
+so the one thing to act on stands out. A pill for TenderOS at work has a 6px
+dot before the word. For new work.
+
+#### Status badge
+
+**Built, for today's screens** (`components/ui/StatusBadge.tsx`): icon and
+label in the tone's colour on its tint, a `<span>`, never `<strong>`; neutral
+is a hollow-circle icon on `--rule-2`. Each rebuilt screen replaces it with
+the pill. Icons are authored SVG in `components/ui/icons.tsx`,
+`aria-hidden`.
 
 ### Card
 
-`--surface`, a `--rule-2` hairline, 14px radius, `--shadow`. A card title is
-`--display-xs`. **Not yet built.**
+**Built** (`components/ui/Card.tsx`): `--surface`, a `--rule-2` hairline,
+14px radius, 24px padding, `--shadow`. A card title is `--display-xs`
+(`.card__title`). The screen picks the element, a section, an article or a
+list item, and writes the heading.
 
 ### Fields
 
-`--bg` ground, a `--control-border` line, 9px radius, 10px by 12px
-padding, Archivo 14px. Label above, help below, error below in `--alarm`
-with its icon. **Built today** (`components/ui/Field.tsx`): the label
-wraps the control, so accessible names equal the visible label; the hint
-sits outside it.
+**Built** (`components/ui/FormFields.tsx`): a text box, a list and a text
+area. `--bg` ground, a `--control-border` line, 9px radius, 10px by 12px
+padding, Archivo 14px, 44px high or more. The label is above in Archivo 600
+13px, `--ink-3`, and is the whole accessible name. Help and then error are
+below and are the control's description. An error is in `--alarm` with its
+icon, turns the line alarm and sets `aria-invalid`. When Tab arrives at a
+text area, all of it comes into view.
+
+`components/ui/Field.tsx` is today's screens' version, where the label wraps
+the control. It goes with the last of them.
 
 ### Chips and segmented controls
 
-- **Chip:** a filter. 36px high, 999px radius, `--rule` outline, Archivo 600
-  13px in `--ink-2`; hover outlines in `--ink-3`; the chosen chip takes
-  an `--ink` outline and `aria-pressed`. **Not yet built.**
+- **Chip** (built, `components/ui/Chips.tsx`): a filter, one of several
+  chosen. 36px high, 999px radius, `--rule` outline, Archivo 600 13px in
+  `--ink-2`; hover outlines in `--ink-3`; the chosen chip is filled, `--on-ink`
+  on `--ink`, and each carries `aria-pressed`. The group has a name.
 - **Segmented control** (built, `components/ui/SegmentedControl.tsx`): two to
   four choices in one track. Each segment 44px high, 7px radius; the chosen
   one takes `--surface`, `--ink` text and `--shadow`, the others are
@@ -655,17 +703,62 @@ their first line's baseline.
 
 ### Notices
 
-**Built** (`components/ui/Notice.tsx`): icon and message on a tint, in the
-failed, warning or info tone. `role="alert"` only for an error that
-appears after an action.
+**Built** (`components/ui/Notice.tsx`): an icon and a message in `--ink` on a
+soft fill, 9px radius. The icon has the meaning colour.
+
+| Variant | Colour | Icon | For |
+|---|---|---|---|
+| `failed` | alarm | triangle | it went wrong, or it blocks the bid |
+| `warning` | slate | i | worth knowing, and nothing is lost |
+| `done` | amber | check | the action worked |
+| `info` | no hue | i | a plain fact |
+
+Whether a screen reader is told is the screen's to say, and silent is the
+default: `alert` for an error that appears after an action, `status` for
+anything else that appears while the page is open. A notice that was there
+when the page loaded is neither.
+
+### Confirm
+
+**Built** (`components/ui/Confirm.tsx`): "are you sure", asked in the page,
+next to what it is about. A question in bold and its consequence, on
+`--alarm-soft` with a destructive button when something is taken away or
+ended, on `--sunk` with a primary one when not. 10px radius.
+
+- **Not a dialog.** The page stays in reach, so it is a `group` named by the
+  question and described by the consequence, and Tab may leave it.
+- **Focus** goes to the safe button when it opens, and back to the button
+  that opened it when it closes. Escape closes it, except while the action
+  is running.
+- **A refusal** shows inside it as an alert, and both buttons work again.
+
+### Tally and phase bar
+
+**Built** (`components/ui/Tally.tsx`, `components/ui/PhaseBar.tsx`).
+
+- **Tally:** how a list divides up. An 8px bar, 4px radius, one segment in a
+  fill colour for each part with 2px between them, and under it the same
+  counts as text, each number in its meaning colour. A part with none keeps
+  its "0" and has no segment.
+- **Phase bar:** how far a bid has come. A 30px by 4px segment for each phase:
+  done is `--ink`, now is `--amber-fill`, failed is `--alarm-fill`, later is
+  `--rule`. Under it, where it is in words: "2 of 3 · Our response".
+
+Both bars are hidden from a screen reader, because the text under them says
+all of it. Widths are SVG attributes: the Content Security Policy forbids
+inline styles.
 
 ### Empty, loading and error states
 
-**Built:** an empty state is a Newsreader heading (a styled `<p>`, so no
-extra heading enters `<main>`) and one sentence saying what will fill it
-and the action that does. A table always renders, `aria-busy` while
-loading, with the empty state after it once the response is empty. An
-error is a notice naming what failed, with a retry where one exists.
+**Built:** an empty state (`components/ui/EmptyState.tsx`) is a dashed
+`--rule` box where the list will be: a Newsreader title (a styled `<p>`, so
+no extra heading enters `<main>`), one sentence saying what will fill it, and
+the action that does. A table always renders, `aria-busy` while loading, with
+the empty state after it once the response is empty. Outside a table, loading
+is grey lines in the shape of the text (`components/ui/SkeletonLines.tsx`),
+hidden from a screen reader, inside a part that carries `aria-busy`. They do
+not move. An error is a notice naming what failed, with a retry where one
+exists.
 
 ### Navigation
 
@@ -688,7 +781,8 @@ two or more, the theme, and Sign out.
 - **A disclosure, not an ARIA menu.** The button carries `aria-expanded`,
   and `aria-controls` while the panel is on the page. The panel comes right
   after it, so Tab walks in and on. Escape closes it and returns focus to
-  the button. Tabbing out or pressing anywhere else closes it too.
+  the button. Tabbing out or pressing anywhere else closes it too, and so
+  does a change of page under it, by Back or Forward for one.
 - **Initials:** two for a name in Latin, Greek or Cyrillic letters; one
   written letter, vowel sign and joined consonants included, for any other
   script, because two can read as a word.
@@ -778,9 +872,11 @@ screens keep theirs until rebuilt:
   The Label Beside Rule.
 - **Focus ring:** 2px solid `--amber`, 2px offset, on `:focus-visible`
   only (4.95 or more on every ground, measured). Checkbox and radio ticks
-  use `--amber` too.
-- **Targets:** 44px for the new buttons, segments and decision options.
-  Today's 32px controls stay until each screen is rebuilt.
+  use `--amber` too. Tab scrolls a control into view with 8px to spare
+  (`scroll-padding`), so the window's edge does not cut the ring.
+- **Targets:** 44px for the new buttons, text buttons, segments, fields and
+  decision options, 36px for a chip. `e2e/kit.spec.ts` measures them in the
+  gallery. Today's 32px controls stay until each screen is rebuilt.
 - **Keyboard order:** DOM order equals visual order; a skip link to the
   content; the workflow nav reachable by Tab; the drawer traps focus and
   returns it; no `tabIndex` above 0. **One exception:** at 760px and below
@@ -809,9 +905,10 @@ screens keep theirs until rebuilt:
   decide counts as a failure; text under an open panel is checked a second
   time with the panel hidden. An exception covers one finding on one state,
   with a reason and the date it was approved. `motion.test.ts` checks the
-  stylesheets for motion outside the media query. Live regions and the 44px
-  target are not checked by these, and axe checks only that a name contains
-  the visible label, not that it equals it.
+  stylesheets for motion outside the media query. Live regions are not
+  checked by these. On a screen, axe asks for targets of 24px, not our 44;
+  and it checks only that a name contains the visible label, not that it
+  equals it.
 
 ## Copy rules
 
@@ -881,7 +978,15 @@ and they go when it lands:
   amber, slate or alarm (Status mapping). New code never reads them.
 - **Old density.** Today's control height, paddings and radii
   (`--control-height`, `--control-pad-*`, `--button-pad-x`, `--radius-sm`,
-  `--radius-md`) keep their values, so old screens keep their layout.
+  `--radius-md`) keep their values, so old screens keep their layout. The
+  shared button is 44px, and `.old-density` (`styles/layout.css`) sets it
+  back to the old size. The class is on each old screen's own `<main>`, so
+  rebuilding one screen takes it off that screen alone;
+  `styles/oldDensity.test.ts` lists the screens that still have it.
+- **Two of some components.** `StatusBadge`, `Field`, `SkeletonRows` and the
+  quiet and danger buttons are today's screens' own. New work uses `Pill`,
+  the fields in `FormFields.tsx`, `SkeletonLines`, and the text and
+  destructive buttons.
 - **One raw colour outside `tokens.css`:** the traceability drawer's scrim,
   `rgba(0, 0, 0, 0.55)` in `components/TraceabilityDrawer.css`, listed by
   name in the test. It goes when the drawer is rebuilt.
@@ -889,10 +994,11 @@ and they go when it lands:
   (amber only for what you act on) and the Tone-Not-Shadow Rule (no
   shadows) describe today's screens and are replaced on each rebuilt
   screen by Colors and Elevation and shape above. The Three Signals Rule
-  (hue, icon and label) is kept, as The Label Beside Rule plus the icon in
-  a pill. The One Serif Rule (one Newsreader line per screen) is replaced
-  by Typography. A comment citing "Restyle batches", a batch number or the
-  previous system refers to History.
+  (hue, icon and label) holds for today's status badge; on a rebuilt screen
+  The Label Beside Rule replaces it, and a pill has no icon. The One Serif
+  Rule (one Newsreader line per screen) is replaced by Typography. A comment
+  citing "Restyle batches", a batch number or the previous system refers to
+  History.
 
 ## Decisions
 
@@ -960,6 +1066,14 @@ in force are restated here with their numbers, because code cites them.
     two people reading one screen must read the same hour. A viewer whose
     browser is in another zone sees "IST" after the time. Days left count
     IST calendar days, so the number changes at midnight in India.
+23. **What a colour means decides a status's colour,** not how the status
+    was grouped before: no evidence, a major finding, a bid that is not
+    ready and a person removed from the roster are alarm, because each is
+    something wrong, not something unfinished. A clarification needed has no
+    hue. The compliance answers read Met, Partly met and Not met.
+24. **A confirm is a group, not an alert dialog** as the canvas marks it. An
+    alert dialog tells a screen reader that the rest of the page is out of
+    reach, and here it is not.
 
 ## History
 

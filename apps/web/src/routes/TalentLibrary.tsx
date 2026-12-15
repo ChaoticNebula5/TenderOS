@@ -176,7 +176,7 @@ export function TalentLibrary() {
   );
 
   return (
-    <main>
+    <main className="old-density">
       <h1>Talent and knowledge library</h1>
       <p className="talent-library__links">
         <Link to="/talent/import">Import batches and review queue</Link>

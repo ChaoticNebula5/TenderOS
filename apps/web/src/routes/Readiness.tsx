@@ -20,6 +20,7 @@ import { humanize } from "../format/humanize";
 import { useLatestRunGate } from "../hooks/useLatestRunGate";
 import { useTenderOperation } from "../hooks/useTenderOperation";
 import { useReportRunStatus } from "../shell/runStatus";
+import { describeReadiness } from "../status/statusMap";
 import "./Readiness.css";
 
 // The readiness counts (_evaluate_readiness_once in readiness_service.py) in words.
@@ -81,6 +82,17 @@ function groupBlockers(blockers: ReadinessBlocker[]): BlockerGroup[] {
 function blockerCount(n: number): string {
   if (n === 0) return "no blockers";
   return `${n} ${n === 1 ? "blocker" : "blockers"}`;
+}
+
+// The word and its colour are the status map's, as on the gate panel below it.
+function Verdict({ ready }: { ready: boolean }) {
+  const { tone, label } = describeReadiness(ready);
+  return (
+    <p className={`readiness__verdict-line readiness__verdict-line--${tone}`}>
+      <StatusIcon tone={tone} className="readiness__verdict-icon" />
+      <strong>{label}</strong>
+    </p>
+  );
 }
 
 // Screen 15 (Part J). Same "most recent workflow run -> its gate" lookup
@@ -226,7 +238,7 @@ export function Readiness() {
   }
 
   return (
-    <main>
+    <main className="old-density">
       <h1>Readiness</h1>
 
       {error && (
@@ -257,15 +269,7 @@ export function Readiness() {
         <>
           {reportIsFresh ? (
             <div className="readiness__verdict">
-              <p
-                className={`readiness__verdict-line readiness__verdict-line--${report.ready ? "ready" : "blocked"}`}
-              >
-                <StatusIcon
-                  tone={report.ready ? "ready" : "blocked"}
-                  className="readiness__verdict-icon"
-                />
-                <strong>{report.ready ? "Ready" : "Not ready"}</strong>
-              </p>
+              <Verdict ready={report.ready} />
               <p className="readiness__meta">
                 Report for state version {report.tender_state_version}, generated{" "}
                 {formatDate(report.generated_at)}.

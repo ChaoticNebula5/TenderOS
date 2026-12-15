@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as apiClient from "../api/client";
 import type { OperationResponse, RedteamFindingResponse } from "../api/client";
+import { expectBusy } from "../components/ui/testBusy";
 import { RedteamFindings } from "./RedteamFindings";
 
 // Restyle batch 5. Pins the cell contract full-flow.spec.ts reads on
@@ -248,7 +249,7 @@ describe("RedteamFindings (restyle batch 5)", () => {
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
     await waitFor(() => expect(getOperation).toHaveBeenCalledTimes(1));
     // Still running: the button stays busy and the findings are not re-read.
-    expect(screen.getByRole("button", { name: /Running/ })).toBeDisabled();
+    expectBusy(screen.getByRole("button", { name: /Running/ }));
     expect(listRedteamFindings).toHaveBeenCalledTimes(1);
 
     act(() => FakeEventSource.instances[0]!.onmessage?.(new MessageEvent("message")));
@@ -282,7 +283,7 @@ describe("RedteamFindings (restyle batch 5)", () => {
       .mockResolvedValueOnce(operation("succeeded"));
     renderScreen();
 
-    expect(await screen.findByRole("button", { name: /Running/ })).toBeDisabled();
+    expectBusy(await screen.findByRole("button", { name: /Running/ }));
     expect(getActiveOperation).toHaveBeenCalledWith("t1", "redteam_run");
     await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
     expect(mintOperationEventsTicket).toHaveBeenCalledWith("op-1");

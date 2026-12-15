@@ -137,9 +137,9 @@ describe("ComplianceMatrix (restyle batch 4)", () => {
       "not_reviewed",
     ]);
     expect(options.map((o) => o.textContent)).toEqual([
-      "Compliant",
-      "Partly compliant",
-      "Not compliant",
+      "Met",
+      "Partly met",
+      "Not met",
       "Clarification needed",
       "No evidence",
       "Not reviewed",
