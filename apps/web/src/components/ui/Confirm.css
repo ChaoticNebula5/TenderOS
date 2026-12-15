@@ -1,0 +1,45 @@
+/* Confirm (DESIGN.md, "Confirm"). */
+
+.confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-row);
+}
+
+.confirm--alarm {
+  background: var(--alarm-soft);
+}
+
+.confirm--neutral {
+  background: var(--sunk);
+}
+
+.confirm__words,
+.confirm__error {
+  margin: 0;
+  color: var(--ink);
+  line-height: 1.55;
+}
+
+.confirm__error {
+  display: flex;
+  gap: var(--space-2);
+  color: var(--alarm);
+  font-weight: 600;
+}
+
+/* Centred on the first line of the words. */
+.confirm__icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: calc((1.55em - 16px) / 2);
+}
+
+.confirm__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}

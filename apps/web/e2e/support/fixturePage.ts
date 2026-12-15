@@ -6,11 +6,19 @@ import type { Page } from "@playwright/test";
 // ships with the app.
 //
 // The page gets the app's real Content Security Policy, read from /login, so
-// its styles and script have to be files, as in the app. Only report-uri is
-// left out: CI fails a run whose proxy log holds any request to /csp-report,
-// and one proof breaks the policy on purpose.
+// its styles and script have to be files, as in the app.
 
 const FOLDER = "/__harness__";
+
+// The policy the running app sends, for a page a test answers itself. Only
+// report-uri is left out: CI fails a run whose proxy log holds any request to
+// /csp-report, and one proof breaks the policy on purpose.
+export async function appPolicy(page: Page): Promise<string> {
+  const login = await page.request.get("/login");
+  const policy = login.headers()["content-security-policy"];
+  if (!policy) throw new Error("/login has no Content-Security-Policy: is this the nginx build?");
+  return policy.replace(/;\s*report-uri[^;]*/, "");
+}
 
 const BASE_CSS = `
 :root { --amber: #855620; color-scheme: light dark; }
@@ -23,10 +31,7 @@ export async function openFixture(
   page: Page,
   { body, css = "", js = "" }: { body: string; css?: string; js?: string },
 ): Promise<void> {
-  const login = await page.request.get("/login");
-  const policy = login.headers()["content-security-policy"];
-  if (!policy) throw new Error("/login has no Content-Security-Policy: is this the nginx build?");
-  const csp = policy.replace(/;\s*report-uri[^;]*/, "");
+  const csp = await appPolicy(page);
 
   const html =
     '<!doctype html><html lang="en"><head><title>Fixture</title>' +

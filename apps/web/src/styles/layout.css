@@ -58,6 +58,16 @@
   --radius-button: var(--radius-md);
 }
 
+/* On a rebuilt page the gap between parts is the page's. The old ones count on
+   these margins. */
+.old-density .notice {
+  margin: var(--space-3) 0;
+}
+
+.old-density .empty-state {
+  margin: var(--space-6) 0;
+}
+
 /* Adjacent actions (carry-over 4): one gap rule for every row of buttons,
    instead of per-screen margins. Wraps at phone width. */
 .action-row {

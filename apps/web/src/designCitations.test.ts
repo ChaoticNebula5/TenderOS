@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 // nothing says so.
 
 const WEB = process.cwd();
-const FOLDERS = ["src", "e2e"];
+const FOLDERS = ["src", "e2e", "kit"];
 const LINE_CITATION = /DESIGN\.md\s*:\s*\d+/g;
 
 function sourceFiles(folder: string): string[] {

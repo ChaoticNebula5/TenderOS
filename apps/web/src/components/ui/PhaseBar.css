@@ -1,0 +1,28 @@
+/* Phase bar (DESIGN.md, "Tally and phase bar"). */
+
+.phase-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.phase-bar__phase--done {
+  fill: var(--ink);
+}
+
+.phase-bar__phase--now {
+  fill: var(--amber-fill);
+}
+
+.phase-bar__phase--failed {
+  fill: var(--alarm-fill);
+}
+
+.phase-bar__phase--later {
+  fill: var(--rule);
+}
+
+.phase-bar__label {
+  color: var(--ink-2);
+  font-size: var(--text-data);
+}

@@ -1,0 +1,46 @@
+/* Pill (DESIGN.md, "Pill"): the meaning colour's words on its own soft fill. */
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--pill-height);
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-label);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.pill--amber {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.pill--slate {
+  background: var(--slate-soft);
+  color: var(--slate);
+}
+
+.pill--alarm {
+  background: var(--alarm-soft);
+  color: var(--alarm);
+}
+
+.pill--neutral {
+  background: var(--sunk);
+  color: var(--ink);
+}
+
+.pill--ink {
+  background: var(--ink);
+  color: var(--on-ink);
+}
+
+.pill__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}

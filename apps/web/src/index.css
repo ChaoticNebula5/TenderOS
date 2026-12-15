@@ -20,6 +20,9 @@
 html {
   -webkit-text-size-adjust: 100%;
   scrollbar-color: var(--ink-3) var(--surface-sunk);
+  /* Tab scrolls a control into view with room for its focus ring, not flush
+     with the edge of the window, where the ring would be cut off. */
+  scroll-padding: var(--space-2);
 }
 
 body {

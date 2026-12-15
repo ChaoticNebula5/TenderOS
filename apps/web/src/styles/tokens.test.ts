@@ -294,8 +294,11 @@ describe("stylesheets outside tokens.css", () => {
     });
   }
 
-  it("hold no raw colour, only token names", () => {
-    const found = cssFiles(SRC)
+  it("hold no raw colour, only token names, the gallery's included", () => {
+    const kit = cssFiles(resolve("kit"));
+    expect(kit).not.toEqual([]);
+
+    const found = [...cssFiles(SRC), ...kit]
       .filter((path) => path !== TOKENS_PATH)
       .flatMap((path) => {
         const file = relative(SRC, path).replace(/\\/g, "/");

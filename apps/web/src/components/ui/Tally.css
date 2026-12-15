@@ -1,0 +1,64 @@
+/* Tally (DESIGN.md, "Tally and phase bar"). */
+
+.tally {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tally__bar {
+  display: block;
+  overflow: hidden;
+  border-radius: var(--radius-slip);
+}
+
+/* The gap between two segments. The last one runs to the end. */
+.tally__segment {
+  width: calc(100% - 2px);
+}
+
+.tally__bar > svg:last-child > .tally__segment {
+  width: 100%;
+}
+
+.tally__segment--amber {
+  fill: var(--amber-fill);
+}
+
+.tally__segment--slate {
+  fill: var(--slate-fill);
+}
+
+.tally__segment--alarm {
+  fill: var(--alarm-fill);
+}
+
+.tally__segment--neutral {
+  fill: var(--ink-3);
+}
+
+.tally__counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) 18px;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-data);
+  font-variant-numeric: tabular-nums;
+}
+
+.tally__count--amber {
+  color: var(--amber);
+}
+
+.tally__count--slate {
+  color: var(--slate);
+}
+
+.tally__count--alarm {
+  color: var(--alarm);
+}
+
+.tally__count--neutral {
+  color: var(--ink);
+}

@@ -22,11 +22,13 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  /* Left out: the tests, and the two files only tests import. */
-  "include": ["src"],
+  /* kit/ is the component gallery, which uses the app's components and is not
+     part of it. Left out: the tests, and the two files only tests import. */
+  "include": ["src", "kit"],
   "exclude": [
     "src/**/*.test.ts",
     "src/**/*.test.tsx",
+    "kit/**/*.test.ts",
     "src/components/ui/cssRule.ts",
     "src/components/ui/testBusy.ts"
   ]
