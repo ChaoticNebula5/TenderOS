@@ -3,8 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { MeResponse } from "../api/client";
 import { AuthContext } from "../auth/authContextValue";
+import { person } from "../auth/testPeople";
 import { AppShell, PageContent } from "./AppShell";
 import { TenderLayout } from "./TenderLayout";
 
@@ -21,10 +21,7 @@ afterEach(() => {
   cleanup();
 });
 
-const MEMBER: MeResponse = {
-  user: { id: "u1", email: "person@example.com", display_name: "Pat Person", is_active: true },
-  memberships: [{ organization_id: "org-1", organization_name: "Example Org", role: "member" }],
-};
+const MEMBER = person();
 
 function renderShellAt(path: string, logout: () => Promise<void> = async () => {}) {
   return render(

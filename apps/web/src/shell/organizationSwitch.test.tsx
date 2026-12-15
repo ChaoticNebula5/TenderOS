@@ -7,6 +7,7 @@ import * as apiClient from "../api/client";
 import type { BidListItemResponse, MeResponse } from "../api/client";
 import { AuthProvider } from "../auth/AuthContext";
 import { organizationKey } from "../auth/organizationChoice";
+import { membership, person } from "../auth/testPeople";
 import { useAuth } from "../auth/useAuth";
 import { AppShell, PageContent } from "./AppShell";
 import { TenderLayout } from "./TenderLayout";
@@ -32,31 +33,20 @@ const getTender = vi.mocked(apiClient.getTender);
 
 const USER_ID = "u1";
 
-function person(...organizations: [string, string][]): MeResponse {
-  return personAs(USER_ID, "Pat Person", ...organizations);
-}
-
 function personAs(
   userId: string,
   displayName: string,
   ...organizations: [string, string][]
 ): MeResponse {
-  return {
-    user: {
-      id: userId,
-      email: `${userId}@example.com`,
-      display_name: displayName,
-      is_active: true,
-    },
-    memberships: organizations.map(([organization_id, organization_name]) => ({
-      organization_id,
-      organization_name,
-      role: "bid_manager",
-    })),
-  };
+  return person(
+    { id: userId, email: `${userId}@example.com`, display_name: displayName },
+    organizations.map(([organization_id, organization_name]) =>
+      membership({ organization_id, organization_name }),
+    ),
+  );
 }
 
-const TWO = person(["org-1", "First Org"], ["org-2", "Second Org"]);
+const TWO = personAs(USER_ID, "Pat Person", ["org-1", "First Org"], ["org-2", "Second Org"]);
 
 function tender(organizationId: string): BidListItemResponse {
   return {
@@ -185,7 +175,7 @@ describe("the organisation the app shows", () => {
   });
 
   it("has no switcher for a person in one organisation", async () => {
-    me.mockResolvedValue(person(["org-1", "First Org"]));
+    me.mockResolvedValue(personAs(USER_ID, "Pat Person", ["org-1", "First Org"]));
 
     renderAt("/");
 

@@ -9,6 +9,7 @@ import type { MeResponse } from "../api/client";
 import { Login } from "../routes/Login";
 import { AuthContext } from "./authContextValue";
 import { RequireAuth } from "./RequireAuth";
+import { person } from "./testPeople";
 
 // B17 Phase 1 - see KNOWN_LIMITATIONS.md, "[B16, owner B17] Login.tsx's
 // 'already logged in' guard drops the user's original destination on any
@@ -24,10 +25,7 @@ afterEach(() => {
   cleanup();
 });
 
-const MEMBER: MeResponse = {
-  user: { id: "u1", email: "person@example.com", display_name: "Pat Person", is_active: true },
-  memberships: [{ organization_id: "org-1", organization_name: "Example Org", role: "member" }],
-};
+const MEMBER = person();
 
 // Stands in for the real AuthProvider (AuthContext.tsx) - deliberately not
 // used directly here, so this test's own pass/fail is about RequireAuth/

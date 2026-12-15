@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOGOUT_MARKER_KEY, getAccessToken, me, startSession } from "../api/client";
 import { AuthProvider } from "../auth/AuthContext";
 import { RequireAuth } from "../auth/RequireAuth";
+import { person } from "../auth/testPeople";
 import { Login } from "../routes/Login";
 import { AppShell } from "./AppShell";
 
@@ -71,17 +72,7 @@ beforeEach(() => {
         if (!(init?.headers as Record<string, string>)["Authorization"]) {
           return json(401, { detail: "Not authenticated" });
         }
-        return json(200, {
-          user: {
-            id: "u1",
-            email: "person@example.com",
-            display_name: "Pat Person",
-            is_active: true,
-          },
-          memberships: [
-            { organization_id: "org-1", organization_name: "Example Org", role: "member" },
-          ],
-        });
+        return json(200, person());
       }
       throw new Error(`unexpected call to ${path}`);
     }),

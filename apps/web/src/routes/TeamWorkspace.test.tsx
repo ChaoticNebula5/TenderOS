@@ -52,8 +52,10 @@ class FakeEventSource {
   onopen: (() => void) | null = null;
   onmessage: ((ev: MessageEvent) => void) | null = null;
   onerror: (() => void) | null = null;
+  url: string;
 
-  constructor(public url: string) {
+  constructor(url: string) {
+    this.url = url;
     FakeEventSource.instances.push(this);
   }
 
@@ -215,11 +217,9 @@ describe("TeamWorkspace (restyle batch 4)", () => {
       return r as HTMLElement;
     });
     expect(within(row).getByText("Not selected")).toBeInTheDocument();
-    await user.click(within(row).getByRole("button", { name: "Select", exact: true }));
+    await user.click(within(row).getByRole("button", { name: "Select" }));
     expect(selectCandidate).toHaveBeenCalledWith("role-1", EMPLOYEE_ID, true, expect.any(String));
-    await waitFor(() =>
-      expect(within(row).queryByRole("button", { name: "Select", exact: true })).toBeNull(),
-    );
+    await waitFor(() => expect(within(row).queryByRole("button", { name: "Select" })).toBeNull());
     expect(within(row).getByRole("button", { name: "Deselect" })).toBeInTheDocument();
     expect(within(row).getByText("Selected")).toBeInTheDocument();
   });
@@ -248,11 +248,11 @@ describe("TeamWorkspace (restyle batch 4)", () => {
     });
     const [archived, archivedPicked, active] = rows;
     expect(within(archived).getByText("Removed from roster")).toBeInTheDocument();
-    expect(within(archived).getByRole("button", { name: "Select", exact: true })).toBeDisabled();
+    expect(within(archived).getByRole("button", { name: "Select" })).toBeDisabled();
     expect(within(archivedPicked).getByText("Removed from roster")).toBeInTheDocument();
     expect(within(archivedPicked).getByRole("button", { name: "Deselect" })).toBeEnabled();
     expect(within(active).queryByText("Removed from roster")).toBeNull();
-    expect(within(active).getByRole("button", { name: "Select", exact: true })).toBeEnabled();
+    expect(within(active).getByRole("button", { name: "Select" })).toBeEnabled();
     // The spec reads the first cell as exactly the raw id: the badge is not there.
     expect(archived.querySelector("td")!.textContent).toBe(EMPLOYEE_ID);
   });

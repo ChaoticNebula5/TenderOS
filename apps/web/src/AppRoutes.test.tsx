@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MeResponse } from "./api/client";
 import { AppRoutes } from "./App";
 import { AuthContext } from "./auth/authContextValue";
+import { person } from "./auth/testPeople";
 
 // Restyle batch 2 moved RequireAuth from one wrapper per route to a single
 // layout route around the app shell (App.tsx). destinationPreservation.test
@@ -32,10 +33,7 @@ afterEach(() => {
   cleanup();
 });
 
-const MEMBER: MeResponse = {
-  user: { id: "u1", email: "person@example.com", display_name: "Pat Person", is_active: true },
-  memberships: [{ organization_id: "org-1", organization_name: "Example Org", role: "member" }],
-};
+const MEMBER = person();
 
 // Same stand-in for AuthProvider as destinationPreservation.test.tsx: the
 // button flips meResponse from null to a member, which is what a successful
