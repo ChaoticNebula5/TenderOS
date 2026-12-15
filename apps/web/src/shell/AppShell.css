@@ -1,105 +1,66 @@
-/* App shell top bar - DESIGN.md Layout "App shell": 48px, wordmark, primary
-   nav, account. A rule below it separates it from content (Tone-Not-Shadow
-   Rule: no shadow). */
+/* The header (DESIGN.md Layout, "Header"): the wordmark, the nav and the
+   account button, over a hairline. */
 
-.topbar {
+.header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-5);
-  min-height: var(--topbar-height);
-  padding: 0 var(--gutter);
-  border-bottom: 1px solid var(--rule);
-  background: var(--surface-sunk);
+  gap: 28px;
+  min-height: var(--header-height);
+  padding: var(--space-3) var(--page-gutter);
+  border-bottom: 1px solid var(--rule-2);
 }
 
-@media (min-width: 600px) {
-  .topbar {
-    padding-inline: var(--gutter-wide);
-  }
-}
-
-.topbar__wordmark {
-  color: var(--ink);
+.header__home {
   text-decoration: none;
 }
 
-.topbar__nav {
+.header__nav {
   display: flex;
-  gap: var(--space-4);
+  gap: 2px;
 }
 
-.topbar__link {
+.header__link {
+  padding: 10px 12px;
+  border-radius: var(--radius-nav);
   color: var(--ink-2);
   font-weight: 500;
+  line-height: 1;
   text-decoration: none;
-}
-
-.topbar__link:hover {
-  color: var(--ink);
-}
-
-/* Current section: amber text AND a 2px amber underline (DESIGN.md
-   Navigation), as in the workflow nav. Colour alone failed the greyscale
-   pass: amber reads darker than ink-2 without hue, so "current" looked
-   like "dimmed". */
-.topbar__link[aria-current="page"] {
-  color: var(--accent);
-  text-decoration: underline;
-  text-decoration-thickness: 2px;
-  text-underline-offset: 6px;
-}
-
-/* Email and Log out pushed right. A long email shrinks with an ellipsis instead
-   of pushing the bar wider than the viewport. */
-.topbar__account {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-width: 0;
-  margin-left: auto;
-}
-
-/* PR 48: the organisation switcher, plain until the redesign restyles it. */
-.topbar__organization {
-  max-width: 14rem;
-  min-width: 0;
-  font: inherit;
-  font-size: var(--text-label);
-}
-
-.topbar__name {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--ink-3);
-  font-size: var(--text-label);
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* Room for "Logging out..." from the start, so nothing moves when the label
-   changes. The label's own width, in em so it follows the font size, plus the
-   button's padding and 1px borders. */
-.topbar__logout {
-  min-width: calc(var(--topbar-logout-label-width) + 2 * var(--button-pad-x) + 2px);
+/* Current is a fill and darker text, never a colour alone. */
+.header__link:hover,
+.header__link[aria-current="page"] {
+  background: var(--sunk);
+  color: var(--ink);
 }
 
-/* DESIGN.md's phone breakpoint. Below it the email can't show enough to be
-   useful: at 390px it had 23px beside the button. The button's name carries it
-   instead (AppShell.tsx). */
-@media (max-width: 599.98px) {
-  .topbar__name {
-    display: none;
-  }
+.header__link:focus-visible {
+  border-radius: var(--radius-nav);
 }
 
-/* Keeps one row down to 320px: the bar needs 355px at the normal spacing. */
-@media (max-width: 359.98px) {
-  .topbar,
-  .topbar__nav {
-    gap: var(--space-3);
+.header .account {
+  margin-left: auto;
+}
+
+/* On a phone the nav goes under the wordmark and the account button, on a full
+   row of its own. Tab still goes wordmark, nav, account: DESIGN.md
+   ("Keyboard order") records the exception. */
+@media (max-width: 760px) {
+  .header {
+    gap: 6px var(--space-3);
   }
 
-  .topbar__logout {
-    --button-pad-x: var(--space-2);
+  .header__nav {
+    order: 3;
+    width: 100%;
+    overflow-x: auto;
+  }
+
+  /* Inside the link, so the row that scrolls does not cut it off. */
+  .header__link:focus-visible {
+    outline-offset: calc(var(--focus-ring-width) * -1);
   }
 }

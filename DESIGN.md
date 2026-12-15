@@ -115,12 +115,14 @@ components:
 
 # Design System: TenderOS operator app
 
-> **Status: the colour tokens, the themes and this record are built; the
-> screens are not yet redesigned.** `apps/web/src/styles/tokens.css` holds
-> every value below, in light and dark, and the app follows the system
-> setting. Every screen that exists today is recoloured through the
-> transition names (see "In transition"), not redesigned: its layout,
-> density, markup and copy are as they were. Each component and screen
+> **Status: the colour tokens, the themes, the header with its account menu
+> and this record are built; the screens under the header are not yet
+> redesigned.** `apps/web/src/styles/tokens.css` holds every value below,
+> in light and dark, and the app follows the system setting unless a person
+> chooses a theme. Every screen that exists today is recoloured through the
+> transition names (see "In transition"), not redesigned: apart from the
+> page's width and margins outside a bid, its layout, density, markup and
+> copy are as they were. Each component and screen
 > below is marked **built** or **not yet built**. Nothing marked "not yet
 > built" may be described anywhere as if it exists (Copy rules).
 >
@@ -314,8 +316,9 @@ finding, and a resolved one shows "Resolved".
 - **A choice per browser.** A stored choice, `light` or `dark`, wins over
   the system. It lives in `localStorage` under `tenderos.theme`, per
   browser and not per user, because the theme has to be known before
-  anyone is signed in. **The control that writes it is not yet built**;
-  until then the app follows the system.
+  anyone is signed in. The control is in the account menu: System, Light
+  and Dark. System removes the stored choice. Other open tabs of the
+  browser follow at once.
 - **Applied before the page draws.** `apps/web/public/theme-boot.js` is a
   classic script loaded in the head of `index.html`, before the
   stylesheet and the app. It reads the key and, for exactly `light` or
@@ -471,12 +474,21 @@ text are fine.
 
 ## Layout
 
-- **Header:** 64px (`--header-height`), a hairline (`--rule-2`) below it.
-  **Not yet built**; today's top bar is 48px (`--topbar-height`).
-- **Page widths:** 1120px for a page (`--width-page`), 1360px for a review
-  page with a rail beside the work (`--width-review`). **Not yet built.**
-- **Gutters:** 16px at phone width, 24px from 600px up (`--gutter`,
-  `--gutter-wide`), as today.
+- **Header** (built, `apps/web/src/shell/AppShell.tsx`): at least 64px
+  (`--header-height`), a hairline (`--rule-2`) below it. The wordmark, the
+  nav, and the account button at the far end. At 760px and below the nav
+  takes a full row of its own under the other two and scrolls sideways if
+  its links do not fit.
+- **Wordmark** (built, `components/Wordmark.tsx`): "TenderOS" in Newsreader
+  at `--display-xs`, "OS" in `--amber`. It links to Home.
+- **Page widths:** 1120px for a page (`--width-page`, the `.frame` class),
+  built for the five pages outside a bid. 1360px for a review page with a
+  rail beside the work (`--width-review`), **not yet built**.
+- **Space around a page** (built): `--page-top` 36px above the title, 56px
+  on Home (`--page-top-home`), and `--page-bottom` 96px below.
+- **Gutters:** `--page-gutter`, 3% of the window and never less than 16px,
+  for the header and every signed-in page. Login keeps 16px, and 24px from
+  600px up (`--gutter`, `--gutter-wide`), until it is rebuilt.
 - **Breakpoint:** the new screens change layout at **760px**. A media query
   cannot read a custom property, so this is a documented constant, not a
   token.
@@ -484,16 +496,16 @@ text are fine.
   moves under the work; a finish bar stops being sticky. Tables keep their
   `<table>` markup and scroll inside their own region.
 
-**Today's screens (built).** A 48px top bar (the "TenderOS" wordmark in
-Archivo 600, "Bids" and "Talent", the signed-in person, Log out) over a
-content column (`apps/web/src/shell/AppShell.tsx`). Inside a bid, the
-workflow nav is a horizontal tab strip in pipeline order
-(`apps/web/src/shell/TenderLayout.tsx`, decision 7), with the latest run's
-status badge where the screen already fetches the run. The shell sits
-outside `<main>` and contains no `table`, `aside`, `section`, heading,
-`button`, `input`, `<strong>`, `<ul>` or `<li>`, because the end-to-end
-specs locate those page-wide; `AppShell.test.tsx` asserts it. Forms and
-prose cap at 640px (`--width-form`), sign-in at 360px (`--width-auth`).
+**Today's screens (built).** Under the new header, the pages themselves are
+still the old ones. Inside a bid, the content column keeps its 1440px
+(`--width-table`), and the workflow nav is a horizontal tab strip in
+pipeline order (`apps/web/src/shell/TenderLayout.tsx`, decision 7), with the
+latest run's status badge where the screen already fetches the run. The
+shell sits outside `<main>` and, with the account menu closed, contains no
+`table`, `aside`, `section`, heading, `input`, `select`, `<strong>`, `<ul>`
+or `<li>` and one `button`, because the end-to-end specs locate those
+page-wide; `AppShell.test.tsx` asserts it. Forms and prose cap at 640px
+(`--width-form`), sign-in at 360px (`--width-auth`).
 
 **Content width.** Tables run the width of their column; forms and prose
 cap at 640px / 72ch.
@@ -503,8 +515,8 @@ the 4px-based spacing scale. The new screens use 44px controls (Components).
 
 **Responsive (390px).** Structural, not fluid: today's workflow nav scrolls
 sideways on its own; tables sit in a scrollable region with a sticky first
-column (`TableScroll`); the gate panel stacks; 16px side gutter; no
-page-level sideways scroll.
+column (`TableScroll`); the gate panel stacks; no page-level sideways
+scroll.
 
 ## Elevation and shape
 
@@ -578,10 +590,12 @@ sits outside it.
 - **Chip:** a filter. 36px high, 999px radius, `--rule` outline, Archivo 600
   13px in `--ink-2`; hover outlines in `--ink-3`; the chosen chip takes
   an `--ink` outline and `aria-pressed`. **Not yet built.**
-- **Segmented control:** two to four choices in one track. Each segment
-  44px high, 7px radius; the chosen one takes `--surface`, `--ink` text
-  and `--shadow`, the others are transparent with `--ink-2` text, and each
-  carries `aria-pressed`. **Not yet built.**
+- **Segmented control** (built, `components/ui/SegmentedControl.tsx`): two to
+  four choices in one track. Each segment 44px high, 7px radius; the chosen
+  one takes `--surface`, `--ink` text and `--shadow`, the others are
+  transparent with `--ink-2` text, and each carries `aria-pressed`. The
+  group is a `fieldset` with its label as the `legend`; a hint under it is
+  tied to the group with `aria-describedby`.
 
 ### Decision option
 
@@ -655,12 +669,32 @@ error is a notice naming what failed, with a retry where one exists.
 
 ### Navigation
 
-**Built:** a `<header>` top bar with `<nav aria-label="Primary">`, and the
-workflow nav `<nav aria-label="Tender workflow">`; plain links directly in
-`<nav>`, the current one marked with `aria-current="page"`, its colour and
-an underline. A skip link to `#content` is the first Tab stop.
-**Not yet built:** the canvas's nav items (6px radius, `--ink-2` text;
-hover and current take `--ink` on `--sunk`).
+**Built:** the header's `<nav aria-label="Main">`, with Home and Talent: 6px
+radius, Archivo 500 14px in `--ink-2`; hover and current take `--ink` on
+`--sunk`. A page joins it when it is rebuilt. The workflow nav inside a bid,
+`<nav aria-label="Tender workflow">`, is still the old strip, with its
+current link underlined. In both, plain links sit directly in `<nav>` and
+the current one carries `aria-current="page"`. A skip link to `#content` is
+the first Tab stop.
+
+### Account menu
+
+**Built** (`shell/AccountMenu.tsx`): a 40px circle with the person's
+initials in `--on-ink` on `--ink`, and the panel it opens, 320px wide on
+`--surface` with `--shadow` and a 14px radius. The panel holds the person's
+name, their role and organisation, the list of organisations when they have
+two or more, the theme, and Sign out.
+
+- **A disclosure, not an ARIA menu.** The button carries `aria-expanded`,
+  and `aria-controls` while the panel is on the page. The panel comes right
+  after it, so Tab walks in and on. Escape closes it and returns focus to
+  the button. Tabbing out or pressing anywhere else closes it too.
+- **Initials:** two for a name in Latin, Greek or Cyrillic letters; one
+  written letter, vowel sign and joined consonants included, for any other
+  script, because two can read as a word.
+- **Choosing an organisation** opens its Home at once, says so to a screen
+  reader, and leaves the panel open with focus on the list. The note under
+  the list says this before anyone chooses.
 
 ### Traceability drawer
 
@@ -749,14 +783,20 @@ screens keep theirs until rebuilt:
   Today's 32px controls stay until each screen is rebuilt.
 - **Keyboard order:** DOM order equals visual order; a skip link to the
   content; the workflow nav reachable by Tab; the drawer traps focus and
-  returns it; no `tabIndex` above 0.
+  returns it; no `tabIndex` above 0. **One exception:** at 760px and below
+  the header's nav is drawn under the account button but comes before it in
+  Tab order, because one document order cannot match both layouts.
 - **Reduced motion:** every transition sits behind
   `@media (prefers-reduced-motion: no-preference)`; under `reduce`, changes
   are instant. Durations: `--dur-fast` 120ms, `--dur-base` 180ms,
   `--dur-panel` 240ms; ease-out only; no page-load sequences.
 - **Live regions:** processing updates are announced politely; errors keep
-  `role="alert"`.
-- **Labels:** every control's accessible name equals its visible label.
+  `role="alert"`. The shell has one status region for results that have no
+  region of their own; a component speaks through `useAnnounce()`
+  (`shell/announce.ts`).
+- **Labels:** every control's accessible name equals its visible label. The
+  account button shows only initials, so its name starts with them and goes
+  on: "AR, account: Asha Rao".
 - **Phone width:** no sideways page scroll at 380px. A part that scrolls
   sideways on purpose (a wide table) carries `data-scroll-x`, has an
   accessible name, and is a Tab stop or holds one, so the arrow keys can
@@ -766,7 +806,8 @@ screens keep theirs until rebuilt:
   2 A and AA) in both themes at 1440 and 380px, for its Tab path and focus
   rings at both widths, for sideways scroll at 380px, for motion under
   `reduce`, and for Content Security Policy violations. A result axe cannot
-  decide counts as a failure. An exception covers one finding on one state,
+  decide counts as a failure; text under an open panel is checked a second
+  time with the panel hidden. An exception covers one finding on one state,
   with a reason and the date it was approved. `motion.test.ts` checks the
   stylesheets for motion outside the media query. Live regions and the 44px
   target are not checked by these, and axe checks only that a name contains
@@ -838,10 +879,9 @@ and they go when it lands:
   `--on-ink`, `--accent-hover` is `--ink`, `--shadow-overlay` is
   `--shadow`, and the five `--status-*` colours and their tints point at
   amber, slate or alarm (Status mapping). New code never reads them.
-- **Old density.** Today's control height, paddings, top bar height and
-  radii (`--control-height`, `--control-pad-*`, `--button-pad-x`,
-  `--topbar-height`, `--radius-sm`, `--radius-md`) keep their values, so
-  old screens keep their layout.
+- **Old density.** Today's control height, paddings and radii
+  (`--control-height`, `--control-pad-*`, `--button-pad-x`, `--radius-sm`,
+  `--radius-md`) keep their values, so old screens keep their layout.
 - **One raw colour outside `tokens.css`:** the traceability drawer's scrim,
   `rgba(0, 0, 0, 0.55)` in `components/TraceabilityDrawer.css`, listed by
   name in the test. It goes when the drawer is rebuilt.
@@ -864,8 +904,9 @@ in force are restated here with their numbers, because code cites them.
 2. *Dark only.* Replaced by decision 10.
 3. *Amber is never a state.* Replaced by decision 10: amber now means met.
 4. **Newsreader scope (in force on today's screens):** page titles and
-   empty-state headings only, and the wordmark is Archivo. Rebuilt screens
-   follow Typography, which adds section and card titles.
+   empty-state headings only, and Login's wordmark is Archivo. The header
+   and rebuilt screens follow Typography, which adds section and card
+   titles; the header's wordmark is Newsreader.
 5. **INR (in force, reworded for the canvas):** one shared formatter on
    `Intl.NumberFormat('en-IN')`, with `words` (`₹1.2 crore`) for sentences,
    facts and cards and `figures` (`₹1,20,00,000`) for table columns. The
@@ -875,7 +916,7 @@ in force are restated here with their numbers, because code cites them.
    Blocked, mirroring the run's own coarse mapping, so a gate never
    disagrees with its run.
 7. **Workflow nav (in force on today's screens):** a horizontal tab strip
-   under the top bar, scrolling at 390px.
+   under the header, scrolling at 390px.
 8. **Money inside backend prose (in force):** only structured amounts are
    formatted; an amount the backend wrote into a sentence stays as written,
    and this file says so rather than hide it.
@@ -887,8 +928,7 @@ in force are restated here with their numbers, because code cites them.
     label beside it.
 11. **A theme choice per browser,** applied before the page draws by
     `public/theme-boot.js`, a file because the Content Security Policy
-    forbids inline script. The control that writes it comes with the new
-    header.
+    forbids inline script. The account menu's theme control writes it.
 12. **The focus ring and ticks use `--amber`,** not the amber fill, which
     measures 2.30 to 2.87 on the light grounds.
 13. **`--control-border` marks fields, selects, checkboxes and radios.**

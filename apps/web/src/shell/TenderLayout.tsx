@@ -177,7 +177,7 @@ export function TenderLayout() {
           </span>
         )}
       </div>
-      <PageContent />
+      <PageContent width="bid" />
     </RunStatusContext.Provider>
   );
 }

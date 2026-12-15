@@ -291,6 +291,10 @@
   --header-height: 64px;
   --width-page: 1120px;
   --width-review: 1360px;
+  --page-gutter: max(16px, 3vw);
+  --page-top: 36px;
+  --page-top-home: 56px;
+  --page-bottom: 96px;
 
   /* Text sizes, spacing, shapes and density in use by the screens on main.
      The canvas's 14, 13 and 12px are body, data and label. */
@@ -336,9 +340,6 @@
   --width-table: 1440px;
   --measure-prose: 72ch;
 
-  --topbar-height: 48px;
-  /* The width of "Logging out..." in the button's font, measured. */
-  --topbar-logout-label-width: 6.3em;
   --gutter: 16px;
   --gutter-wide: 24px;
 

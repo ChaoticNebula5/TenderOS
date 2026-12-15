@@ -100,8 +100,9 @@ test("a Devanagari and a Tamil name fetch and draw with their Noto faces", async
   await page.getByRole("button", { name: "Create bid" }).click();
   await expect(page).toHaveURL("/");
 
-  // The dashboard shows both: the name in the top bar, the bid as a link.
-  await expect(page.locator(".topbar__name")).toHaveText(DEVANAGARI_NAME);
+  // Home shows both: the name in the account menu, the bid as a link.
+  await page.getByRole("button", { name: `अ, account: ${DEVANAGARI_NAME}` }).click();
+  await expect(page.locator(".account__name")).toHaveText(DEVANAGARI_NAME);
   const bidLink = page.getByRole("link", { name: bidName });
   await expect(bidLink).toBeVisible();
   await bidLink.evaluate((link) => link.setAttribute("data-font-probe", "tamil"));
@@ -115,11 +116,14 @@ test("a Devanagari and a Tamil name fetch and draw with their Noto faces", async
     expect.arrayContaining(["Archivo", "Noto Sans Devanagari", "Noto Sans Tamil"]),
   );
 
-  const nameFonts = await fontsDrawing(page, ".topbar__name");
-  expect(
-    nameFonts.map((font) => font.family),
-    listDrawn(nameFonts),
-  ).toContain("Noto Sans Devanagari");
+  // The whole name, and the one letter in the account button.
+  for (const selector of [".account__name", ".account__button"]) {
+    const nameFonts = await fontsDrawing(page, selector);
+    expect(
+      nameFonts.map((font) => font.family),
+      `${selector}: ${listDrawn(nameFonts)}`,
+    ).toContain("Noto Sans Devanagari");
+  }
   const bidFonts = await fontsDrawing(page, '[data-font-probe="tamil"]');
   expect(
     bidFonts.map((font) => font.family),

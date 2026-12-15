@@ -10,10 +10,11 @@ import type { BrowserContext, Page } from "@playwright/test";
 //   2. the cookie is not readable from page script;
 //   3. a refresh without the X-TenderOS-Client header is refused, and leaves
 //      the session working;
-//   4. Log out clears the cookie, and a reload stays signed out.
+//   4. Sign out clears the cookie, and a reload stays signed out.
 
 const COOKIE = "tenderos_refresh";
-const LOG_OUT = /^Log out/;
+// On every signed-in page; Sign out is in the menu it opens.
+const ACCOUNT = "CP, account: Cookie Person";
 
 async function refreshCookie(context: BrowserContext) {
   return (await context.cookies()).find((cookie) => cookie.name === COOKIE);
@@ -29,7 +30,7 @@ async function registerThroughTheForm(page: Page) {
   // PR 48: a display name is required at sign-up.
   await page.getByLabel("Your display name").fill("Cookie Person");
   await page.locator("form").getByRole("button", { name: "Create organization" }).click();
-  await expect(page.getByRole("button", { name: LOG_OUT })).toBeVisible();
+  await expect(page.getByRole("button", { name: ACCOUNT })).toBeVisible();
 }
 
 test("the refresh cookie: reload, script access, the header check, log out", async ({
@@ -55,7 +56,7 @@ test("the refresh cookie: reload, script access, the header check, log out", asy
 
   // 1. Still signed in after a reload.
   await page.reload();
-  await expect(page.getByRole("button", { name: LOG_OUT })).toBeVisible();
+  await expect(page.getByRole("button", { name: ACCOUNT })).toBeVisible();
   expect(new URL(page.url()).pathname).not.toBe("/login");
 
   // 2. Not readable from script.
@@ -79,13 +80,14 @@ test("the refresh cookie: reload, script access, the header check, log out", asy
   );
   await page.reload();
   await restored;
-  await expect(page.getByRole("button", { name: LOG_OUT })).toBeVisible();
+  await expect(page.getByRole("button", { name: ACCOUNT })).toBeVisible();
 
-  // 4. Log out clears the cookie.
+  // 4. Sign out clears the cookie.
   const loggedOut = page.waitForResponse(
     (response) => response.url().endsWith("/api/auth/logout") && response.status() === 204,
   );
-  await page.getByRole("button", { name: LOG_OUT }).click();
+  await page.getByRole("button", { name: ACCOUNT }).click();
+  await page.getByRole("button", { name: "Sign out" }).click();
   await loggedOut;
   await expect(page.getByRole("heading", { name: "TenderOS" })).toBeVisible();
   expect(await refreshCookie(context)).toBeUndefined();
@@ -93,5 +95,5 @@ test("the refresh cookie: reload, script access, the header check, log out", asy
   expect(marker).toBeNull();
   await page.reload();
   await expect(page.getByRole("heading", { name: "TenderOS" })).toBeVisible();
-  await expect(page.getByRole("button", { name: LOG_OUT })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: ACCOUNT })).toHaveCount(0);
 });

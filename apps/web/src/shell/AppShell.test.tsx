@@ -1,38 +1,32 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { AuthContext } from "../auth/authContextValue";
 import { person } from "../auth/testPeople";
 import { AppShell, PageContent } from "./AppShell";
 import { TenderLayout } from "./TenderLayout";
 
-// Guards the shell side of e2e/golden-path.spec.ts's page-wide locators (the
-// copy of the frozen spec PR 48 deleted)
-// (DESIGN.md Restyle batches and the batch 2 locator audit). If any of
-// these elements appears in the shell, a spec line that scans the whole
-// page can match it - several of them silently (:1253 / :1258 count and
-// parse every <li>), not with a clear failure. A <button> is the one change:
-// the shell has exactly one, Log out (plan item 39), and every button locator
-// in the spec has a name that isn't part of it.
+// Guards the shell side of the specs' page-wide locators (golden-path.spec.ts
+// above all). If one of these elements appears in the shell, a spec line that
+// scans the whole page can match it, several of them silently: they count and
+// parse every <li>. The account menu is closed here, as it is for every spec
+// that does not open it. AccountMenu.test.tsx covers the menu.
 
 afterEach(() => {
   cleanup();
 });
 
-const MEMBER = person();
-
-function renderShellAt(path: string, logout: () => Promise<void> = async () => {}) {
+function renderShellAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <AuthContext.Provider
         value={{
-          meResponse: MEMBER,
+          meResponse: person(),
           organizationId: "org-1",
           selectOrganization: () => {},
           refresh: async () => {},
-          logout,
+          logout: async () => {},
           loggedOut: false,
         }}
       >
@@ -40,6 +34,8 @@ function renderShellAt(path: string, logout: () => Promise<void> = async () => {
           <Route element={<AppShell />}>
             <Route element={<PageContent />}>
               <Route path="/" element={<main>dashboard screen</main>} />
+              <Route path="/talent" element={<main>talent screen</main>} />
+              <Route path="/talent/import" element={<main>import screen</main>} />
             </Route>
             <Route path="/tenders/:tenderId" element={<TenderLayout />}>
               <Route index element={<main>documents screen</main>} />
@@ -52,76 +48,37 @@ function renderShellAt(path: string, logout: () => Promise<void> = async () => {
   );
 }
 
-// Everything the shell drew, i.e. the page minus the screen's own <main>.
+// Everything the shell drew, i.e. the page minus the screen's own column.
 function shellParts(container: HTMLElement): Element[] {
   return [...container.querySelectorAll(".app-shell > *, .workflow-nav")].filter(
-    (el) => el.tagName !== "MAIN" && !el.classList.contains("page"),
+    (el) => el.id !== "content",
   );
 }
 
-// The name also says who is signed in; the test below pins all of it.
-const LOG_OUT = /^Log out/;
-
-const FORBIDDEN = "strong, ul, li, aside, table, section, h1, h2, h3, h4, h5, h6, input";
+const FORBIDDEN =
+  "strong, ul, li, aside, table, section, h1, h2, h3, h4, h5, h6, input, select, fieldset";
 
 describe("AppShell", () => {
   it.each(["/", "/tenders/t1", "/tenders/t1/requirements"])(
     "at %s contains none of the elements the E2E scans page-wide",
     (path) => {
       const { container } = renderShellAt(path);
-      const found = shellParts(container).flatMap((el) => [...el.querySelectorAll(FORBIDDEN)]);
+      const parts = shellParts(container);
+      expect(parts.length).toBeGreaterThan(2);
+      const found = parts.flatMap((el) => [...el.querySelectorAll(FORBIDDEN)]);
       expect(found.map((el) => el.tagName)).toEqual([]);
     },
   );
 
   it.each(["/", "/tenders/t1", "/tenders/t1/requirements"])(
-    "at %s has one button, Log out, in the top bar beside the name",
+    "at %s has one button, the account button, in the header",
     (path) => {
       const { container } = renderShellAt(path);
       const buttons = shellParts(container).flatMap((el) => [...el.querySelectorAll("button")]);
-      expect(buttons.map((el) => el.textContent)).toEqual(["Log out"]);
-
-      const button = screen.getByRole("button", { name: LOG_OUT });
-      expect(button.closest("header")).not.toBeNull();
-      // PR 48: the display name, never the email.
-      expect(button.previousElementSibling).toHaveTextContent("Pat Person");
+      expect(buttons).toEqual([screen.getByRole("button", { name: "PP, account: Pat Person" })]);
+      expect(buttons[0].closest("header")).not.toBeNull();
     },
   );
-
-  it("names who is signed in on the button, starting with its visible label", async () => {
-    let finish: () => void = () => {};
-    const user = userEvent.setup();
-    renderShellAt("/", () => new Promise<void>((resolve) => (finish = resolve)));
-
-    const button = screen.getByRole("button", { name: "Log out Pat Person" });
-    expect(button).toHaveTextContent(/^Log out$/);
-
-    // While it runs, the name is what the button shows.
-    await user.click(button);
-    const busy = screen.getByRole("button", { name: "Logging out..." });
-    expect(busy).not.toHaveAttribute("aria-label");
-
-    finish();
-
-    expect(await screen.findByRole("button", { name: "Log out Pat Person" })).toBeEnabled();
-  });
-
-  it("disables the button only while logout() runs", async () => {
-    let finish: () => void = () => {};
-    const logout = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
-    const user = userEvent.setup();
-    renderShellAt("/", logout);
-    expect(screen.getByRole("button", { name: LOG_OUT })).toBeEnabled();
-
-    await user.click(screen.getByRole("button", { name: LOG_OUT }));
-
-    expect(logout).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: "Logging out..." })).toBeDisabled();
-
-    finish();
-
-    expect(await screen.findByRole("button", { name: LOG_OUT })).toBeEnabled();
-  });
 
   it("keeps the shell outside <main>", () => {
     const { container } = renderShellAt("/tenders/t1/requirements");
@@ -129,6 +86,33 @@ describe("AppShell", () => {
     expect(main).not.toBeNull();
     expect(main!.closest("header, nav")).toBeNull();
     expect(main!.querySelector("header, nav")).toBeNull();
+  });
+
+  it("has an empty status region from the start", () => {
+    renderShellAt("/");
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  it.each([
+    ["/", "Home"],
+    ["/talent", "Talent"],
+    ["/talent/import", "Talent"],
+    ["/tenders/t1", null],
+  ])("at %s the header's nav lists Home and Talent, and marks %s current", (path, current) => {
+    renderShellAt(path);
+    const links = within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("link");
+
+    expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["Home", "/"],
+      ["Talent", "/talent"],
+    ]);
+    const marked = links.filter((link) => link.getAttribute("aria-current") === "page");
+    expect(marked.map((link) => link.textContent)).toEqual(current === null ? [] : [current]);
+  });
+
+  it("links the wordmark to Home, under the one name TenderOS", () => {
+    renderShellAt("/talent");
+    expect(screen.getByRole("link", { name: "TenderOS" })).toHaveAttribute("href", "/");
   });
 
   it("marks only Documents current on the tender index, only Requirements on requirements", () => {
@@ -147,7 +131,10 @@ describe("AppShell", () => {
   it("shows the workflow nav on tender screens only", () => {
     renderShellAt("/");
     expect(screen.queryByRole("navigation", { name: "Tender workflow" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Bids" })).toHaveAttribute("aria-current", "page");
+    cleanup();
+
+    renderShellAt("/tenders/t1");
+    expect(screen.getByRole("navigation", { name: "Tender workflow" })).toBeInTheDocument();
   });
 
   it("points the skip link at the content column", () => {

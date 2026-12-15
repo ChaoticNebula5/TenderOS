@@ -3,9 +3,27 @@
    main.tsx imports this after index.css (element styles) so a class always
    wins over the element default it adjusts. */
 
+/* The canvas's page frame, for every page outside a bid (shell/AppShell.tsx,
+   PageContent). The frame sets the space above the title, so the title's own
+   margin goes. */
+.frame {
+  max-width: var(--width-page);
+  margin: 0 auto;
+  padding: var(--page-top) var(--page-gutter) var(--page-bottom);
+}
+
+.frame--home {
+  padding-top: var(--page-top-home);
+}
+
+.frame main > h1:first-child,
+.frame main > :first-child > h1:first-child {
+  margin-top: 0;
+}
+
 /* The page gutter batch 1 deliberately left out (index.css zeroes body
-   margin). The shell's #content wrapper and Login both use it, so content
-   never sits flush against the viewport edge. */
+   margin). Login and the pages inside a bid use it, so content never sits
+   flush against the viewport edge. */
 .page {
   max-width: var(--width-table);
   margin: 0 auto;
@@ -18,7 +36,13 @@
   }
 }
 
+/* Inside a bid: the header's gutter, so the two line up. */
+.page--bid {
+  padding-inline: var(--page-gutter);
+}
+
 /* The skip-link target is focused programmatically; it needs no ring. */
+.frame:focus,
 .page:focus {
   outline: none;
 }
@@ -50,9 +74,8 @@
   transform: none;
 }
 
-/* The "TenderOS" wordmark: Archivo 600, never Newsreader (DESIGN.md
-   decision 4 and Layout, "App shell"). 16px in the top bar; Login's h1
-   adds .wordmark--title for page-title size (plan item 7). */
+/* Login's "TenderOS" heading: Archivo 600 at page-title size, until that
+   screen is rebuilt. The header's is components/Wordmark.tsx. */
 .wordmark {
   font-family: var(--font-ui);
   font-size: var(--text-subsection);

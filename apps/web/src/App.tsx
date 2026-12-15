@@ -43,8 +43,10 @@ export function AppRoutes() {
           </RequireAuth>
         }
       >
-        <Route element={<PageContent />}>
+        <Route element={<PageContent width="home" />}>
           <Route path="/" element={<BidDashboard />} />
+        </Route>
+        <Route element={<PageContent />}>
           <Route path="/tenders/new" element={<CreateBid />} />
           <Route path="/talent" element={<TalentLibrary />} />
           <Route path="/talent/import" element={<TalentImportReview />} />

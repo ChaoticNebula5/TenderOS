@@ -77,6 +77,16 @@ describe("registryProblems", () => {
     ]);
   });
 
+  it("reports a state that Tab closes with no way to open it again", () => {
+    const state = { ...good.states[0], checkedBy: HARNESS_SPEC, closesOnTab: true as const };
+
+    expect(registryProblems([{ ...good, states: [state] }], () => null)).toEqual([
+      "compliance, open: closesOnTab needs a reach to open it again",
+    ]);
+    const opens: Screen = { ...good, states: [{ ...state, reach: async () => {} }] };
+    expect(registryProblems([opens], () => null)).toEqual([]);
+  });
+
   it("reports an exception with no reason, no approval date or no such state", () => {
     const loose: Screen = {
       ...good,

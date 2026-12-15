@@ -59,6 +59,11 @@ export function logoutPending(): boolean {
 // can read it.
 let sessionGeneration = 0;
 
+// For AuthProvider's quiet re-read of /auth/me, which compares it the same way.
+export function currentSession(): number {
+  return sessionGeneration;
+}
+
 // Login and register: the api has set the cookie; this tab keeps the access
 // token. Clearing the marker first means a log out left pending in another
 // tab cannot end this new session.
@@ -159,6 +164,16 @@ let sessionExpiredHandler: (() => void) | null = null;
 // /login with the current location as `from`, unless logout() is running.
 export function setSessionExpiredHandler(handler: (() => void) | null): void {
   sessionExpiredHandler = handler;
+}
+
+// PR 69: AuthProvider registers this too, and ignores it while no one is signed
+// in. A 403 may mean the person's role changed since this tab last read
+// /auth/me. One from /auth/me itself starts no second read: AuthProvider runs
+// one at a time.
+let forbiddenHandler: (() => void) | null = null;
+
+export function setForbiddenHandler(handler: (() => void) | null): void {
+  forbiddenHandler = handler;
 }
 
 function expireSession(): void {
@@ -290,10 +305,23 @@ async function send<T>(
   return handleResponse<T>(await sendRaw(path, method, headers, body, auth));
 }
 
-// PR 54: the request and its one refresh-and-retry, returning the Response
-// itself. send() reads it as JSON; fetchDocumentFile reads a file's bytes.
+// send() reads the Response as JSON; fetchDocumentFile reads a file's bytes.
 // Both get the same session handling, because both go through here.
 async function sendRaw(
+  path: string,
+  method: string,
+  headers: Record<string, string>,
+  body: BodyInit | undefined,
+  auth: boolean,
+): Promise<Response> {
+  const response = await sendWithRefresh(path, method, headers, body, auth);
+  if (response.status === 403) forbiddenHandler?.();
+  return response;
+}
+
+// PR 54: the request and its one refresh-and-retry, returning the Response
+// itself.
+async function sendWithRefresh(
   path: string,
   method: string,
   headers: Record<string, string>,

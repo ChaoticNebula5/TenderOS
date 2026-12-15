@@ -1,0 +1,11 @@
+.tender-wordmark {
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: var(--display-xs);
+  font-weight: var(--display-xs-weight);
+  letter-spacing: var(--display-xs-tracking);
+}
+
+.tender-wordmark__os {
+  color: var(--amber);
+}
