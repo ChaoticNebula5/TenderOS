@@ -284,7 +284,7 @@ describe("handleValidate's stale-write guard", () => {
 });
 
 // Restyle batch 4. Pins the DOM contract full-flow.spec.ts reads on this
-// screen, and the finding badges (DESIGN.md:296-299). Fake fixture values.
+// screen, and the finding badges (DESIGN.md, "Status mapping"). Fake fixture values.
 describe("CommercialFindings (restyle batch 4)", () => {
   function renderSingle() {
     return render(

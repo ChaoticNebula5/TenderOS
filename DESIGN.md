@@ -272,27 +272,43 @@ Which state a backend value is in, and its words, are decided in one place:
 constraint or `Literal` in the backend; the grouping is this design's, the
 vocabulary is not.
 
-The map has six tones today. Until the status map is rebuilt for the new
-screens, they take these colours:
+The map has six tones, and each takes one colour: `ready` is amber;
+`running`, `warning` and `blocked` are slate; `failed` is alarm; `neutral`
+has no hue. Today's screens also show the tone as an icon
+(`StatusBadge`), so there the three slate tones look different.
 
-| Tone in `statusMap.ts` | Colour now | Typical values |
-|---|---|---|
-| `ready` | amber | approved, done, grounded, fully compliant, verified |
-| `running` | slate | queued, running, processing |
-| `warning` | slate | partly compliant, no evidence, stale, retrying |
-| `blocked` | slate | awaiting decision, waiting for review, needs review |
-| `failed` | alarm | rejected, failed, not compliant, unsupported |
-| `neutral` | no hue | cancelled, skipped, not reviewed, draft |
+**Built.** This is every word the map can show and its colour.
+`statusMap.test.ts` reads the table and fails if it and the map differ.
 
-Five old hues become three, and nothing is lost while this holds: every
-badge on a screen today shows an icon and a label beside its colour. Which
-value takes which colour for good (for example "No evidence" moving from
-slate to alarm) is decided per value when the status map is rebuilt, and
-recorded here then. **Not yet built.**
+| What | Amber | Slate | Alarm | No hue |
+|---|---|---|---|---|
+| Review gate | Approved | Changes requested, Awaiting decision | Rejected | |
+| Run | Done | Queued, Running, Waiting for review, Changes requested | Failed | Cancelled |
+| Task | Done | Queued, Running, Blocked, Retrying | Failed | Skipped |
+| Document | Parsed | Uploaded, Queued, Parsing | Failed | |
+| Finding | Resolved | | Critical, Major | Minor |
+| Claim | Grounded | Needs review | Unsupported | Not required |
+| Compliance | Met | Partly met | Not met, No evidence | Clarification needed, Not reviewed |
+| Import item | Approved | Queued, Extracted, Needs review | Rejected, Failed | |
+| Import batch | Done | Queued, Processing, Needs review, Done with failures | Failed | |
+| Proposal section | Approved | In review | | Draft |
+| Evidence validity | Valid | | Invalid, Expired | Unknown |
+| Library item | Active | Unverified | Expired | Archived |
+| Availability | Available | Partly available, Unavailable | | Unknown |
+| Employee profile | Verified | Needs review | Rejected | Stale, Archived |
+| Readiness | Ready | | Not ready | |
+| Mandatory requirement | Verified | Not verified yet | Verification failed | |
+| Optional requirement | Verified | | | Not verified yet, Verification failed |
+| Evidence, mandatory requirement | Verified | Not verified | | |
+| Evidence, optional requirement | Verified | | | Not verified |
+| Compliance decision | Approved | Reopened, Text changed | | Not approved |
+| Chosen person or item | Selected | | Removed from roster | Not selected |
+| Graph | Fresh | Stale | | |
 
-Still in force from the map: a rejected gate is Failed and a gate with
-changes requested is Blocked (decision 6); severity shows only on an open
-finding, and a resolved one shows "Resolved".
+A rejected gate is Failed and a gate with changes requested is Blocked
+(decision 6). Severity shows only on an open finding, and a resolved one
+shows "Resolved". Two words can share a colour (Critical and Major): the
+word tells them apart.
 
 ### Label map (visible text)
 
@@ -960,6 +976,11 @@ in force are restated here with their numbers, because code cites them.
     two people reading one screen must read the same hour. A viewer whose
     browser is in another zone sees "IST" after the time. Days left count
     IST calendar days, so the number changes at midnight in India.
+23. **What a colour means decides a status's colour,** not how the status
+    was grouped before: no evidence, a major finding, a bid that is not
+    ready and a person removed from the roster are alarm, because each is
+    something wrong, not something unfinished. A clarification needed has no
+    hue. The compliance answers read Met, Partly met and Not met.
 
 ## History
 

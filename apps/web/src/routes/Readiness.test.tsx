@@ -149,6 +149,9 @@ describe("Readiness (restyle batch 5)", () => {
     await user.click(screen.getByRole("button", { name: "Generate readiness report" }));
     await waitFor(() => expect(container.querySelectorAll("strong")).toHaveLength(1));
     expect(container.querySelector("strong")!.textContent).toBe("Not ready");
+    expect(container.querySelector("strong")!.parentElement).toHaveClass(
+      "readiness__verdict-line--failed",
+    );
     expect(screen.getByText(/Report for state version 13, generated/)).toBeInTheDocument();
     expect(screen.queryByText(/Last stored report/)).toBeNull();
   });

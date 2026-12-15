@@ -217,7 +217,7 @@ describe("GateSummary - each gate_type renders its own typed fields", () => {
 
   it("final_readiness - not ready, shows its blocker message", () => {
     render(<GateDecisionPanel gate={finalReadinessGate({ ready: false })} onDecided={vi.fn()} />);
-    expect(screen.getByText("Not ready")).toHaveClass("status-badge--blocked");
+    expect(screen.getByText("Not ready")).toHaveClass("status-badge--failed");
     expect(screen.getByText("REQ-001 has no resolved compliance decision.")).toBeInTheDocument();
   });
 

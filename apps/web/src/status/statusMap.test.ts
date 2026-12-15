@@ -1,17 +1,107 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  REMOVED_FROM_ROSTER,
   STATUS_MAP,
+  TONE_COLOUR,
   describeApproved,
   describeFinding,
   describeGraphFreshness,
   describeImportBatch,
+  describeReopened,
   describeSelected,
   describeStatusKeepingRawWord,
   describeReadiness,
   describeRequirementVerification,
   describeStatus,
+  describeTextChanged,
   describeVerified,
 } from "./statusMap";
+import type { StatusDescriptor, StatusFamily } from "./statusMap";
+
+// DESIGN.md, "Status mapping", lists every word with its colour. The table is
+// read from the file, so neither it nor the map can change alone.
+describe("DESIGN.md's list of words and colours", () => {
+  const COLUMNS = ["amber", "slate", "alarm", "neutral"] as const;
+  const AT = "2026-11-19T10:00:00Z";
+
+  const family = (name: StatusFamily) => Object.values(STATUS_MAP[name]);
+  const ROWS: Record<string, StatusDescriptor[]> = {
+    "Review gate": family("gate"),
+    Run: family("run"),
+    Task: family("task"),
+    Document: family("parse"),
+    Finding: [describeFinding(true, "critical"), ...family("severity")],
+    Claim: family("grounding"),
+    Compliance: family("compliance"),
+    "Import item": family("importItem"),
+    "Import batch": [...family("importBatch"), describeImportBatch("completed", 1)],
+    "Proposal section": family("proposalSection"),
+    "Evidence validity": family("validity"),
+    "Library item": family("knowledgeItem"),
+    Availability: family("availability"),
+    "Employee profile": family("profileReview"),
+    Readiness: [describeReadiness(true), describeReadiness(false)],
+    "Mandatory requirement": [
+      describeRequirementVerification(true, AT, true),
+      describeRequirementVerification(false, null, true),
+      describeRequirementVerification(false, AT, true),
+    ],
+    "Optional requirement": [
+      describeRequirementVerification(true, AT, false),
+      describeRequirementVerification(false, null, false),
+      describeRequirementVerification(false, AT, false),
+    ],
+    "Evidence, mandatory requirement": [
+      describeVerified(true, true),
+      describeVerified(false, true),
+    ],
+    "Evidence, optional requirement": [
+      describeVerified(true, false),
+      describeVerified(false, false),
+    ],
+    "Compliance decision": [
+      describeApproved(true),
+      describeReopened(),
+      describeTextChanged(),
+      describeApproved(false),
+    ],
+    "Chosen person or item": [describeSelected(true), REMOVED_FROM_ROSTER, describeSelected(false)],
+    Graph: [describeGraphFreshness(true), describeGraphFreshness(false)],
+  };
+
+  // The table's rows, as [name, words under each of the four columns].
+  const design = readFileSync(resolve("../../DESIGN.md"), "utf8");
+  const table = new Map(
+    design
+      .split(/\r?\n/)
+      .slice(design.split(/\r?\n/).indexOf("| What | Amber | Slate | Alarm | No hue |") + 2)
+      .join("\n")
+      .split("\n\n")[0]
+      .split("\n")
+      .map((row) =>
+        row
+          .split("|")
+          .slice(1, -1)
+          .map((cell) => cell.trim()),
+      )
+      .map(([name, ...cells]) => [name, cells.map((cell) => cell.split(", ").filter(Boolean))]),
+  );
+
+  it("has the same rows as the map", () => {
+    expect([...table.keys()]).toEqual(Object.keys(ROWS));
+  });
+
+  it.each(Object.entries(ROWS))("%s", (name, descriptors) => {
+    const words = COLUMNS.map((colour) =>
+      descriptors.filter(({ tone }) => TONE_COLOUR[tone] === colour).map(({ label }) => label),
+    );
+    expect((table.get(name) as string[][]).map((cell) => [...cell].sort())).toEqual(
+      words.map((cell) => [...cell].sort()),
+    );
+  });
+});
 
 describe("statusMap", () => {
   it("maps gates as DESIGN.md decided: rejected is Failed, changes_requested is Blocked", () => {
@@ -39,7 +129,7 @@ describe("statusMap", () => {
       }
     }
     expect(describeReadiness(true)).toEqual({ tone: "ready", label: "Ready" });
-    expect(describeReadiness(false)).toEqual({ tone: "blocked", label: "Not ready" });
+    expect(describeReadiness(false)).toEqual({ tone: "failed", label: "Not ready" });
     // Batch 4: every boolean describer, both values, and every finding
     // combination over the severity family.
     for (const flag of [true, false]) {
@@ -123,7 +213,7 @@ describe("statusMap", () => {
       tone: "ready",
       label: "Verified",
     });
-    expect(describeStatus("profileReview", "stale")).toEqual({ tone: "warning", label: "Stale" });
+    expect(describeStatus("profileReview", "stale")).toEqual({ tone: "neutral", label: "Stale" });
     expect(describeStatus("profileReview", "rejected")).toEqual({
       tone: "failed",
       label: "Rejected",
@@ -209,7 +299,7 @@ describe("statusMap", () => {
   it("shows a resolved finding as Resolved whatever its severity, an open one by severity", () => {
     expect(describeFinding(true, "critical")).toEqual({ tone: "ready", label: "Resolved" });
     expect(describeFinding(false, "critical")).toEqual({ tone: "failed", label: "Critical" });
-    expect(describeFinding(false, "major")).toEqual({ tone: "warning", label: "Major" });
+    expect(describeFinding(false, "major")).toEqual({ tone: "failed", label: "Major" });
   });
 
   it("falls back to neutral with the raw value for a value it does not know", () => {

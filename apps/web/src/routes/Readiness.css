@@ -6,8 +6,7 @@
 }
 
 /* The verdict: icon + the <strong> word in its status hue (Three Signals
-   Rule: hue, icon, words). Readiness `ready: true` is the Ready state,
-   `false` the Blocked state (DESIGN.md Status mapping). */
+   Rule: hue, icon, words), from the status map (describeReadiness). */
 .readiness__verdict-line {
   display: flex;
   align-items: center;
@@ -20,8 +19,8 @@
   color: var(--status-ready);
 }
 
-.readiness__verdict-line--blocked {
-  color: var(--status-blocked);
+.readiness__verdict-line--failed {
+  color: var(--status-failed);
 }
 
 .readiness__verdict-icon {

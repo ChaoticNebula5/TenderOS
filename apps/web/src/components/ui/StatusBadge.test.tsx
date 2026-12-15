@@ -29,7 +29,7 @@ const FIXTURES: [string, StatusDescriptor][] = [
 const EXPECTED_LABELS: Record<string, string> = {
   ready: "Ready",
   running: "Running",
-  warning: "Partly compliant",
+  warning: "Partly met",
   blocked: "Awaiting decision",
   failed: "Critical",
   neutral: "Skipped",
