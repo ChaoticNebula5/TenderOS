@@ -20,6 +20,8 @@ async function buildKit(): Promise<Files> {
     root: join(process.cwd(), "kit"),
     publicDir: false,
     plugins: [react()],
+    // The API where the app's own build finds it, for what on a page calls it.
+    define: { "import.meta.env.VITE_API_BASE_URL": JSON.stringify("/api") },
     build: { write: false, assetsDir: KIT_FOLDER.replaceAll("/", "") },
   });
   if (!("output" in result)) throw new Error("Vite gave more than one build of kit/.");

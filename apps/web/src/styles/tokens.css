@@ -266,8 +266,11 @@
   --display-xs-leading: normal;
   --display-xs-tracking: -0.01em;
 
-  /* UI steps (Archivo). Body 14px, data 13px and label 12px are below. */
+  /* UI steps (Archivo). Body 14px, data 13px and label 12px are below. The two
+     quote steps are Newsreader on paper: the larger in the work, the smaller in
+     a rail. */
   --text-lead: 0.9375rem;
+  --text-quote-lg: 1.1875rem;
   --text-quote: 1.0625rem;
 
   /* Controls on the canvas: buttons and segments, chips, pills, decision
@@ -281,7 +284,7 @@
   --option-height: 46px;
 
   /* Radii on the canvas. */
-  --radius-paper: 2px;
+  --radius-paper: 4px;
   --radius-slip: 4px;
   --radius-nav: 6px;
   --radius-button: 7px;

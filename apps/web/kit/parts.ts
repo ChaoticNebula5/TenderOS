@@ -11,6 +11,7 @@ import {
   NoticePage,
   PillPage,
 } from "./pages";
+import { PaperPage } from "./reviewPages";
 
 // Every gallery page: its address (?part=id) and its heading. Each is also in
 // e2e/support/screens.ts, so the harness checks it; parts.test.ts fails if one
@@ -27,4 +28,5 @@ export const PARTS: readonly { id: string; name: string; Page: ComponentType }[]
   { id: "empty", name: "Empty states", Page: EmptyPage },
   { id: "loading", name: "Loading", Page: LoadingPage },
   { id: "bar", name: "Tally and phase bar", Page: BarPage },
+  { id: "paper", name: "Paper", Page: PaperPage },
 ];

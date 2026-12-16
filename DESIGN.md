@@ -400,8 +400,10 @@ when its screen is built.
 
 ### UI steps
 
-- **Quote** (`--text-quote`, 1.0625rem / 17px): the tender's words on
-  paper.
+- **Large quote** (`--text-quote-lg`, 1.1875rem / 19px): the tender's words
+  on paper, in the work.
+- **Quote** (`--text-quote`, 1.0625rem / 17px): the same in a rail, and an
+  evidence slip's title.
 - **Lead** (`--text-lead`, 0.9375rem / 15px): the sentence under a page
   title.
 - **Body** (`--text-body`, 0.875rem / 14px, 1.5): prose, notices, form
@@ -556,7 +558,7 @@ Depth comes from two shadows and the grounds:
 
 Nothing else carries a shadow. No glow, no gradient, no blur.
 
-**Radii:** 2px paper, 4px evidence slip, 6px nav item, 7px button and
+**Radii:** 4px paper and evidence slip, 6px nav item, 7px button and
 segment, 9px field and decision option, 10px queue row, 14px card, 999px
 pill and chip. Borders are 1px (1.5px on a decision option). No coloured
 side stripe on a card or notice.
@@ -663,15 +665,54 @@ colour, the option word in Archivo 600 14px with a one-line consequence
 under it. The chosen option fills with its soft colour and carries
 `aria-pressed`. **Not yet built.**
 
-### Paper figure and evidence slip
+### Paper
 
-- **Paper figure:** a quoted tender page. `--paper` ground,
-  `--paper-shadow`, 2px radius; the tender's words in Newsreader at
-  `--text-quote` in `--paper-ink`; page and clause as meta in `--paper-2`.
-  **Not yet built.**
-- **Evidence slip:** one piece of evidence behind an answer. `--paper`,
-  `--paper-shadow`, 4px radius, 12px by 16px padding; its source and
-  validity in `--paper-2`, a state in a paper constant. **Not yet built.**
+**Built** (`components/ui/Paper.css`): the ground under a quoted page and a
+piece of evidence. `--paper`, `--paper-shadow` and the paper inks, cream in
+both themes. The focus ring on it is `--paper-amber`. A sentence of
+TenderOS's own that stands in for the source's words ("No text was
+recorded.") is small, upright and in `--paper-2`, so it is not taken for a
+quote.
+
+Text a role may not read is replaced by who can ("Only pricing roles can
+read this text."), and there is then no button, because the file is refused
+to the same people. The words are in `src/documents/sourceWords.ts`.
+
+### Paper figure
+
+**Built** (`components/ui/PaperFigure.tsx`): the tender's own words. 4px
+radius; a line with the file and the place in it ("RFP.pdf", "p. 67 of
+240"), the place in `--paper-amber`, over a `--paper-line` hairline; the
+words in Newsreader at `--text-quote-lg`, with the document's line breaks; a
+citation under them. In a rail it is tighter, at `--text-quote`. It is a
+`figure` named by its file and place, with a `blockquote`.
+
+### Citation
+
+**Built** (`components/ui/Citation.tsx`): the foot of a paper figure. A text
+button that opens the document at the quoted page, "Open p. 67 in the
+document", or "Download the document" for a file that is not a PDF. Beside
+it, when it is so: "This file has been replaced by a newer version." or
+"This text is no longer in the file."
+
+- **A button, not a link.** The file needs the session's token, so it has no
+  address.
+- **The tab opens inside the press** and says "Opening RFP.pdf..." until the
+  file comes (`src/documents/useOpenDocument.ts`). A tab opened after the
+  wait may be blocked. It closes when the file is refused or does not come.
+  A browser that says it does not show PDFs gets no tab, and saves the file.
+- **While it opens** the button is busy and keeps focus. A refusal is an
+  alert under it, and the button works again.
+
+### Evidence slip
+
+**Built** (`components/ui/EvidenceSlip.tsx`): one piece of evidence behind an
+answer. 4px radius, the outline of a small page, the title in Newsreader at
+`--text-quote`, the excerpt in Newsreader italic at 15px in quotation marks,
+then the file, the place and, for a past project, its client and years in
+`--paper-2`. The state ("Valid", "Expired") is at the far end in a paper
+colour. All of the slip opens the document, but its title is the button: a
+screen reader hears "Open" and the title, and reads the rest as text.
 
 ### Queue row
 
@@ -882,10 +923,12 @@ screens keep theirs until rebuilt:
   The Label Beside Rule.
 - **Focus ring:** 2px solid `--amber`, 2px offset, on `:focus-visible`
   only (4.95 or more on every ground, measured). Checkbox and radio ticks
-  use `--amber` too. Tab scrolls a control into view with 8px to spare
+  use `--amber` too. On paper it is `--paper-amber`: the theme's amber is
+  2.13 on paper in dark. Tab scrolls a control into view with 8px to spare
   (`scroll-padding`), so the window's edge does not cut the ring.
 - **Targets:** 44px for the new buttons, text buttons, segments, fields and
-  decision options, 36px for a chip. `e2e/kit.spec.ts` measures them in the
+  decision options, 36px for a chip. An evidence slip
+  is pressed anywhere on it. `e2e/kit.spec.ts` measures them in the
   gallery. Today's 32px controls stay until each screen is rebuilt.
 - **Keyboard order:** DOM order equals visual order; a skip link to the
   content; the workflow nav reachable by Tab; the drawer traps focus and

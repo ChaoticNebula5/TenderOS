@@ -14166,3 +14166,8 @@ The new button, pill, card, fields, chips, notices, confirm, empty state, loadin
 - **Whether a screen reader reads a busy button's new words aloud has not been checked.** The words change on a button that has focus, and screen readers differ in what they say then.
 - **Two places still say "compliant".** Readiness counts "Compliant decisions without valid evidence", and the graph's node summary says "Fully compliant" or "Partially compliant", where the other screens say "Met" and "Partly met". Both change with their screens.
 - **The harness does not see hover.** One check covers the primary button under the mouse, ready and busy. The other hover colours are covered by the token contrast test only.
+
+## [Phase 4 screens, PR 71, 2026-12-16] The parts of a review page: what stays open
+
+- **Where a browser says it shows PDFs and does not, an empty tab stays.** A document's tab opens at the press. A browser that says it has no PDF viewer gets no tab and saves the file. Playwright's WebKit on Windows says it has one and has none, so it saves the file and leaves the waiting tab open.
+- **The words on an evidence slip cannot be selected with the mouse,** because the press area lies over all of it. The document it opens can be copied from.

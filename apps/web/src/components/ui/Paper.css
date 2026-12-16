@@ -1,0 +1,31 @@
+/* Paper (DESIGN.md, "Paper"): the ground under a quoted page and a piece of
+   evidence. It is cream in both themes, so only the paper tokens are used on
+   it. Shared by PaperFigure and EvidenceSlip. */
+
+.paper {
+  background: var(--paper);
+  box-shadow: var(--paper-shadow);
+  color: var(--paper-ink);
+}
+
+/* The theme's amber is too light to see on paper in dark (2.13:1). */
+.paper :focus-visible {
+  outline-color: var(--paper-amber);
+}
+
+/* A sentence of ours that stands in for the source's words: who can read them,
+   or that there are none. Upright and small, so it is not taken for a quote. */
+.paper__note {
+  margin: 0;
+  color: var(--paper-2);
+  font-size: var(--text-data);
+  line-height: 1.45;
+}
+
+.paper__problem {
+  margin: 0;
+  color: var(--paper-alarm);
+  font-size: var(--text-data);
+  font-weight: 600;
+  line-height: 1.45;
+}

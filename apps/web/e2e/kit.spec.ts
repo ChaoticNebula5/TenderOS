@@ -23,7 +23,8 @@ for (const width of [1440, 380]) {
         ...(await page.locator("button, a.btn, input, select, textarea").evaluateAll((controls) =>
           controls.map((el) => ({
             control: `${el.className}: ${el.textContent}`,
-            height: el.getBoundingClientRect().height,
+            // A slip's title is the button, and all of the slip presses it.
+            height: (el.closest(".slip") ?? el).getBoundingClientRect().height,
             least: el.matches(".chip") ? 36 : 44,
           })),
         )),

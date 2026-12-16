@@ -297,6 +297,30 @@ export const SCREENS: Screen[] = [
   kitPage("empty", "Empty states", ['button "New bid"']),
   kitPage("loading", "Loading", [], { staysBusy: true }),
   kitPage("bar", "Tally and phase bar", []),
+  // A file this role may not see has no button.
+  kitPage(
+    "paper",
+    "Paper",
+    [
+      'button "Open p. 67 in the document"',
+      'button "Download the document"',
+      'button "Download the document"',
+      'button "Open p. 1 in the document"',
+      'button "Open the document"',
+      'button "Opening..." [disabled]',
+      'button "Open p. 4 in the document"',
+      'button "Open Metro line 4, signalling"',
+      'button "Open ISO 27001 certificate"',
+      'button "Open Letter from the auditor"',
+      'button "Open मेट्रो लाइन 4, सिग्नलिंग"',
+      'button "Open மெட்ரோ பாதை 4, சிக்னலிங்"',
+      'button "Open Depot works, Jaipur" [disabled]',
+      'button "Open Rate contract"',
+      'button "Open p. 3 in the document"',
+      'button "Download the document"',
+    ],
+    { staysBusy: true },
+  ),
 ];
 
 export function findState(screenId: string, stateId: string): [Screen, ScreenState] {

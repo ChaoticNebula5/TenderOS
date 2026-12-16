@@ -1,0 +1,27 @@
+/* Citation (DESIGN.md, "Citation"): what has changed on the left, the button at
+   the far end, and a refusal on its own line. */
+
+.citation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-4);
+}
+
+/* Over .btn--text, whose ink is the theme's and would vanish on paper. */
+.citation__open.btn {
+  margin-left: auto;
+  color: var(--paper-ink);
+  font-size: var(--text-label);
+  text-decoration-color: var(--paper-line);
+}
+
+.citation > .paper__problem {
+  flex: 1 0 100%;
+}
+
+/* The button's own height keeps it off the figure's edge. Words have none. */
+.citation > .paper__problem,
+.citation > .paper__note:only-child {
+  padding-bottom: var(--space-2);
+}
