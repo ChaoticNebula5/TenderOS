@@ -44,6 +44,12 @@
   font-weight: var(--display-xs-weight);
 }
 
+/* As wide as a review's rail leaves it. */
+.kit__rail {
+  width: 100%;
+  max-width: 290px;
+}
+
 /* Higher than the window, under the lines at the top of it. */
 .kit__under-line {
   display: flex;

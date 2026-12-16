@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Button } from "../src/components/ui/Button";
 import { DecisionOption } from "../src/components/ui/DecisionOption";
+import { DecisionPanel } from "../src/components/ui/DecisionPanel";
 import { EvidenceSlip } from "../src/components/ui/EvidenceSlip";
 import { FinishBar } from "../src/components/ui/FinishBar";
 import { TextAreaField } from "../src/components/ui/FormFields";
@@ -340,6 +341,26 @@ export function OptionPage() {
           </DecisionOption>
         </div>
       </Sample>
+      <Sample name="Locked while an answer is saved">
+        <fieldset className="kit__options">
+          <legend>One that means something</legend>
+          <DecisionOption tone="amber" chosen disabled onChoose={() => {}}>
+            Met
+          </DecisionOption>
+          <DecisionOption tone="alarm" chosen={false} disabled onChoose={() => {}}>
+            Not met
+          </DecisionOption>
+        </fieldset>
+        <fieldset className="kit__options">
+          <legend>Neither good nor bad</legend>
+          <DecisionOption tone="neutral" chosen disabled onChoose={() => {}}>
+            Fix it
+          </DecisionOption>
+          <DecisionOption tone="neutral" chosen={false} disabled onChoose={() => {}}>
+            Accept it
+          </DecisionOption>
+        </fieldset>
+      </Sample>
     </>
   );
 }
@@ -411,13 +432,13 @@ export function FinishPage() {
 }
 
 const PAGES = [67, 68, 69, 70, 71];
+const REASON = { label: "Your reason", missing: null };
 
 // A whole review page, and it works: Confirm marks the item, opens the next one
 // that is not done, and focus follows. Send back opens a field in the bar.
 export function ReviewPage() {
   const [items, setItems] = useState(ITEMS);
   const [openId, setOpenId] = useState("r-012");
-  const [answer, setAnswer] = useState<"amber" | "slate" | "alarm">("slate");
   const [sendingBack, setSendingBack] = useState(false);
   const queue = useRef<QueueHandle>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -454,35 +475,17 @@ export function ReviewPage() {
         railLabel="Your decision"
         rail={
           <>
-            <fieldset className="kit__options">
-              <legend>Your decision</legend>
-              <DecisionOption
-                tone="amber"
-                chosen={answer === "amber"}
-                onChoose={() => setAnswer("amber")}
-              >
-                Met
-              </DecisionOption>
-              <DecisionOption
-                tone="slate"
-                chosen={answer === "slate"}
-                onChoose={() => setAnswer("slate")}
-                hint="Suggested"
-              >
-                Partly met
-              </DecisionOption>
-              <DecisionOption
-                tone="alarm"
-                chosen={answer === "alarm"}
-                onChoose={() => setAnswer("alarm")}
-              >
-                Not met
-              </DecisionOption>
-            </fieldset>
-            <TextAreaField label="Your reason" rows={5} />
-            <Button variant="primary" onClick={confirm}>
-              Confirm
-            </Button>
+            <DecisionPanel
+              key={openId}
+              answers={[
+                { value: "met", label: "Met", tone: "amber" },
+                { value: "partly", label: "Partly met", tone: "slate" },
+                { value: "not", label: "Not met", tone: "alarm" },
+              ]}
+              suggested="partly"
+              noteFor={() => REASON}
+              onDecide={confirm}
+            />
             <Button>Skip for now</Button>
             <Button>Edit the wording</Button>
             <Button>Set aside</Button>

@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { OutcomeLinePage } from "./decisionPages";
+import { DecisionPage, OutcomeLinePage, OutcomePage } from "./decisionPages";
 import {
   BarPage,
   ButtonPage,
@@ -47,6 +47,8 @@ export const PARTS: readonly {
   { id: "paper", name: "Paper", Page: PaperPage },
   { id: "queue", name: "Queue", Page: QueuePage },
   { id: "option", name: "Decision options", Page: OptionPage },
+  { id: "decision", name: "Decision panel", Page: DecisionPage },
+  { id: "outcome", name: "Outcome", Page: OutcomePage },
   { id: "outcome-line", name: "Outcome lines", Page: OutcomeLinePage, wide: true },
   { id: "finish", name: "Finish bar", Page: FinishPage, wide: true },
   { id: "review", name: "Review layout", Page: ReviewPage, wide: true },

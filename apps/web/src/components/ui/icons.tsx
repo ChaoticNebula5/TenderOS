@@ -135,6 +135,16 @@ export function CheckIcon(props: IconProps) {
   );
 }
 
+// Something a person can read and not change.
+export function LockIcon(props: IconProps) {
+  return (
+    <Svg {...props} grid={24} strokeWidth={2}>
+      <rect x="5" y="11" width="14" height="9" rx="2" />
+      <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+    </Svg>
+  );
+}
+
 const STATUS_ICONS: Record<StatusTone, (props: IconProps) => ReactElement> = {
   ready: ReadyIcon,
   running: RunningIcon,

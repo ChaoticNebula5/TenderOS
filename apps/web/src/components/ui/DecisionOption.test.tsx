@@ -59,6 +59,18 @@ describe("DecisionOption", () => {
     expect(cssRule("DecisionOption.css", `.option--${tone}`)).toBe("");
   });
 
+  it("does not look like one to press when it is locked, and the chosen one stands out", () => {
+    expect(cssRule("DecisionOption.css", '.option:disabled:not([aria-pressed="true"])')).toBe(
+      "border-color: transparent; background-color: var(--sunk); color: var(--ink-3);",
+    );
+    // Nothing takes the chosen one's colours away.
+    expect(cssRule("DecisionOption.css", ".option:disabled")).toBe("opacity: 1;");
+    // This one's own fill is the locked ones'.
+    expect(cssRule("DecisionOption.css", '.option--neutral[aria-pressed="true"]:disabled')).toBe(
+      "background-color: transparent;",
+    );
+  });
+
   it("is 46 px high at least", () => {
     expect(cssRule("DecisionOption.css", ".option")).toContain("min-height: var(--option-height);");
   });

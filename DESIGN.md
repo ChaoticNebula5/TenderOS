@@ -497,9 +497,10 @@ looks like the words around it unless it is given a weight.
 decision outcome line, in `--amber` (`--alarm` when the line reports
 something still open, `--paper-amber` on paper); besides that, only a
 quoted document excerpt and the signer's name on the sign-off record, both
-in the paper inks. Nowhere else. The italic never sets figures that must
-line up (table columns, totals, counts); figures inside quoted or running
-text are fine.
+in the paper inks. Nowhere else. A line may have none: "This bid is
+stopped." is all upright. The italic never sets figures that must line up
+(table columns, totals, counts); figures inside quoted or running text are
+fine.
 
 ## Layout
 
@@ -670,6 +671,33 @@ soft colour as its ground; one that is neither good nor bad takes `--ink` on
 they stand in a `fieldset` whose `legend` asks the question. Choosing
 records nothing: the button after the options does.
 
+**Locked,** while an answer is saved or when it cannot be given: `--sunk`,
+`--ink-3` words and no border, so it does not look like one to press. The
+chosen one keeps its meaning colour. A chosen one with no meaning colour
+keeps its `--ink` border and has no fill, because its fill is the one the
+locked ones have.
+
+### Decision panel
+
+**Built** (`components/ui/DecisionPanel.tsx`): one decision on one item, in
+the rail. The question, the options, the note an answer needs, and one
+button as wide as the panel. More than three short answers go two to a row.
+
+- **What TenderOS suggests** starts chosen and says "Suggested". It is not
+  recorded until the person presses the button.
+- **The button is never disabled for something missing.** A press with no
+  answer says "Pick an answer first." and goes to the options; one with no
+  note shows the field's error and goes to the field.
+- **The note** (`components/ui/NoteField.tsx`) may have 2,000 characters. A
+  longer one is kept whole, with an error that gives its length. Past 1,800
+  characters the help line counts.
+- **An answer that cannot be taken back** asks with a Confirm, under the
+  button. Others do not ask: they can be changed until the review is
+  finished.
+- **For a person who may not decide,** there are no options and no button.
+  A padlock and "You can follow this review but not decide it." say so, with
+  who can, and what was decided if something was.
+
 ### Paper
 
 **Built** (`components/ui/Paper.css`): the ground under a quoted page and a
@@ -778,6 +806,21 @@ when the keyboard has moved focus the bar asks for the rest of the control,
 at once and with no smooth scroll. A press of the mouse never moves the
 page. The outcome line does the same at the head of the window
 (`components/ui/useStickyEdge.ts`).
+
+### Outcome
+
+**Built** (`components/ui/Outcome.tsx`): what takes the place of a review and
+its bar once it is decided. 760px at most: a heading at `--display-lg`, what
+happens now at `--text-lead`, and where to go next. The italic word is
+`--amber` for a send-back too, because the action worked.
+
+- **Who decided it** is a line of text under the heading, when it was
+  somebody else.
+- **The note that sent it back** is on `--sunk`, with every line of it.
+- **A person whose own decision came too late** is told by a `warning`
+  notice, with the note they had written: "Your note was not sent".
+- **Focus** goes to the heading when the review was decided while the person
+  was on it.
 
 ### Outcome line
 
@@ -1223,6 +1266,9 @@ in force are restated here with their numbers, because code cites them.
     been shown. The shell's status region alone would tell only a screen
     reader. The cost is a line that moves the page down by its own height
     when it comes.
+29. **A button that still needs something stays enabled,** where the canvas
+    disables it. A disabled button cannot say what is missing to a person
+    who uses the keyboard or a phone. A press says it and goes there.
 
 ## History
 

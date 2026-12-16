@@ -140,6 +140,29 @@ const REVIEW_STOPS = [
 ];
 const BAR_STOPS = ['button "Stop the bid"', 'button "Send back"', 'button "Finish review"'];
 
+// The gallery's decision panels: one that works, one that asks first, one that
+// is saving and one that was refused.
+const VERDICT_STOPS = [
+  'button "Met"',
+  'button "Partly met Suggested" [pressed]',
+  'button "Not met"',
+  'button "No evidence"',
+  'button "Needs a pre-bid reply"',
+  'button "Confirm"',
+];
+const FINDING_STOPS = [
+  'button "Fix it TenderOS drafts the section again."',
+  'button "Accept it It stays as it is, with your reason."',
+  'button "Record it"',
+];
+const DECISION_STOPS_AFTER = [
+  'button "Confirming..." [disabled]',
+  'button "Met Suggested" [pressed]',
+  'button "Partly met"',
+  'button "Not met"',
+  'button "Confirm"',
+];
+
 export const SCREENS: Screen[] = [
   {
     id: "login",
@@ -364,6 +387,60 @@ export const SCREENS: Screen[] = [
     'button "Accept it It stays as it is, with your reason."',
     'button "Meets the clause" [pressed]',
     'button "Does not meet it" [pressed]',
+  ]),
+  kitPage("decision", "Decision panel", [], {
+    staysBusy: true,
+    states: [
+      {
+        id: "every-state",
+        checkedBy: HARNESS_SPEC,
+        stops: [...VERDICT_STOPS, ...FINDING_STOPS, ...DECISION_STOPS_AFTER],
+      },
+      {
+        id: "reason-missing",
+        checkedBy: HARNESS_SPEC,
+        reach: async (page) => {
+          await page.getByRole("button", { name: "Not met", exact: true }).first().click();
+          await page.getByRole("button", { name: "Confirm", exact: true }).first().click();
+          await page.getByText("Add your reason to change TenderOS's answer.").waitFor();
+        },
+        stops: [
+          'button "Met"',
+          'button "Partly met Suggested"',
+          'button "Not met" [pressed]',
+          'button "No evidence"',
+          'button "Needs a pre-bid reply"',
+          'textbox "Your reason" [invalid]',
+          'button "Confirm"',
+          ...FINDING_STOPS,
+          ...DECISION_STOPS_AFTER,
+        ],
+      },
+      {
+        id: "asking",
+        checkedBy: HARNESS_SPEC,
+        reach: async (page) => {
+          await page.getByRole("button", { name: "Accept it" }).click();
+          await page.getByRole("button", { name: "Record it" }).click();
+          await page.getByRole("group", { name: "Accept this finding?" }).waitFor();
+        },
+        stops: [
+          ...VERDICT_STOPS,
+          'button "Fix it TenderOS drafts the section again."',
+          'button "Accept it It stays as it is, with your reason." [pressed]',
+          'button "Record it"',
+          'button "Not yet"',
+          'button "Accept it"',
+          ...DECISION_STOPS_AFTER,
+        ],
+      },
+    ],
+  }),
+  kitPage("outcome", "Outcome", [
+    'button "Confirm the team"',
+    'button "Back to the bid"',
+    'button "Back to the bid"',
+    'button "Back to Home"',
   ]),
   kitPage("outcome-line", "Outcome lines", [], {
     states: [
