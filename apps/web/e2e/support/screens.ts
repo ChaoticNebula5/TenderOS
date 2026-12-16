@@ -236,6 +236,24 @@ export const SCREENS: Screen[] = [
           'button "Log in"',
         ],
       },
+      // The mark a tab keeps. someone-else.spec.ts has a real second person
+      // leave it.
+      {
+        id: "someone-else",
+        checkedBy: HARNESS_SPEC,
+        reach: async (page) => {
+          await page.evaluate(() => sessionStorage.setItem("tenderos_someone_else", "1"));
+          await page.reload();
+          await page.getByText("someone else signed in on this browser").waitFor();
+        },
+        stops: [
+          'button "Log in" [pressed]',
+          'button "Create organization"',
+          'textbox "Email"',
+          'textbox "Password"',
+          'button "Log in"',
+        ],
+      },
     ],
     exceptions: [],
   },
