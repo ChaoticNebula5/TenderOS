@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiClient from "../api/client";
+import { accessTokenOf } from "../auth/testPeople";
 import { checkDecision, settleDecision } from "./settleDecision";
-import type { DecisionBody } from "./settleDecision";
+import type { DecisionBody, Sender } from "./settleDecision";
 import {
   DECIDED_AT,
   GATE_ID,
@@ -26,10 +27,13 @@ const PAT = decider(ME, "Pat Person");
 const ASHA = decider("u-asha", "Asha Rao");
 const APPROVE: DecisionBody = { decision: "approve", notes: null, waive: false };
 const WITH_NOTE: DecisionBody = { ...APPROVE, notes: "Second note" };
+// Signed in throughout. anotherPerson.test.ts is about one who is not.
+const SENDER: Sender = { userId: ME, stop: new AbortController().signal };
 
 let waits: number[];
 
 beforeEach(() => {
+  apiClient.startSession(accessTokenOf(ME));
   vi.useFakeTimers();
   waits = [];
   const real = globalThis.setTimeout;
@@ -45,8 +49,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function settled(body = APPROVE, myId: string | null = ME) {
-  const end = settleDecision(GATE_ID, body, "key-1", myId);
+async function settled(body = APPROVE) {
+  const end = settleDecision(GATE_ID, body, "key-1", SENDER);
   await vi.runAllTimersAsync();
   return end;
 }
@@ -257,7 +261,7 @@ describe("checking again", () => {
     ["out of reach", () => getGate.mockRejectedValue(noConnection()), { kind: "unknown" }],
   ])("reads the review and sends nothing: %s", async (_case, read, end) => {
     read();
-    expect(await checkDecision(GATE_ID, APPROVE, ME)).toMatchObject(end);
+    expect(await checkDecision(GATE_ID, APPROVE, SENDER)).toMatchObject(end);
     expect(decideGate).not.toHaveBeenCalled();
   });
 });

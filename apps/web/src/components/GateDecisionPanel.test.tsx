@@ -13,6 +13,7 @@ import type {
   ResourceSelectionGateResponse,
 } from "../api/client";
 import * as apiClient from "../api/client";
+import { accessTokenOf } from "../auth/testPeople";
 import { formatDate } from "../format/date";
 import { GateDecisionPanel } from "./GateDecisionPanel";
 import { expectBusy } from "./ui/testBusy";
@@ -32,6 +33,8 @@ const getGate = vi.mocked(apiClient.getGate);
 // finds, it finds nothing.
 beforeEach(() => {
   getGate.mockRejectedValue(new TypeError("Failed to fetch"));
+  // A decision is sent only while somebody is signed in.
+  apiClient.startSession(accessTokenOf("u1"));
 });
 
 afterEach(() => {

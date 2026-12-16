@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiClient from "../api/client";
 import type { BidListItemResponse, GateResponse } from "../api/client";
 import { AuthProvider } from "../auth/AuthContext";
-import { membership, person } from "../auth/testPeople";
+import { accessTokenOf, membership, person } from "../auth/testPeople";
 import { useAuth } from "../auth/useAuth";
 import { GateDecisionPanel } from "../components/GateDecisionPanel";
 import { expectBusy } from "../components/ui/testBusy";
@@ -43,9 +43,13 @@ const TWO = person({ id: ME }, [
   membership(),
   membership({ organization_id: "org-2", organization_name: "Second Org" }),
 ]);
+const BO = person({ id: "u-bo", display_name: "Bo Other" });
 
 // The review as the server has it. Opening the page reads it.
 let onServer: GateResponse;
+// What was sent or read about a review, and whose token the tab had then.
+let asked: string[];
+const ask = (what: string) => asked.push(`${what} as ${apiClient.currentUserId()}`);
 let putOnScreen: (gate: GateResponse) => void;
 const onDecided = vi.fn();
 
@@ -124,12 +128,13 @@ function SignedIn() {
 function heldBack() {
   let answer: (gate: GateResponse) => void = () => {};
   let refuse: (err: unknown) => void = () => {};
-  decideGate.mockReturnValueOnce(
-    new Promise((resolve, reject) => {
+  decideGate.mockImplementationOnce(() => {
+    ask("decide");
+    return new Promise((resolve, reject) => {
       answer = resolve;
       refuse = reject;
-    }),
-  );
+    });
+  });
   return {
     answer: (gate: GateResponse) => act(async () => answer(gate)),
     refuse: (err: unknown) => act(async () => refuse(err)),
@@ -155,7 +160,8 @@ beforeEach(() => {
       disconnect() {}
     },
   );
-  apiClient.startSession("fake-access-token");
+  asked = [];
+  apiClient.startSession(accessTokenOf(ME));
   vi.mocked(apiClient.me).mockResolvedValue(TWO);
   vi.mocked(apiClient.listWorkflowRuns).mockResolvedValue([]);
   vi.mocked(apiClient.listGates).mockResolvedValue([]);
@@ -164,7 +170,10 @@ beforeEach(() => {
     name: "Kaveri Metro",
     organization_id: "org-1",
   } as BidListItemResponse);
-  getGate.mockImplementation(async () => onServer);
+  getGate.mockImplementation(async () => {
+    ask("read");
+    return onServer;
+  });
   onServer = openGate();
 });
 
@@ -536,27 +545,167 @@ describe("the organisation and the session", () => {
     expect(lines()).toBeNull();
   });
 
-  it("forgets a line and a decision being saved at sign-out, for whoever signs in next", async () => {
+  const signOut = async (user: UserEvent) => {
+    await user.click(screen.getByRole("button", { name: "PP, account: Pat Person" }));
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+  };
+  const signIn = async (user: UserEvent, who: typeof BO) => {
+    vi.mocked(apiClient.me).mockResolvedValue(who);
+    apiClient.startSession(accessTokenOf(who.user.id));
+    await user.click(await screen.findByRole("button", { name: "Sign in" }));
+    const account = new RegExp(`account: ${who.user.display_name}$`);
+    expect(await screen.findByRole("button", { name: account })).toBeInTheDocument();
+  };
+  // The answer, and then longer than any wait there is. The clock is taken over
+  // first, because the waits start with the answer.
+  const waitOutAfter = async (answer: () => Promise<void>) => {
+    vi.useFakeTimers();
+    await answer();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    vi.useRealTimers();
+    await nothingLeft();
+  };
+  const SENT = `decide as ${ME}`;
+  const lost = () => {
+    ask("decide");
+    return Promise.reject(noConnection());
+  };
+
+  it.each([
+    ["it is saved", null],
+    ["it is refused", refusal(409, "SEND_BACK_LIMIT_REACHED")],
+    ["its answer is lost", noConnection()],
+  ])("leaves nothing for whoever signs in next, and sends nothing as them: %s", async (_, err) => {
     const user = await open();
     const told = heldBack();
     await press(user, "Approve");
     act(() => putOnScreen(openGate({ gate_id: "g-2" })));
     const saving = heldBack();
+    decideGate.mockImplementation(lost);
     await press(user, "Reject");
     await goHome(user);
     await told.answer(decidedGate(PAT));
     expect((await line()).getByText(/^Compliance review approved/)).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "PP, account: Pat Person" }));
-    await user.click(screen.getByRole("button", { name: "Sign out" }));
-    const signIn = await screen.findByRole("button", { name: "Sign in" });
+    await signOut(user);
+    await screen.findByRole("button", { name: "Sign in" });
     expect(lines()).toBeNull();
+    await signIn(user, BO);
 
-    apiClient.startSession("another-access-token");
-    await user.click(signIn);
-    expect(await screen.findByText("home")).toBeInTheDocument();
-    await saving.answer({ ...decidedGate(PAT, "reject"), gate_id: "g-2" });
+    const rejected = { ...decidedGate(PAT, "reject"), gate_id: "g-2" };
+    await waitOutAfter(() => (err ? saving.refuse(err) : saving.answer(rejected)));
+    expect(asked).toEqual([SENT, SENT]);
+    expect(lines()).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("goes on with nothing after a sign-out, though the same person signs in again", async () => {
+    const user = await open();
+    const held = heldBack();
+    decideGate.mockImplementation(lost);
+    await press(user, "Approve");
+    await goHome(user);
+    await signOut(user);
+    await signIn(user, TWO);
+    await waitOutAfter(() => held.refuse(noConnection()));
+    expect(asked).toEqual([SENT]);
+    expect(lines()).toBeNull();
+  });
+
+  it("sends and tells nothing while the person is signing out", async () => {
+    const user = await open();
+    const held = heldBack();
+    decideGate.mockImplementation(lost);
+    await press(user, "Approve");
+    await goHome(user);
+    // The token goes first, and the shell stays until the API has answered.
+    let signedOut: () => void = () => {};
+    vi.mocked(apiClient.logout).mockImplementation(() => {
+      apiClient.clearTokens();
+      return new Promise((resolve) => (signedOut = resolve));
+    });
+    await signOut(user);
+    getTender.mockClear();
+    await held.answer(decidedGate(PAT));
     await nothingLeft();
+    expect(lines()).toBeNull();
+    expect(getTender).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("link", { name: "To the review" }));
+    await press(user, "Approve");
+    await nothingLeft();
+    expect(asked).toEqual([SENT]);
+    expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled();
+    await act(async () => signedOut());
+  });
+
+  const isBo = () => screen.queryByRole("button", { name: /account: Bo Other$/ }) !== null;
+  // Coming back to the window after a minute reads who is signed in.
+  const turnsOutToBeBo = async () => {
+    vi.mocked(apiClient.me).mockResolvedValue(BO);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    clock.mockRestore();
+    await waitFor(() => expect(isBo()).toBe(true));
+    await nothingLeft();
+  };
+
+  it("does not hand one person's note to the panel that takes the place of theirs", async () => {
+    const user = await open();
+    await user.type(note(), "Half a no");
+    await turnsOutToBeBo();
+    act(() => putOnScreen(decidedGate(ASHA)));
+    expect(await screen.findByText("Approved")).toBeInTheDocument();
+    expect(screen.queryByText(/while you were writing/)).toBeNull();
+    expect(screen.queryByText("Half a no")).toBeNull();
+  });
+
+  it("forgets one person's line when the tab turns out to be another's", async () => {
+    const user = await open();
+    const held = heldBack();
+    await press(user, "Approve");
+    await goHome(user);
+    await held.answer(decidedGate(PAT));
+    expect((await line()).getByText(/^Compliance review approved/)).toBeInTheDocument();
+
+    // Not even for a moment: every change of the page is looked at.
+    let shownToBo = false;
+    const watch = new MutationObserver(() => {
+      shownToBo ||= isBo() && lines() !== null;
+    });
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true });
+
+    await turnsOutToBeBo();
+    watch.disconnect();
+    expect(shownToBo).toBe(false);
+    expect(lines()).toBeNull();
+  });
+
+  it("checks again as the person who decided, or not at all", async () => {
+    const user = await open();
+    const held = heldBack();
+    decideGate.mockImplementation(lost);
+    getGate.mockImplementation(async () => {
+      ask("read");
+      throw noConnection();
+    });
+    await press(user, "Approve");
+    await goHome(user);
+    vi.useFakeTimers();
+    await held.refuse(noConnection());
+    await act(() => vi.advanceTimersByTimeAsync(4_000));
+    vi.useRealTimers();
+    const again = (await line()).getByRole("button", { name: "Check again" });
+    const before = [SENT, SENT, SENT, `read as ${ME}`];
+    expect(asked).toEqual(before);
+
+    // The token is another person's before the page knows it.
+    apiClient.startSession(accessTokenOf(BO.user.id));
+    await user.click(again);
+    await nothingLeft();
+    expect(asked).toEqual(before);
     expect(lines()).toBeNull();
   });
 });

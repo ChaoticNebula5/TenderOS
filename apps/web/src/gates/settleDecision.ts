@@ -1,4 +1,4 @@
-import { ApiError, decideGate, getGate } from "../api/client";
+import { ApiError, currentUserId, decideGate, getGate } from "../api/client";
 import type { GateDecider, GateDecisionRequest, GateResponse } from "../api/client";
 import { formatErrorDetail, readEnvelopeCode, readEnvelopeDetail } from "../api/formatErrorDetail";
 import { retryTransient } from "../api/retryTransient";
@@ -10,6 +10,18 @@ import { retryTransient } from "../api/retryTransient";
 // The API records a decision once, however often it is sent. What can go wrong
 // is knowing that it did. So after any answer but a success, the review is read
 // again, and what it says now is the result.
+//
+// Every attempt and every read takes the token this tab has at that moment, and
+// somebody else may have signed in on it since. So each is made only while the
+// sender is the one signed in. If not, the work ends with null, and there is
+// nothing to tell anybody.
+
+// Who pressed the button. stop: what kept their decisions has gone.
+export interface Sender {
+  userId: string;
+  stop: AbortSignal;
+}
+export const hasGone = ({ userId, stop }: Sender) => stop.aborted || currentUserId() !== userId;
 
 export type Decision = GateDecisionRequest["decision"];
 
@@ -48,17 +60,40 @@ const ASK_AGAIN_AFTER_S = [1, 2, 3, 4, 5];
 const LONGEST_WAIT_S = Math.max(...ASK_AGAIN_AFTER_S);
 
 const codeOf = (err: unknown) => (err instanceof ApiError ? readEnvelopeCode(err.body) : null);
-const seconds = (s: number) => new Promise((resolve) => setTimeout(resolve, s * 1000));
 
-async function send(gateId: string, body: DecisionBody, key: string): Promise<GateResponse> {
+// Waits, or less when it is told to stop.
+function seconds(s: number, stop: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      stop.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, s * 1000);
+    stop.addEventListener("abort", done);
+  });
+}
+
+// Null: the sender has gone, and nothing more was sent.
+async function send(
+  gateId: string,
+  body: DecisionBody,
+  key: string,
+  sender: Sender,
+): Promise<GateResponse | null> {
   for (let asked = 0; ; asked++) {
     try {
-      return await retryTransient(() => decideGate(gateId, body, key));
+      // Asked inside, so before each of retryTransient's own attempts. Null is
+      // an answer to it; an error of ours would be tried again.
+      return await retryTransient(async () =>
+        hasGone(sender) ? null : decideGate(gateId, body, key),
+      );
     } catch (err) {
       const running = codeOf(err) === "IDEMPOTENCY_IN_PROGRESS";
       if (!running || asked === ASK_AGAIN_AFTER_S.length) throw err;
       const told = (err as ApiError).retryAfterSeconds ?? 0;
-      await seconds(Math.min(Math.max(told, ASK_AGAIN_AFTER_S[asked]), LONGEST_WAIT_S));
+      const wait = Math.min(Math.max(told, ASK_AGAIN_AFTER_S[asked]), LONGEST_WAIT_S);
+      await seconds(wait, sender.stop);
     }
   }
 }
@@ -84,21 +119,14 @@ function leftOut(gate: GateResponse, body: DecisionBody): boolean {
   return mine !== "" && mine !== (recorded(gate, "notes")?.trim() ?? "");
 }
 
-// What a decided review says about this decision. myId is null where nobody is
-// known to be signed in; then only the API's own "somebody else" is believed.
-function readDecided(
-  gate: GateResponse,
-  body: DecisionBody,
-  myId: string | null,
-  refusedAsDecided: boolean,
-): DecisionEnd {
+// What a decided review says about this decision.
+function readDecided(gate: GateResponse, body: DecisionBody, myId: string): DecisionEnd {
   const decided = gate;
   const at = gate.decided_at;
   if (gate.decision_payload?.closed_by === "run_cancelled") return { kind: "closed", decided, at };
 
   const decision = recorded(gate, "decision");
-  const byMe = myId === null ? !refusedAsDecided : gate.decided_by === myId;
-  if (!byMe) {
+  if (gate.decided_by !== myId) {
     return { kind: "theirs", decided, name: gate.decided_by_name ?? null, decision, at };
   }
   const same =
@@ -112,30 +140,30 @@ function readDecided(
 const noAnswer = (err: unknown) =>
   !(err instanceof ApiError) || err.status >= 500 || err.status === 408;
 
+// Null: the sender has gone.
 export async function settleDecision(
   gateId: string,
   body: DecisionBody,
   key: string,
-  myId: string | null,
-): Promise<DecisionEnd> {
+  sender: Sender,
+): Promise<DecisionEnd | null> {
   let err: unknown;
   try {
-    const decided = await send(gateId, body, key);
-    return { kind: "saved", decided, noteLeftOut: leftOut(decided, body) };
+    const decided = await send(gateId, body, key, sender);
+    return decided && { kind: "saved", decided, noteLeftOut: leftOut(decided, body) };
   } catch (thrown) {
     err = thrown;
   }
 
-  const code = codeOf(err);
-  const refusedAsDecided = code === "GATE_ALREADY_DECIDED";
+  if (hasGone(sender)) return null;
+  const myId = sender.userId;
   const gate = await readGate(gateId);
-  if (gate !== null && gate.status !== "pending") {
-    return readDecided(gate, body, myId, refusedAsDecided);
-  }
+  if (gate !== null && gate.status !== "pending") return readDecided(gate, body, myId);
 
   // Still open, or it could not be read: what the refusal itself says.
+  const code = codeOf(err);
   const decided = null;
-  if (refusedAsDecided) {
+  if (code === "GATE_ALREADY_DECIDED") {
     const said = (field: string) => readEnvelopeDetail((err as ApiError).body, field);
     const at = said("decided_at");
     const by = said("decided_by");
@@ -162,14 +190,15 @@ export async function settleDecision(
   };
 }
 
-// "Check again", after an ending nobody could say.
+// "Check again", after an ending nobody could say. Null: the sender has gone.
 export async function checkDecision(
   gateId: string,
   body: DecisionBody,
-  myId: string | null,
-): Promise<DecisionEnd> {
+  sender: Sender,
+): Promise<DecisionEnd | null> {
+  if (hasGone(sender)) return null;
   const gate = await readGate(gateId);
   if (gate === null) return { kind: "unknown", decided: null, reached: false };
   if (gate.status === "pending") return { kind: "not-saved", decided: null };
-  return readDecided(gate, body, myId, false);
+  return readDecided(gate, body, sender.userId);
 }

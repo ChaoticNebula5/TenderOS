@@ -3,14 +3,16 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { currentUserId } from "../api/client";
 import type { GateResponse } from "../api/client";
 import { AuthContext } from "../auth/authContextValue";
-import { checkDecision, settleDecision } from "./settleDecision";
-import type { DecisionBody, DecisionEnd } from "./settleDecision";
+import { checkDecision, hasGone, settleDecision } from "./settleDecision";
+import type { DecisionBody, DecisionEnd, Sender } from "./settleDecision";
 
 // The decisions being saved, and those whose ending nobody has seen yet, by
 // review. The shell holds one (GateDecisions.tsx), so a decision outlives the
@@ -20,11 +22,15 @@ import type { DecisionBody, DecisionEnd } from "./settleDecision";
 // a review's panel in one place while it is open and in another once it is
 // decided, and React builds it again there. So panels say which review they
 // show, and only a review that no panel shows has an ending to tell elsewhere.
+//
+// All of it is one person's. When they sign out, or the tab turns out to be
+// somebody else's, what is still being sent stops and the rest is forgotten.
 
 export interface Held {
   gate: GateResponse;
   tenderId: string | undefined;
   body: DecisionBody;
+  sender: Sender;
   // The idempotency key. The same body is sent again under the same one.
   key: string;
   // Null while it is being saved.
@@ -69,27 +75,56 @@ export function useDecisionStore(): DecisionStore {
     setHeld(next);
   }, []);
 
-  // The ending of this sending, unless it has been forgotten or sent again.
-  const settle = useCallback(
-    async (gateId: string, sent: Held, ending: Promise<DecisionEnd>) => {
-      const end = await ending;
-      if (now.current.get(gateId) !== sent) return;
-      put(gateId, { ...sent, end, checking: false, seen: false });
+  const forget = useCallback(
+    (gateId: string) => {
+      drafts.current.delete(gateId);
+      if (now.current.has(gateId)) put(gateId, null);
     },
     [put],
+  );
+
+  // Stops what one person's decisions still have to do, and forgets them. A
+  // layout effect, so the next person never sees them, not even for a moment.
+  const work = useRef(new AbortController());
+  useLayoutEffect(() => {
+    const theirs = new AbortController();
+    work.current = theirs;
+    const notes = drafts.current;
+    return () => {
+      theirs.abort();
+      notes.clear();
+      now.current = new Map();
+      setHeld(now.current);
+    };
+  }, [myId]);
+
+  // The ending of this sending, unless it has been forgotten or sent again.
+  const settle = useCallback(
+    async (gateId: string, sent: Held, ending: Promise<DecisionEnd | null>) => {
+      const end = await ending;
+      if (now.current.get(gateId) !== sent) return;
+      if (end === null || hasGone(sent.sender)) forget(gateId);
+      else put(gateId, { ...sent, end, checking: false, seen: false });
+    },
+    [put, forget],
   );
 
   const decide = useCallback<DecisionStore["decide"]>(
     (gate, tenderId, body) => {
       const last = now.current.get(gate.gate_id);
       if (last && (last.end === null || last.checking)) return;
+      // Nobody: they are signing out.
+      const userId = currentUserId();
+      if (userId === null) return;
+      const sender = { userId, stop: work.current.signal };
       const again = last && JSON.stringify(last.body) === JSON.stringify(body);
       const key = again ? last.key : crypto.randomUUID();
-      const sent: Held = { gate, tenderId, body, key, end: null, checking: false, seen: false };
+      const rest = { end: null, checking: false, seen: false };
+      const sent: Held = { gate, tenderId, body, sender, key, ...rest };
       put(gate.gate_id, sent);
-      void settle(gate.gate_id, sent, settleDecision(gate.gate_id, body, key, myId));
+      void settle(gate.gate_id, sent, settleDecision(gate.gate_id, body, key, sender));
     },
-    [myId, put, settle],
+    [put, settle],
   );
 
   const checkAgain = useCallback(
@@ -98,17 +133,9 @@ export function useDecisionStore(): DecisionStore {
       if (!last || last.end === null || last.checking) return;
       const sent = { ...last, checking: true };
       put(gateId, sent);
-      void settle(gateId, sent, checkDecision(gateId, last.body, myId));
+      void settle(gateId, sent, checkDecision(gateId, last.body, last.sender));
     },
-    [myId, put, settle],
-  );
-
-  const forget = useCallback(
-    (gateId: string) => {
-      drafts.current.delete(gateId);
-      if (now.current.has(gateId)) put(gateId, null);
-    },
-    [put],
+    [put, settle],
   );
 
   const show = useCallback((gateId: string) => {
