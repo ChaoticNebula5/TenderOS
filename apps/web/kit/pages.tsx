@@ -1,5 +1,4 @@
 import { useState } from "react";
-import type { ReactNode } from "react";
 import { Button } from "../src/components/ui/Button";
 import { buttonClassName } from "../src/components/ui/buttonClassName";
 import type { ButtonVariant } from "../src/components/ui/buttonClassName";
@@ -15,21 +14,14 @@ import { Pill } from "../src/components/ui/Pill";
 import { SegmentedControl } from "../src/components/ui/SegmentedControl";
 import { SkeletonLines } from "../src/components/ui/SkeletonLines";
 import { Tally } from "../src/components/ui/Tally";
+import { Sample } from "./Sample";
 
 // One gallery page per component (main.tsx). Every state a component has is on
-// its page, or a press away from it. The people and bids are made up.
+// its page, or a press away from it. The people and bids are made up. The parts
+// of a review page are in reviewPages.tsx.
 //
 // Leave out what only old screens use: the quiet and danger buttons,
 // StatusBadge, Field, SkeletonRows and TableScroll.
-
-function Sample({ name, children }: { name: string; children: ReactNode }) {
-  return (
-    <section className="kit__sample">
-      <h2 className="kit__name">{name}</h2>
-      {children}
-    </section>
-  );
-}
 
 const BUTTONS: { variant: ButtonVariant; name: string; label: string; busyLabel: string }[] = [
   { variant: "primary", name: "Primary", label: "Approve", busyLabel: "Approving..." },

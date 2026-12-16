@@ -7,6 +7,7 @@ import {
   fetchDocumentFile,
   filenameFromDisposition,
   listPricingLineItems,
+  openTabForFile,
   presentDocumentFile,
   setSessionExpiredHandler,
   startSession,
@@ -271,6 +272,43 @@ describe("presentDocumentFile", () => {
     expect(link.target).toBe("");
   });
 
+  // A tab opened by openTabForFile, while the file was still being fetched.
+  const waitingTab = (closed = false) => {
+    const tab = { closed, close: vi.fn(), location: { replace: vi.fn() } };
+    return { tab: tab as unknown as Window, ...tab };
+  };
+
+  it("shows a viewable PDF in the tab that waits for it, at the page asked for", () => {
+    const { tab, close, location } = waitingTab();
+    presentDocumentFile(pdf(), 3, tab);
+
+    expect(location.replace).toHaveBeenCalledExactlyOnceWith("blob:http://localhost/1#page=3");
+    expect(close).not.toHaveBeenCalled();
+    expect(clicked).toEqual([]);
+  });
+
+  it("leaves a tab the person has closed alone, and opens no other", () => {
+    const { tab, location } = waitingTab(true);
+    presentDocumentFile(pdf(), 3, tab);
+
+    expect(location.replace).not.toHaveBeenCalled();
+    expect(clicked).toEqual([]);
+  });
+
+  it("closes the tab for a file that is saved, and for one that only claims to be a PDF", () => {
+    for (const file of [
+      saved(),
+      { filename: "page.html", viewable: true, blob: new Blob([HTML_BYTES]) },
+    ]) {
+      const { tab, close, location } = waitingTab();
+      presentDocumentFile(file, 3, tab);
+
+      expect(close).toHaveBeenCalledOnce();
+      expect(location.replace).not.toHaveBeenCalled();
+      expect(clicked.pop()!.download).toBe(file.filename);
+    }
+  });
+
   it("revokes the object URL once it has been used, and not before", () => {
     presentDocumentFile(pdf());
     presentDocumentFile(saved());
@@ -279,6 +317,40 @@ describe("presentDocumentFile", () => {
     expect(revoked).toEqual([]);
     vi.advanceTimersByTime(1);
     expect(revoked).toEqual(["blob:http://localhost/1", "blob:http://localhost/2"]);
+  });
+});
+
+describe("openTabForFile", () => {
+  const viewer = (enabled: boolean | undefined) =>
+    vi.stubGlobal("navigator", { pdfViewerEnabled: enabled });
+
+  it("opens a tab that says what it waits for and cannot reach this page", () => {
+    viewer(true);
+    const page = document.implementation.createHTMLDocument();
+    const tab = { opener: window, document: page } as unknown as Window;
+    const open = vi.spyOn(window, "open").mockReturnValue(tab);
+
+    expect(openTabForFile("Opening <b>RFP.pdf</b>...")).toBe(tab);
+    expect(open).toHaveBeenCalledExactlyOnceWith("", "_blank");
+    expect(tab.opener).toBeNull();
+    expect(page.title).toBe("Opening <b>RFP.pdf</b>...");
+    // A filename is text there, never markup.
+    expect(page.body.children).toHaveLength(0);
+    expect(page.body.textContent).toBe("Opening <b>RFP.pdf</b>...");
+  });
+
+  it("gives null when the browser blocks it", () => {
+    viewer(undefined);
+    vi.spyOn(window, "open").mockReturnValue(null);
+    expect(openTabForFile("Opening RFP.pdf...")).toBeNull();
+  });
+
+  // The PDF would be saved, and the tab would stay empty.
+  it("opens nothing in a browser that does not show PDFs", () => {
+    viewer(false);
+    const open = vi.spyOn(window, "open");
+    expect(openTabForFile("Opening RFP.pdf...")).toBeNull();
+    expect(open).not.toHaveBeenCalled();
   });
 });
 

@@ -1,0 +1,35 @@
+/* Progress line (DESIGN.md, "Progress line"). */
+
+/* A width, not a flex-basis: in a parent that stacks, that would be a height. */
+.progress-line {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 260px;
+  max-width: 100%;
+}
+
+.progress-line__words {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-data);
+  font-variant-numeric: tabular-nums;
+}
+
+.progress-line__words b {
+  color: var(--ink);
+}
+
+.progress-line__bar {
+  display: block;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+}
+
+.progress-line__all {
+  fill: var(--rule);
+}
+
+.progress-line__done {
+  fill: var(--amber-fill);
+}

@@ -1,0 +1,130 @@
+/* Queue and its rows (DESIGN.md, "Queue" and "Queue row"). index.css styles a
+   bare button, hover and press included; a row sets those back. */
+
+.queue {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.queue__heading {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: var(--text-data);
+  font-weight: 600;
+  line-height: var(--leading-data);
+}
+
+.queue__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.queue__empty {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.queue-row {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 100%;
+  padding: var(--space-3) 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-row);
+  background-color: transparent;
+  text-align: left;
+  white-space: normal;
+}
+
+.queue-row:hover:not(:disabled),
+.queue-row:active:not(:disabled) {
+  background-color: var(--sunk);
+  background-image: none;
+}
+
+.queue-row[aria-current="true"],
+.queue-row[aria-current="true"]:hover:not(:disabled) {
+  border-color: var(--rule);
+  background-color: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.queue-row__top {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--ink-3);
+  font-size: var(--text-label);
+}
+
+.queue-row__top b {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+
+/* Two lines, then "...". The whole text is in the row's name, and beside it
+   once the row is open. */
+.queue-row__text {
+  display: -webkit-box;
+  overflow: hidden;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.queue-row__state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.queue-row__check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--amber);
+}
+
+/* Not faded: --ink-3 would fall under 4.5:1. */
+.queue-row--set-aside .queue-row__text {
+  text-decoration: line-through;
+}
+
+/* Wide: code, text and state side by side, and the text in full. */
+.queue--wide .queue-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-4);
+  align-items: start;
+  padding: 14px var(--space-4);
+}
+
+.queue--wide .queue-row__top {
+  flex-direction: column;
+  gap: 2px;
+}
+
+.queue--wide .queue-row__text {
+  display: block;
+  font-size: var(--text-lead);
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+@media (max-width: 760px) {
+  .queue--wide .queue-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .queue--wide .queue-row__top {
+    flex-direction: row;
+  }
+}

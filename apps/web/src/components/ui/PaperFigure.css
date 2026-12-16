@@ -1,0 +1,53 @@
+/* Paper figure (DESIGN.md, "Paper figure"). */
+
+.paper-figure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 14px 22px var(--space-1);
+  border-radius: var(--radius-paper);
+}
+
+.paper-figure__source {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--space-3);
+  max-width: none;
+  margin: 0;
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--paper-line);
+  color: var(--paper-2);
+  font-size: var(--text-label);
+  overflow-wrap: anywhere;
+}
+
+.paper-figure__source > b {
+  color: var(--paper-amber);
+  font-weight: 600;
+}
+
+/* The line breaks are the document's. */
+.paper-figure__quote {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-quote-lg);
+  line-height: 1.55;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.paper-figure--rail {
+  padding: var(--space-3) var(--space-4) var(--space-1);
+}
+
+.paper-figure--rail .paper-figure__quote {
+  font-size: var(--text-quote);
+  line-height: 1.5;
+}
+
+/* With nothing to open and nothing to say, the foot is only its padding. */
+.paper-figure > figcaption:empty {
+  height: var(--space-1);
+}

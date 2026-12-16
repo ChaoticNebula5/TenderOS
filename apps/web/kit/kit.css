@@ -13,6 +13,54 @@
   margin: 0;
 }
 
+/* What is on the page has its own gutters, and a finish bar ends it. */
+.kit--wide {
+  gap: 0;
+  max-width: none;
+  padding: var(--space-6) 0 0;
+}
+
+.kit--wide > h1 {
+  width: 100%;
+  max-width: var(--width-review);
+  margin: 0 auto;
+  padding: 0 var(--page-gutter);
+}
+
+/* Room for the finish bar to be at the foot of the window. */
+.kit__above-bar {
+  width: 100%;
+  max-width: var(--width-review);
+  min-height: 70vh;
+  margin: 0 auto;
+  padding: var(--space-6) var(--page-gutter);
+}
+
+/* What a screen lays out for itself: an item's heading, and its options. */
+.kit__item {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--display-xs);
+  font-weight: var(--display-xs-weight);
+}
+
+.kit__options {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.kit__options > legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  color: var(--ink-3);
+  font-size: var(--text-data);
+  font-weight: 600;
+}
+
 .kit__sample {
   display: flex;
   flex-direction: column;

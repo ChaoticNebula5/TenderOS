@@ -4,8 +4,8 @@ import type {
   ClaimEvidenceTraceResponse,
   ClaimPersonReason,
   ProposalClaimTraceResponse,
-  TextRestrictedTo,
 } from "../api/client";
+import { CONTACT_HIDDEN_WORDS, WITHHELD_WORDS } from "../documents/sourceWords";
 import { humanize } from "../format/humanize";
 import { describeStatus, describeVerified } from "../status/statusMap";
 import { Button } from "./ui/Button";
@@ -324,15 +324,9 @@ function PeopleBlock({ trace }: { trace: ProposalClaimTraceResponse }) {
 // the well names who can read it, from the server's text_restricted_to (the
 // rule itself lives in the API, never here). A resume's excerpt is served
 // to every role; when its contact details were replaced, a line says so.
-const WITHHELD_TEXT: Record<TextRestrictedTo, string> = {
-  pricing: "Only pricing roles can read this text.",
-  personal_details: "Only roles that read personal details can read this text.",
-  nobody: "This text cannot be shown.",
-};
-
 function excerptText(entry: ClaimEvidenceTraceResponse): string {
   if (entry.text_withheld) {
-    return WITHHELD_TEXT[entry.text_restricted_to ?? "nobody"];
+    return WITHHELD_WORDS[entry.text_restricted_to ?? "nobody"];
   }
   return entry.excerpt ?? "No excerpt recorded.";
 }
@@ -343,7 +337,7 @@ function EvidenceEntry({ entry }: { entry: ClaimEvidenceTraceResponse }) {
     <li className="evidence">
       <p className="evidence__excerpt">{excerptText(entry)}</p>
       {entry.contact_details_masked && !entry.text_withheld ? (
-        <p className="evidence__note">Contact details hidden.</p>
+        <p className="evidence__note">{CONTACT_HIDDEN_WORDS}</p>
       ) : null}
       <p className="evidence__source">
         {humanize(entry.source_kind)} · {source}

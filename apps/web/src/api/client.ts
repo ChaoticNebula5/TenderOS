@@ -1126,25 +1126,58 @@ export async function fetchDocumentFile(documentId: string): Promise<DocumentFil
   };
 }
 
+// Opens an empty tab for a PDF that is still to be fetched. Call it inside the
+// press itself: a browser lets a page open a tab then, and may block one that
+// is opened after a wait. Null when the browser refused, and when it saves
+// PDFs instead of showing them, where the tab would stay empty; presentDocumentFile
+// then does what it does without one.
+//
+// The caller closes the tab if the file does not come. The tab cannot reach
+// back into this page (opener is cleared).
+export function openTabForFile(waitingWords: string): Window | null {
+  if (navigator.pdfViewerEnabled === false) return null;
+  const tab = window.open("", "_blank");
+  if (tab === null) return null;
+  tab.opener = null;
+  tab.document.title = waitingWords;
+  tab.document.body.textContent = waitingWords;
+  return tab;
+}
+
 // Hands a fetched file to the browser: a viewable PDF opens in a new tab
 // (at `page` when given), anything else is saved under its name. A file
 // that is not viewable is never opened, whatever the caller asks.
-export function presentDocumentFile(file: DocumentFile, page?: number): void {
+//
+// tab: one openTabForFile opened for this file. A viewable PDF is shown there,
+// unless the person has closed it; for a file to save, it is closed.
+export function presentDocumentFile(
+  file: DocumentFile,
+  page?: number,
+  tab: Window | null = null,
+): void {
   const url = URL.createObjectURL(file.blob);
-  const link = document.createElement("a");
-  if (file.viewable && file.blob.type === PDF_TYPE) {
-    link.href =
-      page !== undefined && Number.isInteger(page) && page > 0 ? `${url}#page=${page}` : url;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
+  const viewable = file.viewable && file.blob.type === PDF_TYPE;
+  const atPage =
+    page !== undefined && Number.isInteger(page) && page > 0 ? `${url}#page=${page}` : url;
+
+  if (viewable && tab !== null) {
+    if (!tab.closed) tab.location.replace(atPage);
   } else {
-    link.href = url;
-    link.download = file.filename;
+    tab?.close();
+    const link = document.createElement("a");
+    if (viewable) {
+      link.href = atPage;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+    } else {
+      link.href = url;
+      link.download = file.filename;
+    }
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
   }
-  link.style.display = "none";
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
   setTimeout(() => URL.revokeObjectURL(url), OBJECT_URL_LIFETIME_MS);
 }
 
