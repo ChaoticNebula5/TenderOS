@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { DecisionPage, OutcomeLinePage, OutcomePage } from "./decisionPages";
+import { DecisionPage, FinishPage, OutcomeLinePage, OutcomePage } from "./decisionPages";
 import {
   BarPage,
   ButtonPage,
@@ -12,14 +12,7 @@ import {
   NoticePage,
   PillPage,
 } from "./pages";
-import {
-  FinishPage,
-  OptionPage,
-  PaperPage,
-  ProgressPage,
-  QueuePage,
-  ReviewPage,
-} from "./reviewPages";
+import { OptionPage, PaperPage, ProgressPage, QueuePage, ReviewPage } from "./reviewPages";
 
 // Every gallery page: its address (?part=id) and its heading. Each is also in
 // e2e/support/screens.ts, so the harness checks it; parts.test.ts fails if one

@@ -14188,10 +14188,13 @@ The paper figure, evidence slip, citation, queue, review layout, finish bar, pro
 
 ## [Phase 4 screens, PR 72, 2026-12-16] A review's decision: what stays open
 
-A person who leaves a review while their decision is being saved is told how it ended, in a line under the header. When a decision does not go through, today's panel on all seven reviews reads the review again and says what it found, and the message and the unsent note stay on the page. What this leaves open:
+A person who leaves a review while their decision is being saved is told how it ended, in a line under the header. When a decision does not go through, today's panel on all seven reviews reads the review again and says what it found, and the message and the unsent note stay on the page. The new decision panel, the review's bar and the decided state are built, in the gallery. What this leaves open:
 
+- **No screen uses the new panel, bar or decided state yet.** The seven reviews keep today's panel until each is rebuilt, from PR 79 on. It still shows its buttons to a person whose role may not decide; a press now says who can.
 - **A reload, a closed tab or a sign-out loses the line.** The decision itself is recorded if the request reached the server, and the review shows it on the next visit.
 - **Only a review's decision is followed.** Confirming one requirement, answering one finding and every other write still hide their result from a person who has left. Each takes the same way when its screen is rebuilt.
 - **An answer can stay unknown.** When an earlier attempt is still running on the server, the app asks again for 15 seconds, then says it is not known and offers "Check again". It does not go on by itself.
 - **A second press with another note keeps the first note.** The API answers a repeated decision with the one it has. The panel says that the first note was kept; it cannot change it.
 - **The API can refuse a repeat of a sign-off it has already recorded,** because it checks the claims and the blockers before it looks at whether the review was decided. The app reads the review again and shows the recorded approval. Another client of the API would see the refusal.
+- **No screen reader has been tried** on the line, on the questions in the bar, or on focus moving to the decided state's heading. Nor has real Safari. The tests of the bar, the lines and leaving a review pass by hand in Firefox and in Playwright's WebKit, the last of them over https.
+- **WebKit reports every list field as an inline style.** A bare `<select>` on a page with our Content Security Policy does it, with none of our code. The list is drawn and works. A browser check on a page with a list therefore ends with a policy failure in WebKit, and a person on Safari may send the report to `/csp-report`. CI runs Chromium, where it does not happen.

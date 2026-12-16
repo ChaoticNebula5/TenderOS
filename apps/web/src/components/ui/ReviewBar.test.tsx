@@ -1,0 +1,292 @@
+import type { ComponentProps } from "react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { decider, ME } from "../../gates/testGates";
+import { ReviewBar } from "./ReviewBar";
+import { expectBusy } from "./testBusy";
+
+const onDecide = vi.fn();
+const onDraft = vi.fn();
+type Props = ComponentProps<typeof ReviewBar>;
+
+const ASHA = decider("u-asha", "Asha Rao");
+const VIKRAM = decider("u-vikram", "Vikram Menon");
+const MEERA = decider("u-meera", "Meera Iyer");
+const PRIYA = decider("u-priya", "Priya Nair");
+const KARAN = decider("u-karan", "Karan Bhatia");
+const I = decider(ME, "Pat Person");
+
+const bar = (more: Partial<Props> = {}) => (
+  <ReviewBar
+    review="compliance review"
+    canDecide
+    allowed={["approve", "reject", "request_changes"]}
+    deciders={[VIKRAM, I]}
+    myId={ME}
+    sendBacks={{ used: 1, most: 3 }}
+    finish={{ consequence: "The team review is next." }}
+    sendBack={{ question: "Send back for another check?", consequence: "It is checked again." }}
+    onDraft={onDraft}
+    onDecide={onDecide}
+    {...more}
+  >
+    <b>4 of 4 reviewed.</b>
+  </ReviewBar>
+);
+
+const STEPS = {
+  question: "Send the bid back to a step?",
+  consequence: "It runs again.",
+  steps: [
+    { value: "compliance", label: "Compliance" },
+    { value: "team", label: "Team" },
+  ],
+} as const;
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  onDecide.mockClear();
+  onDraft.mockClear();
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const button = (name: string) => screen.getByRole("button", { name });
+const buttons = () => screen.queryAllByRole("button").map((one) => one.textContent);
+const press = (name: string) => userEvent.click(button(name));
+const region = () => screen.getByRole("region", { name: "Finish the review" });
+const question = (name: string) => screen.queryByRole("group", { name });
+const note = () => screen.getByRole("textbox", { name: "What to look at again" });
+
+describe("who may decide, and what", () => {
+  it("offers what the review allows, stopping first and finishing last, and names the people", () => {
+    render(bar());
+    expect(buttons()).toEqual(["Stop the bid", "Send back", "Finish review"]);
+    expect(button("Finish review")).toHaveClass("btn--primary");
+    expect(button("Stop the bid")).toHaveClass("btn--text-alarm");
+    expect(region()).toHaveTextContent(
+      "4 of 4 reviewed. You or Vikram Menon can finish this review.",
+    );
+  });
+
+  it("has only the buttons the review allows", () => {
+    const { rerender } = render(bar({ allowed: ["approve"] }));
+    expect(buttons()).toEqual(["Finish review"]);
+    rerender(bar({ allowed: ["reject"] }));
+    expect(buttons()).toEqual(["Stop the bid"]);
+  });
+
+  it("names three people at most, and counts the rest", () => {
+    render(bar({ deciders: [ASHA, VIKRAM, MEERA, PRIYA, KARAN, I] }));
+    expect(region()).toHaveTextContent(
+      "You, Asha Rao, Vikram Menon and 3 others can finish this review.",
+    );
+  });
+
+  it("has no buttons for a person who may not decide, whatever is allowed, and says who may", () => {
+    const { rerender } = render(bar({ canDecide: false, deciders: [ASHA, VIKRAM, MEERA] }));
+    expect(buttons()).toEqual([]);
+    expect(region()).toHaveTextContent(
+      "4 of 4 reviewed. Waiting on Asha Rao, Vikram Menon or Meera Iyer.",
+    );
+    rerender(bar({ canDecide: false, deciders: [ASHA, VIKRAM, MEERA, PRIYA, KARAN] }));
+    expect(region()).toHaveTextContent(
+      "Waiting on Asha Rao, Vikram Menon, Meera Iyer and 2 others.",
+    );
+    rerender(bar({ canDecide: false, deciders: [] }));
+    expect(region()).toHaveTextContent("You can follow this review but not finish it.");
+  });
+
+  it.each([
+    [3, "This run has used all 3 send-backs."],
+    [1, "This run has used its one send-back."],
+    [0, "This run allows no send-backs."],
+  ])("says why it cannot be sent back when the run may have %i", (most, words) => {
+    render(bar({ allowed: ["approve", "reject"], sendBacks: { used: most, most } }));
+    expect(buttons()).toEqual(["Stop the bid", "Finish review"]);
+    expect(region()).toHaveTextContent(`${words} You can finish the review or stop the bid.`);
+  });
+
+  it("says nothing of a limit while there is one left, or where none is sent back", () => {
+    const { rerender } = render(bar());
+    expect(region()).not.toHaveTextContent("send-back");
+    // The review says what is allowed, not the count beside it.
+    rerender(bar({ sendBacks: { used: 3, most: 3 } }));
+    expect(buttons()).toContain("Send back");
+    expect(region()).not.toHaveTextContent("send-back");
+    rerender(bar({ allowed: ["approve", "reject"], sendBack: undefined, sendBacks: undefined }));
+    expect(region()).not.toHaveTextContent("send-back");
+  });
+});
+
+describe("finishing and stopping", () => {
+  it.each([
+    [
+      "Finish review",
+      "Finish the compliance review?",
+      "The team review is next.",
+      "Not yet",
+      "Finish and move on",
+      "approve",
+    ],
+    [
+      "Stop the bid",
+      "Stop this bid?",
+      "This rejects it at this review and ends the run. Everything TenderOS found stays on the bid.",
+      "Keep working",
+      "Stop the bid",
+      "reject",
+    ],
+  ])("%s asks first, on the safe button", async (opener, asks, says, safe, yes, decision) => {
+    render(bar());
+    await press(opener);
+    expect(onDecide).not.toHaveBeenCalled();
+    expect(question(asks)).toHaveAccessibleDescription(says);
+    expect(buttons()).toEqual([safe, yes]);
+    expect(button(safe)).toHaveFocus();
+
+    // Both ways out, and focus goes back to the button that asked.
+    await userEvent.keyboard("{Escape}");
+    expect(question(asks)).toBeNull();
+    expect(button(opener)).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await press(safe);
+    expect(button(opener)).toHaveFocus();
+
+    await press(opener);
+    await press(yes);
+    expect(onDecide.mock.calls).toEqual([[{ decision, notes: null, waive: false }]]);
+  });
+
+  it("takes a review's own words for finishing", async () => {
+    render(
+      bar({ review: "final check", finish: { consequence: "It is next.", label: "Send on" } }),
+    );
+    await press("Finish review");
+    expect(question("Finish the final check?")).not.toBeNull();
+    expect(buttons()).toEqual(["Not yet", "Send on"]);
+  });
+});
+
+describe("sending back", () => {
+  it("goes to the note, and is not sent without one", async () => {
+    render(bar());
+    await press("Send back");
+    expect(question("Send back for another check?")).toHaveAccessibleDescription(
+      "It is checked again.",
+    );
+    expect(note()).toHaveFocus();
+    expect(note()).not.toHaveAttribute("aria-invalid");
+
+    await press("Send back");
+    expect(onDecide).not.toHaveBeenCalled();
+    expect(note()).toHaveFocus();
+    expect(note()).toHaveAccessibleDescription("Say what to look at again.");
+
+    await userEvent.type(note(), "Look at p. 4.");
+    expect(note()).not.toHaveAttribute("aria-invalid");
+    expect(onDraft).toHaveBeenLastCalledWith("Look at p. 4.");
+    await press("Send back");
+    expect(onDecide.mock.calls).toEqual([
+      [{ decision: "request_changes", notes: "Look at p. 4.", waive: false }],
+    ]);
+  });
+
+  it("is not sent with a note that is too long", async () => {
+    render(bar());
+    await press("Send back");
+    fireEvent.change(note(), { target: { value: "x".repeat(2001) } });
+    await press("Send back");
+    expect(onDecide).not.toHaveBeenCalled();
+    expect(note()).toHaveFocus();
+  });
+
+  it("keeps the note through Escape, but not what was wrong with it", async () => {
+    render(bar({ draft: "Written before." }));
+    await press("Send back");
+    expect(note()).toHaveValue("Written before.");
+    await userEvent.clear(note());
+    await press("Send back");
+    await userEvent.keyboard("{Escape}");
+    expect(button("Send back")).toHaveFocus();
+    await press("Send back");
+    expect(note()).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("from the sign-off goes to a step: the last is proposed, and focus is on the first", async () => {
+    render(bar({ sendBack: STEPS, draft: "Again." }));
+    await press("Send back");
+    expect(screen.getByRole("group", { name: "Send the bid back to" })).toBeVisible();
+    expect(button("Compliance")).toHaveFocus();
+    expect(button("Team")).toHaveAttribute("aria-pressed", "true");
+    await press("Send back to Team");
+    await press("Compliance");
+    await press("Send back to Compliance");
+    expect(onDecide.mock.calls.map(([body]) => body.send_back_to)).toEqual(["team", "compliance"]);
+  });
+});
+
+describe("while it is saved, and after", () => {
+  it("keeps focus on the button, and Escape does nothing", async () => {
+    const { rerender } = render(bar());
+    await press("Finish review");
+    await press("Finish and move on");
+    rerender(bar({ sent: { decision: "approve" }, saving: true }));
+    expectBusy(button("Finishing..."));
+    expect(button("Finishing...")).toHaveFocus();
+    expect(button("Not yet")).toBeDisabled();
+    await userEvent.keyboard("{Escape}{Enter}");
+    expect(question("Finish the compliance review?")).not.toBeNull();
+    expect(onDecide).toHaveBeenCalledOnce();
+
+    rerender(bar({ sent: { decision: "approve" }, error: "Not saved." }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Not saved.");
+    expect(button("Finish and move on")).toHaveFocus();
+  });
+
+  it("opens on what was sent, for a person who comes back", () => {
+    const sent = { decision: "request_changes", send_back_to: "compliance" } as const;
+    render(bar({ sendBack: STEPS, sent, saving: true, draft: "Again." }));
+    expectBusy(button("Sending back..."));
+    expect(note()).toHaveValue("Again.");
+    expect(note()).toBeDisabled();
+    expect(button("Compliance")).toHaveAttribute("aria-pressed", "true");
+    expect(button("Compliance")).toBeDisabled();
+    expect(document.body).toHaveFocus();
+  });
+
+  it("does not show an old refusal while it saves again, or under another question", async () => {
+    const refused = { sent: { decision: "approve" }, error: "Not saved." } as const;
+    const { rerender } = render(bar({ ...refused, saving: true }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    rerender(bar(refused));
+    await press("Not yet");
+    await press("Stop the bid");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("can check again when nobody knows", async () => {
+    const onCheckAgain = vi.fn();
+    const unknown = {
+      sent: { decision: "reject" },
+      error: "It is not known.",
+      onCheckAgain,
+    } as const;
+    const { rerender } = render(bar(unknown));
+    await press("Check again");
+    expect(onCheckAgain).toHaveBeenCalledOnce();
+    rerender(bar({ ...unknown, checking: true }));
+    expectBusy(button("Checking..."));
+    rerender(bar({ ...unknown, onCheckAgain: undefined }));
+    expect(buttons()).toEqual(["Keep working", "Stop the bid"]);
+  });
+});

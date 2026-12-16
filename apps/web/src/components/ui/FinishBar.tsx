@@ -5,7 +5,7 @@ import "./FinishBar.css";
 
 // The bar that ends a page of work: what is left, and the actions that move on
 // (DESIGN.md, "Finish bar"). It goes last on the page, after the layout. The
-// words and buttons in it are the caller's.
+// words and buttons in it are the caller's; a review's are ReviewBar's.
 //
 // It stays at the foot of the window, over the page, and never hides the
 // control that has focus (useStickyEdge.ts).

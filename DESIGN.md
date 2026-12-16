@@ -807,6 +807,27 @@ at once and with no smooth scroll. A press of the mouse never moves the
 page. The outcome line does the same at the head of the window
 (`components/ui/useStickyEdge.ts`).
 
+**A review's bar** (built, `components/ui/ReviewBar.tsx`) holds "Stop the
+bid", "Send back" and "Finish review", in that order. None of them can be
+undone, so each opens a question in the bar, in the place of the buttons.
+
+- **Flat.** The question has no box of its own: the bar already sets it
+  apart. It is a `group`, named by the question.
+- **Focus** goes to the safe button ("Not yet", "Keep working"); for a
+  send-back, to the first step or the note. Escape or the safe button closes
+  it, and focus goes back to the button that opened it, which the question
+  had replaced. While it saves, Escape does nothing.
+- **A send-back needs a note,** "What to look at again". Sign-off also
+  asks which step the bid goes back to, and proposes the last.
+- **A refusal** is an alert in the question, which stays open. When nobody
+  can say whether the decision was saved, "Check again" stands with the
+  buttons.
+- **What it offers comes from the review,** not from the person's role.
+  With no send-backs left, the bar says so in place of the button.
+- **It names who can finish:** "You, Vikram Menon or Meera Iyer can finish
+  this review.", or "Waiting on" and the names for somebody who cannot, who
+  has no buttons. Three people at most, then "and 4 others".
+
 ### Outcome
 
 **Built** (`components/ui/Outcome.tsx`): what takes the place of a review and
@@ -896,6 +917,7 @@ ended, on `--sunk` with a primary one when not. 10px radius.
   that opened it when it closes. Escape closes it, except while the action
   is running.
 - **A refusal** shows inside it as an alert, and both buttons work again.
+- **In a review's finish bar** the question is flat (Finish bar).
 
 ### Tally and phase bar
 
