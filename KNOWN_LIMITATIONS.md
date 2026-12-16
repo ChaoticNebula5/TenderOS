@@ -13085,6 +13085,10 @@ Resolves the entry above, "A rate-limited request (429) is shown as
     carries the cookie: the session ends with the access token. Every
     compose setup sets `/api` (the Dockerfile's dev and build stages).
   - **Safari and `Secure` cookies on `http://localhost`:** not checked.
+    Checked on 2026-12-16 (PR 72) in Playwright's WebKit: it does not send
+    the cookie over http, so on a local stack a person is signed out at the
+    first reload. Over https it works, as deployed. Chromium and Firefox
+    send it on both.
   - **One more refresh per tab:** under the Web Lock a waiting tab refreshes
     too, since it cannot read the cookie to see the other tab rotated: one
     rotation per tab per expiry instead of one per browser.
@@ -13110,6 +13114,9 @@ Resolves the entry above, "A rate-limited request (429) is shown as
   the answer pulls them to `/` (Create bid) or to their login destination
   (Login).
 - **Status:** accepted, no fix now: neither loses or duplicates data.
+- **Quirk 1 resolved for a review's decision by PR 72 (2026-12-16):** a line
+  under the header says how it ended. Other writes still hide their result;
+  see the PR 72 entry below.
 - **Related, planned:** two tabs that click Start processing at once each
   get a run; nothing on the server stops it (plan item 43).
   **Resolved by plan item 43 (2026-11-03):** the second gets a 409
@@ -14162,7 +14169,7 @@ The new button, pill, card, fields, chips, notices, confirm, empty state, loadin
 - **Most of the new components have no screen yet.** The account menu uses the button and the list. The pill, card, chips, confirm, tally, phase bar, text box and text area are in the gallery only, until the screens that need them are rebuilt.
 - **There are two badges, two sets of fields and two sizes of button** until the last old screen is rebuilt. DESIGN.md ("In transition") says which is for new work.
 - **A button that leaves the page with its action still takes focus with it.** A row's Approve is one: the row changes, the button goes, and the next Tab starts from the top. Busy only keeps focus on a button that stays. Each screen has to say where focus goes when it is rebuilt.
-- **Leaving a page during a write still hides its result.** The write goes on, and nothing says how it ended.
+- **Leaving a page during a write still hides its result.** The write goes on, and nothing says how it ended. Resolved for a review's decision by PR 72; every other write still does.
 - **Whether a screen reader reads a busy button's new words aloud has not been checked.** The words change on a button that has focus, and screen readers differ in what they say then.
 - **Two places still say "compliant".** Readiness counts "Compliant decisions without valid evidence", and the graph's node summary says "Fully compliant" or "Partially compliant", where the other screens say "Met" and "Partly met". Both change with their screens.
 - **The harness does not see hover.** One check covers the primary button under the mouse, ready and busy. The other hover colours are covered by the token contrast test only.
@@ -14178,3 +14185,13 @@ The paper figure, evidence slip, citation, queue, review layout, finish bar, pro
 - **No screen reader has been tried** on the queue's description, on focus moving after a decision, or on the slip's button.
 - **The words on an evidence slip cannot be selected with the mouse,** because the press area lies over all of it. The document it opens can be copied from.
 - **On a phone the queue comes before the work,** so a person passes all of it to reach the open item. After a decision, focus goes to the next item itself. PR 80 looks at it again with a long list of requirements.
+
+## [Phase 4 screens, PR 72, 2026-12-16] A review's decision: what stays open
+
+A person who leaves a review while their decision is being saved is told how it ended, in a line under the header. When a decision does not go through, today's panel on all seven reviews reads the review again and says what it found, and the message and the unsent note stay on the page. What this leaves open:
+
+- **A reload, a closed tab or a sign-out loses the line.** The decision itself is recorded if the request reached the server, and the review shows it on the next visit.
+- **Only a review's decision is followed.** Confirming one requirement, answering one finding and every other write still hide their result from a person who has left. Each takes the same way when its screen is rebuilt.
+- **An answer can stay unknown.** When an earlier attempt is still running on the server, the app asks again for 15 seconds, then says it is not known and offers "Check again". It does not go on by itself.
+- **A second press with another note keeps the first note.** The API answers a repeated decision with the one it has. The panel says that the first note was kept; it cannot change it.
+- **The API can refuse a repeat of a sign-off it has already recorded,** because it checks the claims and the blockers before it looks at whether the review was decided. The app reads the review again and shows the recorded approval. Another client of the API would see the refusal.

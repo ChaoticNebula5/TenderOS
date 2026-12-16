@@ -365,6 +365,26 @@ export const SCREENS: Screen[] = [
     'button "Meets the clause" [pressed]',
     'button "Does not meet it" [pressed]',
   ]),
+  kitPage("outcome-line", "Outcome lines", [], {
+    states: [
+      {
+        id: "three-lines",
+        checkedBy: HARNESS_SPEC,
+        floating: ".outcome-lines",
+        stops: [
+          'link "Open the review"',
+          'button "Dismiss"',
+          'link "Open the review"',
+          'button "Dismiss"',
+          'button "Check again"',
+          'link "Open the review"',
+          'button "Dismiss"',
+          'button "Say them again in a moment"',
+          ...Array.from({ length: 14 }, (_, i) => `button "Item ${i + 1} on the page"`),
+        ],
+      },
+    ],
+  }),
   kitPage("finish", "Finish bar", [], {
     states: [
       {

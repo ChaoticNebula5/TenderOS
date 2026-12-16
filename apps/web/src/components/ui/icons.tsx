@@ -126,6 +126,15 @@ export function ArrowIcon(props: IconProps) {
   );
 }
 
+// Done, beside the words that say what.
+export function CheckIcon(props: IconProps) {
+  return (
+    <Svg {...props} grid={24} strokeWidth={2.4}>
+      <path d="M5 12.5l4.5 4.5L19 7.5" />
+    </Svg>
+  );
+}
+
 const STATUS_ICONS: Record<StatusTone, (props: IconProps) => ReactElement> = {
   ready: ReadyIcon,
   running: RunningIcon,

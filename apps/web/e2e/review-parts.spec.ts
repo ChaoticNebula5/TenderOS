@@ -5,12 +5,13 @@ import { serveKit } from "./support/kit.js";
 import { SCREENS } from "./support/screens.js";
 
 // How the parts of a review page work together, on their gallery pages (kit/):
-// where the columns go, that the finish bar never hides what has focus, where
-// focus goes after a decision, and the tab a document opens in. Needs the
-// running stack.
+// where the columns go, that the finish bar and the outcome lines never hide
+// what has focus, where focus goes after a decision, and the tab a document
+// opens in. Needs the running stack.
 //
 // Focus and scrolling differ between browsers. CI runs Chromium; this file is
-// the one to run by hand in Firefox and WebKit when the bar or the queue changes.
+// the one to run by hand in Firefox and WebKit when the bar, the lines or the
+// queue change.
 
 const pathOf = (id: string) => SCREENS.find((screen) => screen.id === id)!.path;
 
@@ -191,6 +192,74 @@ test.describe("the finish bar never hides what has focus", () => {
       await page.mouse.up();
     }
     await expect(reason).toBeFocused();
+  });
+});
+
+test.describe("the outcome lines never hide what has focus", () => {
+  // How far the control with focus, and the ring round it, is under the lines
+  // or past the foot of the window. Null when focus is in them or on the page.
+  const covered = (page: Page) =>
+    page.evaluate(() => {
+      const el = document.activeElement as HTMLElement;
+      const lines = document.querySelector(".outcome-lines")!;
+      if (el === document.body || lines.contains(el)) return null;
+      const { top, bottom } = el.getBoundingClientRect();
+      const by = Math.max(
+        lines.getBoundingClientRect().bottom - (top - 4),
+        bottom + 4 - document.documentElement.clientHeight,
+      );
+      return { name: el.textContent, by: Math.round(by) };
+    });
+
+  for (const size of [
+    { width: 1440, height: 600 },
+    { width: 380, height: 844 },
+  ]) {
+    test(`on the way down and back up, at ${size.width} px`, async ({ page }) => {
+      await openKit(page, "kit-outcome-line", size);
+      await page.getByRole("button", { name: "Say them again in a moment" }).focus();
+      for (const key of ["Tab", "Shift+Tab"]) {
+        const seen: { name: string | null; by: number }[] = [];
+        for (let i = 0; i < 13; i++) {
+          await page.keyboard.press(key);
+          await settle(page);
+          seen.push((await covered(page))!);
+        }
+        expect(new Set(seen.map(({ name }) => name)).size, key).toBe(13);
+        expect(
+          seen.filter(({ by }) => by > 0),
+          key,
+        ).toEqual([]);
+      }
+    });
+  }
+
+  test("when they come over it", async ({ page }) => {
+    await openKit(page, "kit-outcome-line", { width: 1440, height: 600 });
+    const dismiss = page.getByRole("button", { name: "Dismiss" });
+    for (let left = 3; left > 0; left--) {
+      await expect(dismiss).toHaveCount(left);
+      await dismiss.first().click();
+    }
+    await expect(page.locator(".outcome-lines")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Say them again in a moment" }).click();
+    await page.getByRole("button", { name: "Item 4 on the page" }).evaluate((item) => {
+      item.focus({ preventScroll: true });
+      window.scrollBy({ top: item.getBoundingClientRect().top - 10, behavior: "instant" });
+    });
+    await expect(page.locator(".outcome-lines")).toBeVisible();
+    await settle(page);
+    const item = (await covered(page))!;
+    expect(item.name).toBe("Item 4 on the page");
+    expect(item.by).toBeLessThanOrEqual(0);
+  });
+
+  test("and do not stay in a window that is too low for them", async ({ page }) => {
+    await openKit(page, "kit-outcome-line", { width: 844, height: 500 });
+    await expect(page.locator(".outcome-lines")).toHaveCSS("position", "static");
+    await page.setViewportSize({ width: 844, height: 501 });
+    await expect(page.locator(".outcome-lines")).toHaveCSS("position", "sticky");
   });
 });
 

@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from "react";
-import type { RefObject } from "react";
+import { useEffect, useState } from "react";
 import type { GateResponse, SignOffStep } from "../api/client";
-import { ApiError, decideGate, getGate } from "../api/client";
-import { formatErrorDetail, readEnvelopeDetail } from "../api/formatErrorDetail";
-import { retryTransient } from "../api/retryTransient";
+import { getGate } from "../api/client";
 import { formatDate } from "../format/date";
 import { formatUsd } from "../format/usd";
+import { closedWhileWriting, endWords } from "../gates/decisionWords";
+import type { Decision } from "../gates/settleDecision";
+import { SIGN_OFF_STEP_LABELS, signOffStepLabel } from "../gates/signOffSteps";
+import { useGateDecision } from "../gates/useGateDecision";
 import { describeReadiness, describeStatus } from "../status/statusMap";
 import type { StatusDescriptor } from "../status/statusMap";
 import { BlockerText } from "./BlockerText";
@@ -31,8 +32,6 @@ interface GateDecisionPanelProps {
   claimsRegrounding?: boolean;
 }
 
-type Decision = "approve" | "reject" | "request_changes";
-
 // Plan item 72: a cancel closes the run's pending gate as "rejected" with
 // decision_payload {"decision": null, "closed_by": "run_cancelled"}
 // (db/repositories/gates.py, CLOSED_BY_CANCEL_PAYLOAD). Nobody rejected
@@ -57,34 +56,10 @@ function decisionNotes(gate: GateResponse): string | null {
   return typeof notes === "string" && notes.trim() !== "" ? notes : null;
 }
 
-// The `code` from the API's {"error": {"code", "message"}} envelope, or null
-// for any other body shape.
-function errorCode(err: ApiError): string | null {
-  const body = err.body;
-  if (typeof body !== "object" || body === null || !("error" in body)) return null;
-  const error = (body as { error: unknown }).error;
-  if (typeof error !== "object" || error === null || !("code" in error)) return null;
-  const code = (error as { code: unknown }).code;
-  return typeof code === "string" ? code : null;
-}
-
-// Q7 (PR 20): GATE_ALREADY_DECIDED says who decided first and when
-// (routes/gates.py), so the panel can say it instead of the envelope's
-// generic message. A gate a cancel closed has no decider.
-function alreadyDecidedMessage(err: ApiError): string {
-  const name = readEnvelopeDetail(err.body, "decided_by_name");
-  const decidedAt = readEnvelopeDetail(err.body, "decided_at");
-  const when = decidedAt !== null ? ` on ${formatDate(decidedAt)}` : "";
-  return name !== null
-    ? `This gate was already decided by ${name}${when}.`
-    : `This gate was already closed${when}.`;
-}
-
 // PR 55 (decision 0151): the final gate's approval refuses a waiver with no
 // reason (422 WAIVER_REASON_REQUIRED, routes/gates.py). The panel does not
 // send one: it says this, the server's own sentence, and waits for the
 // reason. If a waiver is refused anyway, the server's message is shown.
-const WAIVER_REASON_REQUIRED = "WAIVER_REASON_REQUIRED";
 const WAIVER_NEEDS_A_REASON =
   "A waiver needs a reason. Say in the notes why this bid goes ahead with open blockers.";
 
@@ -100,20 +75,6 @@ const SEND_BACK_GATE_TYPES: ReadonlySet<string> = new Set([
   "requirement_review",
   "resource_selection",
 ]);
-// PR 60: the steps the sign-off can send the bid back to, as the picker
-// names them (the server sends them in run order, send_back_steps).
-const SIGN_OFF_STEP_LABELS: Record<SignOffStep, string> = {
-  requirements: "Requirements",
-  compliance: "Compliance",
-  team: "Team",
-  pricing: "Pricing",
-  proposal: "Proposal",
-};
-function signOffStepLabel(step: unknown): string | null {
-  return typeof step === "string" && step in SIGN_OFF_STEP_LABELS
-    ? SIGN_OFF_STEP_LABELS[step as SignOffStep]
-    : null;
-}
 // The same sentence the server answers SEND_BACK_STEP_REQUIRED with; the
 // panel does not send the sign-off back without a step.
 const SEND_BACK_NEEDS_A_STEP = "Sending the sign-off back needs a step. Pick the step to do again.";
@@ -122,16 +83,6 @@ const NOTE_MAX_LENGTH = 2000;
 // The same sentence the server answers SEND_BACK_NOTE_REQUIRED with. The
 // panel does not send a send-back with no note, as for a waiver above.
 const SEND_BACK_NEEDS_A_NOTE = "Sending a review back needs a note. Say what to look at again.";
-// PR 59: refusals whose server message says what to do; shown as is.
-const SEND_BACK_CODES: ReadonlySet<string> = new Set([
-  "SEND_BACK_NOTE_REQUIRED",
-  "NOTE_TOO_LONG",
-  "SEND_BACK_NOT_OFFERED",
-  "SEND_BACK_LIMIT_REACHED",
-  // PR 60: the sign-off's step missing, or named where none is offered.
-  "SEND_BACK_STEP_REQUIRED",
-  "SEND_BACK_STEP_NOT_OFFERED",
-]);
 
 // Restyle batch 3 (DESIGN.md Components, "Gate panel"): one action
 // vocabulary for every gate. Approve is the region's primary action,
@@ -157,14 +108,11 @@ const DECISIONS: readonly (readonly [Decision, string, ButtonVariant])[] = [
 // adds no element, so the panel's <section> stays the h2's next sibling.
 //
 // A decision's answer can arrive after the screen has moved on to a newer
-// gate. It describes the gate that was decided, so it is dropped unless that
-// gate is still the one shown; otherwise onDecided would put the old, decided
-// gate back on screen over the newer one. This wrapper outlives the keyed
-// panel, so it holds the id of the gate shown now.
+// gate. It describes the gate that was decided, so onDecided is called only by
+// that gate's own panel; otherwise it would put the old, decided gate back on
+// screen over the newer one. The shell's line tells the person instead.
 export function GateDecisionPanel(props: GateDecisionPanelProps) {
-  const shownGateId = useRef(props.gate.gate_id);
-  shownGateId.current = props.gate.gate_id;
-  return <GateDecisionPanelForGate key={props.gate.gate_id} {...props} shownGateId={shownGateId} />;
+  return <GateDecisionPanelForGate key={props.gate.gate_id} {...props} />;
 }
 
 function GateDecisionPanelForGate({
@@ -172,17 +120,27 @@ function GateDecisionPanelForGate({
   onDecided,
   description,
   claimsRegrounding = false,
-  shownGateId,
-}: GateDecisionPanelProps & { shownGateId: RefObject<string> }) {
-  const [notes, setNotes] = useState("");
-  const [waive, setWaive] = useState(false);
+}: GateDecisionPanelProps) {
+  // Sending it, and what came of it, outlive this panel (gates/
+  // useGateDecision.ts): the note, the waive box and the step start as the
+  // last panel for this gate left them.
+  const { held, myId, decide, checkAgain, draft, keepDraft } = useGateDecision(
+    gate,
+    onDecided,
+    () => setNotes(""),
+  );
+  const [notes, setNotes] = useState(draft);
+  const [waive, setWaive] = useState(held?.body.waive ?? false);
   // The decision in flight, or null. All three buttons are disabled while
   // one is submitting (as before); only the clicked one is aria-busy. No
   // "Approving..." participle: none existed before, and a restyle does not
   // invent copy (DESIGN.md Buttons, busy state).
-  const [pendingDecision, setPendingDecision] = useState<Decision | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const pendingDecision: Decision | null =
+    held !== null && held.end === null ? held.body.decision : null;
   const submitting = pendingDecision !== null;
+  // What is missing before a decision is sent, else how the last one ended.
+  const [missing, setMissing] = useState<string | null>(null);
+  const error = missing ?? (held?.end ? endWords(held.end) : null);
 
   // The waive box only shows on a final gate that is not ready, and only an
   // approval waives; the server ignores it on anything else.
@@ -192,97 +150,31 @@ function GateDecisionPanelForGate({
   // server offers (only while Request changes is offered).
   const isSignOff = gate.gate_type === "final_readiness";
   const steps: SignOffStep[] = isSignOff ? (gate.send_back_steps ?? []) : [];
-  const [step, setStep] = useState<SignOffStep | null>(null);
+  const [step, setStep] = useState<SignOffStep | null>(held?.body.send_back_to ?? null);
 
-  async function handleDecide(decision: Decision) {
-    setError(null);
-    if (decision === "approve" && waiving && notes.trim() === "") {
-      // Not sent: the server would refuse it (WAIVER_REASON_REQUIRED).
-      setError(WAIVER_NEEDS_A_REASON);
-      return;
-    }
-    // PR 60: the step before the note, in the server's own order (the
-    // route checks the step first), so the panel names the same refusal.
-    if (decision === "request_changes" && isSignOff && step === null) {
-      // Not sent: the server would refuse it (SEND_BACK_STEP_REQUIRED).
-      setError(SEND_BACK_NEEDS_A_STEP);
-      return;
-    }
-    if (decision === "request_changes" && sendsBack && notes.trim() === "") {
-      // Not sent: the server would refuse it (SEND_BACK_NOTE_REQUIRED).
-      setError(SEND_BACK_NEEDS_A_NOTE);
-      return;
-    }
-    setPendingDecision(decision);
-    // Generated once, outside retryTransient's own loop, and reused across
-    // every retry of THIS decision - the backend's idempotency middleware
-    // (apps/api/src/tenderos_api/idempotency.py) keys a stored response on
-    // (organization_id, operation, idempotency_key) and replays it on a
-    // repeat rather than re-running the decision. A fresh key per attempt
-    // would defeat that: a first attempt that actually succeeded server-
-    // side but timed out on the response would let a retry re-decide the
-    // gate under a new key instead of safely replaying the first outcome.
-    const idempotencyKey = crypto.randomUUID();
-    try {
-      const updated = await retryTransient(() =>
-        decideGate(
-          gate.gate_id,
-          {
-            decision,
-            notes: notes.trim() === "" ? null : notes,
-            waive: waiving,
-            // PR 60: only the sign-off's Request changes names a step; the
-            // server refuses one anywhere else (SEND_BACK_STEP_NOT_OFFERED).
-            ...(decision === "request_changes" && isSignOff ? { send_back_to: step } : {}),
-          },
-          idempotencyKey,
-        ),
-      );
-      if (updated.gate_id !== shownGateId.current) return;
-      onDecided(updated);
-    } catch (err) {
-      if (err instanceof ApiError && errorCode(err) === "GATE_ALREADY_DECIDED") {
-        // Q7: someone else decided (or a cancel closed) this gate first.
-        // Say who and when, then reload it so the panel shows the decision
-        // that stands, with this message kept above it. A reload that fails
-        // leaves the message on the pending panel.
-        setError(alreadyDecidedMessage(err));
-        try {
-          const fresh = await getGate(gate.gate_id);
-          if (fresh.gate_id === shownGateId.current) onDecided(fresh);
-        } catch {
-          // The message already says what happened.
-        }
-      } else if (err instanceof ApiError && SEND_BACK_CODES.has(errorCode(err) ?? "")) {
-        // PR 59: a send-back refused (no note, a note over the limit, a
-        // review that cannot be sent back, or the run at its limit). The
-        // server's sentence says which and what to do instead.
-        setError(formatErrorDetail(err));
-      } else if (err instanceof ApiError && err.status === 409) {
-        // Phase 4 blocker 2: a 409 from this route is not always about
-        // readiness. Only READINESS_NOT_WAIVED is (errors.py's
-        // ReadinessNotWaivedError, raised by routes/gates.py's decide_gate
-        // for a final_readiness approval with unresolved or stale blockers
-        // and no waiver). The others - IDEMPOTENCY_IN_PROGRESS,
-        // IDEMPOTENCY_CONFLICT - carry their own message in the API's error
-        // envelope, shown as is (GATE_ALREADY_DECIDED has its own branch
-        // above since Q7). So do PR 63's CLAIMS_REGROUNDING (wait, then
-        // approve) and READINESS_NOT_WAIVABLE (resolve the blocker first).
-        setError(
-          errorCode(err) === "READINESS_NOT_WAIVED"
-            ? "This gate's readiness is stale or unresolved blockers block approval."
-            : formatErrorDetail(err),
-        );
-      } else if (err instanceof ApiError && errorCode(err) === WAIVER_REASON_REQUIRED) {
-        // PR 55: refused although the check above passed (the server's rule
-        // is the one that counts). Its message says what is missing.
-        setError(formatErrorDetail(err));
-      } else {
-        setError("Failed to record the decision.");
-      }
-    } finally {
-      setPendingDecision(null);
-    }
+  // What is missing before this can be sent, or null. The server would refuse
+  // each of these, and the sentences are its own.
+  function whatIsMissing(decision: Decision): string | null {
+    const noNote = notes.trim() === "";
+    if (decision === "approve" && waiving && noNote) return WAIVER_NEEDS_A_REASON;
+    // PR 60: the step before the note, in the server's own order.
+    if (decision === "request_changes" && isSignOff && step === null) return SEND_BACK_NEEDS_A_STEP;
+    if (decision === "request_changes" && sendsBack && noNote) return SEND_BACK_NEEDS_A_NOTE;
+    return null;
+  }
+
+  function handleDecide(decision: Decision) {
+    const problem = whatIsMissing(decision);
+    setMissing(problem);
+    if (problem !== null) return;
+    decide({
+      decision,
+      notes: notes.trim() === "" ? null : notes,
+      waive: waiving,
+      // PR 60: only the sign-off's Request changes names a step; the server
+      // refuses one anywhere else (SEND_BACK_STEP_NOT_OFFERED).
+      ...(decision === "request_changes" && isSignOff ? { send_back_to: step } : {}),
+    });
   }
 
   // The panel's root stays a <section>: every gate screen renders its <h2>
@@ -346,9 +238,11 @@ function GateDecisionPanelForGate({
     // readiness page's only <strong>, and this panel renders there too),
     // no raw ISO string, and no "who": decided_by is a user id, and a name
     // would need a fetch a restyle does not add. The one place a name shows
-    // is the GATE_ALREADY_DECIDED message (Q7), whose answer carries it;
-    // it stays above the reloaded, decided panel.
-    const notes = decisionNotes(gate);
+    // is the message to a person whose own decision, or the note they were
+    // still writing, came too late.
+    const recorded = decisionNotes(gate);
+    const unsent = !submitting && notes.trim() !== "" ? notes : null;
+    const late = error ?? (unsent !== null ? closedWhileWriting(gate, myId) : null);
     // PR 60: a sign-off sent back names the step it was sent back to.
     const sentBackTo =
       gate.gate_type === "final_readiness" && gate.status === "changes_requested"
@@ -357,10 +251,15 @@ function GateDecisionPanelForGate({
     return (
       <section className="gate-panel">
         {header}
-        {error && (
+        {late !== null && (
           <Notice variant="warning" alert>
-            {error}
+            {late}
           </Notice>
+        )}
+        {unsent !== null && (
+          <p className="gate-panel__notes">
+            <span className="gate-panel__notes-label">Your note was not sent:</span> {unsent}
+          </p>
         )}
         {gate.decided_at && (
           <p className="gate-panel__decided">
@@ -371,9 +270,9 @@ function GateDecisionPanelForGate({
         {gate.decision_payload?.waived === true && (
           <p className="gate-panel__waived">Approved with outstanding blockers waived.</p>
         )}
-        {notes !== null && (
+        {recorded !== null && (
           <p className="gate-panel__notes">
-            <span className="gate-panel__notes-label">Reviewer&apos;s notes:</span> {notes}
+            <span className="gate-panel__notes-label">Reviewer&apos;s notes:</span> {recorded}
           </p>
         )}
       </section>
@@ -395,6 +294,13 @@ function GateDecisionPanelForGate({
         <Notice variant="failed" alert>
           {error}
         </Notice>
+      )}
+      {missing === null && held?.end?.kind === "unknown" && (
+        <div className="action-row">
+          <Button variant="quiet" onClick={checkAgain} busy={held.checking} busyLabel="Checking...">
+            Check again
+          </Button>
+        </div>
       )}
       {approveWaits && (
         <p className="gate-panel__hint">
@@ -418,7 +324,10 @@ function GateDecisionPanelForGate({
       <Field label={waiving ? "Reason for the waiver (required to approve)" : "Notes (optional)"}>
         <textarea
           value={notes}
-          onChange={(e) => setNotes(e.target.value)}
+          onChange={(e) => {
+            setNotes(e.target.value);
+            keepDraft(e.target.value);
+          }}
           rows={3}
           maxLength={NOTE_MAX_LENGTH}
         />

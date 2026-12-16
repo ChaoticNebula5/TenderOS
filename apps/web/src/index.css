@@ -26,6 +26,8 @@ html {
   /* The same room above a finish bar, which lies over the foot of the window
      and sets its own height here while it does (components/ui/FinishBar.tsx). */
   scroll-padding-bottom: calc(var(--finish-bar-height, 0px) + var(--space-2));
+  /* And below the outcome lines, which lie over the head of it. */
+  scroll-padding-top: calc(var(--outcome-line-height, 0px) + var(--space-2));
   /* The Noto families and Archivo have no italic. The browser would slant the
      upright letters; it leaves them upright instead (DESIGN.md, "Indian
      scripts"). Newsreader has a real italic, which this does not touch. */

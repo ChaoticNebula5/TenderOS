@@ -72,38 +72,64 @@ export async function axeFindings(page: Page, floating?: string): Promise<Findin
   await page.mouse.move(0, 0);
   const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
 
-  const covered = results.incomplete
-    .filter((rule) => rule.id === "color-contrast")
-    .flatMap((rule) => rule.nodes)
-    .filter((node) => node.any.some((check) => check.data?.messageKey === "bgOverlap"))
-    .map(axeTarget);
+  const undecided = (why: string) =>
+    new Set(
+      results.incomplete
+        .filter((rule) => rule.id === "color-contrast")
+        .flatMap((rule) => rule.nodes)
+        .filter((node) => node.any.some((check) => check.data?.messageKey === why))
+        .map(axeTarget),
+    );
   const findings = [
     ...toFindings(results.violations, false),
     ...toFindings(results.incomplete, true),
   ];
-  if (!floating || covered.length === 0) return findings;
-  return lookUnder(page, floating, findings, new Set(covered));
+  if (!floating) return findings;
+
+  // Text the panel covers: asked again with the panel hidden.
+  const left = await lookAgain(page, findings, undecided("bgOverlap"), {
+    [floating]: "hidden",
+  });
+  // The panel's own text that lies over more than one part of the page: asked
+  // again with the page hidden, which changes nothing under a solid panel.
+  const solid = await page.locator(floating).evaluate((el) => {
+    const { backgroundColor, opacity } = getComputedStyle(el);
+    return opacity === "1" && backgroundColor.startsWith("rgb(");
+  });
+  if (!solid) return left;
+  return lookAgain(page, left, undecided("elmPartiallyObscuring"), {
+    body: "hidden",
+    [floating]: "visible",
+  });
 }
 
-// axe cannot decide the contrast of text a panel covers. This asks again about
-// that text with the panel hidden, and takes the second answer: a pass, a
-// failure or still undecided. Text the second look does not mention, the
-// panel's own for one, keeps the first answer, so nothing goes unsaid.
-async function lookUnder(
+// Asks again about the contrast of text axe could not decide, with parts of the
+// page hidden, and takes the second answer: a pass, a failure or still
+// undecided. Text the second look does not mention keeps the first answer, so
+// nothing goes unsaid.
+async function lookAgain(
   page: Page,
-  floating: string,
   findings: Finding[],
-  covered: Set<string>,
+  asked: Set<string>,
+  visibility: Record<string, "hidden" | "visible">,
 ): Promise<Finding[]> {
-  const panel = page.locator(floating);
-  await panel.evaluate((el: HTMLElement) => (el.style.visibility = "hidden"));
+  if (asked.size === 0) return findings;
+  for (const [selector, value] of Object.entries(visibility)) {
+    await page
+      .locator(selector)
+      .evaluate((el: HTMLElement, value) => (el.style.visibility = value), value);
+  }
   const again = await new AxeBuilder({ page }).withRules(["color-contrast"]).analyze();
-  await panel.evaluate((el: HTMLElement) => el.style.removeProperty("visibility"));
+  for (const selector of Object.keys(visibility)) {
+    await page
+      .locator(selector)
+      .evaluate((el: HTMLElement) => el.style.removeProperty("visibility"));
+  }
 
   const passed = new Set(again.passes.flatMap((rule) => rule.nodes).map(axeTarget));
   const second = [...toFindings(again.violations, false), ...toFindings(again.incomplete, true)];
   return findings.flatMap((finding) => {
-    if (finding.rule !== "color-contrast (undecided)" || !covered.has(finding.target)) {
+    if (finding.rule !== "color-contrast (undecided)" || !asked.has(finding.target)) {
       return [finding];
     }
     const answer = second.filter((other) => other.target === finding.target);

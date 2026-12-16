@@ -44,6 +44,18 @@
   font-weight: var(--display-xs-weight);
 }
 
+/* Higher than the window, under the lines at the top of it. */
+.kit__under-line {
+  display: flex;
+  flex-direction: column;
+  gap: 56px;
+  align-items: flex-start;
+  width: 100%;
+  max-width: var(--width-review);
+  margin: 0 auto;
+  padding: var(--space-6) var(--page-gutter);
+}
+
 .kit__options {
   display: grid;
   gap: var(--space-2);

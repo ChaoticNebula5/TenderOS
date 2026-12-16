@@ -759,9 +759,10 @@ rail, 1360px at most.
 | 760px and below | one: queue, work, rail |
 
 The rail is a card that holds the decision, or the facts about the open
-item. Beside the work it stays 16px from the top of the window and scrolls
-on its own, above the finish bar; under the work it does neither. Tab goes
-queue, work, rail, then the finish bar, at every width.
+item. Beside the work it stays 16px from the top of the window, or from an
+outcome line there, and scrolls on its own, above the finish bar; under the
+work it does neither. Tab goes queue, work, rail, then the finish bar, at
+every width.
 
 ### Finish bar
 
@@ -775,7 +776,25 @@ at the foot of the window, and is in the flow at 760px wide and below and at
 it scrolls to a control. A browser does not always scroll far enough, so
 when the keyboard has moved focus the bar asks for the rest of the control,
 at once and with no smooth scroll. A press of the mouse never moves the
-page.
+page. The outcome line does the same at the head of the window
+(`components/ui/useStickyEdge.ts`).
+
+### Outcome line
+
+**Built** (`components/ui/OutcomeLine.tsx`, `shell/DecisionLine.tsx`): how a
+decision ended, for a person who left the page while it was being saved.
+Under the header, `--surface` with a `--rule` line below: an amber check or
+an alarm triangle, "Compliance review approved on Kaveri Metro signalling.",
+"Open the review" and "Dismiss".
+
+- **No timer.** It goes when it is dismissed, when the review is opened, or
+  at sign-out. It stays when the person changes organisation.
+- **It never takes focus.** The shell's status region says it once.
+- **It stays at the top of the window** when the page scrolls, and never
+  hides what has focus, as the finish bar. It is in the flow at 500px high
+  and below.
+- **One line for each decision,** and none for a review that is on the page:
+  its own panel says it.
 
 ### Gate panel
 
@@ -786,6 +805,13 @@ is never presented as current), the notes field, then Approve (primary),
 Request changes (secondary) and Reject (danger). A decided gate shows
 "Decided {date}". Its root stays a `<section>` that is the next sibling of
 its `<h2>`, which the end-to-end specs locate.
+
+**When a decision does not go through,** the panel reads the review again
+and says what it finds: who decided first, who may decide, or that it is not
+known yet, with "Check again". The message stays on the page, and so does a
+note that was not sent. The words are in `src/gates/decisionWords.ts`, and
+the outcome line uses the same ones. A rebuilt review sends its decision the
+same way (`src/gates/useGateDecision.ts`).
 
 ### Tables
 
@@ -1011,7 +1037,8 @@ screens keep theirs until rebuilt:
   rows Down reaches, for sideways scroll at 380px, for motion under
   `reduce`, and for Content Security Policy violations. A result axe cannot
   decide counts as a failure; text under an open panel is checked a second
-  time with the panel hidden. An exception covers one finding on one state,
+  time with the panel hidden, and the text of a solid panel with the page
+  under it hidden. An exception covers one finding on one state,
   with a reason and the date it was approved. `motion.test.ts` checks the
   stylesheets for motion outside the media query. Live regions are not
   checked by these. On a screen, axe asks for targets of 24px, not our 44;
@@ -1191,6 +1218,11 @@ in force are restated here with their numbers, because code cites them.
     try them.
 27. **Room for the finish bar is measured, not fixed.** The bar grows when a
     field opens in it, and a fixed allowance left controls under it.
+28. **A decision's result follows the person.** Leaving the page does not
+    stop the write, so the shell keeps each decision until its result has
+    been shown. The shell's status region alone would tell only a screen
+    reader. The cost is a line that moves the page down by its own height
+    when it comes.
 
 ## History
 
