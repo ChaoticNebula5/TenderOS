@@ -13085,6 +13085,10 @@ Resolves the entry above, "A rate-limited request (429) is shown as
     carries the cookie: the session ends with the access token. Every
     compose setup sets `/api` (the Dockerfile's dev and build stages).
   - **Safari and `Secure` cookies on `http://localhost`:** not checked.
+    Checked on 2026-12-16 (PR 72) in Playwright's WebKit: it does not send
+    the cookie over http, so on a local stack a person is signed out at the
+    first reload. Over https it works, as deployed. Chromium and Firefox
+    send it on both.
   - **One more refresh per tab:** under the Web Lock a waiting tab refreshes
     too, since it cannot read the cookie to see the other tab rotated: one
     rotation per tab per expiry instead of one per browser.
@@ -13110,6 +13114,9 @@ Resolves the entry above, "A rate-limited request (429) is shown as
   the answer pulls them to `/` (Create bid) or to their login destination
   (Login).
 - **Status:** accepted, no fix now: neither loses or duplicates data.
+- **Quirk 1 resolved for a review's decision by PR 72 (2026-12-16):** a line
+  under the header says how it ended. Other writes still hide their result;
+  see the PR 72 entry below.
 - **Related, planned:** two tabs that click Start processing at once each
   get a run; nothing on the server stops it (plan item 43).
   **Resolved by plan item 43 (2026-11-03):** the second gets a 409
@@ -14162,7 +14169,7 @@ The new button, pill, card, fields, chips, notices, confirm, empty state, loadin
 - **Most of the new components have no screen yet.** The account menu uses the button and the list. The pill, card, chips, confirm, tally, phase bar, text box and text area are in the gallery only, until the screens that need them are rebuilt.
 - **There are two badges, two sets of fields and two sizes of button** until the last old screen is rebuilt. DESIGN.md ("In transition") says which is for new work.
 - **A button that leaves the page with its action still takes focus with it.** A row's Approve is one: the row changes, the button goes, and the next Tab starts from the top. Busy only keeps focus on a button that stays. Each screen has to say where focus goes when it is rebuilt.
-- **Leaving a page during a write still hides its result.** The write goes on, and nothing says how it ended.
+- **Leaving a page during a write still hides its result.** The write goes on, and nothing says how it ended. Resolved for a review's decision by PR 72; every other write still does.
 - **Whether a screen reader reads a busy button's new words aloud has not been checked.** The words change on a button that has focus, and screen readers differ in what they say then.
 - **Two places still say "compliant".** Readiness counts "Compliant decisions without valid evidence", and the graph's node summary says "Fully compliant" or "Partially compliant", where the other screens say "Met" and "Partly met". Both change with their screens.
 - **The harness does not see hover.** One check covers the primary button under the mouse, ready and busy. The other hover colours are covered by the token contrast test only.
@@ -14178,3 +14185,23 @@ The paper figure, evidence slip, citation, queue, review layout, finish bar, pro
 - **No screen reader has been tried** on the queue's description, on focus moving after a decision, or on the slip's button.
 - **The words on an evidence slip cannot be selected with the mouse,** because the press area lies over all of it. The document it opens can be copied from.
 - **On a phone the queue comes before the work,** so a person passes all of it to reach the open item. After a decision, focus goes to the next item itself. PR 80 looks at it again with a long list of requirements.
+
+## [Phase 4 screens, PR 72, 2026-12-16] A review's decision: what stays open
+
+A person who leaves a review while their decision is being saved is told how it ended, in a line under the header. When a decision does not go through, today's panel on all seven reviews reads the review again and says what it found, and the message and the unsent note stay on the page. The new decision panel, the review's bar and the decided state are built, in the gallery. What this leaves open:
+
+- **No screen uses the new panel, bar or decided state yet.** The seven reviews keep today's panel until each is rebuilt, from PR 79 on. It still shows its buttons to a person whose role may not decide; a press now says who can.
+- **A reload, a closed tab or a sign-out loses the line.** The decision itself is recorded if the request reached the server, and the review shows it on the next visit.
+- **A decision tried again could go out as another person. Closed for a review's decision.** When no answer comes, the app sends a decision again, with the access token the tab has at that moment. If the person signed out meanwhile and somebody else signed in on the same tab, it went out as the second person, and the API recorded it under their name when their role allowed it. `main` had this for about 3 seconds after a lost answer. The longer waits of PR 72 would have made it 15 seconds and more, with "Check again" on top. The fourth commit of PR 72 closes it: the decision keeps the user id of the token the tab had when the button was pressed, and every later send and read is made only while the tab's token is that person's. If it is not, the work ends, and the person who signed in is shown nothing about it. Reproduced on the fake stack before the fix, and gone after it. Tests: `gates/anotherPerson.test.ts`, `gates/GateDecisions.test.tsx`.
+- **Two people in one browser, with no sign-out between them, are not kept apart.** Asha is signed in, and Meera signs in from another tab. The refresh cookie, which the tabs share, is now Meera's. When the access token of Asha's tab expires (15 minutes at most), the web client gets a new one and does not check that it is the same person's. From then on the tab writes as Meera, whatever it writes, and it shows Asha's name until it reads who is signed in again. Signing out first avoids all of this, because that signs out every tab. Not new in PR 72, except the last of these:
+  - **The request that finds the token expired is sent again as Meera.** Shown on the fake stack with an approval: the API recorded Meera's, and Asha's tab said nothing.
+  - **If another request renewed the token first, a decision is Meera's from the press.** The fix above takes the person from the token, so it does not notice, and Asha's tab says the review is approved. Shown in a test with the network made up, as the next two.
+  - **What Asha was writing stays in an open review's panel** when the tab turns out to be Meera's: the note, the waive box and the step. Meera can send them.
+  - **The shell's status region,** which only a screen reader reads, keeps the last thing it said, for one that Asha's decision was saved, until it says something else.
+- **A request on its way while the tab changes hands** is also sent again as the second person, when the API answers it 401. This one can follow a sign-out. It needs a token that expires on that very request. Not new in PR 72, and true of every write. Shown in a test with the network made up.
+- **Only a review's decision is followed.** Confirming one requirement, answering one finding and every other write still hide their result from a person who has left. Each takes the same way when its screen is rebuilt.
+- **An answer can stay unknown.** When an earlier attempt is still running on the server, the app asks again for 15 seconds, then says it is not known and offers "Check again". It does not go on by itself.
+- **A second press with another note keeps the first note.** The API answers a repeated decision with the one it has. The panel says that the first note was kept; it cannot change it.
+- **The API can refuse a repeat of a sign-off it has already recorded,** because it checks the claims and the blockers before it looks at whether the review was decided. The app reads the review again and shows the recorded approval. Another client of the API would see the refusal.
+- **No screen reader has been tried** on the line, on the questions in the bar, or on focus moving to the decided state's heading. Nor has real Safari. The tests of the bar, the lines and leaving a review pass by hand in Firefox and in Playwright's WebKit, the last of them over https.
+- **WebKit reports every list field as an inline style.** A bare `<select>` on a page with our Content Security Policy does it, with none of our code. The list is drawn and works. A browser check on a page with a list therefore ends with a policy failure in WebKit, and a person on Safari may send the report to `/csp-report`. CI runs Chromium, where it does not happen.

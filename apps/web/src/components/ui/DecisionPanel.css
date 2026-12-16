@@ -1,0 +1,70 @@
+/* Decision panel (DESIGN.md, "Decision panel"). The rail round it gives the
+   ground and the padding. */
+
+.decision {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.decision__options {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.decision__options--pairs {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* An odd one out takes its whole row. The legend is the first child. */
+.decision__options--pairs > .option:last-child:nth-child(even) {
+  grid-column: 1 / -1;
+}
+
+.decision__question {
+  color: var(--ink-3);
+  font-size: var(--text-data);
+  font-weight: 600;
+}
+
+legend.decision__question {
+  margin-bottom: 10px;
+  padding: 0;
+}
+
+.decision__button {
+  width: 100%;
+}
+
+.decision__given,
+.decision__recorded,
+.decision__locked {
+  margin: 0;
+}
+
+.decision__recorded {
+  color: var(--ink-3);
+  font-size: var(--text-label);
+}
+
+.decision__locked {
+  display: flex;
+  gap: 10px;
+  padding: 14px var(--space-4);
+  border-radius: var(--radius-row);
+  background: var(--sunk);
+}
+
+/* Centred on the first line of the words. */
+.decision__locked > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: calc((var(--leading-body) * 1em - 16px) / 2);
+  color: var(--ink-2);
+}

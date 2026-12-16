@@ -1,16 +1,15 @@
 import { useRef, useState } from "react";
 import { Button } from "../src/components/ui/Button";
 import { DecisionOption } from "../src/components/ui/DecisionOption";
+import { DecisionPanel } from "../src/components/ui/DecisionPanel";
 import { EvidenceSlip } from "../src/components/ui/EvidenceSlip";
-import { FinishBar } from "../src/components/ui/FinishBar";
-import { TextAreaField } from "../src/components/ui/FormFields";
 import { nextAfter } from "../src/components/ui/nextAfter";
 import { PaperFigure } from "../src/components/ui/PaperFigure";
 import { ProgressLine } from "../src/components/ui/ProgressLine";
 import { Queue } from "../src/components/ui/Queue";
 import type { QueueHandle, QueueItem } from "../src/components/ui/Queue";
+import { ReviewBar } from "../src/components/ui/ReviewBar";
 import { ReviewLayout } from "../src/components/ui/ReviewLayout";
-import { SegmentedControl } from "../src/components/ui/SegmentedControl";
 import type { DocumentPlace } from "../src/documents/sourceWords";
 import { useOpenDocument } from "../src/documents/useOpenDocument";
 import type { DocumentOpener } from "../src/documents/useOpenDocument";
@@ -340,6 +339,26 @@ export function OptionPage() {
           </DecisionOption>
         </div>
       </Sample>
+      <Sample name="Locked while an answer is saved">
+        <fieldset className="kit__options">
+          <legend>One that means something</legend>
+          <DecisionOption tone="amber" chosen disabled onChoose={() => {}}>
+            Met
+          </DecisionOption>
+          <DecisionOption tone="alarm" chosen={false} disabled onChoose={() => {}}>
+            Not met
+          </DecisionOption>
+        </fieldset>
+        <fieldset className="kit__options">
+          <legend>Neither good nor bad</legend>
+          <DecisionOption tone="neutral" chosen disabled onChoose={() => {}}>
+            Fix it
+          </DecisionOption>
+          <DecisionOption tone="neutral" chosen={false} disabled onChoose={() => {}}>
+            Accept it
+          </DecisionOption>
+        </fieldset>
+      </Sample>
     </>
   );
 }
@@ -365,60 +384,15 @@ export function ProgressPage() {
   );
 }
 
-// One bar, because a page has one. The choice above it is what the bar shows.
-export function FinishPage() {
-  const [shown, setShown] = useState<"ready" | "sending-back" | "reading">("ready");
-  return (
-    <>
-      <div className="kit__above-bar">
-        <SegmentedControl
-          label="The bar for"
-          segments={[
-            { value: "ready", label: "Deciding" },
-            { value: "sending-back", label: "Sending back" },
-            { value: "reading", label: "Only reading" },
-          ]}
-          value={shown}
-          onChange={setShown}
-        />
-      </div>
-      <FinishBar
-        actions={
-          shown === "ready" ? (
-            <>
-              <Button variant="text-alarm">Stop the bid</Button>
-              <Button>Send back</Button>
-              <Button variant="primary">Finish review</Button>
-            </>
-          ) : shown === "sending-back" ? (
-            <>
-              <Button>Keep reviewing</Button>
-              <Button variant="primary">Send back</Button>
-            </>
-          ) : undefined
-        }
-      >
-        {shown === "ready" && (
-          <p>
-            <b>4 of 4 reviewed.</b> Nothing is open.
-          </p>
-        )}
-        {shown === "sending-back" && <TextAreaField label="What should change" rows={2} />}
-        {shown === "reading" && <p>An approver finishes this review.</p>}
-      </FinishBar>
-    </>
-  );
-}
-
 const PAGES = [67, 68, 69, 70, 71];
+const ME = "asha";
+const REASON = { label: "Your reason", missing: null };
 
 // A whole review page, and it works: Confirm marks the item, opens the next one
-// that is not done, and focus follows. Send back opens a field in the bar.
+// that is not done, and focus follows. The bar asks, and sends nothing.
 export function ReviewPage() {
   const [items, setItems] = useState(ITEMS);
   const [openId, setOpenId] = useState("r-012");
-  const [answer, setAnswer] = useState<"amber" | "slate" | "alarm">("slate");
-  const [sendingBack, setSendingBack] = useState(false);
   const queue = useRef<QueueHandle>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const item = items.find((one) => one.id === openId)!;
@@ -454,35 +428,17 @@ export function ReviewPage() {
         railLabel="Your decision"
         rail={
           <>
-            <fieldset className="kit__options">
-              <legend>Your decision</legend>
-              <DecisionOption
-                tone="amber"
-                chosen={answer === "amber"}
-                onChoose={() => setAnswer("amber")}
-              >
-                Met
-              </DecisionOption>
-              <DecisionOption
-                tone="slate"
-                chosen={answer === "slate"}
-                onChoose={() => setAnswer("slate")}
-                hint="Suggested"
-              >
-                Partly met
-              </DecisionOption>
-              <DecisionOption
-                tone="alarm"
-                chosen={answer === "alarm"}
-                onChoose={() => setAnswer("alarm")}
-              >
-                Not met
-              </DecisionOption>
-            </fieldset>
-            <TextAreaField label="Your reason" rows={5} />
-            <Button variant="primary" onClick={confirm}>
-              Confirm
-            </Button>
+            <DecisionPanel
+              key={openId}
+              answers={[
+                { value: "met", label: "Met", tone: "amber" },
+                { value: "partly", label: "Partly met", tone: "slate" },
+                { value: "not", label: "Not met", tone: "alarm" },
+              ]}
+              suggested="partly"
+              noteFor={() => REASON}
+              onDecide={confirm}
+            />
             <Button>Skip for now</Button>
             <Button>Edit the wording</Button>
             <Button>Set aside</Button>
@@ -502,23 +458,21 @@ export function ReviewPage() {
           />
         ))}
       </ReviewLayout>
-      <FinishBar
-        actions={
-          <>
-            <Button variant="text-alarm">Stop the bid</Button>
-            <Button onClick={() => setSendingBack((was) => !was)}>Send back</Button>
-            <Button variant="primary">Finish review</Button>
-          </>
-        }
+      <ReviewBar
+        review="compliance review"
+        canDecide
+        allowed={["approve", "reject", "request_changes"]}
+        deciders={[{ user_id: ME, display_name: "Asha Rao", role: "bid_manager" }]}
+        myId={ME}
+        finish={{ consequence: "The team review is next." }}
+        sendBack={{
+          question: "Send back for another check?",
+          consequence: "TenderOS checks compliance again with your note.",
+        }}
+        onDecide={() => {}}
       >
-        {sendingBack ? (
-          <TextAreaField label="What should change" rows={2} />
-        ) : (
-          <p>
-            <b>{items.length - toDo} of 4 reviewed.</b> Finish when each has an answer.
-          </p>
-        )}
-      </FinishBar>
+        <b>{items.length - toDo} of 4 reviewed.</b> Finish when each has an answer.
+      </ReviewBar>
     </>
   );
 }

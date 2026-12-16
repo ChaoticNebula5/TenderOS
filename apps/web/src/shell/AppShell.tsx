@@ -1,19 +1,22 @@
 import { Link, NavLink, Outlet } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
 import { Wordmark } from "../components/Wordmark";
+import { GateDecisions } from "../gates/GateDecisions";
 import { AccountMenu } from "./AccountMenu";
+import { DecisionLine } from "./DecisionLine";
 import { StatusRegion } from "./StatusRegion";
 import "./AppShell.css";
 
-// The app shell (DESIGN.md Layout, "Header"): the header, the page under it
-// and the status region. Rendered once, by App.tsx's layout route, for every
-// signed-in screen; Login sits outside it.
+// The app shell (DESIGN.md Layout, "Header"): the header, the page under it,
+// the status region, and the reviews' decisions, which outlive the page they
+// were made on. Rendered once, by App.tsx's layout route, for every signed-in
+// screen; Login sits outside it.
 //
 // The nav lists a page once that page is rebuilt: Bids and Knowledge are
 // still to come.
 //
 // What the specs need of it (AppShell.test.tsx checks it, with the account
-// menu closed):
+// menu closed and no decision to tell about):
 // - Everything here is OUTSIDE each screen's own <main>: golden-path.spec.ts
 //   counts `main > section` and reads `main strong` and `main li`.
 // - No heading, <section>, <aside>, <table>, <input> or <select>, which specs
@@ -25,25 +28,28 @@ export function AppShell() {
   return (
     <div className="app-shell">
       <StatusRegion>
-        <a className="skip-link" href="#content">
-          Skip to content
-        </a>
-        <header className="header">
-          <Link to="/" className="header__home">
-            <Wordmark />
-          </Link>
-          {/* A row of its own on a phone, which may scroll sideways. */}
-          <nav className="header__nav" aria-label="Main" data-scroll-x>
-            <NavLink to="/" className="header__link">
-              Home
-            </NavLink>
-            <NavLink to="/talent" className="header__link">
-              Talent
-            </NavLink>
-          </nav>
-          {meResponse && <AccountMenu me={meResponse} />}
-        </header>
-        <Outlet />
+        <GateDecisions>
+          <a className="skip-link" href="#content">
+            Skip to content
+          </a>
+          <header className="header">
+            <Link to="/" className="header__home">
+              <Wordmark />
+            </Link>
+            {/* A row of its own on a phone, which may scroll sideways. */}
+            <nav className="header__nav" aria-label="Main" data-scroll-x>
+              <NavLink to="/" className="header__link">
+                Home
+              </NavLink>
+              <NavLink to="/talent" className="header__link">
+                Talent
+              </NavLink>
+            </nav>
+            {meResponse && <AccountMenu me={meResponse} />}
+          </header>
+          <DecisionLine />
+          <Outlet />
+        </GateDecisions>
       </StatusRegion>
     </div>
   );

@@ -136,6 +136,37 @@ test("axe: text under an open panel is checked as well, with the panel hidden", 
   await expect(page.locator(".panel")).toBeVisible();
 });
 
+test("axe: a panel's own text over two parts of the page is decided, if the panel is solid", async ({
+  page,
+}) => {
+  const open = (ground: string) =>
+    openFixture(page, {
+      body: `<main><h1>Over</h1><div class="half"></div>
+        <div class="panel"><p class="fine">One <b>two</b> three</p>
+        <p class="faint">One <b>two</b> three</p></div></main>`,
+      css: `.half { position: absolute; top: 200px; left: 0; width: 60px; height: 200px; }
+        .panel { position: absolute; inset: 200px 0 auto 0; height: 200px; background: ${ground}; }
+        .fine, .faint { word-spacing: 40px; }
+        .faint { color: #bbb; }`,
+    });
+  const undecided = [".faint", ".fine"].map((at) => `color-contrast (undecided) at ${at}`);
+
+  await open("#fff");
+  expect(brief(await axeFindings(page)).sort()).toEqual([
+    ...undecided,
+    "color-contrast at .faint > b",
+  ]);
+  expect(brief(await axeFindings(page, ".panel")).sort()).toEqual([
+    "color-contrast at .faint",
+    "color-contrast at .faint > b",
+  ]);
+  await expect(page.getByRole("heading", { name: "Over" })).toBeVisible();
+
+  // What shows through one that is not solid counts.
+  await open("rgba(255, 255, 255, 0.9)");
+  expect(brief(await axeFindings(page, ".panel"))).toEqual(expect.arrayContaining(undecided));
+});
+
 test("width: a page wider than the phone", async ({ page }) => {
   await page.setViewportSize(PHONE);
   await openFixture(page, {

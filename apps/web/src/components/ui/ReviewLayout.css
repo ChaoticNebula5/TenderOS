@@ -72,8 +72,10 @@
 
   .review__rail {
     position: sticky;
-    top: var(--space-4);
-    max-height: calc(100vh - 2 * var(--space-4) - var(--finish-bar-height, 0px));
+    top: calc(var(--outcome-line-height, 0px) + var(--space-4));
+    max-height: calc(
+      100vh - 2 * var(--space-4) - var(--finish-bar-height, 0px) - var(--outcome-line-height, 0px)
+    );
     overflow-y: auto;
     overscroll-behavior: contain;
     scroll-padding: var(--space-2);

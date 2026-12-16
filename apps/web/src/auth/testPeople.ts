@@ -14,6 +14,17 @@ export function membership(overrides: Partial<MeMembership> = {}): MeMembership 
   };
 }
 
+const base64url = (claims: object) =>
+  btoa(JSON.stringify(claims)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+// An access token shaped as the api's are, signed by nobody. For
+// client.startSession(), where a test needs somebody to be signed in. Another
+// `issued` is another token for the same person, as a refresh gives.
+export function accessTokenOf(userId: string, issued = 0): string {
+  const claims = { user_id: userId, token_type: "access", iat: issued };
+  return `${base64url({ alg: "none" })}.${base64url(claims)}.unsigned`;
+}
+
 // With no memberships given, the person belongs to one organisation.
 export function person(
   user: Partial<UserResponse> = {},

@@ -1,0 +1,47 @@
+/* The question in a review's finish bar (DESIGN.md, "Finish bar"). Flat: the bar
+   already sets it apart from the page. */
+
+.review-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px var(--space-4);
+  align-items: center;
+  color: var(--ink);
+}
+
+.review-bar__words {
+  display: flex;
+  flex: 1 1 360px;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.review-bar__words > p {
+  margin: 0;
+}
+
+.review-bar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px var(--space-4);
+  align-items: center;
+}
+
+.review-bar__steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.review-bar__steps > legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  color: var(--ink-3);
+  font-size: var(--text-data);
+  font-weight: 600;
+}

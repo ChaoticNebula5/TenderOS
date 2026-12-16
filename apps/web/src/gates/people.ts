@@ -1,0 +1,18 @@
+import type { GateDecider } from "../api/client";
+
+// The people who may decide a review, as a sentence names them: "You, Vikram
+// Menon or Meera Iyer". Three at most, then how many more there are, because an
+// organisation can have many. The person who is reading comes first.
+
+const MOST = 3;
+
+export function nameDeciders(deciders: readonly GateDecider[], myId: string | null): string {
+  const me = deciders.some((one) => one.user_id === myId);
+  const others = deciders.filter((one) => one.user_id !== myId).map((one) => one.display_name);
+  const everyone = me ? ["You", ...others] : others;
+  const named = everyone.slice(0, MOST);
+  const more = everyone.length - named.length;
+  if (more > 0) return `${named.join(", ")} and ${more} ${more === 1 ? "other" : "others"}`;
+  if (named.length < 2) return named.join("");
+  return `${named.slice(0, -1).join(", ")} or ${named[named.length - 1]}`;
+}

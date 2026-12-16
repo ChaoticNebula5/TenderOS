@@ -1,7 +1,7 @@
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as apiClient from "../api/client";
 import type {
@@ -11,6 +11,7 @@ import type {
 } from "../api/client";
 import { formatDate } from "../format/date";
 import { StandInAuthProvider } from "../auth/StandInAuthProvider";
+import { accessTokenOf } from "../auth/testPeople";
 import { TenderLayout } from "../shell/TenderLayout";
 import { RequirementRegister } from "./RequirementRegister";
 
@@ -44,6 +45,9 @@ const decideGate = vi.mocked(apiClient.decideGate);
 const getWorkflowRun = vi.mocked(apiClient.getWorkflowRun);
 const patchRequirement = vi.mocked(apiClient.patchRequirement);
 const verifyRequirement = vi.mocked(apiClient.verifyRequirement);
+
+// A gate's decision is sent only while somebody is signed in.
+beforeEach(() => apiClient.startSession(accessTokenOf("u1")));
 
 afterEach(() => {
   cleanup();

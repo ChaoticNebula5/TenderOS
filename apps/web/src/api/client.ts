@@ -35,6 +35,22 @@ export function getAccessToken(): string | null {
   return sessionStorage.getItem(ACCESS_TOKEN_KEY);
 }
 
+// Whose token this tab holds, from its user_id claim (the backend's
+// core/security.py). Not verified, which only the api can do: it decides what
+// this tab sends, and nothing about what it may. Null with no token, or with
+// one that does not say.
+export function currentUserId(): string | null {
+  const claims = getAccessToken()?.split(".")[1];
+  if (!claims) return null;
+  try {
+    // A JWT is base64url, and atob reads base64. It does without the padding.
+    const { user_id } = JSON.parse(atob(claims.replace(/-/g, "+").replace(/_/g, "/")));
+    return typeof user_id === "string" ? user_id : null;
+  } catch {
+    return null;
+  }
+}
+
 function setAccessToken(accessToken: string): void {
   sessionStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
 }

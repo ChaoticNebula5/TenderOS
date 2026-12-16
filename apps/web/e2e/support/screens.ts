@@ -139,6 +139,49 @@ const REVIEW_STOPS = [
   'button "See the history"',
 ];
 const BAR_STOPS = ['button "Stop the bid"', 'button "Send back"', 'button "Finish review"'];
+const SEND_BACK_STOPS = [
+  'textbox "What to look at again"',
+  'button "Keep working"',
+  'button "Send back"',
+];
+
+// The gallery's decision panels: one that works, one that asks first, one that
+// is saving and one that was refused.
+const VERDICT_STOPS = [
+  'button "Met"',
+  'button "Partly met Suggested" [pressed]',
+  'button "Not met"',
+  'button "No evidence"',
+  'button "Needs a pre-bid reply"',
+  'button "Confirm"',
+];
+const FINDING_STOPS = [
+  'button "Fix it TenderOS drafts the section again."',
+  'button "Accept it It stays as it is, with your reason."',
+  'button "Record it"',
+];
+const DECISION_STOPS_AFTER = [
+  'button "Confirming..." [disabled]',
+  'button "Met Suggested" [pressed]',
+  'button "Partly met"',
+  'button "Not met"',
+  'button "Confirm"',
+];
+
+// A state of the gallery's finish bar, by its name in the list above the bar.
+// press: a button in the bar, for a question that is open.
+const BAR_CHOICE = 'combobox "The bar for"';
+const barState = (id: string, name: string, stops: string[], press?: string): ScreenState => ({
+  id,
+  checkedBy: HARNESS_SPEC,
+  reach: async (page) => {
+    await page.getByLabel("The bar for").selectOption({ label: name });
+    if (press === undefined) return;
+    await page.getByRole("button", { name: press, exact: true }).click();
+    await page.locator(".review-bar").waitFor();
+  },
+  stops: [BAR_CHOICE, ...stops],
+});
 
 export const SCREENS: Screen[] = [
   {
@@ -365,43 +408,126 @@ export const SCREENS: Screen[] = [
     'button "Meets the clause" [pressed]',
     'button "Does not meet it" [pressed]',
   ]),
-  kitPage("finish", "Finish bar", [], {
+  kitPage("decision", "Decision panel", [], {
+    staysBusy: true,
     states: [
       {
-        id: "deciding",
+        id: "every-state",
         checkedBy: HARNESS_SPEC,
+        stops: [...VERDICT_STOPS, ...FINDING_STOPS, ...DECISION_STOPS_AFTER],
+      },
+      {
+        id: "reason-missing",
+        checkedBy: HARNESS_SPEC,
+        reach: async (page) => {
+          await page.getByRole("button", { name: "Not met", exact: true }).first().click();
+          await page.getByRole("button", { name: "Confirm", exact: true }).first().click();
+          await page.getByText("Add your reason to change TenderOS's answer.").waitFor();
+        },
         stops: [
-          'button "Deciding" [pressed]',
-          'button "Sending back"',
-          'button "Only reading"',
-          ...BAR_STOPS,
+          'button "Met"',
+          'button "Partly met Suggested"',
+          'button "Not met" [pressed]',
+          'button "No evidence"',
+          'button "Needs a pre-bid reply"',
+          'textbox "Your reason" [invalid]',
+          'button "Confirm"',
+          ...FINDING_STOPS,
+          ...DECISION_STOPS_AFTER,
         ],
       },
       {
-        id: "sending-back",
+        id: "asking",
         checkedBy: HARNESS_SPEC,
         reach: async (page) => {
-          await page.getByRole("button", { name: "Sending back" }).click();
-          await page.getByLabel("What should change").waitFor();
+          await page.getByRole("button", { name: "Accept it" }).click();
+          await page.getByRole("button", { name: "Record it" }).click();
+          await page.getByRole("group", { name: "Accept this finding?" }).waitFor();
         },
         stops: [
-          'button "Deciding"',
-          'button "Sending back" [pressed]',
-          'button "Only reading"',
-          'textbox "What should change"',
-          'button "Keep reviewing"',
-          'button "Send back"',
+          ...VERDICT_STOPS,
+          'button "Fix it TenderOS drafts the section again."',
+          'button "Accept it It stays as it is, with your reason." [pressed]',
+          'button "Record it"',
+          'button "Not yet"',
+          'button "Accept it"',
+          ...DECISION_STOPS_AFTER,
         ],
       },
+    ],
+  }),
+  kitPage("outcome", "Outcome", [
+    'button "Confirm the team"',
+    'button "Back to the bid"',
+    'button "Back to the bid"',
+    'button "Back to Home"',
+  ]),
+  kitPage("outcome-line", "Outcome lines", [], {
+    states: [
       {
-        id: "only-reading",
+        id: "three-lines",
         checkedBy: HARNESS_SPEC,
-        reach: async (page) => {
-          await page.getByRole("button", { name: "Only reading" }).click();
-          await page.getByText("An approver finishes this review.").waitFor();
-        },
-        stops: ['button "Deciding"', 'button "Sending back"', 'button "Only reading" [pressed]'],
+        floating: ".outcome-lines",
+        stops: [
+          'link "Open the review"',
+          'button "Dismiss"',
+          'link "Open the review"',
+          'button "Dismiss"',
+          'button "Check again"',
+          'link "Open the review"',
+          'button "Dismiss"',
+          'button "Say them again in a moment"',
+          ...Array.from({ length: 14 }, (_, i) => `button "Item ${i + 1} on the page"`),
+        ],
       },
+    ],
+  }),
+  kitPage("finish", "Finish bar", [], {
+    staysBusy: true,
+    states: [
+      barState("deciding", "Deciding", BAR_STOPS),
+      barState(
+        "finishing",
+        "Deciding",
+        ['button "Not yet"', 'button "Finish and move on"'],
+        "Finish review",
+      ),
+      barState("sending-back", "Deciding", SEND_BACK_STOPS, "Send back"),
+      barState(
+        "to-a-step",
+        "A sign-off, which goes back to a step",
+        [
+          'button "Requirements"',
+          'button "Compliance"',
+          'button "Team"',
+          'button "Pricing"',
+          'button "Proposal Your own edits are kept." [pressed]',
+          'textbox "What to look at again"',
+          'button "Keep working"',
+          'button "Send back to Proposal"',
+        ],
+        "Send back",
+      ),
+      barState(
+        "stopping",
+        "Deciding",
+        ['button "Keep working"', 'button "Stop the bid"'],
+        "Stop the bid",
+      ),
+      barState("saving", "Saving", ['button "Sending back..." [disabled]']),
+      barState("refused", "Refused", ['button "Not yet"', 'button "Finish and move on"']),
+      barState("not-known", "Not known", [
+        'button "Check again"',
+        'button "Keep working"',
+        'button "Stop the bid"',
+      ]),
+      barState("no-send-backs-left", "No send-backs left", [
+        'button "Stop the bid"',
+        'button "Finish review"',
+      ]),
+      barState("many-can-decide", "Many people can decide", BAR_STOPS),
+      barState("only-reading", "Only reading", []),
+      barState("only-reading-many", "Only reading, and many can decide", []),
     ],
   }),
   kitPage("review", "Review layout", [], {
@@ -418,9 +544,9 @@ export const SCREENS: Screen[] = [
         floating: ".finish-bar",
         reach: async (page) => {
           await page.getByRole("button", { name: "Send back" }).click();
-          await page.getByLabel("What should change").waitFor();
+          await page.getByLabel("What to look at again").waitFor();
         },
-        stops: [...REVIEW_STOPS, 'textbox "What should change"', ...BAR_STOPS],
+        stops: [...REVIEW_STOPS, ...SEND_BACK_STOPS],
       },
     ],
   }),

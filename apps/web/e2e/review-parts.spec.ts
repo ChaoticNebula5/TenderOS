@@ -5,12 +5,14 @@ import { serveKit } from "./support/kit.js";
 import { SCREENS } from "./support/screens.js";
 
 // How the parts of a review page work together, on their gallery pages (kit/):
-// where the columns go, that the finish bar never hides what has focus, where
-// focus goes after a decision, and the tab a document opens in. Needs the
-// running stack.
+// where the columns go, that the finish bar and the outcome lines never hide
+// what has focus, where focus goes in the bar's question and after a decision,
+// and the tab a document opens in. Needs the running stack.
 //
 // Focus and scrolling differ between browsers. CI runs Chromium; this file is
-// the one to run by hand in Firefox and WebKit when the bar or the queue changes.
+// the one to run by hand in Firefox and WebKit when the bar, the lines or the
+// queue change. WebKit reports an inline style of its own for every <select>, so
+// a test on the bar's own page ends there with that and nothing else.
 
 const pathOf = (id: string) => SCREENS.find((screen) => screen.id === id)!.path;
 
@@ -96,7 +98,7 @@ test.describe("the finish bar never hides what has focus", () => {
         await openKit(page, "kit-review", size);
         if (bar !== "as it is") {
           await page.getByRole("button", { name: "Send back" }).click();
-          await expect(page.getByLabel("What should change")).toBeVisible();
+          await expect(page.getByLabel("What to look at again")).toBeVisible();
         }
         for (const key of ["Tab", "Shift+Tab"]) {
           // From the top of the page going down, and from its end going up.
@@ -191,6 +193,132 @@ test.describe("the finish bar never hides what has focus", () => {
       await page.mouse.up();
     }
     await expect(reason).toBeFocused();
+  });
+});
+
+// The question a review's bar asks takes the place of the button that opened
+// it, so focus has to be put in it, and back.
+test.describe("the question in the finish bar", () => {
+  const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+  const press = async (page: Page, name: string) => {
+    await button(page, name).focus();
+    await page.keyboard.press("Enter");
+  };
+
+  test("opens on its safe button, and gives focus back", async ({ page }) => {
+    await openKit(page, "kit-finish", { width: 1440, height: 900 });
+    for (const [opener, safe] of [
+      ["Finish review", "Not yet"],
+      ["Stop the bid", "Keep working"],
+    ]) {
+      await press(page, opener);
+      await expect(button(page, safe)).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(button(page, opener)).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(button(page, safe)).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(button(page, opener)).toBeFocused();
+    }
+  });
+
+  test("keeps focus on the button through saving and a refusal", async ({ page }) => {
+    await openKit(page, "kit-finish", { width: 1440, height: 900 });
+    await press(page, "Finish review");
+    await press(page, "Finish and move on");
+    await expect(button(page, "Finishing...")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(button(page, "Finishing...")).toBeFocused();
+    await expect(page.getByRole("alert")).toHaveText(
+      "Your decision has not been saved. Try again.",
+    );
+    await expect(button(page, "Finish and move on")).toBeFocused();
+  });
+
+  test("goes to the note when there is none, and to the first step of a sign-off", async ({
+    page,
+  }) => {
+    await openKit(page, "kit-finish", { width: 1440, height: 900 });
+    const note = page.getByLabel("What to look at again");
+    await press(page, "Send back");
+    await expect(note).toBeFocused();
+    await press(page, "Send back");
+    await expect(note).toBeFocused();
+    await expect(page.getByText("Say what to look at again.")).toBeVisible();
+
+    await page
+      .getByLabel("The bar for")
+      .selectOption({ label: "A sign-off, which goes back to a step" });
+    await press(page, "Send back");
+    await expect(button(page, "Requirements")).toBeFocused();
+  });
+});
+
+test.describe("the outcome lines never hide what has focus", () => {
+  // How far the control with focus, and the ring round it, is under the lines
+  // or past the foot of the window. Null when focus is in them or on the page.
+  const covered = (page: Page) =>
+    page.evaluate(() => {
+      const el = document.activeElement as HTMLElement;
+      const lines = document.querySelector(".outcome-lines")!;
+      if (el === document.body || lines.contains(el)) return null;
+      const { top, bottom } = el.getBoundingClientRect();
+      const by = Math.max(
+        lines.getBoundingClientRect().bottom - (top - 4),
+        bottom + 4 - document.documentElement.clientHeight,
+      );
+      return { name: el.textContent, by: Math.round(by) };
+    });
+
+  for (const size of [
+    { width: 1440, height: 600 },
+    { width: 380, height: 844 },
+  ]) {
+    test(`on the way down and back up, at ${size.width} px`, async ({ page }) => {
+      await openKit(page, "kit-outcome-line", size);
+      await page.getByRole("button", { name: "Say them again in a moment" }).focus();
+      for (const key of ["Tab", "Shift+Tab"]) {
+        const seen: { name: string | null; by: number }[] = [];
+        for (let i = 0; i < 13; i++) {
+          await page.keyboard.press(key);
+          await settle(page);
+          seen.push((await covered(page))!);
+        }
+        expect(new Set(seen.map(({ name }) => name)).size, key).toBe(13);
+        expect(
+          seen.filter(({ by }) => by > 0),
+          key,
+        ).toEqual([]);
+      }
+    });
+  }
+
+  test("when they come over it", async ({ page }) => {
+    await openKit(page, "kit-outcome-line", { width: 1440, height: 600 });
+    const dismiss = page.getByRole("button", { name: "Dismiss" });
+    for (let left = 3; left > 0; left--) {
+      await expect(dismiss).toHaveCount(left);
+      await dismiss.first().click();
+    }
+    await expect(page.locator(".outcome-lines")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Say them again in a moment" }).click();
+    await page.getByRole("button", { name: "Item 4 on the page" }).evaluate((item) => {
+      item.focus({ preventScroll: true });
+      window.scrollBy({ top: item.getBoundingClientRect().top - 10, behavior: "instant" });
+    });
+    await expect(page.locator(".outcome-lines")).toBeVisible();
+    await settle(page);
+    const item = (await covered(page))!;
+    expect(item.name).toBe("Item 4 on the page");
+    expect(item.by).toBeLessThanOrEqual(0);
+  });
+
+  test("and do not stay in a window that is too low for them", async ({ page }) => {
+    await openKit(page, "kit-outcome-line", { width: 844, height: 500 });
+    await expect(page.locator(".outcome-lines")).toHaveCSS("position", "static");
+    await page.setViewportSize({ width: 844, height: 501 });
+    await expect(page.locator(".outcome-lines")).toHaveCSS("position", "sticky");
   });
 });
 

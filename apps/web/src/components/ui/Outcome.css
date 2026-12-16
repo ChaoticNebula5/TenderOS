@@ -1,0 +1,59 @@
+/* Outcome (DESIGN.md, "Outcome"). Amber: the action worked, a send-back too. A
+   heading with nothing in italic is plain ink. */
+
+.outcome {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  align-items: flex-start;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 96px var(--page-gutter);
+}
+
+.outcome__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--display-lg);
+  font-weight: var(--display-lg-weight);
+  line-height: var(--display-lg-leading);
+  letter-spacing: var(--display-lg-tracking);
+}
+
+.outcome__title > em {
+  color: var(--amber);
+}
+
+.outcome__by,
+.outcome__note,
+.outcome__words > p {
+  margin: 0;
+}
+
+.outcome__by,
+.outcome__words {
+  color: var(--ink-2);
+}
+
+.outcome__words {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  font-size: var(--text-lead);
+}
+
+/* A person's own words: every line of them, and a long one breaks. */
+.outcome__note {
+  padding: 14px var(--space-4);
+  border-radius: var(--radius-field);
+  background: var(--sunk);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.outcome__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}

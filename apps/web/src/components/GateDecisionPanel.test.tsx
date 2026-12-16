@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   CommercialApprovalGateResponse,
   ComplianceReviewGateResponse,
@@ -13,6 +13,7 @@ import type {
   ResourceSelectionGateResponse,
 } from "../api/client";
 import * as apiClient from "../api/client";
+import { accessTokenOf } from "../auth/testPeople";
 import { formatDate } from "../format/date";
 import { GateDecisionPanel } from "./GateDecisionPanel";
 import { expectBusy } from "./ui/testBusy";
@@ -28,9 +29,18 @@ vi.mock("../api/client", async (importOriginal) => {
 const decideGate = vi.mocked(apiClient.decideGate);
 const getGate = vi.mocked(apiClient.getGate);
 
+// The panel reads the gate again after a refusal. Unless a test says what it
+// finds, it finds nothing.
+beforeEach(() => {
+  getGate.mockRejectedValue(new TypeError("Failed to fetch"));
+  // A decision is sent only while somebody is signed in.
+  apiClient.startSession(accessTokenOf("u1"));
+});
+
 afterEach(() => {
   cleanup();
-  vi.clearAllMocks();
+  // Reset, not only cleared: no test is answered with the gate of the last one.
+  vi.resetAllMocks();
   // Belt-and-braces alongside each fake-timer test's own vi.useRealTimers()
   // - a real-timers reset here means a test that throws before reaching its
   // own cleanup still can't leak fake timers into the next test.
@@ -580,31 +590,24 @@ describe("decision buttons", () => {
 
   it("a 409 with any other code shows that error's own message, not the readiness one", async () => {
     // Phase 4 blocker 2: the readiness message used to be shown for every
-    // 409, including "your first attempt is still being processed". Only
-    // READINESS_NOT_WAIVED means readiness; IDEMPOTENCY_IN_PROGRESS is also
-    // not retried here (retryTransient's set is 408/5xx), so the user sees
-    // the server's own wait message after one call.
+    // 409. Only READINESS_NOT_WAIVED means readiness. (IDEMPOTENCY_IN_PROGRESS
+    // was the other code here until PR 72 made the panel wait for it:
+    // gates/settleDecision.test.ts.)
     const user = userEvent.setup();
     decideGate.mockRejectedValue(
-      new apiClient.ApiError(
-        409,
-        {
-          error: {
-            code: "IDEMPOTENCY_IN_PROGRESS",
-            message: "This request is already being processed. Please wait a moment and try again.",
-          },
+      new apiClient.ApiError(409, {
+        error: {
+          code: "IDEMPOTENCY_CONFLICT",
+          message: "This request was already used for something else.",
         },
-        42,
-      ),
+      }),
     );
     render(<GateDecisionPanel gate={finalReadinessGate({ ready: false })} onDecided={vi.fn()} />);
 
     await user.click(screen.getByRole("button", { name: "Approve" }));
 
     expect(
-      await screen.findByText(
-        "This request is already being processed. Please wait a moment and try again.",
-      ),
+      await screen.findByText("This request was already used for something else."),
     ).toBeInTheDocument();
     expect(
       screen.queryByText("This gate's readiness is stale or unresolved blockers block approval."),
@@ -612,9 +615,10 @@ describe("decision buttons", () => {
     expect(decideGate).toHaveBeenCalledTimes(1);
   });
 
-  it("a non-409 failure shows the generic error message, after retryTransient's own retries exhaust", async () => {
+  it("a server that keeps failing leaves the decision unsaved, and says so once the gate says it is open", async () => {
     vi.useFakeTimers();
     decideGate.mockRejectedValue(new apiClient.ApiError(500, {}));
+    getGate.mockResolvedValue(complianceReviewGate());
     render(<GateDecisionPanel gate={complianceReviewGate()} onDecided={vi.fn()} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
@@ -622,12 +626,14 @@ describe("decision buttons", () => {
       await vi.runAllTimersAsync();
     });
 
-    expect(screen.getByText("Failed to record the decision.")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Your decision has not been saved. Try again.",
+    );
     expect(decideGate).toHaveBeenCalledTimes(3);
     vi.useRealTimers();
   });
 
-  it("a terminal 401 shows the generic error message immediately, with no retry", async () => {
+  it("a terminal 401 is shown immediately, with no retry", async () => {
     // The one case retryTransient must NOT retry - confirms the wiring
     // didn't accidentally make every failure transient. No fake timers
     // needed: a terminal error re-throws on the first attempt, so there's
@@ -638,7 +644,7 @@ describe("decision buttons", () => {
 
     await user.click(screen.getByRole("button", { name: "Approve" }));
 
-    expect(await screen.findByText("Failed to record the decision.")).toBeInTheDocument();
+    expect(await screen.findByText("Request failed (401)")).toBeInTheDocument();
     expect(decideGate).toHaveBeenCalledTimes(1);
   });
 
@@ -695,6 +701,7 @@ describe("Q7: a gate someone else decided first (GATE_ALREADY_DECIDED)", () => {
       ...pending,
       status: "approved",
       decided_by: "33333333-3333-3333-3333-333333333333",
+      decided_by_name: "Sam Approver",
       decided_at: "2026-01-02T00:00:00Z",
       decision_payload: { decision: "approve", notes: null, waived: false },
     } as GateResponse);
@@ -702,7 +709,7 @@ describe("Q7: a gate someone else decided first (GATE_ALREADY_DECIDED)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
 
-    const message = `This gate was already decided by Sam Approver on ${formatDate("2026-01-02T00:00:00Z")}.`;
+    const message = `Sam Approver had already approved this review, ${formatDate("2026-01-02T00:00:00Z")}. Your decision was not saved.`;
     expect(await screen.findByText("Shown status: approved")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(message);
     expect(getGate).toHaveBeenCalledWith(pending.gate_id);
@@ -732,7 +739,7 @@ describe("Q7: a gate someone else decided first (GATE_ALREADY_DECIDED)", () => {
 
     expect(await screen.findByText("Shown status: rejected")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent(
-      `This gate was already closed on ${formatDate("2026-01-02T00:00:00Z")}.`,
+      `This review was already closed, ${formatDate("2026-01-02T00:00:00Z")}. Your decision was not saved.`,
     );
   });
 
@@ -752,7 +759,7 @@ describe("Q7: a gate someone else decided first (GATE_ALREADY_DECIDED)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "This gate was already decided by sam@example.com",
+      "sam@example.com had already approved this review",
     );
     expect(screen.getByText("Shown status: pending")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();

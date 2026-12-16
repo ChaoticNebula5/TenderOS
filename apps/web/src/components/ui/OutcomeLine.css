@@ -1,0 +1,68 @@
+/* Outcome line (DESIGN.md, "Outcome line"). Under the header, and at the top of
+   the window once the header has scrolled away. Over a table's sticky cells,
+   under the account menu. */
+
+.outcome-lines {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface);
+}
+
+/* Nothing to say yet: the bid's name is still being read. */
+.outcome-lines:empty {
+  display: none;
+}
+
+/* On a phone held sideways it would take too much of the window. */
+@media (max-height: 500px) {
+  .outcome-lines {
+    position: static;
+  }
+}
+
+.outcome-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  align-items: center;
+  padding: 6px var(--page-gutter);
+}
+
+.outcome-line + .outcome-line {
+  border-top: 1px solid var(--rule-2);
+}
+
+.outcome-line__words {
+  display: flex;
+  flex: 0 1 auto;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Centred on the first line of the words. */
+.outcome-line__words > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: calc((var(--leading-body) * 1em - 16px) / 2);
+}
+
+.outcome-line--done svg {
+  color: var(--amber);
+}
+
+.outcome-line--failed svg {
+  color: var(--alarm);
+}
+
+.outcome-line__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+  align-items: center;
+}

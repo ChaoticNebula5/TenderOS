@@ -54,10 +54,22 @@
   color: var(--ink);
 }
 
-/* At full opacity, as .btn is: the words stay readable. */
+/* Locked: filled, with no outline, so it does not look like one to press. At
+   full opacity, as .btn is: the words stay readable. The chosen one keeps its
+   colours. */
 .option:disabled {
-  color: var(--ink-3);
   opacity: 1;
+}
+
+.option:disabled:not([aria-pressed="true"]) {
+  border-color: transparent;
+  background-color: var(--sunk);
+  color: var(--ink-3);
+}
+
+/* Its fill is the one the locked ones have. The outline says it is chosen. */
+.option--neutral[aria-pressed="true"]:disabled {
+  background-color: transparent;
 }
 
 .option__hint {
