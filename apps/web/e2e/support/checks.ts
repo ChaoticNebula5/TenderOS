@@ -232,11 +232,13 @@ async function startFromTheTop(page: Page): Promise<void> {
   });
 }
 
-type Stop = { name: string; ring: string | null; repeated: boolean };
+type Stop = { name: string; ring: string | null; covered: string | null; repeated: boolean };
 
 // Presses Tab once. Null when focus has left the page's controls.
 async function nextStop(page: Page): Promise<Stop | null> {
   await page.keyboard.press("Tab");
+  // A finish bar scrolls the rest of a control into view a frame later.
+  await settle(page);
   const seen = await page.evaluate(() => {
     const el = document.activeElement;
     if (!(el instanceof HTMLElement) || el === document.body) return null;
@@ -255,13 +257,15 @@ async function nextStop(page: Page): Promise<Stop | null> {
       }
       if (width < 2) return `Its focus ring is ${width} px, not 2.`;
 
+      // Paper keeps its light colour in dark, where --amber is too pale on it.
+      const token = el.closest(".paper") ? "--paper-amber" : "--amber";
       const sample = document.createElement("span");
-      sample.style.color = "var(--amber)";
+      sample.style.color = `var(${token})`;
       document.body.append(sample);
       const amber = getComputedStyle(sample).color;
       sample.remove();
       if (style.outlineColor !== amber) {
-        return `Its focus ring is ${style.outlineColor}, not --amber (${amber}).`;
+        return `Its focus ring is ${style.outlineColor}, not ${token} (${amber}).`;
       }
 
       const out = width + parseFloat(style.outlineOffset);
@@ -298,7 +302,29 @@ async function nextStop(page: Page): Promise<Stop | null> {
       }
       return null;
     };
-    return { ring: ringProblem(), repeated };
+
+    // What lies over the control or its ring and stays there when the page
+    // scrolls: a finish bar, a header. Null when nothing does.
+    const coveredBy = (): string | null => {
+      const style = getComputedStyle(el);
+      const out = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      const box = el.getBoundingClientRect();
+      for (const over of document.body.querySelectorAll<HTMLElement>("*")) {
+        if (!["sticky", "fixed"].includes(getComputedStyle(over).position)) continue;
+        if (over.contains(el) || el.contains(over)) continue;
+        const its = over.getBoundingClientRect();
+        const left = Math.max(box.left - out, its.left, 0);
+        const top = Math.max(box.top - out, its.top, 0);
+        const right = Math.min(box.right + out, its.right, innerWidth);
+        const bottom = Math.min(box.bottom + out, its.bottom, innerHeight);
+        if (right - left < 1 || bottom - top < 1) continue;
+        // It may be under the control, not over it.
+        const onTop = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+        if (over.contains(onTop)) return [over.tagName.toLowerCase(), ...over.classList].join(".");
+      }
+      return null;
+    };
+    return { ring: ringProblem(), covered: coveredBy(), repeated };
   });
   if (seen === null) return null;
   return { name: stopName(await page.locator(":focus").ariaSnapshot()), ...seen };
@@ -332,13 +358,17 @@ export async function keyboardFindings(
     }
     path.push(stop.name);
     if (stop.ring !== null) add("focus-ring", stop.name, stop.ring);
+    if (stop.covered !== null) {
+      add("focus-covered", stop.name, `${stop.covered} lies over part of it.`);
+    }
   }
 
   const difference = firstDifference(expected, path);
   if (difference !== null) add("tab-order", path.join(" > ") || "(no stops)", difference);
 
   // A control a person can see and use, but Tab never reached. Inside a
-  // composite (a menu, a radio group) the arrow keys move between items.
+  // composite (a menu, a radio group) the arrow keys move between items. A list
+  // marked data-arrow-keys has a check of its own, below.
   const missed = await page.evaluate(() => {
     const visited = (window as unknown as { __visited?: Set<Element> }).__visited ?? new Set();
     const modal = document.querySelector("dialog:modal, [aria-modal='true']");
@@ -346,7 +376,7 @@ export async function keyboardFindings(
       "a[href], button, input:not([type='hidden']), select, textarea, summary, [tabindex='0']",
     );
     const composite =
-      "[role='menu'], [role='radiogroup'], [role='tablist'], [role='listbox'], [role='toolbar']";
+      "[role='menu'], [role='radiogroup'], [role='tablist'], [role='listbox'], [role='toolbar'], [data-arrow-keys]";
     const radioReached = (el: HTMLElement) =>
       el instanceof HTMLInputElement &&
       el.type === "radio" &&
@@ -364,6 +394,10 @@ export async function keyboardFindings(
       .map((el) => [el.tagName.toLowerCase(), ...el.classList].join("."));
   });
   for (const target of missed) add("not-reached", target, "Tab never reaches this control.");
+
+  for (const list of await page.locator("[data-arrow-keys]:visible").all()) {
+    findings.push(...(await arrowKeyFindings(list)));
+  }
 
   const jumps = await page.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>("[tabindex]")]
@@ -389,6 +423,45 @@ export async function keyboardFindings(
     await page.evaluate((url) => history.replaceState(history.state, "", url), address);
   }
   await startFromTheTop(page);
+  return findings;
+}
+
+// A list marked data-arrow-keys: one Tab stop for all of it, and Down from the
+// first control reaches every other.
+async function arrowKeyFindings(list: Locator): Promise<Finding[]> {
+  const controls = list.locator("a[href], button:enabled, [tabindex]");
+  const count = await controls.count();
+  const { target, stops } = await list.evaluate((el) => ({
+    target: [el.tagName.toLowerCase(), ...el.classList].join("."),
+    stops: [...el.querySelectorAll<HTMLElement>("a[href], button:enabled, [tabindex]")].filter(
+      (control) => control.tabIndex >= 0,
+    ).length,
+  }));
+  const add = (rule: string, sentence: string): Finding => ({
+    check: "keyboard",
+    rule,
+    target,
+    sentence,
+  });
+  const findings: Finding[] = [];
+  if (stops !== 1) {
+    findings.push(add("arrow-list-stops", `Tab stops in it ${stops} times, not once.`));
+  }
+
+  const focusedIndex = () =>
+    controls.evaluateAll((all) => all.findIndex((el) => el === document.activeElement));
+  await controls.first().focus();
+  const reached = new Set([await focusedIndex()]);
+  for (let i = 1; i < count; i++) {
+    await list.page().keyboard.press("ArrowDown");
+    reached.add(await focusedIndex());
+  }
+  reached.delete(-1);
+  if (reached.size !== count) {
+    findings.push(
+      add("arrow-keys", `The down arrow key reaches ${reached.size} of its ${count} controls.`),
+    );
+  }
   return findings;
 }
 

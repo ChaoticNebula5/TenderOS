@@ -453,6 +453,16 @@ no Latin letters or digits and their ranges do not reach them, so Latin
 text and figures beside a Hindi or Tamil word stay in Archivo or
 Newsreader.
 
+**Never slanted.** Neither script has an italic tradition and neither Noto
+family has an italic, so in italic text a browser would skew the upright
+letters. One line on `<html>` (`font-synthesis-style: none`, `index.css`)
+stops it: in an italic excerpt the Hindi or Tamil words stand upright, and
+the Latin letters and figures beside them keep Newsreader's real italic.
+
+The same line keeps **Archivo** upright, which has no italic either. So
+emphasis in interface text is weight, never a slant: an `<em>` in Archivo
+looks like the words around it unless it is given a weight.
+
 ### Font loading
 
 - Self-hosted woff2 in `apps/web/public/fonts/`, declared by `@font-face`
@@ -900,7 +910,9 @@ screens keep theirs until rebuilt:
 - **Checked in a browser:** every rebuilt screen is listed, state by state,
   in `apps/web/e2e/support/screens.ts`. Each state is checked with axe (WCAG
   2 A and AA) in both themes at 1440 and 380px, for its Tab path and focus
-  rings at both widths, for sideways scroll at 380px, for motion under
+  rings at both widths, that nothing sticky or fixed lies over the control
+  with focus, that a list marked `data-arrow-keys` is one Tab stop whose
+  rows Down reaches, for sideways scroll at 380px, for motion under
   `reduce`, and for Content Security Policy violations. A result axe cannot
   decide counts as a failure; text under an open panel is checked a second
   time with the panel hidden. An exception covers one finding on one state,
@@ -1074,6 +1086,9 @@ in force are restated here with their numbers, because code cites them.
 24. **A confirm is a group, not an alert dialog** as the canvas marks it. An
     alert dialog tells a screen reader that the rest of the page is out of
     reach, and here it is not.
+25. **No slanted letters.** Text in a face with no italic stays upright
+    (Indian scripts), by one line for the whole app, so no later use has to
+    remember it.
 
 ## History
 

@@ -28,9 +28,15 @@ export function Tally({ parts }: { parts: readonly TallyPart[] }) {
         <svg className="tally__bar" width="100%" height="8" aria-hidden="true" focusable="false">
           {segments.map((part) => (
             // A box of the part's share; the rect in it leaves the 2px gap
-            // (Tally.css), which an attribute cannot say.
+            // (Tally.css), which an attribute cannot say. Its own width is for
+            // a browser that takes none from the stylesheet: no gap there, but
+            // a bar.
             <svg key={part.label} x={percent(part.before)} width={percent(part.count)} height="8">
-              <rect className={`tally__segment tally__segment--${part.tone}`} height="8" />
+              <rect
+                className={`tally__segment tally__segment--${part.tone}`}
+                width="100%"
+                height="8"
+              />
             </svg>
           ))}
         </svg>

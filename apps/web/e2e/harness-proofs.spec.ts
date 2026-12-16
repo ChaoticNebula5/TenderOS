@@ -226,6 +226,98 @@ test.describe("keyboard: the focus ring", () => {
 
     expect(await tabThrough(page, ['button "One"', 'button "Two"'])).toEqual([]);
   });
+
+  test("has a colour of its own on paper, and only there", async ({ page }) => {
+    await openFixture(page, {
+      body: `<main><div class="paper"><button class="paper-ring">Good</button><button>Page's ring</button></div>
+        <button class="paper-ring">Paper's ring</button></main>`,
+      css: `:root { --paper-amber: #7a4e1c; }
+        .paper-ring:focus-visible { outline-color: var(--paper-amber); }`,
+    });
+
+    const findings = await tabThrough(page, [
+      'button "Good"',
+      'button "Page\'s ring"',
+      'button "Paper\'s ring"',
+    ]);
+    expect(brief(findings)).toEqual([
+      'focus-ring at button "Page\'s ring"',
+      'focus-ring at button "Paper\'s ring"',
+    ]);
+    expect(findings[0].sentence).toContain("not --paper-amber");
+    expect(findings[1].sentence).toContain("not --amber");
+  });
+});
+
+test.describe("keyboard: something that stays in place over the control with focus", () => {
+  const bar = '<div class="bar">Bar</div>';
+  const css = "main { height: 3000px; } .bar { position: fixed; inset: auto 0 0; height: 90px; }";
+
+  for (const [name, position] of [
+    ["a fixed bar", "fixed"],
+    ["a sticky bar", "sticky"],
+  ]) {
+    test(name, async ({ page }) => {
+      await openFixture(page, {
+        body: `<main><button>One</button><button class="low">Two</button></main>${bar}`,
+        css: `${css} .bar { position: ${position}; bottom: 0; }
+          .low { position: absolute; left: 20px; top: calc(100vh - 100px); }`,
+      });
+
+      const findings = await tabThrough(page, ['button "One"', 'button "Two"']);
+      expect(brief(findings)).toEqual(['focus-covered at button "Two"']);
+      expect(findings[0].sentence).toBe("div.bar lies over part of it.");
+    });
+  }
+
+  test("a bar under the control, one beside it and one it is in give no finding", async ({
+    page,
+  }) => {
+    await openFixture(page, {
+      body: `<main><button class="low">One</button><button>Two</button></main>
+        <div class="bar"><button class="inside">Three</button></div>`,
+      css: `${css} .bar { z-index: 1; }
+        .low { position: absolute; z-index: 2; left: 20px; top: calc(100vh - 60px); }
+        .inside { margin: 20px 300px; }`,
+    });
+
+    expect(await tabThrough(page, ['button "One"', 'button "Two"', 'button "Three"'])).toEqual([]);
+  });
+});
+
+test.describe("keyboard: a list moved through with the arrow keys", () => {
+  const list = (first: string) =>
+    `<main><ul data-arrow-keys class="rows"><li>${first}</li>
+      <li><button tabindex="-1">Two</button></li><li><button tabindex="-1">Three</button></li></ul></main>`;
+  const move = `const rows = [...document.querySelectorAll(".rows button")];
+    document.onkeydown = (event) => {
+      const to = rows.indexOf(document.activeElement) + (event.key === "ArrowDown" ? 1 : 0);
+      rows[Math.min(to, LAST)]?.focus();
+    };`;
+  const good = list("<button>One</button>");
+
+  test("gives no finding when Tab stops once and Down reaches them all", async ({ page }) => {
+    await openFixture(page, { body: good, js: move.replace("LAST", "2") });
+
+    expect(await tabThrough(page, ['button "One"'])).toEqual([]);
+  });
+
+  test("with a row Down never reaches", async ({ page }) => {
+    await openFixture(page, { body: good, js: move.replace("LAST", "1") });
+
+    const findings = await tabThrough(page, ['button "One"']);
+    expect(brief(findings)).toEqual(["arrow-keys at ul.rows"]);
+    expect(findings[0].sentence).toBe("The down arrow key reaches 2 of its 3 controls.");
+  });
+
+  test("with no Tab stop, so nobody gets into it", async ({ page }) => {
+    await openFixture(page, {
+      body: list('<button tabindex="-1">One</button>'),
+      js: move.replace("LAST", "2"),
+    });
+
+    expect(brief(await tabThrough(page, []))).toEqual(["arrow-list-stops at ul.rows"]);
+  });
 });
 
 test("keyboard: controls Tab is right to pass by give no finding", async ({ page }) => {

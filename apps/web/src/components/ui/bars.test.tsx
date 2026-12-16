@@ -38,6 +38,15 @@ describe("Tally", () => {
     expect(container.innerHTML).not.toContain("style=");
   });
 
+  // Tally.css gives the width too, so this is the only check of the attribute.
+  // A browser that does not take an SVG shape's width from CSS draws nothing
+  // without it.
+  it("fills each share by an attribute, not only by CSS", () => {
+    const { container } = render(<Tally parts={PARTS} />);
+    const fills = [...container.querySelectorAll("svg.tally__bar rect")];
+    expect(fills.map((rect) => rect.getAttribute("width"))).toEqual(["100%", "100%", "100%"]);
+  });
+
   it("says every count in words, a zero too", () => {
     const { container } = render(<Tally parts={PARTS} />);
     expect([...container.querySelectorAll("p > span")].map((part) => part.textContent)).toEqual([
