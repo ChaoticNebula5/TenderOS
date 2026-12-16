@@ -11,7 +11,7 @@ import type {
 } from "../api/client";
 import { formatDate } from "../format/date";
 import { StandInAuthProvider } from "../auth/StandInAuthProvider";
-import { accessTokenOf } from "../auth/testPeople";
+import { accessTokenOf, person } from "../auth/testPeople";
 import { TenderLayout } from "../shell/TenderLayout";
 import { RequirementRegister } from "./RequirementRegister";
 
@@ -107,7 +107,7 @@ function gate(status: RequirementReviewGateResponse["status"]): RequirementRevie
 function renderScreen() {
   return render(
     <MemoryRouter initialEntries={["/tenders/t1/requirements"]}>
-      <StandInAuthProvider>
+      <StandInAuthProvider me={person()}>
         <Routes>
           <Route path="/tenders/:tenderId" element={<TenderLayout />}>
             <Route path="requirements" element={<RequirementRegister />} />

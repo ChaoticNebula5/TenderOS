@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { accessTokenOf } from "../auth/testPeople";
 import {
   ApiError,
   OBJECT_URL_LIFETIME_MS,
@@ -401,13 +402,15 @@ describe("a refused or missing file", () => {
   });
 
   it("an expired token is refreshed once and the file fetched again", async () => {
+    startSession(accessTokenOf("u1"));
+    const renewed = accessTokenOf("u1", 1);
     stubFetch((call) => {
       if (call.path === "/auth/refresh") {
-        return new Response(JSON.stringify({ access_token: "new-access", token_type: "bearer" }), {
+        return new Response(JSON.stringify({ access_token: renewed, token_type: "bearer" }), {
           status: 200,
         });
       }
-      return call.headers["Authorization"] === "Bearer new-access"
+      return call.headers["Authorization"] === `Bearer ${renewed}`
         ? file(PDF_BYTES, PDF, `inline; filename="rfp.pdf"`)
         : new Response(JSON.stringify({ detail: "Invalid or expired token" }), { status: 401 });
     });

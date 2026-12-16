@@ -3,15 +3,18 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AuthProvider } from "../auth/AuthContext";
-import { person } from "../auth/testPeople";
+import { accessTokenOf, person } from "../auth/testPeople";
 import { useAuth } from "../auth/useAuth";
 import {
   LOGOUT_MARKER_KEY,
+  SIGNED_IN_USER_KEY,
+  endIfSomeoneElseSignedIn,
   getAccessToken,
   getTender,
   isLoggingOut,
   login,
   logout,
+  register,
   startSession,
 } from "./client";
 
@@ -56,7 +59,11 @@ function stubFetch(answer: (call: Call, init?: RequestInit) => Response | Promis
 const callsTo = (path: string) => calls.filter((call) => call.path === path);
 const EXPIRED = () => json(401, { detail: "Invalid or expired token" });
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-const isNewAccess = (call: Call) => /^Bearer new-access/.test(call.headers["Authorization"] ?? "");
+// One person's tokens: the one they start with, and one for each refresh.
+const OLD = accessTokenOf("u1");
+const renewed = (times = 1) => accessTokenOf("u1", times);
+const isNewAccess = (call: Call) =>
+  [1, 2].some((times) => call.headers["Authorization"] === `Bearer ${renewed(times)}`);
 
 function installFakeLocks(): { requests: string[] } {
   const tails = new Map<string, Promise<unknown>>();
@@ -80,7 +87,7 @@ function installFakeLocks(): { requests: string[] } {
 
 beforeEach(() => {
   calls = [];
-  startSession("old-access");
+  startSession(OLD);
 });
 
 afterEach(() => {
@@ -98,23 +105,24 @@ describe("rotation", () => {
   it("a refresh stores only the new access token; the cookie is the browser's", async () => {
     stubFetch((call) => {
       if (call.path === "/auth/refresh") {
-        return json(200, { access_token: "new-access", token_type: "bearer" });
+        return json(200, { access_token: renewed(), token_type: "bearer" });
       }
       return isNewAccess(call) ? json(200, { id: call.path }) : EXPIRED();
     });
 
     await expect(getTender("a")).resolves.toEqual({ id: "/tenders/a" });
 
-    expect(getAccessToken()).toBe("new-access");
+    expect(getAccessToken()).toBe(renewed());
     expect(callsTo("/auth/refresh")[0].body).toBeUndefined();
-    expect(localStorage.length).toBe(0);
+    // Who signed in, and nothing else.
+    expect(Object.entries(localStorage)).toEqual([[SIGNED_IN_USER_KEY, "u1"]]);
   });
 
   it("without navigator.locks the refresh still runs, unlocked", async () => {
     expect("locks" in navigator).toBe(false);
     stubFetch((call) =>
       call.path === "/auth/refresh"
-        ? json(200, { access_token: "new-access" })
+        ? json(200, { access_token: renewed() })
         : isNewAccess(call)
           ? json(200, { id: call.path })
           : EXPIRED(),
@@ -145,7 +153,7 @@ describe("two tabs", () => {
     stubFetch(async (call) => {
       if (call.path === "/auth/refresh") {
         if (held) await held;
-        return json(200, { access_token: `new-access-${callsTo("/auth/refresh").length}` });
+        return json(200, { access_token: renewed(callsTo("/auth/refresh").length) });
       }
       return isNewAccess(call) ? json(200, { id: call.path }) : EXPIRED();
     });
@@ -258,7 +266,7 @@ describe("two tabs", () => {
             );
           });
         }
-        return json(200, { access_token: "new-access" });
+        return json(200, { access_token: renewed() });
       }
       return isNewAccess(call) ? json(200, { id: call.path }) : EXPIRED();
     });
@@ -284,6 +292,116 @@ describe("two tabs", () => {
     expect(rejected).toHaveLength(1);
     expect((rejected[0] as PromiseRejectedResult).reason.status).toBe(401);
     expect(expired).not.toHaveBeenCalled();
+  });
+});
+
+describe("a sign-in and the lock tabs refresh under", () => {
+  const meera = accessTokenOf("u2");
+  const CREDENTIALS = { email: "m@example.com", password: "x" };
+  const SIGN_UP = { ...CREDENTIALS, organization_name: "Org", display_name: "Meera" };
+
+  // What each call is answered, when the test says.
+  function holdEach() {
+    const answers: Record<string, (response: Response) => void> = {};
+    stubFetch((call) => {
+      if (call.path.startsWith("/tenders")) return isNewAccess(call) ? json(200, {}) : EXPIRED();
+      return new Promise<Response>((resolve) => (answers[call.path] = resolve));
+    });
+    return answers;
+  }
+
+  it.each<[string, string, () => Promise<{ access_token: string }>]>([
+    ["sign-in", "/auth/login", () => login(CREDENTIALS)],
+    ["sign-up", "/auth/register", () => register(SIGN_UP)],
+  ])("a %s waits for a refresh that is out, so its cookie is the last", async (_n, path, enter) => {
+    const { requests } = installFakeLocks();
+    const answers = holdEach();
+    const request = getTender("a").catch((err: unknown) => err);
+    await settle();
+    expect(callsTo("/auth/refresh")).toHaveLength(1);
+
+    const entering = enter();
+    await settle();
+    expect(requests).toEqual(["tenderos-refresh", "tenderos-refresh"]);
+    expect(callsTo(path)).toHaveLength(0);
+
+    answers["/auth/refresh"](json(200, { access_token: renewed() }));
+    await request;
+    await settle();
+    expect(callsTo(path)).toHaveLength(1);
+    answers[path](json(200, { access_token: meera }));
+    await expect(entering).resolves.toMatchObject({ access_token: meera });
+  });
+
+  it("a refresh waits for a sign-in that is out", async () => {
+    installFakeLocks();
+    const answers = holdEach();
+    const entering = login(CREDENTIALS);
+    await settle();
+    const request = getTender("a").catch((err: unknown) => err);
+    await settle();
+    expect(callsTo("/auth/refresh")).toHaveLength(0);
+
+    answers["/auth/login"](json(200, { access_token: meera }));
+    await entering;
+    await settle();
+    expect(callsTo("/auth/refresh")).toHaveLength(1);
+    answers["/auth/refresh"](json(200, { access_token: meera }));
+    await request;
+    // The cookie it was sent with is the new person's.
+    expect(getAccessToken()).toBeNull();
+  });
+
+  it("a refresh that waited is not sent once its session has ended: the cookie is the next person's", async () => {
+    installFakeLocks();
+    const answers = holdEach();
+    const entering = login(CREDENTIALS);
+    await settle();
+    const request = getTender("a").catch((err: unknown) => err);
+    await settle();
+    // Another tab tells this one who signed in before it has the lock.
+    localStorage.setItem(SIGNED_IN_USER_KEY, "u2");
+    endIfSomeoneElseSignedIn();
+    answers["/auth/login"](json(200, { access_token: meera }));
+    await entering;
+
+    await expect(request).resolves.toMatchObject({ status: 401 });
+    expect(callsTo("/auth/refresh")).toHaveLength(0);
+    expect(getAccessToken()).toBeNull();
+  });
+
+  // A refresh asked for here would wait for the lock the sign-in holds.
+  it.each<[string, string, () => Promise<unknown>]>([
+    ["sign-in", "/auth/login", () => login(CREDENTIALS)],
+    ["sign-up", "/auth/register", () => register(SIGN_UP)],
+  ])("a refused %s gives the lock back and asks for no refresh", async (_n, path, enter) => {
+    installFakeLocks();
+    stubFetch(() => EXPIRED());
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await expect(enter()).rejects.toMatchObject({ status: 401 });
+    await expect(enter()).rejects.toMatchObject({ status: 401 });
+    expect(calls.map((call) => call.path)).toEqual([path, path]);
+    // Its 10 s wait is over with the answer.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a sign-in that hangs holds the lock for 10 s, then goes on without it", async () => {
+    installFakeLocks();
+    const answers = holdEach();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const entering = login(CREDENTIALS);
+    await vi.advanceTimersByTimeAsync(0);
+    const request = getTender("a").catch((err: unknown) => err);
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(callsTo("/auth/refresh")).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(callsTo("/auth/refresh")).toHaveLength(1);
+    answers["/auth/refresh"](json(200, { access_token: renewed() }));
+    await expect(request).resolves.toEqual({});
+
+    answers["/auth/login"](json(200, { access_token: meera }));
+    await expect(entering).resolves.toEqual({ access_token: meera });
   });
 });
 

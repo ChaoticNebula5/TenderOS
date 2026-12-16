@@ -39,17 +39,20 @@ let requests: string[];
 let answers: Answer[];
 let stop: AbortController;
 let sender: Sender;
+// The token a refresh brings.
+let renewed: string;
 
 beforeEach(() => {
   vi.useFakeTimers();
   requests = [];
   answers = [];
+  renewed = A_AGAIN;
   stop = new AbortController();
   sender = { userId: ME, stop: stop.signal };
   startSession(A);
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     if (url.endsWith("/auth/logout")) return new Response(null, { status: 204 });
-    if (url.endsWith("/auth/refresh")) return json(200, { access_token: A_AGAIN })();
+    if (url.endsWith("/auth/refresh")) return json(200, { access_token: renewed })();
     const { Authorization } = init.headers as Record<string, string | undefined>;
     const who = NAMES[Authorization?.replace("Bearer ", "") ?? ""] ?? "nobody";
     if (url.endsWith("/auth/me")) {
@@ -65,6 +68,7 @@ afterEach(() => {
   vi.useRealTimers();
   clearTokens();
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 function send() {
@@ -117,6 +121,29 @@ describe("somebody else signs in on the tab", () => {
     await after(60_000);
     expect(requests).toEqual(["decide as A"]);
     expect(result.end).toBeNull();
+  });
+
+  it("while the decision is out, which is then answered that its token expired", async () => {
+    let answer: (response: Response) => void = () => {};
+    answers = [() => new Promise((resolve) => (answer = resolve)), saved];
+    const result = send();
+    await after(0);
+    await switchPeople();
+    answer(await expired());
+    await after(60_000);
+    expect(requests).toEqual(["decide as A"]);
+    expect(result.end).toBeNull();
+    expect(getAccessToken()).toBe(B);
+  });
+
+  it("in another tab, whose token the decision's own refresh then brings", async () => {
+    answers = [expired, saved];
+    renewed = B;
+    const result = send();
+    await after(60_000);
+    expect(requests).toEqual(["decide as A"]);
+    expect(result.end).toBeNull();
+    expect(getAccessToken()).toBeNull();
   });
 
   it("before Check again", async () => {

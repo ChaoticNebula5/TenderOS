@@ -19,12 +19,20 @@ const ACCESS_TOKEN_KEY = "tenderos_access_token";
 // and on every clear: the client never reads them, and migration 027 revoked
 // what they held.
 const LEGACY_TOKEN_KEYS = ["tenderos_access_token", "tenderos_refresh_token"];
-// The only thing this client writes to localStorage: set when a log out
-// starts, cleared once the api has answered it. A script cannot clear an
-// HttpOnly cookie, so a log out whose call was lost would otherwise leave the
-// browser able to sign straight back in. Shared by every tab, and its
-// `storage` event tells the other tabs (AuthContext).
+// In localStorage: set when a log out starts, cleared once the api has answered
+// it. A script cannot clear an HttpOnly cookie, so a log out whose call was lost
+// would otherwise leave the browser able to sign straight back in. Shared by
+// every tab, and its `storage` event tells the other tabs (AuthContext).
 export const LOGOUT_MARKER_KEY = "tenderos_logged_out";
+// In localStorage: the user id of whoever signed in last on this browser, who
+// is the person the refresh cookie belongs to. A `storage` event comes only
+// when a value changes, so the other tabs hear of a different person and not of
+// the same one signing in again.
+export const SIGNED_IN_USER_KEY = "tenderos_signed_in_user";
+// In this tab's sessionStorage: its session ended because somebody else signed
+// in. Kept until the next sign-in on this tab, so a reload does not restore
+// that other person here.
+const SOMEONE_ELSE_KEY = "tenderos_someone_else";
 
 // login, register, refresh and logout answer 403 without it (CSRF, plan item
 // 34 option 2): a form post cannot set a header, and another origin's fetch
@@ -35,12 +43,19 @@ export function getAccessToken(): string | null {
   return sessionStorage.getItem(ACCESS_TOKEN_KEY);
 }
 
-// Whose token this tab holds, from its user_id claim (the backend's
-// core/security.py). Not verified, which only the api can do: it decides what
-// this tab sends, and nothing about what it may. Null with no token, or with
-// one that does not say.
+// The person this tab acts for: whoever its token names. A sign-in, a sign-up
+// or a restore in a tab with no token sets it. A refresh keeps it, because it
+// may bring only a token of the same person (requestTokens). sessionStorage
+// survives a reload, and so does the person.
 export function currentUserId(): string | null {
-  const claims = getAccessToken()?.split(".")[1];
+  return userIdOf(getAccessToken());
+}
+
+// From the token's user_id claim (the backend's core/security.py). Not
+// verified, which only the api can do: it decides what this tab sends, and
+// nothing about what it may. Null with no token, or with one that does not say.
+function userIdOf(token: string | null): string | null {
+  const claims = token?.split(".")[1];
   if (!claims) return null;
   try {
     // A JWT is base64url, and atob reads base64. It does without the padding.
@@ -59,25 +74,26 @@ export function removeLegacyTokens(): void {
   for (const key of LEGACY_TOKEN_KEYS) localStorage.removeItem(key);
 }
 
+// Counts this tab's sessions: raised when one starts and when one ends. A
+// request and a refresh compare it before and after, so whatever belongs to a
+// session that has since ended is dropped.
+let sessionGeneration = 0;
+
+// For AuthProvider's reads of /auth/me, which compare it the same way.
+export function currentSession(): number {
+  return sessionGeneration;
+}
+
+// Ends the session in this tab only. Every ending goes through here, so none
+// leaves the count as it was.
 export function clearTokens(): void {
   sessionStorage.removeItem(ACCESS_TOKEN_KEY);
   removeLegacyTokens();
+  sessionGeneration += 1;
 }
 
 export function logoutPending(): boolean {
   return localStorage.getItem(LOGOUT_MARKER_KEY) !== null;
-}
-
-// Bumped whenever this tab's session starts or ends (login, register, log
-// out, or a log out in another tab). A refresh compares it before and after,
-// so an answer for a session that has since ended is dropped: the role the
-// stored refresh token's value played before option 2, now that no script
-// can read it.
-let sessionGeneration = 0;
-
-// For AuthProvider's quiet re-read of /auth/me, which compares it the same way.
-export function currentSession(): number {
-  return sessionGeneration;
 }
 
 // Login and register: the api has set the cookie; this tab keeps the access
@@ -85,16 +101,51 @@ export function currentSession(): number {
 // tab cannot end this new session.
 export function startSession(accessToken: string): void {
   localStorage.removeItem(LOGOUT_MARKER_KEY);
+  sessionStorage.removeItem(SOMEONE_ELSE_KEY);
   removeLegacyTokens();
   sessionGeneration += 1;
   setAccessToken(accessToken);
+  tellOtherTabs(userIdOf(accessToken));
 }
 
-// Another tab logged out (AuthContext's `storage` listener): this tab's
-// access token goes, and any refresh in flight is dropped.
-export function endSessionInThisTab(): void {
+// When the id cannot be written (storage is full), an older person's may not
+// stay: it would sign this one out at every page load. With no id, the other
+// tabs find out at their next refresh.
+function tellOtherTabs(userId: string | null): void {
+  try {
+    if (userId === null) localStorage.removeItem(SIGNED_IN_USER_KEY);
+    else localStorage.setItem(SIGNED_IN_USER_KEY, userId);
+  } catch {
+    localStorage.removeItem(SIGNED_IN_USER_KEY);
+  }
+}
+
+// Somebody else signed in on this browser, and the refresh cookie is theirs
+// now. The session ends in this tab alone: no call to /auth/logout and no log
+// out marker, because either would sign that other person out.
+//
+// The token goes first. If the mark cannot be written, the session is over all
+// the same.
+function endForSomeoneElse(): void {
   clearTokens();
-  sessionGeneration += 1;
+  sessionStorage.setItem(SOMEONE_ELSE_KEY, "1");
+  sessionExpiredHandler?.();
+}
+
+export function signedOutForSomeoneElse(): boolean {
+  return sessionStorage.getItem(SOMEONE_ELSE_KEY) !== null;
+}
+
+// Asked when another tab signs somebody in, and at a page load, for a tab the
+// browser had put to sleep and which heard nothing. It reads the id as it is
+// now, not as an event had it: of two people who sign in at the same moment,
+// the last one stays.
+export function endIfSomeoneElseSignedIn(): boolean {
+  const mine = currentUserId();
+  const signedIn = localStorage.getItem(SIGNED_IN_USER_KEY);
+  if (mine === null || signedIn === null || signedIn === mine) return false;
+  endForSomeoneElse();
+  return true;
 }
 
 export class ApiError extends Error {
@@ -198,8 +249,9 @@ function expireSession(): void {
 }
 
 // The session changed while a refresh was in flight: the user logged out,
-// or logged in again. The answer belongs to a session that is gone, so it
-// is dropped, and the session as it now is stays untouched.
+// or logged in again, or the refresh found somebody else's cookie. The answer
+// belongs to a session that is gone, so it is dropped, and the session as it
+// now is stays untouched.
 class SessionChangedError extends Error {}
 
 const LOGGED_OUT = () => new ApiError(401, { detail: "Logged out" });
@@ -228,9 +280,6 @@ async function requestTokens(generation: number): Promise<string> {
       signal: abort.signal,
     });
     tokens = await handleResponse<{ access_token: string }>(response);
-  } catch (err) {
-    if (refreshWasRejected(err) && generation === sessionGeneration) clearTokens();
-    throw err;
   } finally {
     clearTimeout(timer);
   }
@@ -239,8 +288,26 @@ async function requestTokens(generation: number): Promise<string> {
   // back in. Here: this tab's session changed, or a log out started in any
   // tab, while the call was out.
   if (generation !== sessionGeneration || logoutPending()) throw new SessionChangedError();
+  const held = getAccessToken();
+  const theirs = userIdOf(tokens.access_token);
+  if (held !== null) keepSamePerson(userIdOf(held), theirs);
+  // A restore. The cookie is this person's, whatever id an older sign-in left,
+  // and an older one left there would sign them out at the next page load.
+  else tellOtherTabs(theirs);
   setAccessToken(tokens.access_token);
   return tokens.access_token;
+}
+
+// Every tab shares the cookie, so a refresh may bring the token of somebody who
+// has signed in since. The browser has already stored the cookie that refresh
+// rotated, and it is still that person's: their tabs lose nothing. Their token
+// is dropped here. A token that does not say whose it is is refused, as a
+// rejected refresh is.
+function keepSamePerson(mine: string | null, theirs: string | null): void {
+  if (mine === null || theirs === null) throw new ApiError(401, { detail: "Unreadable token" });
+  if (mine === theirs) return;
+  endForSomeoneElse();
+  throw new SessionChangedError();
 }
 
 // The single-flight promise below lives in one tab, so the refresh also runs
@@ -259,17 +326,22 @@ async function requestTokens(generation: number): Promise<string> {
 // condition; tests/route/test_auth_routes.py).
 const REFRESH_LOCK_NAME = "tenderos-refresh";
 
+function underRefreshLock<T>(work: () => Promise<T>): Promise<T> {
+  const locks = (navigator as { locks?: LockManager }).locks;
+  return locks ? locks.request(REFRESH_LOCK_NAME, work) : work();
+}
+
 // While a log out is pending (in this tab or another), no refresh is sent:
 // the session is ending, and a refresh racing the log out call would only
 // rotate a token the log out is about to revoke. Checked again under the
-// lock, for a log out that started while this tab waited.
+// lock, for a log out that started while this tab waited. So is the session: if
+// it ended meanwhile, the cookie to rotate may be the next person's.
 async function refreshTokens(): Promise<string> {
   const generation = sessionGeneration;
   if (logoutPending()) throw LOGGED_OUT();
-  const locks = (navigator as { locks?: LockManager }).locks;
-  if (!locks) return requestTokens(generation);
-  return locks.request(REFRESH_LOCK_NAME, async () => {
+  return underRefreshLock(async () => {
     if (logoutPending()) throw LOGGED_OUT();
+    if (generation !== sessionGeneration) throw new SessionChangedError();
     return requestTokens(generation);
   });
 }
@@ -337,6 +409,10 @@ async function sendRaw(
 
 // PR 54: the request and its one refresh-and-retry, returning the Response
 // itself.
+//
+// A request belongs to the session it was sent in. Once that has ended it is
+// not sent again, whoever is signed in by then, and its 401 ends nothing: the
+// caller gets the 401.
 async function sendWithRefresh(
   path: string,
   method: string,
@@ -357,9 +433,17 @@ async function sendWithRefresh(
     });
   };
 
+  const session = sessionGeneration;
+  const ended = () => session !== sessionGeneration;
   const sentToken = auth ? getAccessToken() : null;
   const response = await attempt(sentToken);
-  if (response.status !== 401 || !auth || NO_REFRESH_PATHS.has(path)) {
+  if (response.status !== 401 || !auth || NO_REFRESH_PATHS.has(path) || ended()) {
+    return response;
+  }
+  // A screen still up after its session ended (a log out waiting for its
+  // answer). The cookie may be somebody else's by now, so no refresh.
+  if (sentToken === null) {
+    expireSession();
     return response;
   }
 
@@ -367,15 +451,16 @@ async function sendWithRefresh(
   try {
     token = await freshAccessToken(sentToken);
   } catch (err) {
-    if (refreshWasRejected(err)) expireSession();
+    if (refreshWasRejected(err) && !ended()) expireSession();
     return response;
   }
+  if (ended()) return response;
 
   // Once only: a 401 with a token just issued means the session is over
   // (the user deactivated, the signing key rotated), and refreshing again
   // would loop.
   const retried = await attempt(token);
-  if (retried.status === 401) expireSession();
+  if (retried.status === 401 && !ended()) expireSession();
   return retried;
 }
 
@@ -587,7 +672,6 @@ export function logout(): Promise<void> {
 async function endSession(): Promise<void> {
   localStorage.setItem(LOGOUT_MARKER_KEY, new Date().toISOString());
   clearTokens();
-  sessionGeneration += 1;
   loggingOut = true;
   try {
     const response = await fetch(`${BASE_URL}/auth/logout`, {
@@ -611,14 +695,42 @@ async function endSession(): Promise<void> {
 // answer clears the cookie by name and path, so arriving after the new
 // session's Set-Cookie it would delete the new cookie. Bounded by the log
 // out's own 5 s.
-export async function register(body: RegisterRequest): Promise<RegisterResponse> {
+//
+// Each then takes the lock every tab refreshes under. A refresh already on its
+// way finishes first, so its answer cannot put the last person's cookie back
+// over the one set here. Neither ever refreshes (auth is false, so a 401 goes
+// straight to the form), so neither can wait for the lock it holds.
+//
+// The lock is held no longer than a refresh may hold it, or a sign-in that
+// hangs would stop every tab from refreshing. The sign-in itself goes on.
+async function signIn<T>(path: string, body: unknown): Promise<T> {
   await logoutInFlight;
-  return apiFetch<RegisterResponse>("/auth/register", { method: "POST", body, auth: false });
+  const sent = await underRefreshLock(async () => {
+    const answer = apiFetch<T>(path, { method: "POST", body, auth: false });
+    await settledWithin(answer, REFRESH_TIMEOUT_MS);
+    // In an object: an async function would wait for a bare promise.
+    return { answer };
+  });
+  return sent.answer;
 }
 
-export async function login(body: LoginRequest): Promise<TokenResponse> {
-  await logoutInFlight;
-  return apiFetch<TokenResponse>("/auth/login", { method: "POST", body, auth: false });
+function settledWithin(promise: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    promise.then(done, done);
+  });
+}
+
+export function register(body: RegisterRequest): Promise<RegisterResponse> {
+  return signIn<RegisterResponse>("/auth/register", body);
+}
+
+export function login(body: LoginRequest): Promise<TokenResponse> {
+  return signIn<TokenResponse>("/auth/login", body);
 }
 
 export function me(): Promise<MeResponse> {

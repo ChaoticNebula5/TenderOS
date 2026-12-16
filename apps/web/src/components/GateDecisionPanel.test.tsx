@@ -1,6 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import * as testingLibrary from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   CommercialApprovalGateResponse,
@@ -13,7 +15,8 @@ import type {
   ResourceSelectionGateResponse,
 } from "../api/client";
 import * as apiClient from "../api/client";
-import { accessTokenOf } from "../auth/testPeople";
+import { StandInAuthProvider } from "../auth/StandInAuthProvider";
+import { accessTokenOf, person } from "../auth/testPeople";
 import { formatDate } from "../format/date";
 import { GateDecisionPanel } from "./GateDecisionPanel";
 import { expectBusy } from "./ui/testBusy";
@@ -29,11 +32,16 @@ vi.mock("../api/client", async (importOriginal) => {
 const decideGate = vi.mocked(apiClient.decideGate);
 const getGate = vi.mocked(apiClient.getGate);
 
+// A decision is sent only as the person on the screen, so there is one.
+const SignedIn = ({ children }: { children: ReactNode }) => (
+  <StandInAuthProvider me={person()}>{children}</StandInAuthProvider>
+);
+const render = (ui: ReactNode) => testingLibrary.render(ui, { wrapper: SignedIn });
+
 // The panel reads the gate again after a refusal. Unless a test says what it
 // finds, it finds nothing.
 beforeEach(() => {
   getGate.mockRejectedValue(new TypeError("Failed to fetch"));
-  // A decision is sent only while somebody is signed in.
   apiClient.startSession(accessTokenOf("u1"));
 });
 
@@ -269,6 +277,18 @@ describe("GateSummary - each gate_type renders its own typed fields", () => {
     expect(container.textContent).not.toContain("mandatory_requirement_not_met");
     expect(container.textContent).not.toContain("Mandatory requirement");
   });
+});
+
+it.each<[string, () => void]>([
+  ["no token either", () => apiClient.clearTokens()],
+  ["somebody's token in the tab", () => {}],
+])("sends nothing with nobody on the screen, and %s", async (_case, setUp) => {
+  setUp();
+  testingLibrary.render(<GateDecisionPanel gate={complianceReviewGate()} onDecided={vi.fn()} />, {
+    wrapper: StandInAuthProvider,
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+  expect(decideGate).not.toHaveBeenCalled();
 });
 
 describe("final_readiness waive flag", () => {
