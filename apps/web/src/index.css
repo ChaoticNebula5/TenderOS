@@ -23,6 +23,9 @@ html {
   /* Tab scrolls a control into view with room for its focus ring, not flush
      with the edge of the window, where the ring would be cut off. */
   scroll-padding: var(--space-2);
+  /* The same room above a finish bar, which lies over the foot of the window
+     and sets its own height here while it does (components/ui/FinishBar.tsx). */
+  scroll-padding-bottom: calc(var(--finish-bar-height, 0px) + var(--space-2));
   /* The Noto families and Archivo have no italic. The browser would slant the
      upright letters; it leaves them upright instead (DESIGN.md, "Indian
      scripts"). Newsreader has a real italic, which this does not touch. */

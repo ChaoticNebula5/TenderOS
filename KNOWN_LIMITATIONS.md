@@ -14169,5 +14169,12 @@ The new button, pill, card, fields, chips, notices, confirm, empty state, loadin
 
 ## [Phase 4 screens, PR 71, 2026-12-16] The parts of a review page: what stays open
 
+The paper figure, evidence slip, citation, queue, review layout, finish bar, progress line and decision option are built, with a gallery page for each. The browser checks now also report a control with focus that something sticky lies over, and a list with arrow keys that does not reach all its rows. What this leaves open:
+
+- **No screen uses them yet.** They are in the gallery only, until PR 72 and PR 80. What an old screen loads has changed in two places nobody can see: the claim trace reads its three "who can read this" sentences from a shared file, and `index.css` keeps text in a face with no italic upright. No screen has italic text today.
+- **The queue's arrow keys have to be found.** The queue is one Tab stop, and Up, Down, Home and End move between its rows. A screen reader is told; a person who sees the page and uses the keyboard has to know to try them. PR 82's Previous and Next buttons are the second way to every item.
+- **Real Safari has not been tried.** The tests of the layout, the bar, the queue and the document's tab pass in Chromium, Firefox and Playwright's WebKit on Windows, which is Safari's engine and not Safari. CI runs Chromium only; `e2e/review-parts.spec.ts` is the file to run by hand in the others. Whether Safari lets a tab opened in the press show the file that comes later is therefore not confirmed.
 - **Where a browser says it shows PDFs and does not, an empty tab stays.** A document's tab opens at the press. A browser that says it has no PDF viewer gets no tab and saves the file. Playwright's WebKit on Windows says it has one and has none, so it saves the file and leaves the waiting tab open.
+- **No screen reader has been tried** on the queue's description, on focus moving after a decision, or on the slip's button.
 - **The words on an evidence slip cannot be selected with the mouse,** because the press area lies over all of it. The document it opens can be copied from.
+- **On a phone the queue comes before the work,** so a person passes all of it to reach the open item. After a decision, focus goes to the next item itself. PR 80 looks at it again with a long list of requirements.

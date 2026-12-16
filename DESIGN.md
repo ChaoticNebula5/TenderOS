@@ -511,18 +511,19 @@ text are fine.
 - **Wordmark** (built, `components/Wordmark.tsx`): "TenderOS" in Newsreader
   at `--display-xs`, "OS" in `--amber`. It links to Home.
 - **Page widths:** 1120px for a page (`--width-page`, the `.frame` class),
-  built for the five pages outside a bid. 1360px for a review page with a
-  rail beside the work (`--width-review`), **not yet built**.
+  built for the five pages outside a bid. 1360px for a review page
+  (`--width-review`), which the review layout brings itself.
 - **Space around a page** (built): `--page-top` 36px above the title, 56px
   on Home (`--page-top-home`), and `--page-bottom` 96px below.
 - **Gutters:** `--page-gutter`, 3% of the window and never less than 16px,
   for the header and every signed-in page. Login keeps 16px, and 24px from
   600px up (`--gutter`, `--gutter-wide`), until it is rebuilt.
-- **Breakpoint:** the new screens change layout at **760px**. A media query
-  cannot read a custom property, so this is a documented constant, not a
-  token.
+- **Breakpoints:** the new screens change layout at **760px**, and a review
+  page also at **1240px**, from where its rail stands beside the work. A
+  media query cannot read a custom property, so these are documented
+  constants, not tokens.
 - **Phone layout:** one column, no sideways page scroll at 380px. A rail
-  moves under the work; a finish bar stops being sticky. Tables keep their
+  is under the work; a finish bar stops being sticky. Tables keep their
   `<table>` markup and scroll inside their own region.
 
 **Today's screens (built).** Under the new header, the pages themselves are
@@ -659,11 +660,15 @@ the control. It goes with the last of them.
 
 ### Decision option
 
-A choice that records a decision (met, partly, not met; approve, send
-back). 46px minimum, 9px radius, a 1.5px border in the option's meaning
-colour, the option word in Archivo 600 14px with a one-line consequence
-under it. The chosen option fills with its soft colour and carries
-`aria-pressed`. **Not yet built.**
+**Built** (`components/ui/DecisionOption.tsx`): one answer a person can give
+(met, partly met, not met; approve, send back). 46px minimum, 9px radius, a
+1.5px `--rule` border, the answer in Archivo 600 14px in `--ink-2`, and
+under it, where it helps, a line of 12px: what it leads to, or "Suggested".
+The chosen one takes its meaning colour on its border and words and the
+soft colour as its ground; one that is neither good nor bad takes `--ink` on
+`--sunk`. Only the chosen one is coloured. Each carries `aria-pressed`, and
+they stand in a `fieldset` whose `legend` asks the question. Choosing
+records nothing: the button after the options does.
 
 ### Paper
 
@@ -714,23 +719,63 @@ then the file, the place and, for a past project, its client and years in
 colour. All of the slip opens the document, but its title is the button: a
 screen reader hears "Open" and the title, and reads the rest as text.
 
+### Queue
+
+**Built** (`components/ui/Queue.tsx`): the items of a review, under a heading
+that counts them ("4 need your judgement") and names the list.
+
+- **One Tab stop:** the open item's row, or the first. Up, Down, Home and End
+  move between rows and open nothing; Enter or Space opens one. Tab then
+  goes on to the work. The list's description says so to a screen reader,
+  and the rows are plain buttons, so its own keys reach them all.
+- **Focus after a decision** goes to the next item to do, once the server
+  has accepted: to its row, or at 760px and below, where the queue is above
+  the work, to the item's own heading. With nothing left it goes to the
+  queue's heading. A refused decision moves nothing.
+- **When the row with focus goes,** because somebody else handled it, focus
+  goes to the row that takes its place, then the first, then the heading.
+
 ### Queue row
 
-A row in a work queue (requirements to confirm, items to check). 10px
-radius, 12px by 14px padding, a transparent border; hover and current take
-`--sunk`. The state pill leads the row. **Not yet built.**
+**Built** (`components/ui/Queue.tsx`): 10px radius, 12px by 14px padding, a
+transparent border. First the code and place ("R-012 · p. 67") with
+"Mandatory" at the far end, then the text, two lines at most, then the
+state's pill. Hover takes `--sunk`; the open item takes `--surface`, a
+`--rule` border and `--shadow`, and carries `aria-current`. One that is done
+has a check after its pill, and its words for a screen reader. One set aside
+is struck through and its pill says "Set aside"; it is not faded, or its
+small print would be too pale to read. A queue that is the page's main
+column is **wide:** code, text and state side by side, with all of the text.
 
-### Rail
+### Review layout
 
-A column beside the work on a review page: the list of items, or the facts
-about the current one. Sticky below the header, scrolling on its own; under
-the work below 760px. **Not yet built.**
+**Built** (`components/ui/ReviewLayout.tsx`): the queue, the work and the
+rail, 1360px at most.
+
+| Window | Columns |
+|---|---|
+| 1240px and up | queue 290px, the work, rail 330px |
+| 761px to 1239px | queue 290px, and the work with the rail under it |
+| 760px and below | one: queue, work, rail |
+
+The rail is a card that holds the decision, or the facts about the open
+item. Beside the work it stays 16px from the top of the window and scrolls
+on its own, above the finish bar; under the work it does neither. Tab goes
+queue, work, rail, then the finish bar, at every width.
 
 ### Finish bar
 
-The bar that ends a page of work: what is left, and the action that moves
-on. Sticky at the foot of a review page; in the flow below 760px. **Not
-yet built.**
+**Built** (`components/ui/FinishBar.tsx`): what is left, and the actions that
+move on. `--surface` with a `--rule` line above it and no shadow. It stays
+at the foot of the window, and is in the flow at 760px wide and below and at
+500px high and below, where it would take too much of the window.
+
+**It never hides what has focus.** It measures itself and sets
+`--finish-bar-height` on `<html>`, and the page leaves that much room when
+it scrolls to a control. A browser does not always scroll far enough, so
+when the keyboard has moved focus the bar asks for the rest of the control,
+at once and with no smooth scroll. A press of the mouse never moves the
+page.
 
 ### Gate panel
 
@@ -798,6 +843,13 @@ ended, on `--sunk` with a primary one when not. 10px radius.
 Both bars are hidden from a screen reader, because the text under them says
 all of it. Widths are SVG attributes: the Content Security Policy forbids
 inline styles.
+
+### Progress line
+
+**Built** (`components/ui/ProgressLine.tsx`): how much of a list is done.
+"1 of 4 reviewed" over a 4px line, 260px wide at most, `--amber-fill` on
+`--rule`. The line is hidden from a screen reader, and there is none when
+there is nothing to do.
 
 ### Empty, loading and error states
 
@@ -925,9 +977,10 @@ screens keep theirs until rebuilt:
   only (4.95 or more on every ground, measured). Checkbox and radio ticks
   use `--amber` too. On paper it is `--paper-amber`: the theme's amber is
   2.13 on paper in dark. Tab scrolls a control into view with 8px to spare
-  (`scroll-padding`), so the window's edge does not cut the ring.
+  (`scroll-padding`), so the window's edge does not cut the ring, and with
+  the finish bar's height on top where there is one.
 - **Targets:** 44px for the new buttons, text buttons, segments, fields and
-  decision options, 36px for a chip. An evidence slip
+  queue rows, 46px for a decision option, 36px for a chip. An evidence slip
   is pressed anywhere on it. `e2e/kit.spec.ts` measures them in the
   gallery. Today's 32px controls stay until each screen is rebuilt.
 - **Keyboard order:** DOM order equals visual order; a skip link to the
@@ -1132,6 +1185,12 @@ in force are restated here with their numbers, because code cites them.
 25. **No slanted letters.** Text in a face with no italic stays upright
     (Indian scripts), by one line for the whole app, so no later use has to
     remember it.
+26. **The queue is one Tab stop,** with arrow keys inside. A stop for each
+    row would put a hundred presses between a person and the work. The cost
+    is that someone who sees the page and uses the keyboard has to know to
+    try them.
+27. **Room for the finish bar is measured, not fixed.** The bar grows when a
+    field opens in it, and a fixed allowance left controls under it.
 
 ## History
 

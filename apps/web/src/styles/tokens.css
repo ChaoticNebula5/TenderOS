@@ -292,8 +292,8 @@
   --radius-row: 10px;
   --radius-card: 14px;
 
-  /* Frame. The 760px breakpoint is a constant in DESIGN.md: a media query
-     cannot read a custom property. */
+  /* Frame. The 760px and 1240px breakpoints are constants in DESIGN.md: a media
+     query cannot read a custom property. */
   --header-height: 64px;
   --width-page: 1120px;
   --width-review: 1360px;

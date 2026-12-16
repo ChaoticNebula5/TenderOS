@@ -1,0 +1,66 @@
+/* Decision option (DESIGN.md, "Decision option"). Only the chosen one has its
+   colour, so a person sees at once which it is. index.css tints a bare button
+   on hover and press; an option changes its outline instead. */
+
+.option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  min-height: var(--option-height);
+  padding: 6px var(--space-3);
+  border: 1.5px solid var(--rule);
+  border-radius: var(--radius-field);
+  background-color: transparent;
+  color: var(--ink-2);
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: left;
+  white-space: normal;
+}
+
+.option:hover:not(:disabled),
+.option:active:not(:disabled) {
+  background-image: none;
+}
+
+.option:hover:not(:disabled, [aria-pressed="true"]) {
+  border-color: var(--ink-3);
+}
+
+.option--amber[aria-pressed="true"] {
+  border-color: var(--amber);
+  background-color: var(--amber-soft);
+  color: var(--amber);
+}
+
+.option--slate[aria-pressed="true"] {
+  border-color: var(--slate);
+  background-color: var(--slate-soft);
+  color: var(--slate);
+}
+
+.option--alarm[aria-pressed="true"] {
+  border-color: var(--alarm);
+  background-color: var(--alarm-soft);
+  color: var(--alarm);
+}
+
+.option--neutral[aria-pressed="true"] {
+  border-color: var(--ink);
+  background-color: var(--sunk);
+  color: var(--ink);
+}
+
+/* At full opacity, as .btn is: the words stay readable. */
+.option:disabled {
+  color: var(--ink-3);
+  opacity: 1;
+}
+
+.option__hint {
+  font-size: var(--text-label);
+  font-weight: 500;
+}

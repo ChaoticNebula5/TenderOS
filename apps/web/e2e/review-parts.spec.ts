@@ -1,11 +1,16 @@
 import type { Page } from "@playwright/test";
 
-import { expect, test } from "./support/harnessTest.js";
+import { expect, settle, test } from "./support/harnessTest.js";
 import { serveKit } from "./support/kit.js";
 import { SCREENS } from "./support/screens.js";
 
-// How the parts of a review page work, on their gallery pages (kit/): the tab a
-// document opens in, and where a slip can be pressed. Needs the running stack.
+// How the parts of a review page work together, on their gallery pages (kit/):
+// where the columns go, that the finish bar never hides what has focus, where
+// focus goes after a decision, and the tab a document opens in. Needs the
+// running stack.
+//
+// Focus and scrolling differ between browsers. CI runs Chromium; this file is
+// the one to run by hand in Firefox and WebKit when the bar or the queue changes.
 
 const pathOf = (id: string) => SCREENS.find((screen) => screen.id === id)!.path;
 
@@ -14,6 +19,233 @@ async function openKit(page: Page, id: string, size: { width: number; height: nu
   await serveKit(page);
   await page.goto(pathOf(id));
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+}
+
+const box = async (page: Page, selector: string) => (await page.locator(selector).boundingBox())!;
+
+test.describe("the columns of a review page", () => {
+  for (const [width, columns] of [
+    [1440, 3],
+    [1240, 3],
+    [1239, 2],
+    [761, 2],
+    [760, 1],
+    [380, 1],
+  ]) {
+    test(`are ${columns} at ${width} px`, async ({ page }) => {
+      await openKit(page, "kit-review", { width, height: 900 });
+      const queue = await box(page, ".review__queue");
+      const work = await box(page, ".review__work");
+      const rail = await box(page, ".review__rail");
+
+      const beside = (left: typeof work, right: typeof work) => {
+        expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
+        expect(right.y).toBeCloseTo(left.y, 0);
+      };
+      const below = (top: typeof work, under: typeof work) => {
+        expect(under.x).toBeCloseTo(top.x, 0);
+        expect(under.y).toBeGreaterThanOrEqual(top.y + top.height);
+      };
+      if (columns === 1) below(queue, work);
+      else beside(queue, work);
+      if (columns === 3) beside(work, rail);
+      else below(work, rail);
+
+      const { needs, has } = await page.evaluate(() => ({
+        needs: document.documentElement.scrollWidth,
+        has: document.documentElement.clientWidth,
+      }));
+      expect(needs).toBeLessThanOrEqual(has);
+    });
+  }
+
+  for (const [size, position] of [
+    [{ width: 1440, height: 900 }, "sticky"],
+    [{ width: 761, height: 501 }, "sticky"],
+    [{ width: 760, height: 900 }, "static"],
+    [{ width: 1440, height: 500 }, "static"],
+  ] as const) {
+    test(`end in a ${position} bar at ${size.width} by ${size.height}`, async ({ page }) => {
+      await openKit(page, "kit-review", size);
+      await expect(page.locator(".finish-bar")).toHaveCSS("position", position);
+    });
+  }
+});
+
+// How far the control with focus, and the ring round it, is under the bar or
+// over the top of the window. Null when focus is in the bar or on the page.
+const hidden = (page: Page) =>
+  page.evaluate(() => {
+    const el = document.activeElement as HTMLElement;
+    const bar = document.querySelector(".finish-bar")!;
+    if (el === document.body || bar.contains(el)) return null;
+    const { top, bottom } = el.getBoundingClientRect();
+    const name = (el.textContent || el.tagName).slice(0, 30);
+    const by = Math.max(bottom + 4 - bar.getBoundingClientRect().top, 4 - top);
+    return { name, by: Math.round(by) };
+  });
+
+test.describe("the finish bar never hides what has focus", () => {
+  for (const size of [
+    { width: 1440, height: 900 },
+    { width: 1100, height: 800 },
+    { width: 1440, height: 600 },
+  ]) {
+    for (const bar of ["as it is", "with a field open in it"]) {
+      test(`at ${size.width} by ${size.height}, ${bar}`, async ({ page }) => {
+        await openKit(page, "kit-review", size);
+        if (bar !== "as it is") {
+          await page.getByRole("button", { name: "Send back" }).click();
+          await expect(page.getByLabel("What should change")).toBeVisible();
+        }
+        for (const key of ["Tab", "Shift+Tab"]) {
+          // From the top of the page going down, and from its end going up.
+          await page.evaluate((up) => {
+            const all = [...document.querySelectorAll<HTMLElement>("button, textarea")];
+            (up ? all[all.length - 1] : all[0]).focus();
+          }, key === "Shift+Tab");
+          const seen: { name: string; by: number }[] = [];
+          // More presses than there are controls, and none past the last.
+          for (let i = 0; i < 30; i++) {
+            await page.keyboard.press(key);
+            await settle(page);
+            if (await page.evaluate(() => document.activeElement === document.body)) break;
+            const stop = await hidden(page);
+            if (stop) seen.push(stop);
+          }
+          expect(seen.length, key).toBeGreaterThan(12);
+          expect(
+            seen.filter(({ by }) => by > 0),
+            key,
+          ).toEqual([]);
+        }
+      });
+    }
+  }
+
+  // For a text area a browser shows the line with the caret, not the box. The
+  // shared one sees to itself; the bar is what helps any other.
+  test("a plain text area too, in full", async ({ page }) => {
+    await openKit(page, "kit-review", { width: 1440, height: 900 });
+    await page.evaluate(() => {
+      const note = document.createElement("textarea");
+      note.rows = 12;
+      note.setAttribute("aria-label", "Note");
+      document.querySelector(".review__work")!.append(note);
+      const buttons = document.querySelectorAll<HTMLElement>(".review__work button");
+      buttons[buttons.length - 1].focus();
+      // Its first line shows, so the browser has nothing to scroll to.
+      const bar = document.querySelector(".finish-bar")!.getBoundingClientRect();
+      window.scrollBy(0, note.getBoundingClientRect().top - (bar.top - 60));
+    });
+    await settle(page);
+    await page.keyboard.press("Tab");
+    await expect(page.getByLabel("Note")).toBeFocused();
+    await settle(page);
+    expect((await hidden(page))!.by).toBeLessThanOrEqual(0);
+  });
+
+  test("a row reached with the arrow keys too", async ({ page }) => {
+    await openKit(page, "kit-review", { width: 1440, height: 600 });
+    const last = page.getByRole("button", { name: /^R-014/ });
+    // It starts out under the bar, or this would prove nothing.
+    const bar = await box(page, ".finish-bar");
+    const row = (await last.boundingBox())!;
+    expect(row.y + row.height).toBeGreaterThan(bar.y);
+
+    await page.getByRole("button", { name: /^R-012/ }).focus();
+    await page.keyboard.press("End");
+    await expect(last).toBeFocused();
+    await settle(page);
+    expect((await hidden(page))!.by).toBeLessThanOrEqual(0);
+  });
+
+  test("and a press never moves the page under the pointer", async ({ page }) => {
+    await openKit(page, "kit-review", { width: 1440, height: 600 });
+    // The keyboard was used last.
+    await page.keyboard.press("Tab");
+    await settle(page);
+
+    // Confirm, with its lower half under the bar.
+    const confirm = page.getByRole("button", { name: "Confirm" });
+    const reason = page.getByLabel("Your reason");
+    for (const control of [confirm, reason]) {
+      await page.setViewportSize({ width: 1100, height: 600 });
+      await control.evaluate((el) => {
+        const bar = document.querySelector(".finish-bar")!.getBoundingClientRect();
+        const its = el.getBoundingClientRect();
+        window.scrollBy({ top: its.top + its.height / 2 - bar.top, behavior: "instant" });
+      });
+      // WebKit moves one pixel more, about 230 ms after a script's scroll, and
+      // does so with no press at all.
+      await page.waitForTimeout(500);
+      const before = await page.evaluate(() => scrollY);
+      const at = (await control.boundingBox())!;
+      const bar = await box(page, ".finish-bar");
+      expect(at.y + at.height).toBeGreaterThan(bar.y + 10);
+
+      await page.mouse.move(at.x + at.width / 2, at.y + 8);
+      await page.mouse.down();
+      await settle(page);
+      expect(await page.evaluate(() => scrollY)).toBe(before);
+      await page.mouse.up();
+    }
+    await expect(reason).toBeFocused();
+  });
+});
+
+test.describe("after a decision", () => {
+  const row = (page: Page, code: string) =>
+    page.getByRole("button", { name: new RegExp(`^${code} `) });
+  const decide = async (page: Page) => {
+    await page.getByRole("button", { name: "Confirm" }).focus();
+    await page.keyboard.press("Enter");
+  };
+
+  test("focus goes to the next item to do, then to the queue's heading", async ({ page }) => {
+    await openKit(page, "kit-review", { width: 1440, height: 900 });
+    for (const [code, left] of [
+      ["R-013", "2 need your judgement"],
+      ["R-014", "1 need your judgement"],
+    ]) {
+      await decide(page);
+      await expect(row(page, code)).toBeFocused();
+      await expect(row(page, code)).toHaveAttribute("aria-current", "true");
+      await expect(page.getByRole("heading", { name: left })).toBeVisible();
+    }
+    // R-011 was done before, so nothing is left to go round to.
+    await decide(page);
+    await expect(page.getByRole("heading", { name: "All reviewed" })).toBeFocused();
+  });
+
+  test("in one column it goes to the next item's own heading", async ({ page }) => {
+    await openKit(page, "kit-review", { width: 380, height: 844 });
+    await decide(page);
+    const next = page.getByRole("heading", { name: "Average annual turnover" });
+    await expect(next).toBeFocused();
+    await expect(next).toBeInViewport();
+  });
+});
+
+for (const width of [1440, 380]) {
+  test(`focus stays in a queue whose focused row goes, at ${width} px`, async ({ page }) => {
+    await openKit(page, "kit-queue", { width, height: 900 });
+    const queue = page.locator(".queue").last();
+    const row = (code: string) => queue.getByRole("button", { name: new RegExp(`^${code} `) });
+
+    await page.getByRole("button", { name: "Take R-014 in a moment" }).click();
+    await row("R-014").focus();
+    await expect(row("R-014")).toBeHidden();
+    await expect(row("R-011")).toBeFocused();
+    // Tab goes on from there, not from the top of the page.
+    await page.keyboard.press("ArrowDown");
+    await expect(row("R-012")).toBeFocused();
+
+    await page.getByRole("button", { name: "Take all in a moment" }).click();
+    await row("R-013").focus();
+    await expect(queue.getByText("Nothing is left to check.")).toBeVisible();
+    await expect(queue.getByRole("heading", { name: "0 to check" })).toBeFocused();
+  });
 }
 
 test.describe("a document", () => {

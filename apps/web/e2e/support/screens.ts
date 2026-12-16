@@ -31,8 +31,8 @@ export type ScreenState = {
   // For a state that closes when Tab leaves it, an open menu for one. The first
   // Tab walk ends it, so reach() is run again before the second.
   closesOnTab?: true;
-  // The selector of an open panel that lies over the page. Contrast is then
-  // also checked on the text under it, with the panel hidden.
+  // The selector of what lies over the page: an open panel, a finish bar.
+  // Contrast is then also checked on the text under it, with it hidden.
   floating?: string;
   // Every Tab stop after the skip link, in reading order: role, name and
   // state as Playwright's aria snapshot writes them. This list is what says
@@ -113,6 +113,32 @@ const CONFIRMS_SHOWN = [
   'button "Not now"',
   'button "Run again"',
 ];
+
+// Two rows of the gallery's queue, each read out as one button.
+const LICENCE_ROW =
+  'button "R-012 · p. 67 Mandatory The signalling lead shall hold an IRSE licence. Partly met"';
+const PROJECTS_ROW =
+  'button "R-011 · p. 61 Mandatory The bidder shall have completed three metro signalling projects in the last five years, each worth at least ₹20 crore. Met Reviewed"';
+
+// The gallery's review page: the queue, the work, the rail, then the bar.
+const REVIEW_STOPS = [
+  LICENCE_ROW,
+  'button "Open p. 67 in the document"',
+  'button "Open p. 68 in the document"',
+  'button "Open p. 69 in the document"',
+  'button "Open p. 70 in the document"',
+  'button "Open p. 71 in the document"',
+  'button "Met"',
+  'button "Partly met Suggested" [pressed]',
+  'button "Not met"',
+  'textbox "Your reason"',
+  'button "Confirm"',
+  'button "Skip for now"',
+  'button "Edit the wording"',
+  'button "Set aside"',
+  'button "See the history"',
+];
+const BAR_STOPS = ['button "Stop the bid"', 'button "Send back"', 'button "Finish review"'];
 
 export const SCREENS: Screen[] = [
   {
@@ -297,6 +323,7 @@ export const SCREENS: Screen[] = [
   kitPage("empty", "Empty states", ['button "New bid"']),
   kitPage("loading", "Loading", [], { staysBusy: true }),
   kitPage("bar", "Tally and phase bar", []),
+  kitPage("progress", "Progress line", ['button "Skip for now"']),
   // A file this role may not see has no button.
   kitPage(
     "paper",
@@ -321,6 +348,82 @@ export const SCREENS: Screen[] = [
     ],
     { staysBusy: true },
   ),
+  // One stop for each queue: its open item, or its first when none is open.
+  kitPage("queue", "Queue", [
+    LICENCE_ROW,
+    PROJECTS_ROW,
+    'button "Take R-014 in a moment"',
+    'button "Take all in a moment"',
+    PROJECTS_ROW,
+  ]),
+  kitPage("option", "Decision options", [
+    'button "Met Suggested"',
+    'button "Partly met" [pressed]',
+    'button "Not met"',
+    'button "Fix it TenderOS drafts the section again." [pressed]',
+    'button "Accept it It stays as it is, with your reason."',
+    'button "Meets the clause" [pressed]',
+    'button "Does not meet it" [pressed]',
+  ]),
+  kitPage("finish", "Finish bar", [], {
+    states: [
+      {
+        id: "deciding",
+        checkedBy: HARNESS_SPEC,
+        stops: [
+          'button "Deciding" [pressed]',
+          'button "Sending back"',
+          'button "Only reading"',
+          ...BAR_STOPS,
+        ],
+      },
+      {
+        id: "sending-back",
+        checkedBy: HARNESS_SPEC,
+        reach: async (page) => {
+          await page.getByRole("button", { name: "Sending back" }).click();
+          await page.getByLabel("What should change").waitFor();
+        },
+        stops: [
+          'button "Deciding"',
+          'button "Sending back" [pressed]',
+          'button "Only reading"',
+          'textbox "What should change"',
+          'button "Keep reviewing"',
+          'button "Send back"',
+        ],
+      },
+      {
+        id: "only-reading",
+        checkedBy: HARNESS_SPEC,
+        reach: async (page) => {
+          await page.getByRole("button", { name: "Only reading" }).click();
+          await page.getByText("An approver finishes this review.").waitFor();
+        },
+        stops: ['button "Deciding"', 'button "Sending back"', 'button "Only reading" [pressed]'],
+      },
+    ],
+  }),
+  kitPage("review", "Review layout", [], {
+    states: [
+      {
+        id: "deciding",
+        checkedBy: HARNESS_SPEC,
+        floating: ".finish-bar",
+        stops: [...REVIEW_STOPS, ...BAR_STOPS],
+      },
+      {
+        id: "sending-back",
+        checkedBy: HARNESS_SPEC,
+        floating: ".finish-bar",
+        reach: async (page) => {
+          await page.getByRole("button", { name: "Send back" }).click();
+          await page.getByLabel("What should change").waitFor();
+        },
+        stops: [...REVIEW_STOPS, 'textbox "What should change"', ...BAR_STOPS],
+      },
+    ],
+  }),
 ];
 
 export function findState(screenId: string, stateId: string): [Screen, ScreenState] {

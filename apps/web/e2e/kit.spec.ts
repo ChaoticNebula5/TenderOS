@@ -10,7 +10,8 @@ import { SCREENS } from "./support/screens.js";
 const KIT = SCREENS.filter((screen) => screen.id.startsWith("kit-"));
 const pathOf = (id: string) => KIT.find((screen) => screen.id === id)!.path;
 
-// axe asks for 24 px (WCAG 2.2, level AA). Ours is 44, and 36 for a chip.
+// axe asks for 24 px (WCAG 2.2, level AA). Ours is 44, 36 for a chip and 46 for
+// a decision option.
 for (const width of [1440, 380]) {
   test(`every control is as high as DESIGN.md says, at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -25,14 +26,14 @@ for (const width of [1440, 380]) {
             control: `${el.className}: ${el.textContent}`,
             // A slip's title is the button, and all of the slip presses it.
             height: (el.closest(".slip") ?? el).getBoundingClientRect().height,
-            least: el.matches(".chip") ? 36 : 44,
+            least: el.matches(".chip") ? 36 : el.matches(".option") ? 46 : 44,
           })),
         )),
       );
     }
 
-    // Buttons, fields, segments and chips were really there to measure.
-    expect(new Set(heights.map(({ least }) => least))).toEqual(new Set([36, 44]));
+    // Buttons, fields, segments, chips and options were really there to measure.
+    expect(new Set(heights.map(({ least }) => least))).toEqual(new Set([36, 44, 46]));
     expect(heights.length).toBeGreaterThan(40);
     expect(heights.filter(({ height, least }) => height < least - 0.01)).toEqual([]);
   });

@@ -17,7 +17,7 @@ const part = PARTS.find((one) => one.id === id);
 document.title = part ? `${part.name}: components` : "Components";
 
 createRoot(document.getElementById("root")!).render(
-  <main className="kit" data-tenderos-kit="">
+  <main className={part?.wide ? "kit kit--wide" : "kit"} data-tenderos-kit="">
     <h1>{part?.name ?? "Components"}</h1>
     {part ? (
       <part.Page />

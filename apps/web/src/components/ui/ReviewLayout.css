@@ -1,0 +1,81 @@
+/* Review layout (DESIGN.md, "Review layout"). Three columns from 1240px, two
+   from 761, one below. The two widths are constants in DESIGN.md. */
+
+.review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5) var(--space-6);
+  align-items: start;
+  max-width: var(--width-review);
+  margin: 0 auto;
+  padding: 20px var(--page-gutter) 40px;
+}
+
+.review__work {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.review__rail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--rule-2);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+/* The rail goes under the work, in its column. The queue stands beside both, so
+   a long one does not push the rail down. */
+@media (min-width: 761px) {
+  .review--queue {
+    grid-template-columns: 290px minmax(0, 1fr);
+  }
+
+  .review--queue.review--rail {
+    grid-template-rows: auto 1fr;
+  }
+
+  .review--rail > .review__queue {
+    grid-row: 1 / span 2;
+  }
+
+  .review--queue > .review__rail {
+    grid-column: 2;
+  }
+}
+
+/* The rail stays in view beside the work, and scrolls on its own when it is
+   higher than the window has room for above a finish bar. */
+@media (min-width: 1240px) {
+  .review--rail {
+    grid-template-columns: minmax(0, 1fr) 330px;
+  }
+
+  .review--queue.review--rail {
+    grid-template-rows: auto;
+    grid-template-columns: 290px minmax(0, 1fr) 330px;
+  }
+
+  .review--rail > .review__queue {
+    grid-row: 1;
+  }
+
+  .review--queue > .review__rail {
+    grid-column: 3;
+  }
+
+  .review__rail {
+    position: sticky;
+    top: var(--space-4);
+    max-height: calc(100vh - 2 * var(--space-4) - var(--finish-bar-height, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding: var(--space-2);
+  }
+}

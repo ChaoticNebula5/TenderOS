@@ -11,13 +11,27 @@ import {
   NoticePage,
   PillPage,
 } from "./pages";
-import { PaperPage } from "./reviewPages";
+import {
+  FinishPage,
+  OptionPage,
+  PaperPage,
+  ProgressPage,
+  QueuePage,
+  ReviewPage,
+} from "./reviewPages";
 
 // Every gallery page: its address (?part=id) and its heading. Each is also in
 // e2e/support/screens.ts, so the harness checks it; parts.test.ts fails if one
 // is missing there.
+//
+// wide: the page brings its own width and gutters, as a whole screen does.
 
-export const PARTS: readonly { id: string; name: string; Page: ComponentType }[] = [
+export const PARTS: readonly {
+  id: string;
+  name: string;
+  Page: ComponentType;
+  wide?: true;
+}[] = [
   { id: "button", name: "Buttons", Page: ButtonPage },
   { id: "pill", name: "Pills", Page: PillPage },
   { id: "card", name: "Cards", Page: CardPage },
@@ -28,5 +42,10 @@ export const PARTS: readonly { id: string; name: string; Page: ComponentType }[]
   { id: "empty", name: "Empty states", Page: EmptyPage },
   { id: "loading", name: "Loading", Page: LoadingPage },
   { id: "bar", name: "Tally and phase bar", Page: BarPage },
+  { id: "progress", name: "Progress line", Page: ProgressPage },
   { id: "paper", name: "Paper", Page: PaperPage },
+  { id: "queue", name: "Queue", Page: QueuePage },
+  { id: "option", name: "Decision options", Page: OptionPage },
+  { id: "finish", name: "Finish bar", Page: FinishPage, wide: true },
+  { id: "review", name: "Review layout", Page: ReviewPage, wide: true },
 ];

@@ -1,0 +1,48 @@
+/* Finish bar (DESIGN.md, "Finish bar"). The line above it is all that lifts it
+   off the page: only cards and paper carry a shadow. */
+
+.finish-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  border-top: 1px solid var(--rule);
+  background: var(--surface);
+}
+
+/* On a phone, and on one held sideways, it would take too much of the window. */
+@media (max-width: 760px), (max-height: 500px) {
+  .finish-bar {
+    position: static;
+  }
+}
+
+.finish-bar__inner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px var(--space-4);
+  align-items: center;
+  max-width: var(--width-review);
+  margin: 0 auto;
+  padding: var(--space-3) var(--page-gutter);
+}
+
+.finish-bar__words {
+  flex: 1 1 360px;
+  min-width: 0;
+  color: var(--ink-2);
+}
+
+.finish-bar__words > p {
+  margin: 0;
+}
+
+.finish-bar__words b {
+  color: var(--ink);
+}
+
+.finish-bar__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px var(--space-4);
+  align-items: center;
+}
