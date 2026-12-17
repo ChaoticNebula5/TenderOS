@@ -335,7 +335,18 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
+      - run: npm test
       - run: npm run build
+      # The browser tests: the theme, axe, contrast, focus, reduced motion and
+      # the page's Content Security Policy, against a build of their own. The
+      # page's fonts come from Google: with its hosts unreachable the run fails
+      # and says so (e2e/fontsReachable.ts).
+      # The same retries as the e2e job's: --with-deps runs apt itself.
+      - name: Retry apt downloads
+        run: echo 'Acquire::Retries "10";' | sudo tee /etc/apt/apt.conf.d/80-retries
+      - name: Install Chromium for the lockfile's Playwright
+        run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
 
   # Phase 4 plan item 30: the golden-path E2E (apps/web/e2e/golden-path.spec.ts;
   # the frozen full-flow.spec.ts it was copied from was deleted in PR 48) on

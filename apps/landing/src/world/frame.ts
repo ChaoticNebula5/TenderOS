@@ -9,6 +9,7 @@ import { W, W0, W1, measure, pOf, view } from "./layout";
 import { attachPointer, landAll, stepOv } from "./manipulation";
 import { CH, CW, F, clamp, ease, lerp, motion, watchMotion } from "./math";
 import { HF, ctx, drag, els, input, ov, resetStore, rv, scr, theme } from "./store";
+import { watchTheme } from "./theme";
 import { placeThread, resetThread } from "./thread";
 import { placeImpactEdges, placeWires, resetImpactEdges, resetWires } from "./wires";
 import { GATE, NODES, WAVE, nodeOf } from "../data/impact";
@@ -344,6 +345,7 @@ export function startWorld(): () => void {
     if (!signal.aborted) measure();
   });
   attachPointer(signal);
+  watchTheme(signal);
   // reduced motion is followed live; switching it on drops the parallax target, as a page
   // loaded with it on never sets one
   watchMotion(signal, (reduced) => {

@@ -15,21 +15,15 @@ export const els = {
   wires: null as SVGSVGElement | null,
   whereN: null as HTMLElement | null,
   whereT: null as HTMLElement | null,
+  themeBtn: null as HTMLButtonElement | null, // the header's light and dark toggle
   cards: null as HTMLDivElement | null, // #cards: where documents rest
   flying: null as HTMLDivElement | null, // #flying: above all content, for held and thrown pages
   idxBtn: [] as HTMLButtonElement[], // tender analysis index rows, by MAND position
   claimBtn: [] as HTMLButtonElement[], // evidence tracing statements, by CLAIMS index
 };
 
-/** The colour theme; the depth fade depends on it. Set by toggleTheme(). */
+/** The colour theme in use; the depth fade depends on it. Written only by theme.ts. */
 export const theme = { light: false };
-
-/** Switch between the dark (default) and light themes: one attribute on the root, one label. */
-export function toggleTheme(button: HTMLElement) {
-  theme.light = !theme.light;
-  document.documentElement.dataset.theme = theme.light ? "light" : "dark";
-  button.textContent = theme.light ? "Dark" : "Light";
-}
 
 /** Inputs to the arrangement functions. */
 export const ctx = {

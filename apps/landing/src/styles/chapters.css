@@ -35,7 +35,8 @@ h1 i,h2 i{font-style:italic;font-weight:200;color:var(--amber)}
 
 /* the draft: a real sheet of paper in the DOM */
 .sheet{margin-top:20px;background:#F6EFE2;color:#1A150E;border-radius:3px;padding:14px 16px 8px;
-  box-shadow:0 26px 54px -30px rgba(0,0,0,.85),0 0 0 1px rgba(0,0,0,.08);position:relative}
+  box-shadow:var(--sheet-shadow);position:relative}
+.sheet :focus-visible{outline-color:var(--paper-amber)}
 .sheet::before{content:"";position:absolute;left:44px;top:0;bottom:0;width:1px;background:rgba(158,59,43,.22)}
 .sh{font-size:11px;font-weight:600;color:#8A5A2B;padding-bottom:9px;border-bottom:1px solid rgba(26,21,14,.15)}
 .cls{list-style:none}
