@@ -6,13 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AuthProvider } from "../auth/AuthContext";
 import { RequireAuth } from "../auth/RequireAuth";
-import { person } from "../auth/testPeople";
+import { accessTokenOf, person } from "../auth/testPeople";
 import { Login } from "../routes/Login";
 import {
   ApiError,
   LOGOUT_MARKER_KEY,
+  SIGNED_IN_USER_KEY,
+  clearTokens,
   createWorkflowRun,
-  endSessionInThisTab,
   getAccessToken,
   getTender,
   login,
@@ -68,13 +69,16 @@ function stubFetch(answer: (call: Call) => Response | Promise<Response>) {
 
 const callsTo = (path: string) => calls.filter((call) => call.path === path);
 const EXPIRED = json(401, { detail: "Invalid or expired token" });
-const REFRESHED = () => json(200, { access_token: "new-access", token_type: "bearer" });
+// Two tokens of one person: a refresh keeps only the same person's.
+const OLD = accessTokenOf("u1");
+const NEW = accessTokenOf("u1", 1);
+const REFRESHED = () => json(200, { access_token: NEW, token_type: "bearer" });
 // A macrotask: every promise continuation queued so far has run.
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
   calls = [];
-  startSession("old-access");
+  startSession(OLD);
 });
 
 afterEach(() => {
@@ -95,7 +99,7 @@ describe("refresh on a 401", () => {
         await refreshHeld;
         return REFRESHED();
       }
-      return call.headers["Authorization"] === "Bearer new-access"
+      return call.headers["Authorization"] === `Bearer ${NEW}`
         ? json(200, { id: call.path })
         : EXPIRED.clone();
     });
@@ -108,13 +112,13 @@ describe("refresh on a 401", () => {
 
     await expect(both).resolves.toEqual([{ id: "/tenders/a" }, { id: "/tenders/b" }]);
     expect(callsTo("/auth/refresh")).toHaveLength(1);
-    expect(getAccessToken()).toBe("new-access");
+    expect(getAccessToken()).toBe(NEW);
   });
 
   it("a refresh is a POST with the client header, the cookie's credentials and no body", async () => {
     stubFetch((call) => {
       if (call.path === "/auth/refresh") return REFRESHED();
-      return call.headers["Authorization"] === "Bearer new-access"
+      return call.headers["Authorization"] === `Bearer ${NEW}`
         ? json(200, { id: call.path })
         : EXPIRED.clone();
     });
@@ -134,8 +138,7 @@ describe("refresh on a 401", () => {
     const bHeld = new Promise<void>((resolve) => (releaseB = resolve));
     stubFetch(async (call) => {
       if (call.path === "/auth/refresh") return REFRESHED();
-      if (call.headers["Authorization"] === "Bearer new-access")
-        return json(200, { id: call.path });
+      if (call.headers["Authorization"] === `Bearer ${NEW}`) return json(200, { id: call.path });
       // b's first attempt is answered only after a has refreshed and retried.
       if (call.path === "/tenders/b") await bHeld;
       return EXPIRED.clone();
@@ -167,7 +170,7 @@ describe("refresh on a 401", () => {
   it("an idempotent POST is retried with the same Idempotency-Key and the new token", async () => {
     stubFetch((call) => {
       if (call.path === "/auth/refresh") return REFRESHED();
-      return call.headers["Authorization"] === "Bearer new-access"
+      return call.headers["Authorization"] === `Bearer ${NEW}`
         ? json(202, { id: "run-1" })
         : EXPIRED.clone();
     });
@@ -179,15 +182,15 @@ describe("refresh on a 401", () => {
     expect(attempts.map((call) => call.method)).toEqual(["POST", "POST"]);
     expect(attempts.map((call) => call.headers["Idempotency-Key"])).toEqual(["key-123", "key-123"]);
     expect(attempts.map((call) => call.headers["Authorization"])).toEqual([
-      "Bearer old-access",
-      "Bearer new-access",
+      `Bearer ${OLD}`,
+      `Bearer ${NEW}`,
     ]);
   });
 
   it("an SSE ticket mint that gets a 401 goes through the same refresh", async () => {
     stubFetch((call) => {
       if (call.path === "/auth/refresh") return REFRESHED();
-      return call.headers["Authorization"] === "Bearer new-access"
+      return call.headers["Authorization"] === `Bearer ${NEW}`
         ? json(200, { ticket: "t-1", expires_in_seconds: 30 })
         : EXPIRED.clone();
     });
@@ -211,7 +214,7 @@ describe("refresh on a 401", () => {
 
     expect((error as ApiError).status).toBe(401);
     expect(callsTo("/tenders/a")).toHaveLength(1);
-    expect(getAccessToken()).toBe("old-access");
+    expect(getAccessToken()).toBe(OLD);
     expect(expired).not.toHaveBeenCalled();
   });
 
@@ -231,7 +234,7 @@ describe("refresh on a 401", () => {
     expect((error as ApiError).status).toBe(401);
     expect(callsTo("/auth/refresh")).toHaveLength(1);
     expect(callsTo("/tenders/a")).toHaveLength(1);
-    expect(getAccessToken()).toBe("old-access");
+    expect(getAccessToken()).toBe(OLD);
     expect(expired).not.toHaveBeenCalled();
   });
 
@@ -247,7 +250,7 @@ describe("refresh on a 401", () => {
         await refreshHeld;
         return REFRESHED();
       }
-      return call.headers["Authorization"] === "Bearer new-access"
+      return call.headers["Authorization"] === `Bearer ${NEW}`
         ? json(200, { id: call.path })
         : EXPIRED.clone();
     });
@@ -264,7 +267,7 @@ describe("refresh on a 401", () => {
 
   it.each<[string, () => void]>([
     ["sets the log out marker", () => localStorage.setItem(LOGOUT_MARKER_KEY, "now")],
-    ["signs this tab out", () => endSessionInThisTab()],
+    ["signs this tab out", () => clearTokens()],
   ])(
     "a refresh answer is dropped when another tab %s while it is in flight",
     async (_name, otherTab) => {
@@ -275,7 +278,7 @@ describe("refresh on a 401", () => {
           await refreshHeld;
           return REFRESHED();
         }
-        return call.headers["Authorization"] === "Bearer new-access"
+        return call.headers["Authorization"] === `Bearer ${NEW}`
           ? json(200, { id: call.path })
           : EXPIRED.clone();
       });
@@ -286,7 +289,7 @@ describe("refresh on a 401", () => {
       releaseRefresh();
 
       expect(((await request) as ApiError).status).toBe(401);
-      expect(getAccessToken()).not.toBe("new-access");
+      expect(getAccessToken()).not.toBe(NEW);
       expect(callsTo("/tenders/a")).toHaveLength(1);
     },
   );
@@ -301,33 +304,35 @@ describe("refresh on a 401", () => {
 });
 
 describe("where the tokens are kept", () => {
-  it("no code path writes a token to localStorage: only the log out marker", async () => {
-    const writes: [Storage, string][] = [];
+  it("no code path writes a token to localStorage: only who signed in and the log out marker", async () => {
+    const signedIn = accessTokenOf("u1", 2);
+    const writes: [Storage, string, string][] = [];
     const original = Storage.prototype.setItem;
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (
       this: Storage,
       key: string,
       value: string,
     ) {
-      writes.push([this, key]);
+      writes.push([this, key, value]);
       original.call(this, key, value);
     });
     stubFetch((call) => {
-      if (call.path === "/auth/login") return json(200, { access_token: "login-access" });
+      if (call.path === "/auth/login") return json(200, { access_token: signedIn });
       if (call.path === "/auth/refresh") return REFRESHED();
       if (call.path === "/auth/logout") return new Response(null, { status: 204 });
-      return call.headers["Authorization"] === "Bearer new-access"
+      return call.headers["Authorization"] === `Bearer ${NEW}`
         ? json(200, { id: call.path })
         : EXPIRED.clone();
     });
 
     startSession((await login({ email: "a@example.com", password: "x" })).access_token);
-    sessionStorage.setItem("tenderos_access_token", "expired-access");
+    sessionStorage.setItem("tenderos_access_token", OLD);
     await getTender("a");
     await logout();
 
-    const toLocal = writes.filter(([storage]) => storage === localStorage).map(([, key]) => key);
-    expect(toLocal).toEqual([LOGOUT_MARKER_KEY]);
+    const toLocal = writes.filter(([storage]) => storage === localStorage);
+    expect(toLocal.map(([, key]) => key)).toEqual([SIGNED_IN_USER_KEY, LOGOUT_MARKER_KEY]);
+    expect(toLocal[0][2]).toBe("u1");
     expect(writes.some(([storage]) => storage === sessionStorage)).toBe(true);
   });
 
@@ -346,13 +351,13 @@ describe("where the tokens are kept", () => {
     localStorage.setItem(LOGOUT_MARKER_KEY, "2026-11-13T10:00:00Z");
     stubFetch((call) => {
       if (call.path === "/auth/refresh") return REFRESHED();
-      return call.headers["Authorization"] === "Bearer new-access"
+      return call.headers["Authorization"] === `Bearer ${NEW}`
         ? json(200, { id: call.path })
         : EXPIRED.clone();
     });
 
     startSession("signed-in-again");
-    sessionStorage.setItem("tenderos_access_token", "expired-access");
+    sessionStorage.setItem("tenderos_access_token", OLD);
 
     expect(localStorage.getItem(LOGOUT_MARKER_KEY)).toBeNull();
     await expect(getTender("a")).resolves.toEqual({ id: "/tenders/a" });
@@ -394,7 +399,7 @@ describe("start-up with no access token in this tab", () => {
     stubFetch((call) => {
       if (call.path === "/auth/refresh") return REFRESHED();
       if (call.path === "/auth/me") {
-        return call.headers["Authorization"] === "Bearer new-access"
+        return call.headers["Authorization"] === `Bearer ${NEW}`
           ? json(200, MEMBER)
           : EXPIRED.clone();
       }
@@ -405,7 +410,7 @@ describe("start-up with no access token in this tab", () => {
 
     expect(await screen.findByText("signed in at /tenders/t1")).toBeInTheDocument();
     expect(calls.map((call) => call.path)).toEqual(["/auth/refresh", "/auth/me"]);
-    expect(getAccessToken()).toBe("new-access");
+    expect(getAccessToken()).toBe(NEW);
   });
 
   it("with no live cookie (the refresh is 401) shows the login screen without asking /auth/me", async () => {

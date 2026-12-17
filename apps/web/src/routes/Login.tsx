@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
-import { login, register, startSession } from "../api/client";
+import { login, register, signedOutForSomeoneElse, startSession } from "../api/client";
 import { formatErrorDetail } from "../api/formatErrorDetail";
 import { useAuth } from "../auth/useAuth";
 import { Button } from "../components/ui/Button";
@@ -88,6 +88,12 @@ export function Login() {
     <div className="page">
       <main className="old-density login">
         <h1 className="wordmark wordmark--title">TenderOS</h1>
+        {/* Read from the tab, so a reload still says it. It does not say who. */}
+        {signedOutForSomeoneElse() && (
+          <Notice variant="info" status>
+            You were signed out of this tab because someone else signed in on this browser.
+          </Notice>
+        )}
         <div className="action-row login__modes">
           <Button
             variant="quiet"

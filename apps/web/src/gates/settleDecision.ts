@@ -14,7 +14,8 @@ import { retryTransient } from "../api/retryTransient";
 // Every attempt and every read takes the token this tab has at that moment, and
 // somebody else may have signed in on it since. So each is made only while the
 // sender is the one signed in. If not, the work ends with null, and there is
-// nothing to tell anybody.
+// nothing to tell anybody. The client keeps the same rule inside one request,
+// when it sends it a second time after a refresh.
 
 // Who pressed the button. stop: what kept their decisions has gone.
 export interface Sender {

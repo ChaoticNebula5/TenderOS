@@ -3,9 +3,11 @@ import type { ReactNode } from "react";
 import {
   ApiError,
   LOGOUT_MARKER_KEY,
+  SIGNED_IN_USER_KEY,
   clearTokens,
   currentSession,
-  endSessionInThisTab,
+  currentUserId,
+  endIfSomeoneElseSignedIn,
   getAccessToken,
   isLoggingOut,
   logout as endSession,
@@ -15,6 +17,7 @@ import {
   restoreSession,
   setForbiddenHandler,
   setSessionExpiredHandler,
+  signedOutForSomeoneElse,
 } from "../api/client";
 import type { MeResponse } from "../api/client";
 import { retryTransient } from "../api/retryTransient";
@@ -61,6 +64,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    // This tab was signed out because somebody else signed in: before this
+    // load, or while the browser had put the tab to sleep and it heard nothing.
+    // Restoring would sign that person in here, so it waits for a sign-in.
+    if (signedOutForSomeoneElse() || endIfSomeoneElseSignedIn()) {
+      setLoggedOut(true);
+      setMeResponse(null);
+      return;
+    }
+
+    // Signed in over somebody this tab was still showing (the login form was
+    // sent while the tab was being restored): their screens go at once, and not
+    // when /auth/me answers, because what they send is already the new person's.
+    const userId = currentUserId();
+    setMeResponse((last) => (last && last.user.id !== userId ? undefined : last));
+
+    // The session this read belongs to. Once it has ended, nothing more is
+    // asked for it and no answer of it is used: whatever ended it has already
+    // said what the screen shows.
+    const session = currentSession();
+    const ended = () => session !== currentSession();
+    const ask = <T,>(read: () => Promise<T>) =>
+      retryTransient(() => {
+        if (ended()) throw new ApiError(401, null);
+        return read();
+      });
+
     // No access token in this tab (a new tab, or a tab whose token was
     // cleared): the refresh cookie, if the browser holds a live one, gets a
     // new access token. A 401 is no session; a network failure or a 5xx,
@@ -68,9 +97,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // screen, as a failed /auth/me below does.
     if (!getAccessToken()) {
       try {
-        await retryTransient(() => restoreSession());
+        await ask(restoreSession);
       } catch {
-        setMeResponse(null);
+        if (!ended()) setMeResponse(null);
         return;
       }
     }
@@ -84,11 +113,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // 'already logged in' guard drops the user's original destination"),
       // which is what made a single transient failure look identical to a
       // real session rejection to every consumer of meResponse.
-      setMeResponse(await retryTransient(() => me()));
+      const answer = await ask(me);
+      if (ended()) return;
+      setMeResponse(answer);
       setLoggedOut(false);
       lastRead.current = Date.now();
       lastForbiddenRead.current = null;
     } catch (err) {
+      if (ended()) return;
       // Only a real auth rejection (401/403) means the token itself is
       // bad - clear it and treat as logged out. Any other failure
       // (network drop, a 500), now only reached after retryTransient's
@@ -126,10 +158,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // tokens; nulling meResponse makes RequireAuth redirect to /login with
   // the current location as `from`, so the user returns to it. Not while
   // logout() runs: a screen polling during its wait lands here too, and that
-  // is a deliberate log out, with no page to return to (plan item 39).
+  // is a deliberate log out, with no page to return to (plan item 39). Nor when
+  // somebody else signed in: the next person on this tab may not be this one.
   useEffect(() => {
     setSessionExpiredHandler(() => {
-      setLoggedOut(isLoggingOut());
+      setLoggedOut(isLoggingOut() || signedOutForSomeoneElse());
       setMeResponse(null);
     });
     return () => setSessionExpiredHandler(null);
@@ -140,10 +173,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // until theirs expired. The `storage` event fires only in the OTHER tabs,
   // and only when the marker is set; its removal (newValue null) and a
   // localStorage.clear() (key null) mean nothing here.
+  //
+  // A sign-in in another tab comes the same way. If it is another person's, it
+  // ends the session here, through the handler above.
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
+      if (event.key === SIGNED_IN_USER_KEY) endIfSomeoneElseSignedIn();
       if (event.key !== LOGOUT_MARKER_KEY || event.newValue === null) return;
-      endSessionInThisTab();
+      clearTokens();
       setLoggedOut(true);
       setMeResponse(null);
     };

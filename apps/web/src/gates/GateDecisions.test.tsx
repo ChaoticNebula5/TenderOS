@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { UserEvent } from "@testing-library/user-event";
 import { useState } from "react";
@@ -10,7 +10,7 @@ import { AuthProvider } from "../auth/AuthContext";
 import { accessTokenOf, membership, person } from "../auth/testPeople";
 import { useAuth } from "../auth/useAuth";
 import { GateDecisionPanel } from "../components/GateDecisionPanel";
-import { expectBusy } from "../components/ui/testBusy";
+import { expectBusy, expectFree } from "../components/ui/testBusy";
 import { AppShell, PageContent } from "../shell/AppShell";
 import { TenderLayout } from "../shell/TenderLayout";
 import { ME, decidedGate, decider, noConnection, openGate, refusal } from "./testGates";
@@ -640,8 +640,24 @@ describe("the organisation and the session", () => {
     await act(async () => signedOut());
   });
 
+  it("sends nothing on a press while the token is not that of the person on the screen", async () => {
+    await open();
+    apiClient.startSession(accessTokenOf(BO.user.id));
+    const approve = screen.getByRole("button", { name: "Approve" });
+    fireEvent.click(approve);
+    // Not even for a moment does it look as if it were being sent.
+    expectFree(approve);
+    await nothingLeft();
+    expect(decideGate).not.toHaveBeenCalled();
+    expect(asked).toEqual([]);
+    expectFree(approve);
+  });
+
   const isBo = () => screen.queryByRole("button", { name: /account: Bo Other$/ }) !== null;
-  // Coming back to the window after a minute reads who is signed in.
+  // Coming back to the window after a minute reads who is signed in. The client
+  // no longer lets that be somebody else (auth/someoneElse.test.tsx); made to
+  // here, it changes the person with no login page between, which is the hardest
+  // case for what the store keeps.
   const turnsOutToBeBo = async () => {
     vi.mocked(apiClient.me).mockResolvedValue(BO);
     const now = Date.now();

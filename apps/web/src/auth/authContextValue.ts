@@ -14,9 +14,10 @@ export interface AuthState {
   selectOrganization: (organizationId: string) => void;
   refresh: () => Promise<void>;
   logout: () => Promise<void>;
-  // True when the session ended because the user chose to log out, until the
-  // next successful sign-in. RequireAuth reads it: an expired session returns
-  // to its page after logging in, a deliberate log out starts afresh.
+  // True when the session ended because the user chose to log out, or because
+  // somebody else signed in on this browser, until the next successful sign-in.
+  // RequireAuth reads it: an expired session returns to its page after logging
+  // in, these two start afresh.
   loggedOut: boolean;
 }
 

@@ -23,8 +23,8 @@ import type { DecisionBody, DecisionEnd, Sender } from "./settleDecision";
 // decided, and React builds it again there. So panels say which review they
 // show, and only a review that no panel shows has an ending to tell elsewhere.
 //
-// All of it is one person's. When they sign out, or the tab turns out to be
-// somebody else's, what is still being sent stops and the rest is forgotten.
+// All of it is one person's. When their session ends, what is still being sent
+// stops and the rest is forgotten.
 
 export interface Held {
   gate: GateResponse;
@@ -113,10 +113,10 @@ export function useDecisionStore(): DecisionStore {
     (gate, tenderId, body) => {
       const last = now.current.get(gate.gate_id);
       if (last && (last.end === null || last.checking)) return;
-      // Nobody: they are signing out.
-      const userId = currentUserId();
-      if (userId === null) return;
-      const sender = { userId, stop: work.current.signal };
+      // It goes out as the person on the screen, or not at all. The token is not
+      // theirs only when there is none: they are signing out.
+      if (myId === null || currentUserId() !== myId) return;
+      const sender = { userId: myId, stop: work.current.signal };
       const again = last && JSON.stringify(last.body) === JSON.stringify(body);
       const key = again ? last.key : crypto.randomUUID();
       const rest = { end: null, checking: false, seen: false };
@@ -124,7 +124,7 @@ export function useDecisionStore(): DecisionStore {
       put(gate.gate_id, sent);
       void settle(gate.gate_id, sent, settleDecision(gate.gate_id, body, key, sender));
     },
-    [put, settle],
+    [myId, put, settle],
   );
 
   const checkAgain = useCallback(

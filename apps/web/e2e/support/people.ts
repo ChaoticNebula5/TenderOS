@@ -54,6 +54,23 @@ export async function registerPerson(
   return { email, token, organizationId };
 }
 
+// Signs a registered person in to this browser without a page of the app: its
+// cookie is theirs from here on, and no open tab has been told.
+export async function logInUnseen(context: BrowserContext, email: string): Promise<void> {
+  const response = await context.request.post("/api/auth/login", {
+    headers: { "X-TenderOS-Client": "web" },
+    data: { email, password: TEST_USER_PHRASE },
+  });
+  await answered(response, "Logging in");
+}
+
+// Signs them in on the login page this tab shows.
+export async function logInOn(page: Page, email: string): Promise<void> {
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(TEST_USER_PHRASE);
+  await page.locator("form").getByRole("button", { name: "Log in" }).click();
+}
+
 export type SignedInAs = "one organisation" | "two organisations";
 
 // Signs a new person in to this browser context, for harness.spec.ts: Asha

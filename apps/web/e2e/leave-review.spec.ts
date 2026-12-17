@@ -1,72 +1,17 @@
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import type { Locator, Page, Route } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 
+import { DECISION, approve, gatesOf, panel, startBid, waitForReview } from "./support/bid.js";
 import { expect, test } from "./support/harnessTest.js";
 import { addPerson, registerPerson } from "./support/people.js";
-import {
-  isLiveProviderRun,
-  newestRun,
-  runSnapshot,
-  runWaitLimits,
-  waitForRunGate,
-} from "./support/runWait.js";
-import type { GateRow, RunRow, TaskRow } from "./support/runWait.js";
+import { isLiveProviderRun } from "./support/runWait.js";
 
 // How a review's decision ends for the person who made it, whatever happened
 // on the way (src/gates/): they left the page, somebody else was first, their
 // role may not decide, or no answer came back. One bid on the fake stack,
 // through its first three reviews, with three people.
 
-const SYNTHETIC_DIR = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../../../data/synthetic/tender_a",
-);
-const DOCUMENTS = [
-  "rfp.pdf",
-  "amendment_1.pdf",
-  "technical_annexure.docx",
-  "pricing_schedule_1.xlsx",
-  "pricing_schedule_2.xlsx",
-];
-const DECISION = /\/api\/gates\/[^/]+\/decision$/;
 const STREAM = /\/events\/stream/;
 
-type Gate = GateRow & {
-  decided_by_name: string | null;
-  decision_payload: { notes?: string | null } | null;
-};
-
-async function apiGet<T>(page: Page, at: string): Promise<T> {
-  const token = await page.evaluate(() => sessionStorage.getItem("tenderos_access_token"));
-  const response = await page.request.get(`/api${at}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  expect(response.ok(), `a read answered ${response.status()}`).toBe(true);
-  return (await response.json()) as T;
-}
-
-async function gatesOf(page: Page, tenderId: string): Promise<Gate[]> {
-  const run = newestRun(await apiGet<RunRow[]>(page, `/tenders/${tenderId}/workflow-runs`))!;
-  return apiGet<Gate[]>(page, `/workflow-runs/${run.id}/gates`);
-}
-
-async function waitForReview(page: Page, tenderId: string, type: string): Promise<void> {
-  const read = async () => {
-    const run = newestRun(await apiGet<RunRow[]>(page, `/tenders/${tenderId}/workflow-runs`));
-    if (run === null) return runSnapshot(null, [], [], type);
-    const tasks = await apiGet<TaskRow[]>(page, `/workflow-runs/${run.id}/tasks`);
-    return runSnapshot(run, tasks, await gatesOf(page, tenderId), type);
-  };
-  await waitForRunGate(read, type, runWaitLimits(isLiveProviderRun(process.env)), {
-    now: () => Date.now(),
-    sleep: (ms) => page.waitForTimeout(ms),
-  });
-}
-
-const panel = (page: Page, heading: string): Locator =>
-  page.getByRole("heading", { name: heading }).locator("xpath=following-sibling::section[1]");
-const approve = (review: Locator) => review.getByRole("button", { name: "Approve" });
 const line = (page: Page) => page.getByRole("region", { name: "How your decision ended" });
 const goHome = async (page: Page) => {
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Home" }).click();
@@ -84,39 +29,6 @@ async function holdDecisions(page: Page) {
     await route.continue();
   });
   return { letGo, sent: () => sent };
-}
-
-async function startBid(page: Page): Promise<{ name: string; tenderId: string }> {
-  const name = `Kaveri Metro signalling ${Date.now()}`;
-  await page.goto("/tenders/new");
-  await page.getByLabel("Name", { exact: true }).fill(name);
-  await page.getByRole("button", { name: "Create bid" }).click();
-  await page.getByRole("link", { name }).click();
-  await expect(page).toHaveURL(/\/tenders\/[0-9a-f-]{36}$/);
-  const tenderId = page.url().split("/tenders/")[1];
-
-  const rows = page.locator("table").first().locator("tbody tr");
-  for (const [i, file] of DOCUMENTS.entries()) {
-    await page.locator('input[type="file"]').first().setInputFiles(path.join(SYNTHETIC_DIR, file));
-    await expect(rows).toHaveCount(i + 1, { timeout: 30_000 });
-  }
-  await expect
-    .poll(
-      async () => {
-        await page.reload();
-        await page.waitForLoadState("networkidle");
-        return rows.locator("td:nth-child(3)").allTextContents();
-      },
-      { timeout: 300_000, intervals: [2_000], message: "every document parsed" },
-    )
-    .toEqual(DOCUMENTS.map(() => "parsed"));
-
-  const started = page.waitForResponse(
-    (r) => r.request().method() === "POST" && r.url().endsWith("/workflow-runs"),
-  );
-  await page.getByRole("button", { name: "Start processing" }).click();
-  expect((await started).ok()).toBe(true);
-  return { name, tenderId };
 }
 
 test("a person always learns how their decision on a review ended", async ({ page, trap }) => {
