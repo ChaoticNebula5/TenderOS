@@ -22,7 +22,9 @@ const faintest = (page: Page) =>
 async function expectTheme(page: Page, theme: "light" | "dark", chosen: boolean) {
   const light = theme === "light";
   await expect.poll(() => ground(page)).toBe(light ? LIGHT : DARK);
-  await expect(toggle(page)).toHaveText(light ? "Dark" : "Light");
+  await expect(toggle(page)).toHaveAccessibleName(`Switch to ${light ? "dark" : "light"} theme`);
+  // The moon is one line; the sun has a disc and eight rays.
+  await expect(toggle(page).locator("path")).toHaveAttribute("d", light ? /^M[^M]+$/ : /^(M[^M]+){9}$/);
   expect(await page.locator("html").getAttribute("data-theme")).toBe(chosen ? theme : null);
   // The farthest document on the overview is dimmed less in light than in dark.
   await expect.poll(() => faintest(page)).toBeCloseTo(light ? 0.69 : 0.44, 1);

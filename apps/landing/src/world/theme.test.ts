@@ -43,16 +43,27 @@ beforeEach(() => {
 async function start() {
   vi.resetModules();
   const { els, theme } = await import("./store");
-  const { toggleTheme, toggleWord, watchTheme } = await import("./theme");
-  const button = { textContent: toggleWord() };
-  els.themeBtn = button as HTMLButtonElement;
+  const { toggleFace, toggleTheme, watchTheme } = await import("./theme");
+  // As Header.tsx draws the button, once.
+  const drawn = { ...toggleFace() };
+  els.themeBtn = {
+    setAttribute: (name: string, value: string) => name === "aria-label" && (drawn.name = value),
+  } as unknown as HTMLButtonElement;
+  els.themeIcon = {
+    setAttribute: (name: string, value: string) => name === "d" && (drawn.icon = value),
+  } as unknown as SVGPathElement;
   const world = new AbortController();
   watchTheme(world.signal);
   return {
     toggleTheme,
     stop: () => world.abort(),
-    /** What the page shows: the attribute, the world's flag and the button's word. */
-    shown: () => ({ attribute, light: theme.light, word: button.textContent }),
+    /** What the page shows: the attribute, the world's flag, and the toggle's icon and name. */
+    shown: () => ({
+      attribute,
+      light: theme.light,
+      // The moon is one line; the sun has a disc and eight rays.
+      toggle: `${{ 1: "moon", 9: "sun" }[drawn.icon.split("M").length - 1]}: ${drawn.name}`,
+    }),
   };
 }
 
@@ -70,10 +81,12 @@ function fromAnotherTab(key: string | null, value: string | null) {
 }
 
 const KEY = "tenderos.theme";
-const SYSTEM_LIGHT = { attribute: null, light: true, word: "Dark" };
-const SYSTEM_DARK = { attribute: null, light: false, word: "Light" };
-const CHOSE_LIGHT = { attribute: "light", light: true, word: "Dark" };
-const CHOSE_DARK = { attribute: "dark", light: false, word: "Light" };
+const TO_DARK = "moon: Switch to dark theme";
+const TO_LIGHT = "sun: Switch to light theme";
+const SYSTEM_LIGHT = { attribute: null, light: true, toggle: TO_DARK };
+const SYSTEM_DARK = { attribute: null, light: false, toggle: TO_LIGHT };
+const CHOSE_LIGHT = { attribute: "light", light: true, toggle: TO_DARK };
+const CHOSE_DARK = { attribute: "dark", light: false, toggle: TO_LIGHT };
 
 describe("with no choice", () => {
   it.each([

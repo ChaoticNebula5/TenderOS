@@ -16,6 +16,7 @@ export const els = {
   whereN: null as HTMLElement | null,
   whereT: null as HTMLElement | null,
   themeBtn: null as HTMLButtonElement | null, // the header's light and dark toggle
+  themeIcon: null as SVGPathElement | null, // its moon or sun
   cards: null as HTMLDivElement | null, // #cards: where documents rest
   flying: null as HTMLDivElement | null, // #flying: above all content, for held and thrown pages
   idxBtn: [] as HTMLButtonElement[], // tender analysis index rows, by MAND position

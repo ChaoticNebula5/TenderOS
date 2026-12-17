@@ -136,13 +136,16 @@ export async function goTo(page: Page, chapter: Chapter, end = false): Promise<v
   await settle(page);
 }
 
-/** A colour, what it belongs to, and the boxes on screen it is drawn in. */
-export type Drawn = { name: string; colour: string; min: number; boxes: number[][] };
+/**
+ * A colour, what it belongs to, and the boxes on screen it is drawn in. `share` is how
+ * much of the boxes may fall short of `min`: 5 percent unless it says otherwise.
+ */
+export type Drawn = { name: string; colour: string; min: number; boxes: number[][]; share?: number };
 
 /**
  * Each colour under its minimum contrast with the pixels behind it. `hide` is a style
  * that makes the colours themselves invisible while the picture is taken. The lowest 5
- * percent of the pixels decide, so a 1 px line through a text does not.
+ * percent of the pixels are let off, so a 1 px line through a text does not decide.
  */
 export async function faint(page: Page, drawn: Drawn[], hide: string): Promise<string[]> {
   // A constructed sheet, which the page's policy allows; a <style> tag it would refuse.
@@ -175,7 +178,7 @@ export async function faint(page: Page, drawn: Drawn[], hide: string): Promise<s
         });
         return 0.2126 * r + 0.7152 * g + 0.0722 * b;
       };
-      return (drawn as Drawn[]).flatMap(({ name, colour, min, boxes }) => {
+      return (drawn as Drawn[]).flatMap(({ name, colour, min, boxes, share = 0.05 }) => {
         const own = luminance((colour.match(/[\d.]+/g) ?? []).map(Number));
         const ratios: number[] = [];
         for (const [x, y, width, height] of boxes) {
@@ -191,7 +194,7 @@ export async function faint(page: Page, drawn: Drawn[], hide: string): Promise<s
           }
         }
         ratios.sort((a, b) => a - b);
-        const low = ratios[Math.floor(ratios.length * 0.05)];
+        const low = ratios[Math.floor(ratios.length * share)];
         return low < min ? [`${name}: ${low.toFixed(2)}, needs ${min}`] : [];
       });
     },

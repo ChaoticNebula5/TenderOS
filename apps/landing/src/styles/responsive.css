@@ -14,7 +14,7 @@
   :root{--colw:100%}
   .scrim{display:none}
   #where{display:none}
-  header nav a{display:none}
+  header nav{display:none}
   .ch{align-items:flex-end;padding:56vh 0 0}
   .pin{padding:0}
   .stick{align-items:flex-end;padding:56vh 0 0}

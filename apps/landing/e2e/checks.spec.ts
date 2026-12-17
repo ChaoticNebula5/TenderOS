@@ -1,10 +1,11 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { CHAPTERS, SIZES, THEMES, expect, faint, goTo, ground, open, settle, test, toggle } from "./support.ts";
 import type { Chapter, Drawn } from "./support.ts";
 
 // The page in both themes at 1440 and 380 px, in every chapter: axe, the contrast of
-// its text against the pixels behind it, the keyboard, and reduced motion.
+// its text against the pixels behind it, the keyboard, the header's theme button, and
+// reduced motion.
 
 const WCAG = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"];
 const HIDE_TEXT =
@@ -56,7 +57,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
           [...document.querySelectorAll<HTMLElement>("a[href], button")]
             .filter((el) => el.offsetParent !== null || el.closest("header"))
             .filter((el) => el.getClientRects().length > 0)
-            .map((el) => (el.textContent ?? "").trim()),
+            .map((el) => el.ariaLabel ?? (el.textContent ?? "").trim()),
         );
         const reached: string[] = [];
         const found: string[] = [];
@@ -78,6 +79,51 @@ for (const [size, viewport] of Object.entries(SIZES)) {
         }
         expect(reached).toEqual(controls);
         expect(found).toEqual([]);
+      });
+
+      test("the theme button is an icon of its own, apart from the links", async ({ page }) => {
+        await open(page);
+        const button = toggle(page);
+        await expect(button).toHaveRole("button");
+        // The header's last item, and no part of its navigation.
+        expect(await button.evaluate((el) => el.matches("header > :last-child"))).toBe(true);
+        expect(await button.evaluate((el) => el.closest("nav"))).toBeNull();
+
+        const box = await boxOf(button);
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        // It reaches into the header's padding: the header is no taller for it.
+        const header = await boxOf(page.locator("header"));
+        expect(header.height).toBe(59);
+        expect(box.y).toBeGreaterThanOrEqual(header.y);
+        expect(box.y + box.height).toBeLessThanOrEqual(header.y + header.height);
+        await expect(button).toHaveCSS("border-style", "none");
+        await expect(button).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+
+        const icon = await boxOf(button.locator("svg"));
+        const links = page.getByRole("navigation").getByRole("link");
+        if (size === "380") {
+          // No empty navigation is left for a screen reader to announce.
+          await expect(page.getByRole("navigation")).toHaveCount(0);
+        } else {
+          const [evidence, impact] = [await boxOf(links.nth(1)), await boxOf(links.nth(2))];
+          const betweenLinks = impact.x - (evidence.x + evidence.width);
+          expect(icon.x - (impact.x + impact.width)).toBeGreaterThan(2 * betweenLinks);
+          const rule = theme === "light" ? "rgba(30, 25, 19, 0.13)" : "rgba(243, 236, 225, 0.14)";
+          await expect(page.getByRole("navigation")).toHaveCSS("border-right", `1px solid ${rule}`);
+        }
+
+        // Its own pixels against the header's ground: a thin line covers little of its box.
+        const ink = async (state: string): Promise<string[]> => {
+          const colour = await ground(page);
+          const boxes = [[icon.x, icon.y, icon.width, icon.height]];
+          return faint(page, [{ name: `the icon ${state}`, colour, min: 3, boxes, share: 0.95 }], "");
+        };
+        expect(await ink("at rest")).toEqual([]);
+        await button.hover();
+        expect(await ink("under the pointer")).toEqual([]);
+        // The amber the links turn under the pointer.
+        await expect(button).toHaveCSS("color", theme === "light" ? "rgb(133, 86, 32)" : "rgb(201, 138, 71)");
       });
     });
   }
@@ -107,6 +153,12 @@ test("with motion allowed the documents turn, so the stillness above is not a fr
   await open(page);
   expect(await moves(page)).toBe(true);
 });
+
+async function boxOf(part: Locator) {
+  const box = await part.boundingBox();
+  if (!box) throw new Error("not on the page");
+  return box;
+}
 
 /** Whether the page goes on moving once a chapter has settled (a glow takes 0.45 s to go). */
 async function moves(page: Page): Promise<boolean> {
@@ -206,7 +258,7 @@ function ringOnScreen(page: Page): Promise<(Drawn & { outline: string; where: st
       [right - width, top, width, bottom - top],
     ];
     return {
-      name: (el.textContent ?? "").trim(),
+      name: el.ariaLabel ?? (el.textContent ?? "").trim(),
       colour: style.outlineColor,
       outline: `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`,
       min: 3,

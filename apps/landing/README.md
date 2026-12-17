@@ -6,8 +6,9 @@ sphere, a helix, an eligibility board, an evidence wall with a traced thread, a 
 and a submission stack you can throw pages from.
 
 It is a port of `reference/tenderos-v3.html`, a working single-file version of the page. That file
-is the specification for layout, copy, motion and interaction, but no longer for colour: its light
-theme and its dark default were replaced (see "Theme").
+is the specification for layout, copy, motion and interaction, but no longer for colour or for the
+header's theme button: its light theme, its dark default and the button's word were replaced (see
+"Theme").
 
 ## Run, build, check
 
@@ -41,6 +42,10 @@ and stores that choice in the browser under `tenderos.theme`, the key the web ap
 shares storage only within one origin, so one choice serves both only if they are served from the
 same one. `public/theme-boot.js` applies a stored choice before the first paint; it is a copy of the
 web app's file.
+
+The button is an icon: a moon in light, a sun in dark. Its accessible name says what it does ("Switch
+to dark theme"). It stands outside the header's `<nav>`, because it is not a link. `src/world/theme.ts`
+holds both drawings and keeps the icon and the name in step.
 
 Light takes its colours from the web app's tokens (`apps/web/src/styles/tokens.css`). Dark is this
 page's own palette. `src/styles/tokens.test.ts` fails if light drifts from the app. The documents
