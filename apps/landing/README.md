@@ -6,7 +6,9 @@ sphere, a helix, an eligibility board, an evidence wall with a traced thread, a 
 and a submission stack you can throw pages from.
 
 It is a port of `reference/tenderos-v3.html`, a working single-file version of the page. That file
-is the specification for layout, copy, motion and interaction.
+is the specification for layout, copy, motion and interaction, but no longer for colour or for the
+header's theme button: its light theme, its dark default and the button's word were replaced (see
+"Theme").
 
 ## Run, build, check
 
@@ -17,11 +19,46 @@ npm run build        # type-check, then production build to dist/
 npm run preview      # serve dist/ (use this for any performance measurement)
 npm run lint
 npm run typecheck
+npm test             # unit tests: the colours and their contrast, the theme's rules
+npm run test:e2e     # browser tests against a fresh production build
 ```
 
-There is no automated test suite in this app. Each phase was verified with a scripted browser
-harness (Playwright over the Chrome DevTools Protocol) against the production build; the method and
+The browser tests need Playwright's Chromium once (`npx playwright install chromium`) and port 4173
+free. They run axe in every chapter, in both themes at 1440 and 380 px; measure the contrast of all
+text against the pixels really drawn behind it, which axe cannot decide here because the document
+world lies behind every text; and check the keyboard's focus ring, reduced motion, the theme and the
+page's Content Security Policy.
+
+The page takes its fonts from Google, and so do the browser tests. If Google's font hosts are slow
+or unreachable the run fails and says so, instead of judging a page drawn in a fallback font.
+
+The page was first built in phases, each verified with a scripted browser harness; the method and
 results are in `docs/landing-v3-v1-report.md` to `docs/landing-v3-v6-report.md`.
+
+## Theme
+
+The page follows the system's light or dark setting. The header's button switches to the other theme
+and stores that choice in the browser under `tenderos.theme`, the key the web app uses. A browser
+shares storage only within one origin, so one choice serves both only if they are served from the
+same one. `public/theme-boot.js` applies a stored choice before the first paint; it is a copy of the
+web app's file.
+
+The button is an icon: a moon in light, a sun in dark. Its accessible name says what it does ("Switch
+to dark theme"). It stands outside the header's `<nav>`, because it is not a link. `src/world/theme.ts`
+holds both drawings and keeps the icon and the name in step.
+
+Light takes its colours from the web app's tokens (`apps/web/src/styles/tokens.css`). Dark is this
+page's own palette. `src/styles/tokens.test.ts` fails if light drifts from the app. The documents
+are paper, in the same colours in both themes.
+
+## Hosting
+
+Nothing in this repository serves the page yet. Whatever does must send this Content Security
+Policy, which `npm run preview` sends and the browser tests run under (`vite.config.ts`):
+
+```
+default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'
+```
 
 ## Comparing with the reference
 
@@ -74,8 +111,11 @@ React markup, `src/styles` the reference CSS split by section. Outbound link des
   measured 13.4 to 19.4 ms (median 16.5), against 11.7 to 18.2 ms (median 15.3) on the reference, so
   both cross 16 ms at times. If it stutters on a real device, the documented fix is to fade only
   `body`'s background colour and let text colour switch at once. Details in the V6 report.
-- `c-ref` and `c-foot` inside documents (#9A8B78) are under WCAG AA on paper, kept deliberately as
-  incidental print on illustrative documents. Every other text colour passes.
+- Every text colour meets WCAG AA. Some lines stay under 3:1 (the documents' state rings, wires where
+  they cross paper, hairlines and button outlines, the empty tick box): each has its meaning in text
+  beside it. `src/styles/tokens.test.ts` lists them, each with a floor.
+- Tabbing down to a control scrolls it only just into view, so the window's edge can cut the lowest
+  5 px of its focus ring (Reset at 1440 x 900).
 - On a phone, unpinned chapters let the text column scroll over the bottom edge of the world.
 - Left and right safe-area insets are not handled (landscape notches); the top inset is.
 - Safe areas and touch were verified by emulation only, not on a real device.

@@ -1,0 +1,10 @@
+{
+  /* The Playwright tests: they run under Node and hand functions to the page, so
+     they need both Node's types and the browser's. */
+  "extends": "./tsconfig.node.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.e2e.tsbuildinfo",
+    "lib": ["ES2023", "DOM"]
+  },
+  "include": ["e2e", "playwright.config.ts"]
+}

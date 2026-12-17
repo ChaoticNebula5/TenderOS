@@ -75,10 +75,13 @@ function hidden(o: Pose) {
   o.o = 0;
 }
 
-/** Far, dim shell: the documents not in play right now. Drafts are not shown at all. */
+/**
+ * Far, dim shell, slowly turning: the documents not in play right now. Drafts are not
+ * shown at all. Still under reduced motion.
+ */
 const park: Arrangement = (i, o) => {
   if (isDr(i)) return hidden(o);
-  rot(SP[slot[i]], ctx.T * 0.025 + 1.3, -0.1, o);
+  rot(SP[slot[i]], (motion.reduced ? 0 : ctx.T * 0.025) + 1.3, -0.1, o);
   o.x *= R * 1.75;
   o.y *= R * 1.3;
   o.z = o.z * R * 0.8 - 3700;

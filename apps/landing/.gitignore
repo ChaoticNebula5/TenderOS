@@ -1,2 +1,5 @@
 # Phase screenshots live on disk only (docs/screens/<phase>/), never in git.
 docs/screens/
+
+# Traces Playwright keeps of failed browser tests
+test-results/
