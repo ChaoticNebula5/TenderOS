@@ -13,6 +13,7 @@ import { PhaseBar } from "../src/components/ui/PhaseBar";
 import { Pill } from "../src/components/ui/Pill";
 import { SegmentedControl } from "../src/components/ui/SegmentedControl";
 import { SkeletonLines } from "../src/components/ui/SkeletonLines";
+import { TableScroll } from "../src/components/ui/TableScroll";
 import { Tally } from "../src/components/ui/Tally";
 import { Sample } from "./Sample";
 
@@ -21,7 +22,7 @@ import { Sample } from "./Sample";
 // of a review page are in reviewPages.tsx.
 //
 // Leave out what only old screens use: the quiet and danger buttons,
-// StatusBadge, Field, SkeletonRows and TableScroll.
+// StatusBadge, Field, SkeletonRows and a table's fixed last column.
 
 const BUTTONS: { variant: ButtonVariant; name: string; label: string; busyLabel: string }[] = [
   { variant: "primary", name: "Primary", label: "Approve", busyLabel: "Approving..." },
@@ -155,6 +156,11 @@ export function FieldPage() {
           {roles}
         </SelectField>
       </Sample>
+      <Sample name="List, its label not shown">
+        <SelectField label="Role of Priya Nair" hideLabel>
+          {roles}
+        </SelectField>
+      </Sample>
       <Sample name="Text area">
         <TextAreaField label="Note" />
         <TextAreaField
@@ -166,6 +172,41 @@ export function FieldPage() {
         <TextAreaField label="Earlier note" defaultValue="Checked against page 14." disabled />
       </Sample>
     </>
+  );
+}
+
+const PEOPLE = [
+  ["Priya Nair", "Commercial reviewer", "Pricing", "14 March 2026"],
+  ["சுப்பிரமணியன் வேங்கடராமன்", "Approver", "Final check, sign-off", "2 April 2026"],
+  ["Vikram Menon", "Solution architect", "Requirements, compliance", "9 April 2026"],
+];
+
+export function TablePage() {
+  return (
+    <Sample name="On a phone it scrolls sideways, and the first column stays">
+      <TableScroll label="People on the bid">
+        <table>
+          <thead>
+            <tr>
+              {["Person", "Role", "Decides", "Since"].map((name) => (
+                <th key={name} scope="col">
+                  {name}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {PEOPLE.map((cells) => (
+              <tr key={cells[0]}>
+                {cells.map((cell) => (
+                  <td key={cell}>{cell}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TableScroll>
+    </Sample>
   );
 }
 

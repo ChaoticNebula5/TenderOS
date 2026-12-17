@@ -79,6 +79,16 @@ describe("the fields", () => {
     expect(ref.current).toHaveAttribute("type", "email");
   });
 
+  it("can keep a list's label to its name, out of sight", () => {
+    render(
+      <SelectField label="Role of Meera Iyer" hideLabel>
+        <option>Approver</option>
+      </SelectField>,
+    );
+    expect(screen.getByRole("combobox", { name: "Role of Meera Iyer" })).toBeVisible();
+    expect(screen.getByText("Role of Meera Iyer")).toHaveClass("visually-hidden", { exact: true });
+  });
+
   it("bring the whole text area into view when Tab arrives, and not on a click or a letter", async () => {
     const scroll = vi.fn();
     render(<TextAreaField label="Reason" />);

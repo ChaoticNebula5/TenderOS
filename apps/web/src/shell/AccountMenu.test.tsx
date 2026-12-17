@@ -128,6 +128,7 @@ describe("the account menu", () => {
     await user.click(accountButton());
 
     for (const stop of [
+      screen.getByRole("link", { name: "Organisation and your account" }),
       organizationList(),
       ...["System", "Light", "Dark", "Sign out"].map((name) =>
         screen.getByRole("button", { name }),
@@ -217,7 +218,7 @@ describe("the account menu when the page changes under it", () => {
     ] as const) {
       await user.click(accountButton());
       await user.tab();
-      expect(screen.getByRole("button", { name: "System" })).toHaveFocus();
+      expect(screen.getByRole("link", { name: "Organisation and your account" })).toHaveFocus();
 
       travel(steps);
 

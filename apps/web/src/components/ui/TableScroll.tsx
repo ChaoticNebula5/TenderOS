@@ -13,7 +13,8 @@ import "./TableScroll.css";
 //
 // Focusable with a name so a keyboard user can scroll it (an overflowing
 // region with no focusable content is otherwise unreachable); tabIndex 0,
-// never above (DESIGN.md Accessibility, "Keyboard order").
+// never above (DESIGN.md Accessibility, "Keyboard order"). data-scroll-x says
+// that it scrolls sideways on purpose ("Phone width").
 //
 // stickyLastColumn: also pins the last column to the right edge, for
 // tables whose row actions live there - DESIGN.md Layout ("row actions stay
@@ -30,7 +31,7 @@ interface TableScrollProps {
 export function TableScroll({ label, stickyLastColumn = false, children }: TableScrollProps) {
   const className = stickyLastColumn ? "table-scroll table-scroll--sticky-last" : "table-scroll";
   return (
-    <div className={className} role="region" aria-label={label} tabIndex={0}>
+    <div className={className} role="region" aria-label={label} tabIndex={0} data-scroll-x>
       {children}
     </div>
   );

@@ -80,15 +80,19 @@ export async function axeFindings(page: Page, floating?: string): Promise<Findin
         .filter((node) => node.any.some((check) => check.data?.messageKey === why))
         .map(axeTarget),
     );
-  const findings = [
-    ...toFindings(results.violations, false),
-    ...toFindings(results.incomplete, true),
-  ];
+  // Text scrolled out of sight in a part that scrolls sideways: asked again on
+  // a page wide enough to show all of it.
+  const findings = await lookAgain(
+    page,
+    [...toFindings(results.violations, false), ...toFindings(results.incomplete, true)],
+    undecided("elmPartiallyObscured"),
+    { body: ["min-width", "max-content"] },
+  );
   if (!floating) return findings;
 
   // Text the panel covers: asked again with the panel hidden.
   const left = await lookAgain(page, findings, undecided("bgOverlap"), {
-    [floating]: "hidden",
+    [floating]: ["visibility", "hidden"],
   });
   // The panel's own text that lies over more than one part of the page: asked
   // again with the page hidden, which changes nothing under a solid panel.
@@ -98,32 +102,33 @@ export async function axeFindings(page: Page, floating?: string): Promise<Findin
   });
   if (!solid) return left;
   return lookAgain(page, left, undecided("elmPartiallyObscuring"), {
-    body: "hidden",
-    [floating]: "visible",
+    body: ["visibility", "hidden"],
+    [floating]: ["visibility", "visible"],
   });
 }
 
-// Asks again about the contrast of text axe could not decide, with parts of the
-// page hidden, and takes the second answer: a pass, a failure or still
-// undecided. Text the second look does not mention keeps the first answer, so
-// nothing goes unsaid.
+// Asks again about the contrast of text axe could not decide, with one style
+// changed on some parts of the page, and takes the second answer: a pass, a
+// failure or still undecided. Text the second look does not mention keeps the
+// first answer, so nothing goes unsaid.
 async function lookAgain(
   page: Page,
   findings: Finding[],
   asked: Set<string>,
-  visibility: Record<string, "hidden" | "visible">,
+  // By selector: the property and its value.
+  styles: Record<string, [string, string]>,
 ): Promise<Finding[]> {
   if (asked.size === 0) return findings;
-  for (const [selector, value] of Object.entries(visibility)) {
+  for (const [selector, style] of Object.entries(styles)) {
     await page
       .locator(selector)
-      .evaluate((el: HTMLElement, value) => (el.style.visibility = value), value);
+      .evaluate((el: HTMLElement, [name, value]) => el.style.setProperty(name, value), style);
   }
   const again = await new AxeBuilder({ page }).withRules(["color-contrast"]).analyze();
-  for (const selector of Object.keys(visibility)) {
+  for (const [selector, [name]] of Object.entries(styles)) {
     await page
       .locator(selector)
-      .evaluate((el: HTMLElement) => el.style.removeProperty("visibility"));
+      .evaluate((el: HTMLElement, name) => el.style.removeProperty(name), name);
   }
 
   const passed = new Set(again.passes.flatMap((rule) => rule.nodes).map(axeTarget));
@@ -241,6 +246,8 @@ async function scrollRegionFindings(region: Locator): Promise<Finding[]> {
     await region.page().waitForTimeout(100);
     return region.evaluate((el) => el.scrollLeft === 0);
   });
+  // Nor is its focus ring part of the state, or of the state's picture.
+  await region.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   if (!moved) findings.push(add("scroller-stuck", "The right arrow key does not scroll it."));
   return findings;
 }

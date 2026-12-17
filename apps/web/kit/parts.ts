@@ -11,6 +11,7 @@ import {
   LoadingPage,
   NoticePage,
   PillPage,
+  TablePage,
 } from "./pages";
 import { OptionPage, PaperPage, ProgressPage, QueuePage, ReviewPage } from "./reviewPages";
 
@@ -30,6 +31,7 @@ export const PARTS: readonly {
   { id: "pill", name: "Pills", Page: PillPage },
   { id: "card", name: "Cards", Page: CardPage },
   { id: "field", name: "Fields", Page: FieldPage },
+  { id: "table", name: "Table", Page: TablePage },
   { id: "chip", name: "Chips and segmented controls", Page: ChipPage },
   { id: "notice", name: "Notices", Page: NoticePage },
   { id: "confirm", name: "Confirm", Page: ConfirmPage },

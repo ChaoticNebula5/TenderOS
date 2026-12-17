@@ -597,14 +597,14 @@ export type PermissionAction =
   | "view_workflow";
 
 // PR 67: one row of GET /auth/role-permissions (every role, for any signed-in
-// person), kept in step with the api; no screen calls it yet.
+// person), in the api's order of roles.
 export interface RolePermissionsResponse {
   role: string;
   actions: PermissionAction[];
 }
 
 // PR 49: the answer to POST /organizations/{org_id}/memberships (adding a
-// member), kept in step with the api; no screen calls it yet.
+// member).
 export interface MembershipResponse {
   id: string;
   organization_id: string;
@@ -612,6 +612,15 @@ export interface MembershipResponse {
   display_name: string;
   role: string;
   created_at: string;
+}
+
+// PR 48: one row of GET /organizations/{org_id}/members. email is null unless
+// the person asking is an admin: everyone has one, so null means hidden.
+export interface MemberResponse {
+  user_id: string;
+  display_name: string;
+  role: string;
+  email: string | null;
 }
 
 // PR 49: one row of GET /workflow-runs/{run_id}/events, kept in step with
@@ -735,6 +744,59 @@ export function login(body: LoginRequest): Promise<TokenResponse> {
 
 export function me(): Promise<MeResponse> {
   return apiFetch<MeResponse>("/auth/me");
+}
+
+// The person's own display name, in every organisation they belong to. 422 when
+// it breaks the api's rule (organisation/nameRule.ts has the same one).
+export function updateMyName(displayName: string): Promise<MeResponse> {
+  return apiFetch<MeResponse>("/auth/me", { method: "PATCH", body: { display_name: displayName } });
+}
+
+export function listRolePermissions(): Promise<RolePermissionsResponse[]> {
+  return apiFetch<RolePermissionsResponse[]>("/auth/role-permissions");
+}
+
+// ----------------------------------------------------------------------
+// Members of an organisation - mirrors
+// apps/api/src/tenderos_api/schemas/memberships.py. Everyone in it may read the
+// list; the other three are an admin's, and answer 403 to anyone else. A repeat
+// of any of them changes nothing more, so none carries an Idempotency-Key.
+// ----------------------------------------------------------------------
+
+// By display name.
+export function listMembers(organizationId: string): Promise<MemberResponse[]> {
+  return apiFetch<MemberResponse[]>(`/organizations/${organizationId}/members`);
+}
+
+// Someone who already has an account: 404 USER_NOT_FOUND otherwise, and 409
+// ALREADY_MEMBER for someone who is there.
+export function addMember(
+  organizationId: string,
+  body: { email: string; role: string },
+): Promise<MembershipResponse> {
+  return apiFetch<MembershipResponse>(`/organizations/${organizationId}/memberships`, {
+    method: "POST",
+    body,
+  });
+}
+
+// 404 MEMBER_NOT_FOUND, and 409 LAST_ADMIN when no admin would be left. Both
+// hold for removing too, and for the person's own membership.
+export function changeMemberRole(
+  organizationId: string,
+  userId: string,
+  role: string,
+): Promise<MemberResponse> {
+  return apiFetch<MemberResponse>(`/organizations/${organizationId}/members/${userId}`, {
+    method: "PATCH",
+    body: { role },
+  });
+}
+
+export function removeMember(organizationId: string, userId: string): Promise<void> {
+  return apiFetch<void>(`/organizations/${organizationId}/members/${userId}`, {
+    method: "DELETE",
+  });
 }
 
 // ----------------------------------------------------------------------

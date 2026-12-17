@@ -1,0 +1,251 @@
+/* The Organisation page (routes/Organisation.tsx and the parts of it in
+   organisation/). One column: the organisation, its people, adding someone,
+   what each role can do, and the person's own account. Names, emails and an
+   organisation's name are whatever people typed, so each may break anywhere. */
+
+.organisation {
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+  overflow-wrap: anywhere;
+}
+
+.organisation__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.organisation h1 {
+  margin: 0;
+  font-size: var(--display-lg);
+  font-weight: var(--display-lg-weight);
+  line-height: var(--display-lg-leading);
+  letter-spacing: var(--display-lg-tracking);
+}
+
+.organisation__lead {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-lead);
+}
+
+.organisation__email {
+  color: var(--ink);
+}
+
+/* A section on the page itself. The two cards bring their own title. */
+.organisation > section:not(.card) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.organisation > section:not(.card) > h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--display-sm);
+  font-weight: var(--display-sm-weight);
+  line-height: var(--display-sm-leading);
+  letter-spacing: var(--display-sm-tracking);
+}
+
+/* Focus is put on these, and they do nothing when pressed, so no ring. */
+.organisation h2:focus,
+.page-notice:focus {
+  outline: none;
+}
+
+.organisation .notice {
+  margin: 0;
+}
+
+.load-failure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+/* The people. */
+.members {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--rule-2);
+}
+
+.member {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-3);
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--rule-2);
+}
+
+.member__circle {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-top: 4px;
+  border-radius: 50%;
+  background: var(--sunk);
+  color: var(--ink-2);
+  font-size: var(--text-label);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.member__who {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: var(--button-height);
+}
+
+.member__name,
+.member__email,
+.member__locked {
+  margin: 0;
+}
+
+.member__name {
+  font-weight: 600;
+}
+
+.member__email {
+  color: var(--ink-3);
+  font-size: var(--text-data);
+}
+
+.member__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: var(--space-2) var(--space-3);
+}
+
+.member__controls .form-field {
+  width: 190px;
+}
+
+/* On the same line as the buttons beside it. */
+.member__controls .pill {
+  margin-top: calc((var(--button-height) - var(--pill-height)) / 2);
+}
+
+.member__locked {
+  max-width: 420px;
+  padding-top: calc((var(--button-height) - 2 * var(--leading-body) * var(--text-data)) / 2);
+  color: var(--ink-3);
+  font-size: var(--text-data);
+}
+
+.member__below {
+  grid-column: 1 / -1;
+}
+
+/* Adding someone. The fields are tied at the top, so one with an error under it
+   does not move the other, and the button lines up with their boxes. */
+.add-member {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 3fr) auto;
+  align-items: start;
+  gap: var(--space-3);
+}
+
+.add-member .btn {
+  margin-top: calc(var(--text-data) * var(--leading-body) + 6px);
+}
+
+/* What each role can do. */
+.roles {
+  overflow-wrap: normal;
+}
+
+.roles th {
+  white-space: nowrap;
+}
+
+.roles th[scope="row"] {
+  background: var(--bg);
+  color: var(--ink);
+  font-size: var(--text-data);
+  font-weight: 600;
+  line-height: inherit;
+  vertical-align: baseline;
+}
+
+/* On a phone the table scrolls. Wide enough to read there, and narrow enough
+   for the next column to show at the edge, which is what says so. */
+.roles td:nth-child(2) {
+  min-width: 160px;
+}
+
+/* What is said in a card before its controls. */
+.organisation .card > p {
+  color: var(--ink-2);
+}
+
+/* The person's own account: two rows of two, with a line between them. */
+.your-account {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--space-5);
+}
+
+.your-account + .your-account {
+  align-items: end;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--rule-2);
+}
+
+.your-name {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.your-name .form-field {
+  width: 100%;
+}
+
+.your-account__out {
+  grid-column: 2;
+  justify-self: end;
+}
+
+@media (max-width: 760px) {
+  .member {
+    grid-template-columns: 36px minmax(0, 1fr);
+  }
+
+  .member__controls {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+
+  .add-member,
+  .your-account {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .add-member .btn,
+  .member__controls .pill {
+    margin-top: 0;
+  }
+
+  .member__locked {
+    padding-top: 0;
+  }
+
+  .your-account__out {
+    grid-column: 1;
+    justify-self: start;
+  }
+}
