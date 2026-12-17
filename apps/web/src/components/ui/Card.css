@@ -21,6 +21,7 @@
   letter-spacing: var(--display-xs-tracking);
 }
 
-.card p {
+/* Weaker than any class, so a field's help in a card keeps its own margin. */
+:where(.card) p {
   margin: 0;
 }

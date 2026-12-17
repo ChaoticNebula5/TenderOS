@@ -167,6 +167,23 @@ test("axe: a panel's own text over two parts of the page is decided, if the pane
   expect(brief(await axeFindings(page, ".panel"))).toEqual(expect.arrayContaining(undecided));
 });
 
+test("axe: text scrolled out of sight is decided, and one that is faint is found", async ({
+  page,
+}) => {
+  await page.setViewportSize(PHONE);
+  await openFixture(page, {
+    body: `<main><h1>Wide</h1><div class="scroll" data-scroll-x role="region" aria-label="Wide" tabindex="0">
+      <table><tr><td>First</td><td>Second</td><td>Third</td><td class="faint">Faint</td></tr>
+      </table></div></main>`,
+    css: `${GOOD_CSS} table { width: 1200px; table-layout: fixed; } .faint { color: #bbb; }`,
+  });
+
+  // axe on its own decides only the first cell.
+  expect(brief(await axeFindings(page))).toEqual(["color-contrast at .faint"]);
+  // The page is as it was.
+  expect(await page.locator(".scroll").evaluate((el) => el.clientWidth)).toBeLessThan(380);
+});
+
 test("width: a page wider than the phone", async ({ page }) => {
   await page.setViewportSize(PHONE);
   await openFixture(page, {

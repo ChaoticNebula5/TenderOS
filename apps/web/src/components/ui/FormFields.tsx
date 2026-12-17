@@ -16,6 +16,12 @@ interface FieldText {
   error?: ReactNode;
 }
 
+// For a list whose place on the page already says what it is, such as the role
+// in a member's row. The label is still its whole name, and is not drawn.
+interface HiddenLabel {
+  hideLabel?: boolean;
+}
+
 // What a caller may still pass to the control itself.
 type Control<Tag extends "input" | "select" | "textarea"> = Omit<
   ComponentProps<Tag>,
@@ -23,7 +29,7 @@ type Control<Tag extends "input" | "select" | "textarea"> = Omit<
 >;
 
 // The ids and state the control needs, and the parts around it.
-function useField({ label, help, error }: FieldText) {
+function useField({ label, hideLabel = false, help, error }: FieldText & HiddenLabel) {
   const id = useId();
   const described = [help && `${id}-help`, error && `${id}-error`].filter(Boolean).join(" ");
   return {
@@ -35,7 +41,7 @@ function useField({ label, help, error }: FieldText) {
     },
     wrap: (control: ReactNode) => (
       <div className="form-field">
-        <label htmlFor={id} className="form-field__label">
+        <label htmlFor={id} className={hideLabel ? "visually-hidden" : "form-field__label"}>
           {label}
         </label>
         {control}
@@ -60,8 +66,14 @@ export function TextField({ label, help, error, ...rest }: FieldText & Control<"
   return wrap(<input {...rest} {...control} />);
 }
 
-export function SelectField({ label, help, error, ...rest }: FieldText & Control<"select">) {
-  const { control, wrap } = useField({ label, help, error });
+export function SelectField({
+  label,
+  hideLabel,
+  help,
+  error,
+  ...rest
+}: FieldText & HiddenLabel & Control<"select">) {
+  const { control, wrap } = useField({ label, hideLabel, help, error });
   return wrap(<select {...rest} {...control} />);
 }
 

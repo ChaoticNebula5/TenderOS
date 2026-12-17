@@ -9,6 +9,7 @@ import { EmployeeProfile } from "./routes/EmployeeProfile";
 import { GraphExplorer } from "./routes/GraphExplorer";
 import { KnowledgeSelections } from "./routes/KnowledgeSelections";
 import { Login } from "./routes/Login";
+import { Organisation } from "./routes/Organisation";
 import { ProposalWorkspace } from "./routes/ProposalWorkspace";
 import { Readiness } from "./routes/Readiness";
 import { RedteamFindings } from "./routes/RedteamFindings";
@@ -20,10 +21,9 @@ import { UploadAndProcessingStatus } from "./routes/UploadAndProcessingStatus";
 import { AppShell, PageContent } from "./shell/AppShell";
 import { TenderLayout } from "./shell/TenderLayout";
 
-// Same 15 paths and screens as before restyle batch 2; only the nesting
-// changed. One RequireAuth wraps the shell (a layout route) instead of one
-// RequireAuth per route, so the shell stays mounted across navigation and
-// only the screen below it swaps. Login stays outside both.
+// One RequireAuth wraps the shell (a layout route) instead of one RequireAuth
+// per route, so the shell stays mounted across navigation and only the screen
+// below it swaps. Login stays outside both.
 //
 // Tender routes nest under /tenders/:tenderId so TenderLayout can draw the
 // workflow nav; child screens still read tenderId from useParams, which
@@ -48,6 +48,7 @@ export function AppRoutes() {
         </Route>
         <Route element={<PageContent />}>
           <Route path="/tenders/new" element={<CreateBid />} />
+          <Route path="/organisation" element={<Organisation />} />
           <Route path="/talent" element={<TalentLibrary />} />
           <Route path="/talent/import" element={<TalentImportReview />} />
           <Route path="/talent/employees/:knowledgeItemId" element={<EmployeeProfile />} />

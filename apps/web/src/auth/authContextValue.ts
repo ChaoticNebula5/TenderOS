@@ -4,10 +4,9 @@ import type { MeResponse } from "../api/client";
 export interface AuthState {
   // undefined: still loading /auth/me. null: no valid session.
   meResponse: MeResponse | null | undefined;
-  // The first membership's organization_id - this project's 17 screens
-  // have no org-switcher screen, so a user with more than one membership
-  // is out of scope for B13 (function before polish); revisit if that
-  // ever becomes a real scenario.
+  // The organisation the app shows, one of the person's own
+  // (organizationChoice.ts says which). Null when they belong to none, and
+  // while no one is signed in.
   organizationId: string | null;
   // PR 48: show one of the person's organisations and remember it; an id
   // that is not one of theirs is ignored.

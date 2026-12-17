@@ -1,6 +1,8 @@
 import type { Page } from "@playwright/test";
 
 import type { ScreenException } from "./findings.js";
+import { LONG_NAMES, showMembers, WITH_ANOTHER_ADMIN } from "./madeUpMembers.js";
+import { registerPerson } from "./people.js";
 import type { SignedInAs } from "./people.js";
 
 // The screens under the harness: every rebuilt screen, with each state that
@@ -62,13 +64,9 @@ const SKIP_LINK = "Skip to content";
 // The header's Tab stops, up to the account button.
 const HEADER = ['link "TenderOS"', 'link "Home"', 'link "Talent"'];
 const ACCOUNT = 'button "AR, account: Asha Rao"';
-// What the account panel holds after the organisation list.
-const ACCOUNT_PANEL = [
-  'button "System" [pressed]',
-  'button "Light"',
-  'button "Dark"',
-  'button "Sign out"',
-];
+const ORGANISATION_LINK = 'link "Organisation and your account"';
+const ORGANISATION_LIST = 'combobox "Organisation you are working in"';
+const THEME_STOPS = ['button "System" [pressed]', 'button "Light"', 'button "Dark"'];
 
 async function openAccountMenu(page: Page): Promise<void> {
   await page.getByRole("button", { name: "account: Asha Rao" }).click();
@@ -91,6 +89,41 @@ const emptyTalentTable = (state: string): ScreenException => ({
     "The library has no rows in this state, so axe cannot tell what its headers are for. " +
     "It is the old screen's own table, not the header, and goes when Talent is rebuilt.",
   approved: "2026-12-15",
+});
+
+// The Organisation page: the people, then what is below them in every state.
+const COLLEAGUE_NAMES = [
+  "Karan Bhatia",
+  "Meera Iyer",
+  "Neha Joshi",
+  "Priya Nair",
+  "Sunil Kapoor",
+  "Vikram Menon",
+];
+const rowStops = (name: string) => [`combobox "Role of ${name}"`, 'button "Remove"'];
+const ADD_STOPS = ['textbox "Email"', 'combobox "Role"', 'button "Add"'];
+const YOUR_ACCOUNT_STOPS = [
+  'textbox "Your name, as others see it"',
+  'button "Save name"',
+  ...THEME_STOPS,
+];
+const organisationState = (
+  id: string,
+  reach: (page: Page) => Promise<void>,
+  people: string[],
+): ScreenState => ({
+  id,
+  checkedBy: HARNESS_SPEC,
+  reach,
+  stops: [
+    ...HEADER,
+    ACCOUNT,
+    ...people,
+    'region "What each role can do"',
+    ...YOUR_ACCOUNT_STOPS,
+    ORGANISATION_LIST,
+    'button "Sign out"',
+  ],
 });
 
 // One page of the gallery, as it opens.
@@ -281,8 +314,10 @@ export const SCREENS: Screen[] = [
         stops: [
           ...HEADER,
           `${ACCOUNT} [expanded]`,
-          'combobox "Organisation you are working in"',
-          ...ACCOUNT_PANEL,
+          ORGANISATION_LINK,
+          ORGANISATION_LIST,
+          ...THEME_STOPS,
+          'button "Sign out"',
           'link "Create bid"',
         ],
       },
@@ -308,10 +343,136 @@ export const SCREENS: Screen[] = [
         reach: openAccountMenu,
         closesOnTab: true,
         floating: ".account__panel",
-        stops: [...HEADER, `${ACCOUNT} [expanded]`, ...ACCOUNT_PANEL, ...TALENT_STOPS],
+        stops: [
+          ...HEADER,
+          `${ACCOUNT} [expanded]`,
+          ORGANISATION_LINK,
+          ...THEME_STOPS,
+          'button "Sign out"',
+          ...TALENT_STOPS,
+        ],
       },
     ],
     exceptions: [emptyTalentTable("menu-closed"), emptyTalentTable("menu-open")],
+  },
+  // What each control does, and against the real api, is in
+  // organisation.spec.ts. Here the members are made up (madeUpMembers.ts),
+  // where a state needs more people than one or two.
+  {
+    id: "organisation",
+    name: "Organisation",
+    path: "/organisation",
+    heading: "Konark Infra Systems",
+    skipLink: SKIP_LINK,
+    signedInAs: "two organisations",
+    states: [
+      organisationState("only-you", async () => {}, ADD_STOPS),
+      organisationState("only-admin", (page) => showMembers(page), [
+        ...COLLEAGUE_NAMES.flatMap(rowStops),
+        ...ADD_STOPS,
+      ]),
+      organisationState(
+        "member",
+        (page) => showMembers(page, { role: "approver", others: WITH_ANOTHER_ADMIN }),
+        [],
+      ),
+      organisationState(
+        "role-not-saved",
+        async (page) => {
+          await showMembers(page);
+          await page.getByLabel("Role of Karan Bhatia").selectOption("approver");
+          await page.getByRole("button", { name: "Save role" }).waitFor();
+        },
+        [
+          'combobox "Role of Karan Bhatia"',
+          'button "Save role"',
+          'button "Remove"',
+          ...COLLEAGUE_NAMES.slice(1).flatMap(rowStops),
+          ...ADD_STOPS,
+        ],
+      ),
+      organisationState(
+        "removing",
+        async (page) => {
+          await showMembers(page);
+          await page
+            .getByRole("listitem")
+            .filter({ hasText: "Priya Nair" })
+            .getByRole("button", { name: "Remove" })
+            .click();
+          await page.getByRole("group", { name: "Remove Priya Nair?" }).waitFor();
+        },
+        // The list is off while the question under it is open.
+        COLLEAGUE_NAMES.flatMap((name) =>
+          name === "Priya Nair"
+            ? ['button "Remove"', 'button "Keep them"', 'button "Remove"']
+            : rowStops(name),
+        ).concat(ADD_STOPS),
+      ),
+      organisationState(
+        "own-role",
+        async (page) => {
+          await showMembers(page, { others: WITH_ANOTHER_ADMIN });
+          await page.getByLabel("Role of Asha Rao").selectOption("bid_manager");
+          await page.getByRole("button", { name: "Save role" }).click();
+          await page.getByRole("group", { name: "Stop being an admin?" }).waitFor();
+        },
+        [
+          'button "Save role"',
+          'button "Leave"',
+          'button "Stay admin"',
+          'button "Change my role"',
+          ...COLLEAGUE_NAMES.flatMap(rowStops),
+          ...ADD_STOPS,
+        ],
+      ),
+      organisationState(
+        "add-refused",
+        async (page) => {
+          await page.getByLabel("Email").fill("nobody@example.com");
+          await page.getByLabel("Role", { exact: true }).selectOption("approver");
+          await page.getByRole("button", { name: "Add", exact: true }).click();
+          await page.getByText("No TenderOS account uses this email.").waitFor();
+        },
+        ['textbox "Email" [invalid]', ...ADD_STOPS.slice(1)],
+      ),
+      organisationState(
+        "added",
+        async (page) => {
+          const other = await page.context().browser()!.newContext();
+          const { email } = await registerPerson(other, {
+            name: "Rohan Das",
+            organization: "Rohan's own",
+          });
+          await other.close();
+          await page.getByLabel("Email").fill(email);
+          await page.getByLabel("Role", { exact: true }).selectOption("approver");
+          await page.getByRole("button", { name: "Add", exact: true }).click();
+          await page.locator(".notice").getByText("Rohan Das is now here").waitFor();
+        },
+        [...rowStops("Rohan Das"), ...ADD_STOPS],
+      ),
+      organisationState("loading", (page) => showMembers(page, { answers: "never" }), ADD_STOPS),
+      organisationState("not-loaded", (page) => showMembers(page, { answers: "fails" }), [
+        'button "Try again"',
+        ...ADD_STOPS,
+      ]),
+      {
+        ...organisationState("in-none", (page) => showMembers(page, { inNone: true }), []),
+        stops: [
+          ...HEADER,
+          ACCOUNT,
+          'button "Check again"',
+          ...YOUR_ACCOUNT_STOPS,
+          'button "Sign out"',
+        ],
+      },
+      organisationState("long-names", (page) => showMembers(page, { others: LONG_NAMES }), [
+        ...LONG_NAMES.flatMap((one) => rowStops(one.name)),
+        ...ADD_STOPS,
+      ]),
+    ],
+    exceptions: [],
   },
   // The gallery, in the order of kit/parts.ts. A busy button is a Tab stop, and
   // one that is off is not.
@@ -344,10 +505,12 @@ export const SCREENS: Screen[] = [
     'combobox "Role"',
     'combobox "Second role"',
     'combobox "Third role" [invalid]',
+    'combobox "Role of Priya Nair"',
     'textbox "Note"',
     'textbox "Reason"',
     'textbox "What should change" [invalid]',
   ]),
+  kitPage("table", "Table", ['region "People on the bid"']),
   kitPage("chip", "Chips and segmented controls", [
     'button "Open" [pressed]',
     'button "Closed"',

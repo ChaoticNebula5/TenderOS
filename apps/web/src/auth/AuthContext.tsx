@@ -27,6 +27,8 @@ import {
   readRememberedOrganization,
   rememberOrganization,
 } from "./organizationChoice";
+import { ReadAgainContext } from "./readAgain";
+import type { WhoAndWhere } from "./readAgain";
 
 // PR 69: when /auth/me is read again while a person works, so a role an admin
 // changed reaches this tab. Coming back to the window reads it when the last
@@ -221,19 +223,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     shown.current = { meResponse, organizationId };
   }, [meResponse, organizationId]);
-  const reading = useRef(false);
-  const readAgain = useCallback(async () => {
+  const readQuietly = useCallback(async (): Promise<WhoAndWhere | null> => {
     // Not before the first read has answered, and not while signing out.
-    if (reading.current || !shown.current.meResponse || !getAccessToken()) return;
-    reading.current = true;
+    if (!shown.current.meResponse || !getAccessToken()) return null;
     lastRead.current = Date.now();
     const session = currentSession();
     try {
       const fresh = await me();
-      if (session !== currentSession()) return;
-      // The same answer changes nothing, so no screen reloads.
+      if (session !== currentSession()) return null;
       const before = shown.current;
-      if (JSON.stringify(before.meResponse) === JSON.stringify(fresh)) return;
+      const now = {
+        meResponse: fresh,
+        organizationId: pickOrganization(fresh.memberships, before.organizationId),
+      };
+      // The same answer changes nothing, so no screen reloads.
+      if (JSON.stringify(before.meResponse) === JSON.stringify(fresh)) return now;
       setMeResponse((last) => (last ? fresh : last));
       // This tab stays in the organisation it shows while the person belongs
       // to it. Matched against what the browser remembers, it would move when
@@ -243,29 +247,49 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const organizationId = pickOrganization(fresh.memberships, mine.organizationId);
         return organizationId === null ? null : { userId: fresh.user.id, organizationId };
       });
+      return now;
     } catch {
       // Tried again on the next focus or 403.
-    } finally {
-      reading.current = false;
+      return null;
     }
   }, []);
 
+  // One read at a time. A focus or a 403 that comes while one is out starts no
+  // second one.
+  const reading = useRef<Promise<WhoAndWhere | null> | null>(null);
+  const start = useCallback((): Promise<WhoAndWhere | null> => {
+    const read = readQuietly().finally(() => {
+      reading.current = null;
+    });
+    reading.current = read;
+    return read;
+  }, [readQuietly]);
+
+  // For a screen, after an action of its own (readAgain.ts). A read that is
+  // already out may have been answered before the action, so this waits for it
+  // and then reads.
+  const readAgain = useCallback(async (): Promise<WhoAndWhere | null> => {
+    while (reading.current !== null) await reading.current;
+    return start();
+  }, [start]);
+
   useEffect(() => {
     const onFocus = () => {
-      if (Date.now() - lastRead.current > FOCUS_READ_AFTER_MS) void readAgain();
+      if (reading.current !== null) return;
+      if (Date.now() - lastRead.current > FOCUS_READ_AFTER_MS) void start();
     };
     window.addEventListener("focus", onFocus);
     setForbiddenHandler(() => {
       const last = lastForbiddenRead.current;
       if (last !== null && Date.now() - last < FORBIDDEN_READ_EVERY_MS) return;
       lastForbiddenRead.current = Date.now();
-      void readAgain();
+      if (reading.current === null) void start();
     });
     return () => {
       window.removeEventListener("focus", onFocus);
       setForbiddenHandler(null);
     };
-  }, [readAgain]);
+  }, [start]);
 
   // Picks one of the person's organisations and remembers it. Any other id is
   // ignored, so a caller can pass a bid's organisation without checking first.
@@ -283,7 +307,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     <AuthContext.Provider
       value={{ meResponse, organizationId, selectOrganization, refresh, logout, loggedOut }}
     >
-      {children}
+      <ReadAgainContext.Provider value={readAgain}>{children}</ReadAgainContext.Provider>
     </AuthContext.Provider>
   );
 }

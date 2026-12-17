@@ -643,6 +643,10 @@ below and are the control's description. An error is in `--alarm` with its
 icon, turns the line alarm and sets `aria-invalid`. When Tab arrives at a
 text area, all of it comes into view.
 
+A list's label is kept out of sight (`hideLabel`) only where its place on the
+page says what it is, as the role in a person's row does. It is still the
+list's whole name, and says whose: "Role of Meera Iyer".
+
 `components/ui/Field.tsx` is today's screens' version, where the label wraps
 the control. It goes with the last of them.
 
@@ -969,8 +973,9 @@ the first Tab stop.
 **Built** (`shell/AccountMenu.tsx`): a 40px circle with the person's
 initials in `--on-ink` on `--ink`, and the panel it opens, 320px wide on
 `--surface` with `--shadow` and a 14px radius. The panel holds the person's
-name, their role and organisation, the list of organisations when they have
-two or more, the theme, and Sign out.
+name, their role and organisation, the link "Organisation and your account",
+the list of organisations when they have two or more, the theme, and Sign
+out.
 
 - **A disclosure, not an ARIA menu.** The button carries `aria-expanded`,
   and `aria-controls` while the panel is on the page. The panel comes right
@@ -982,7 +987,9 @@ two or more, the theme, and Sign out.
   script, because two can read as a word.
 - **Choosing an organisation** opens its Home at once, says so to a screen
   reader, and leaves the panel open with focus on the list. The note under
-  the list says this before anyone chooses.
+  the list says this before anyone chooses. The Organisation page has the
+  same list. There, choosing one stays on the page and shows it, and the note
+  says that.
 
 ### Traceability drawer
 
@@ -995,8 +1002,34 @@ a sunk well with its source and its verified and validity badges.
 
 ## Screen patterns
 
-The new screens' patterns are written here as each screen is built. Today's
-screens keep theirs until rebuilt:
+The new screens' patterns are written here as each screen is built.
+
+**On every new screen:**
+
+- **The browser tab** names the page first: "Konark Infra Systems,
+  TenderOS", through `usePageTitle()` (`shell/usePageTitle.ts`). A page about
+  one thing uses that thing's name.
+- **What a role may not do is not drawn,** disabled or otherwise. A sentence
+  stands in its place only where a person would be stuck without it: who to
+  ask, or why they cannot leave.
+- **A change is shown once the server has it.** The button is busy and the
+  list stays as it was until the answer comes. Then the page reads the list
+  again, says how it ended next to what was changed, and moves focus if the
+  control that had it is gone. When no answer comes, the list read again says
+  whether the change was made.
+
+**Organisation** (built, `routes/Organisation.tsx`): the name, how many
+people and who may change them; a row for each person; adding someone, for an
+admin; what each role can do, from the server's own table; and the person's
+own name, theme, organisation and Sign out.
+
+- **A role is saved by its button.** Picking one shows "Not saved yet" and
+  "Save role" beside it (decision 30).
+- **An admin's change to themself is asked about first,** because they
+  cannot undo it. What came of it is said at the top of the page, which by
+  then may be another organisation's.
+
+Today's screens keep their patterns until rebuilt:
 
 - **Register tables** (requirements, compliance, findings, talent): status
   after the identifier, row actions in the last column, a count line above
@@ -1291,6 +1324,9 @@ in force are restated here with their numbers, because code cites them.
 29. **A button that still needs something stays enabled,** where the canvas
     disables it. A disabled button cannot say what is missing to a person
     who uses the keyboard or a phone. A press says it and goes there.
+30. **A role is saved with a button, not by picking it.** On a closed list
+    each arrow key picks, so a person on their way to one role would give
+    out every role they pass, admin included. The cost is one more press.
 
 ## History
 

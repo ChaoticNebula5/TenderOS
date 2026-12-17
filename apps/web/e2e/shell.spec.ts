@@ -103,6 +103,8 @@ test("another organisation, by keyboard: its Home, its role, and still there aft
   await expect(page.getByText("Admin at Konark Infra Systems")).toBeVisible();
 
   await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Organisation and your account" })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(organizations(page)).toBeFocused();
   await page.keyboard.press("ArrowDown");
 
