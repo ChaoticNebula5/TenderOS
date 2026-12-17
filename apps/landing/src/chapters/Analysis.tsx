@@ -1,3 +1,4 @@
+import { count } from "../data/count";
 import { MAND, PAGES } from "../data/tender";
 import { bringToFront } from "../world/actions";
 import { els, input } from "../world/store";
@@ -19,10 +20,7 @@ export function Analysis() {
     <section className="ch pin mfree r" id="pack" data-ch="1" data-hold=".32">
       <div className="stick">
         <div className="col">
-          <p className="lbl">
-            <span>2</span>Tender analysis
-          </p>
-          <h2>240 pages read. Six mandatory criteria extracted.</h2>
+          <h2>The {count(MAND.length)} mandatory criteria in this tender, and the page each is on</h2>
           <p className="txt">
             Eligibility conditions are spread across the notice inviting tender, annexures,
             corrigenda and pre-bid clarifications. TenderOS reads the full set in sequence and

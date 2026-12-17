@@ -2,9 +2,9 @@
 name: TenderOS operator app
 description: Design system for apps/web, the working bid-operations UI. "Paper trail", in light and dark, following the system setting.
 colors:
-  bg: "#F3EFE7"
+  bg: "#ECE4D6"
   surface: "#FFFDF9"
-  sunk: "#EAE4D8"
+  sunk: "#F5EFE4"
   ink: "#1E1913"
   ink-2: "#4A4136"
   ink-3: "#6B5F50"
@@ -28,34 +28,26 @@ colors-dark:
   paper: "#FBF6EC"
   paper-ink: "#221B12"
 typography:
-  display-xl:
+  page-title:
     fontFamily: "Newsreader, 'Noto Sans Devanagari', 'Noto Sans Tamil', Georgia, 'Times New Roman', serif"
-    fontSize: "3.25rem"
-    fontWeight: 300
-    lineHeight: 1.04
-    letterSpacing: "-0.028em"
-  display-lg:
-    fontFamily: "Newsreader, 'Noto Sans Devanagari', 'Noto Sans Tamil', Georgia, 'Times New Roman', serif"
-    fontSize: "3rem"
-    fontWeight: 300
-    lineHeight: 1.05
-    letterSpacing: "-0.025em"
-  display-md:
-    fontFamily: "Newsreader, 'Noto Sans Devanagari', 'Noto Sans Tamil', Georgia, 'Times New Roman', serif"
-    fontSize: "2.5rem"
-    fontWeight: 300
-    lineHeight: 1.05
-  display-sm:
-    fontFamily: "Newsreader, 'Noto Sans Devanagari', 'Noto Sans Tamil', Georgia, 'Times New Roman', serif"
-    fontSize: "1.75rem"
+    fontSize: "2rem"
     fontWeight: 400
     lineHeight: 1.15
-    letterSpacing: "-0.015em"
-  display-xs:
-    fontFamily: "Newsreader, 'Noto Sans Devanagari', 'Noto Sans Tamil', Georgia, 'Times New Roman', serif"
-    fontSize: "1.4375rem"
-    fontWeight: 400
     letterSpacing: "-0.01em"
+  section:
+    fontFamily: "Newsreader, 'Noto Sans Devanagari', 'Noto Sans Tamil', Georgia, 'Times New Roman', serif"
+    fontSize: "1.375rem"
+    fontWeight: 400
+    lineHeight: 1.25
+  subsection:
+    fontFamily: "Newsreader, 'Noto Sans Devanagari', 'Noto Sans Tamil', Georgia, 'Times New Roman', serif"
+    fontSize: "1.0625rem"
+    fontWeight: 500
+    lineHeight: 1.35
+  document:
+    fontFamily: "Newsreader, 'Noto Sans Devanagari', 'Noto Sans Tamil', Georgia, 'Times New Roman', serif"
+    fontSize: "1.1875rem"
+    fontWeight: 400
   body:
     fontFamily: "Archivo, 'Noto Sans Devanagari', 'Noto Sans Tamil', system-ui, sans-serif"
     fontSize: "0.875rem"
@@ -79,7 +71,7 @@ rounded:
   button: "7px"
   field: "9px"
   row: "10px"
-  card: "14px"
+  card: "10px"
   pill: "999px"
 spacing:
   "1": "4px"
@@ -108,7 +100,7 @@ components:
     backgroundColor: "{colors.surface}"
     rounded: "{rounded.card}"
   field:
-    backgroundColor: "{colors.bg}"
+    backgroundColor: "{colors.surface}"
     textColor: "{colors.ink}"
     rounded: "{rounded.field}"
 ---
@@ -131,7 +123,7 @@ components:
 > `apps/web/src/styles/tokens.test.ts` computes every contrast pair from
 > `tokens.css` and fails if any pair drops below its minimum (4.5:1 for
 > text, 3:1 for lines, the focus ring and controls). The figures recorded
-> in this file come from its run on 14 December.
+> in this file were computed from its tokens on 17 December.
 
 ## Overview
 
@@ -148,8 +140,8 @@ paper, they are looking at the source, not at something TenderOS wrote.
 This is a tool used all day by people finishing tasks (confirm a
 requirement, answer it, decide a gate, sign off). Scanning, consistency
 and earned familiarity come before expression. The brand lives in a few
-precise details: the Newsreader page title with one amber italic word, the
-paper figure, tabular numerals and the amber focus ring.
+precise details: the cream ground, titles in the serif that documents are set
+in, the paper figure, amber for what is met, and the amber focus ring.
 
 **Principles**
 
@@ -168,9 +160,54 @@ paper figure, tabular numerals and the amber focus ring.
   (Themes).
 - Warm grounds, a three-step ink ramp, and three meaning colours: amber,
   slate and alarm.
-- Newsreader for page, section and card titles; Archivo for everything an
-  operator reads in a row or types.
-- Cards on a soft shadow; paper on a deeper one.
+- Newsreader for titles and for what is a document, upright and never thin;
+  Archivo for everything else.
+- Outlines, not shadows. Only what lies over the page has a shadow.
+
+## Not the template
+
+A generated page is recognised at sight: a large thin serif with one italic
+word in colour, soft cards in threes, a label above every heading, words
+like "seamless". Such a page says that nobody decided anything. This section
+holds for the app and for the public landing page (`apps/landing`), and it
+comes before taste.
+
+**What we keep on purpose,** though a template may have it too: the cream
+ground, which is paper (Overview); a serif for titles, at an ordinary weight
+and size (Typography); amber, in its roles only (Meaning colours); a dark
+theme; and the status words beside their colours.
+
+In the table, **test** is `apps/web/src/notTheTemplate.test.ts`, which reads
+the stylesheets and the text of both apps and runs with the web app's unit
+tests. An exception is an entry in its list with a reason; one that no longer
+matches anything fails. **Review** is a person: no test can see it.
+
+| Tell | Here | Checked by |
+|---|---|---|
+| Purple, indigo or neon | None. Every colour is a token, and each has a role | Review |
+| A decorative gradient; text filled with one | None. The landing page's three fades keep text readable over the documents | Test |
+| A glow, a blurred blob, frosted glass | None. State is a ring, a fill or a word | Test |
+| A soft shadow on a box that lies on the page | None. A shadow means "this lies over the page" (Elevation and shape) | Test |
+| A card round everything, a card in a card | A card is for one thing acted on as a whole (Card) | Review |
+| A coloured stripe down one side of a box | None | Test |
+| Pure black or white | None, but for a shadow and the shade behind the open drawer | Test |
+| Sparklines and shapes that show nothing | None. A bar shows a count that stands beside it | Review |
+| Emoji and sparkle icons | None | Test |
+| An icon above every heading | None. An icon is in a button, a notice or a state | Review |
+| One radius and one space for everything | A radius for each kind of box; more space between two things than inside one | Review |
+| Inter or Roboto; a mono face "for code" | Archivo and Newsreader, and nothing else | Review |
+| A heading with one word italic or in colour | One sentence, one face, one colour, no italic anywhere. The landing page's first heading marks the words that name a citation, in the band a cited line has (Emphasis) | Test |
+| A large thin serif for a calm, edited look | The serif is never under 400, and a title is 32px at most in the app and 48px on the landing page | Test for the weight and where the serif is, review for the size |
+| Tracked capitals, a small label above a heading | No capitals and no tracking; the heading stands alone | Test for the type, review for the label |
+| Text too small to read | 12px is the smallest. The documents in the landing page's world are pictures of pages, and what a reader needs from them is in the text too | Review |
+| A centred hero over three cards; a row of big numbers; a pill above the headline | None. The landing page's first screen is a sentence, what the product does, and one button | Review |
+| Numbered sections | Only a true order has numbers: a proposal's sections, a bid's phases, first steps | Review |
+| Everything centred | Text is set left. Only an empty state is centred | Review |
+| The same section again and again | Each section has the shape its content needs | Review |
+| Every button primary | One primary button to a region (Buttons) | Review |
+| A dialog for a task in the page | A question opens where the button was (Confirm) | Review |
+| Everything fades up as it comes into view | Nothing moves because it was scrolled to. The one fade is the landing page's impact summary, a line at a time as the change reaches it, after a press | Test |
+| Bounce, pulse, moving layout | Colour and opacity change, ease-out, and end. So does the one band that is drawn, on the landing page (Emphasis) | Test |
 
 ## Colors
 
@@ -183,11 +220,17 @@ enforces this.
 
 | Token | Light | Dark | For |
 |---|---|---|---|
-| `--bg` | `#F3EFE7` | `#15110D` | The page ground |
-| `--surface` | `#FFFDF9` | `#1D1813` | Cards, panels, the rail |
-| `--sunk` | `#EAE4D8` | `#29221B` | Hover and current fills, neutral pills, wells |
+| `--bg` | `#ECE4D6` | `#15110D` | The page ground |
+| `--surface` | `#FFFDF9` | `#1D1813` | Cards, panels, the rail, a field to type in |
+| `--sunk` | `#F5EFE4` | `#29221B` | Hover and current fills, neutral pills, wells, a disabled field |
 
-`--surface` means a card. The page ground is `--bg`.
+`--surface` means a card, or a field that can be typed in. The page ground is
+`--bg`.
+
+`--sunk` has to show on both of the others. In light it lies between them:
+1.10 from the page and 1.13 from a card (measured; 1.20 and 1.12 in dark). A
+fill darker than the light page would leave too little contrast for the pills
+on it. The test keeps it at least 1.09 from each.
 
 ### Neutral
 
@@ -204,22 +247,22 @@ enforces this.
 `--rule` measures 1.3 to 1.5 against the grounds (measured). It is
 decoration: a card or button it outlines is identified by its fill or its
 label. A control whose edge is the only thing that shows where to type or
-tick uses `--control-border` (3.17 to 3.45, measured), meeting WCAG 1.4.11.
+tick uses `--control-border` (3.14 to 3.45, measured), meeting WCAG 1.4.11.
 
 ### Meaning colours
 
 | Token | Light | Dark | Means |
 |---|---|---|---|
-| `--amber` | `#855620` | `#D9A05E` | Met, approved, verified; links; the italic word in a title or outcome line; the focus ring |
+| `--amber` | `#855620` | `#D9A05E` | Met, approved, verified; links; the "OS" of the wordmark; the focus ring |
 | `--slate` | `#3B5E64` | `#93B7BC` | Partly met, needs review, TenderOS working |
-| `--alarm` | `#A03B27` | `#E58068` | Not met, no evidence, failed; the italic word in an outcome line that reports something still open; the destructive button's fill |
+| `--alarm` | `#A03B27` | `#E58068` | Not met, no evidence, failed; the destructive button's fill |
 
 Each has a soft fill for the ground of its pill: `--amber-soft` (light
 10%, dark 20%), `--slate-soft` (13%, 17%) and `--alarm-soft` (12%, 18%),
 all translucent so they sit on any ground.
 
 A neutral state (not reviewed, skipped, draft) has no hue: `--ink` text on
-`--sunk`.
+`--sunk`. A title and an outcome line are in `--ink`, whatever they report.
 
 ### Fills
 
@@ -227,7 +270,7 @@ Bars and segments that show a share (a tally, a phase bar) use the fill
 colours, the same in both themes: `--amber-fill` `#C98A47`,
 `--slate-fill` `#7FA5AA`, `--alarm-fill` `#CF5F45`.
 
-In light, the amber and slate fills measure 2.11 to 2.87 against the
+In light, the amber and slate fills measure 2.12 to 2.87 against the
 grounds (measured), under the 3:1 a meaningful shape needs. They are kept
 as drawn under The Label Beside Rule: a fill never carries a fact alone.
 
@@ -242,10 +285,14 @@ an evidence slip.
 | `--paper-ink` | `#221B12` | Text on paper |
 | `--paper-ink-2` | `#3A3024` | Secondary text on paper |
 | `--paper-2` | `#6E604E` | Meta text on paper |
-| `--paper-line` | ink at 14% | Rules on paper |
+| `--paper-line` | ink at 14% | The line round paper, and rules on it |
 | `--paper-amber` | `#7A4E1C` | Amber text on paper |
 | `--paper-slate` | `#3E6167` | Slate text on paper |
 | `--paper-alarm` | `#9E3B2B` | Alarm text on paper |
+
+The landing page has a paper of its own, `#F2EADA`, flat like the app's and a
+little warmer and darker. There the documents are a picture beside the text;
+in the app they are read all day.
 
 **A theme colour is never used on paper.** In dark, `--amber`, `--slate`
 and `--alarm` are light colours and measure 2.00 to 2.56 on paper
@@ -354,58 +401,92 @@ word tells them apart.
 
 ## Typography
 
-**Display font:** Newsreader, then Noto Sans Devanagari and Noto Sans
-Tamil, then Georgia, "Times New Roman", serif.
-**UI font:** Archivo, then Noto Sans Devanagari and Noto Sans Tamil, then
-system-ui.
+**The interface** (`--font-ui`): Archivo, then Noto Sans Devanagari and Noto
+Sans Tamil, then system-ui. Text, labels, buttons, pills, fields and tables.
+**Titles and documents** (`--font-serif`): Newsreader, then Noto Sans
+Devanagari and Noto Sans Tamil, then Georgia, "Times New Roman", serif.
 
-Newsreader is for page titles, section titles, card titles and an empty
-state's heading. Archivo is for everything an operator reads in a row or
-types: tables, forms, labels, buttons, numbers.
+### The serif
 
-**The italic.** Newsreader italic has three uses, and no others:
+A bid is a document, and the serif says so at the top of each page and on each
+quoted one. What makes a generated page is not a serif: it is a thin one, set
+very large, with a word in italics. So ours is never thinner than 400, never
+italic and never in two colours, and it is an ordinary size for a title.
 
-- **The italic word.** One word or short phrase in a page title ("Two
-  things *need you* today.") or in a decision's outcome line
-  ("Requirements *confirmed.*", "Approved. *Carrying on.*", "Sent back to
-  *TenderOS.*"): what the page is about, or how the decision came out. One
-  per line, never two, at the line's weight (300). In `--amber`; in
-  `--alarm` when the line reports something still open (Sign-off's "Two
-  things are *still open.*"); in `--paper-amber` when the line is on paper
-  (Signed's "Approved for *submission.*").
-- **A quoted document excerpt** (Review's evidence quote, 15px), in
-  `--paper-ink-2` on its paper slip, at 400.
-- **The signer's name on the sign-off record** (Signed, 26px), in
-  `--paper-ink`, at 400.
+It is for **titles**: a page's, a section's, a card's and an empty state's, an
+outcome, and the wordmark.
 
-The italic face is loaded (weights 300 and 400); each use arrives with its
-rebuilt screen. The italic never sets figures that must line up (table
-columns, totals, counts): its 7 is wider than its other figures
-(Numerals). Figures inside quoted or running text, such as an evidence
-excerpt, are fine.
+**A heading can also be a label,** and a label stays in Archivo. A title names a
+part of the page, or the thing that is shown. A label names the list or the panel
+under it, inside something that has a title already: "Cited" in the claim trace,
+"Claims" in a proposal's section, the line over a queue. On today's screens it has
+the class `.heading-label` (15px, 600); the queue has its own. The test lists each
+heading that is a label, so a new one is a decision and not an accident.
 
-### Display steps
+And it is for **what is a document**:
 
-| Token | Size | Weight | Leading | Tracking | For |
+- the tender's words in a paper figure (Paper figure);
+- an evidence slip's title and its excerpt (Evidence slip);
+- the proposal's text, when its screen is rebuilt;
+- the sign-off record, when it is built: its title and the signer's name;
+- the documents in the landing page's world, and the statements on its draft
+  sheet.
+
+`notTheTemplate.test.ts` lists the rules that may use it, and fails on any
+weight under 400. A new rule is added there with the component.
+
+### Title steps
+
+| Step | Size | Leading | Tracking | Weight | For |
 |---|---|---|---|---|---|
-| `--display-xl` | 3.25rem (52px) | 300 | 1.04 | -0.028em | Home's title |
-| `--display-lg` | 3rem (48px) | 300 | 1.05 | -0.025em | Every other page title |
-| `--display-md` | 2.5rem (40px) | 300 | 1.05 | 0 | A large figure or a sub-page title |
-| `--display-sm` | 1.75rem (28px) | 400 | 1.15 | -0.015em | Section titles |
-| `--display-xs` | 1.4375rem (23px) | 400 | normal | -0.01em | Card titles |
+| `--text-page-title` | 2rem (32px) | 1.15 | -0.01em | 400 | A page's title, an outcome |
+| `--text-section` | 1.375rem (22px) | 1.25 | 0 | 400 | A section's heading, the wordmark |
+| `--text-subsection` | 1.0625rem (17px) | 1.35 | 0 | 500 | A card's title, an empty state's |
 
-Each step is a group of tokens: the size under the step's own name
-(`--display-lg`), then `-weight`, `-leading` and `-tracking`. A title drawn at an off-step size snaps to the nearest step
-when its screen is built.
+All in Newsreader and `--ink`, upright, on old screens and new ones; a heading
+that is a label is not one of them (The serif). The weights are
+`--weight-title` and `--weight-subsection`: at 17px, 400 looks weaker than the
+Archivo 600 labels round it. A title on the canvas, whatever its size there,
+takes the step for what it is.
 
-### UI steps
+**The landing page** has sizes of its own for its one sentence and its
+chapters: 34 to 48px and 26 to 34px by the window's width (34px and 26px on a
+phone; chapters 24 to 30px in a window 780px high or less), in the same face
+at 400.
+
+### Emphasis
+
+At most one thing on a screen is emphasised, and only if it is one of these:
+
+- **a state:** its pill or its word, in its colour (Meaning colours);
+- **an action needed:** what is waiting for this person, the "Needs you" pill;
+- **a deadline** that is near, in `--alarm` (not yet built: it comes with the
+  screens that show one);
+- **a citation:** the line an answer rests on, in the amber band.
+
+It is never decoration, and never a word made to look better. In the app a
+title is plain: if a word in it matters most, the sentence is written so that
+it says so. No italic, anywhere, and no italic face is loaded; a quotation has
+its quotation marks and its paper. A `Pill` in every row of a table is the
+row's own state, not a screen's emphasis.
+
+**The landing page's first heading** marks "against its source". It is the
+band a cited line has on a document, from one token (`--cited`, the amber fill
+at 32%), with the text in `--ink` (10.75 in light, 9.33 in dark, computed). It
+draws in from the left once, in 0.65s, when the documents have settled, and as
+it ends the same band appears on one document's cited line: a statement and its
+source, which is what TenderOS does. It does not run again on scrolling back.
+With reduced motion both are there from the start. No other heading may have
+one; the test names this class.
+
+### Text steps
 
 - **Large quote** (`--text-quote-lg`, 1.1875rem / 19px): the tender's words
   on paper, in the work.
 - **Quote** (`--text-quote`, 1.0625rem / 17px): the same in a rail, and an
   evidence slip's title.
 - **Lead** (`--text-lead`, 0.9375rem / 15px): the sentence under a page
-  title.
+  title, and an evidence excerpt.
 - **Body** (`--text-body`, 0.875rem / 14px, 1.5): prose, notices, form
   help. Measure capped at 72ch.
 - **Data** (`--text-data`, 0.8125rem / 13px, 1.4, tabular numerals): table
@@ -423,47 +504,38 @@ the `@font-face` rules allow.
   597 at 700; one width with `tnum`, 568 to 598). So every table, count,
   money value and date sets `font-variant-numeric: tabular-nums`, or
   columns will not align.
-- **Newsreader upright** figures are already tabular at every weight and
-  optical size: one width per instance. At weights 300 to 400, 1133 units
-  at text size (opsz 16) and 1200 at display size (opsz 72); at 500, 1175
-  and 1240; at the smallest optical size (opsz 6), 1300, and 1350 at 500.
-- **Newsreader italic** figures are not: at text size (opsz 16) and
-  display size (opsz 72) its 7 is 1300 units against 1133 or 1200 for the
-  others, with or without `tnum` (at opsz 6 all ten are 1300). Hence the
-  rule on the italic above.
+- **Newsreader** figures are already tabular at every weight and optical
+  size: one width per instance. At weights 300 to 400, 1133 units at text
+  size (opsz 16) and 1200 at display size (opsz 72); at 500, 1175 and 1240;
+  at the smallest optical size (opsz 6), 1300, and 1350 at 500.
 - **The rupee sign U+20B9** comes from the face the text is set in, from
   that face's latin-ext file: in Archivo text from
   `archivo-latin-ext.woff2`, in Newsreader text from
-  `newsreader-latin-ext.woff2` or, in the italic,
-  `newsreader-italic-latin-ext.woff2`. Each has the glyph. The Noto files
-  have it too, but in both stacks the Latin face comes first, so ₹ never
-  fetches a Noto file.
+  `newsreader-latin-ext.woff2`. Each has the glyph. The Noto files have it
+  too, but in both stacks the Latin face comes first, so ₹ never fetches a
+  Noto file.
 
 ### Indian scripts
 
 Names, places and quoted tender text can be in Hindi or Tamil. Both
 stacks name Noto Sans Devanagari and Noto Sans Tamil after their Latin
-face (Archivo in the UI, Newsreader in titles), so a word in those scripts
-gets a matched face instead of whatever the system has. There is no serif
-Devanagari or Tamil, so a Hindi word in a title is set in the sans.
+face (Archivo in the interface, Newsreader in a title and on a document), so
+a word in those scripts gets a matched face instead of whatever the system
+has. There is no serif Devanagari or Tamil, so a Hindi title or quotation is
+set in the sans.
 
 Both families are loaded, weights 300 to 600 (each file's axis runs 100
-to 900, so a weight-300 title gets Noto at 300), each with Google's
-unicode-range for its script, so a page fetches one only when it shows
-that script (Devanagari 120,056 bytes, Tamil 50,468). The Noto files hold
-no Latin letters or digits and their ranges do not reach them, so Latin
-text and figures beside a Hindi or Tamil word stay in Archivo or
-Newsreader.
+to 900), each with Google's unicode-range for its script, so a page fetches
+one only when it shows that script (Devanagari 120,056 bytes, Tamil 50,468).
+The Noto files hold no Latin letters or digits and their ranges do not reach
+them, so Latin text and figures beside a Hindi or Tamil word stay in Archivo
+or Newsreader.
 
-**Never slanted.** Neither script has an italic tradition and neither Noto
-family has an italic, so in italic text a browser would skew the upright
-letters. One line on `<html>` (`font-synthesis-style: none`, `index.css`)
-stops it: in an italic excerpt the Hindi or Tamil words stand upright, and
-the Latin letters and figures beside them keep Newsreader's real italic.
-
-The same line keeps **Archivo** upright, which has no italic either. So
-emphasis in interface text is weight, never a slant: an `<em>` in Archivo
-looks like the words around it unless it is given a weight.
+**Never slanted.** None of the four families loaded has an italic, and
+neither script has an italic tradition, so a browser asked for one would skew
+the upright letters. One line on `<html>` (`font-synthesis-style: none`,
+`index.css`) stops it. Emphasis in running text is weight: an `<em>` looks
+like the words around it unless it is given one.
 
 ### Font loading
 
@@ -472,35 +544,31 @@ looks like the words around it unless it is given a weight.
   file, unmodified and renamed only. All four families are SIL Open Font
   License; each OFL text ships next to the files. No runtime request to a
   font host, and no font package.
-- **Loaded:** Archivo 400 to 700; Newsreader upright 300 to 500 and italic
-  300 to 400; Noto Sans Devanagari and Noto Sans Tamil 300 to 600. Every
-  file is variable: Newsreader keeps its optical-size axis, so a display
-  size gets the display cut. Archivo and Newsreader come as a Latin and a
-  Latin Extended file each, the Noto families as one file for their
-  script.
-- **What a page fetches:** Login, a first visit, fetches only
-  `archivo-latin.woff2` (34,928 bytes), which `index.html` preloads. A
-  page with a Newsreader title adds `newsreader-latin.woff2` (132,000); the
-  italic adds `newsreader-italic-latin.woff2` (146,872) when a page has
-  italic text; a Hindi or Tamil word adds its Noto file.
-  `e2e/fonts.spec.ts` checks Login's list and the Noto files.
+- **Loaded:** Archivo 400 to 700; Newsreader 400 to 500, upright only, so no
+  title can be drawn thinner whatever a stylesheet asks for; Noto
+  Sans Devanagari and Noto Sans Tamil 300 to 600. Every file is variable:
+  Newsreader keeps its optical-size axis, so a small size gets the sturdier
+  cut. Archivo and Newsreader come as a Latin and a Latin Extended file
+  each, the Noto families as one file for their script.
+- **What a page fetches:** `archivo-latin.woff2` (34,928 bytes), which
+  `index.html` preloads, and `newsreader-latin.woff2` (132,000) for its title;
+  a Hindi or Tamil word adds its Noto file. A browser keeps them, so only the
+  first page pays. `e2e/fonts.spec.ts` checks Login's list and the Noto files.
+- The landing page takes the same two families from Google, Newsreader at 400
+  only.
 - `styles/fonts.test.ts` checks that every rule's file exists, every file
-  is used by one rule, every family has its OFL text, and no Noto range
-  reaches Basic Latin. Any added or replaced file re-runs the numerals
-  check above: a subsetter can silently drop `tnum` or U+20B9.
+  is used by one rule, every family has its OFL text, no rule declares an
+  italic, Newsreader is offered from 400 to 500, and no Noto range reaches
+  Basic Latin. Any added or replaced file
+  re-runs the numerals check above: a subsetter can silently drop `tnum` or
+  U+20B9.
 
 ### Named Rules
 
 **The Tabular Rule.** Any column of numbers is tabular and right-aligned.
 
-**The One Italic Rule.** One italic word or short phrase per page title or
-decision outcome line, in `--amber` (`--alarm` when the line reports
-something still open, `--paper-amber` on paper); besides that, only a
-quoted document excerpt and the signer's name on the sign-off record, both
-in the paper inks. Nowhere else. A line may have none: "This bid is
-stopped." is all upright. The italic never sets figures that must line up
-(table columns, totals, counts); figures inside quoted or running text are
-fine.
+**The Serif Rule.** Newsreader is for titles and for what is a document, and
+for nothing else. It is never italic and never under 400.
 
 ## Layout
 
@@ -509,8 +577,8 @@ fine.
   nav, and the account button at the far end. At 760px and below the nav
   takes a full row of its own under the other two and scrolls sideways if
   its links do not fit.
-- **Wordmark** (built, `components/Wordmark.tsx`): "TenderOS" in Newsreader
-  at `--display-xs`, "OS" in `--amber`. It links to Home.
+- **Wordmark** (built, `components/Wordmark.tsx`): "TenderOS" in
+  Newsreader 400 at `--text-section`, "OS" in `--amber`. It links to Home.
 - **Page widths:** 1120px for a page (`--width-page`, the `.frame` class),
   built for the five pages outside a bid. 1360px for a review page
   (`--width-review`), which the review layout brings itself.
@@ -551,23 +619,22 @@ scroll.
 
 ## Elevation and shape
 
-Depth comes from two shadows and the grounds:
+The page is flat. What parts one thing from another is its ground and a 1px
+line: a card and the open queue row have `--rule`, paper has `--paper-line`.
 
-- `--shadow`: cards. A soft drop in light; a deeper one in dark, where a
-  card is also lighter than the page.
-- `--paper-shadow`: paper figures and evidence slips, deeper than a card,
-  so paper reads as lying on the desk.
-
-Nothing else carries a shadow. No glow, no gradient, no blur.
+**A shadow means one thing: this lies over the page.** Two things do, the
+account menu's panel and the trace drawer, and both use `--shadow`. On the
+landing page the documents that turn, overlap and can be thrown have one
+too, and a deeper one while held. Nothing else has a shadow. No glow, no
+gradient, no blur.
 
 **Radii:** 4px paper and evidence slip, 6px nav item, 7px button and
-segment, 9px field and decision option, 10px queue row, 14px card, 999px
-pill and chip. Borders are 1px (1.5px on a decision option). No coloured
-side stripe on a card or notice.
+segment, 9px field and decision option, 10px queue row, card and the account
+menu's panel, 999px pill and chip. Borders are 1px (1.5px on a decision
+option). No coloured side stripe on a card or notice.
 
-Today's screens are flat (tone and hairlines, no shadow) until each is
-rebuilt; the old radii tokens (`--radius-sm` 2px, `--radius-md` 4px) stay
-for them.
+Today's screens keep the old radii tokens (`--radius-sm` 2px, `--radius-md`
+4px) until each is rebuilt.
 
 ## Components
 
@@ -628,27 +695,50 @@ the pill. Icons are authored SVG in `components/ui/icons.tsx`,
 
 ### Card
 
-**Built** (`components/ui/Card.tsx`): `--surface`, a `--rule-2` hairline,
-14px radius, 24px padding, `--shadow`. A card title is `--display-xs`
+**Built** (`components/ui/Card.tsx`): `--surface`, a 1px `--rule` outline,
+10px radius, 24px padding, no shadow. A card title is `--text-subsection`
 (`.card__title`). The screen picks the element, a section, an article or a
 list item, and writes the heading.
+
+**A card is for something acted on as a whole:** a form, a decision, or an
+item that opens when it is pressed. It is never in another card. Everything
+else is a section with a heading, and a hairline where two parts need one.
+Four settings that are each changed on their own are four parts of a
+section, not a card.
 
 ### Fields
 
 **Built** (`components/ui/FormFields.tsx`): a text box, a list and a text
-area. `--bg` ground, a `--control-border` line, 9px radius, 10px by 12px
+area. `--surface` ground, a `--control-border` line, 9px radius, 10px by 12px
 padding, Archivo 14px, 44px high or more. The label is above in Archivo 600
 13px, `--ink-3`, and is the whole accessible name. Help and then error are
 below and are the control's description. An error is in `--alarm` with its
 icon, turns the line alarm and sets `aria-invalid`. When Tab arrives at a
 text area, all of it comes into view.
 
+**The fill says whether it can be typed in.** A working field is `--surface` on
+the page and in a card, so in a card its line alone marks it. A disabled one is
+`--sunk` with its text in `--ink-3`. In light that is white against a paler tan,
+1.24 and 1.10 from the page. In dark `--sunk` is the lighter of the two, so there
+a disabled field is the one that stands out from the card (1.12), and its faded
+text says the rest. Measured, light / dark:
+
+| On the field or round it | Working, `--surface` | Disabled, `--sunk` |
+|---|---|---|
+| Its text (`--ink`, disabled `--ink-3`) | 17.17 / 15.01 | 5.43 / 4.89 |
+| A placeholder (`--ink-3`) | 6.12 / 5.49 | |
+| Its line, against the fill | 3.33 / 3.44 | 3.23 / 3.35 |
+| Its line, against the page | 3.14 / 3.45 | 3.14 / 3.45 |
+| The focus ring, in a card and on the page | 6.17 / 7.67 and 4.97 / 8.18 | |
+
 A list's label is kept out of sight (`hideLabel`) only where its place on the
 page says what it is, as the role in a person's row does. It is still the
 list's whole name, and says whose: "Role of Meera Iyer".
 
 `components/ui/Field.tsx` is today's screens' version, where the label wraps
-the control. It goes with the last of them.
+the control. It goes with the last of them. Its control has no class: `index.css`
+styles a bare input, list and text area, with the same two fills, so the table
+above holds for it too. The test reads both stylesheets.
 
 ### Chips and segmented controls
 
@@ -658,7 +748,8 @@ the control. It goes with the last of them.
   on `--ink`, and each carries `aria-pressed`. The group has a name.
 - **Segmented control** (built, `components/ui/SegmentedControl.tsx`): two to
   four choices in one track. Each segment 44px high, 7px radius; the chosen
-  one takes `--surface`, `--ink` text and `--shadow`, the others are
+  one takes `--surface`, `--ink` text and a `--control-border` outline, so it
+  is told apart by a line of 3:1 and not by its ground alone. The others are
   transparent with `--ink-2` text, and each carries `aria-pressed`. The
   group is a `fieldset` with its label as the `legend`; a hint under it is
   tied to the group with `aria-describedby`.
@@ -705,10 +796,10 @@ button as wide as the panel. More than three short answers go two to a row.
 ### Paper
 
 **Built** (`components/ui/Paper.css`): the ground under a quoted page and a
-piece of evidence. `--paper`, `--paper-shadow` and the paper inks, cream in
-both themes. The focus ring on it is `--paper-amber`. A sentence of
+piece of evidence. `--paper`, a 1px `--paper-line` outline and the paper inks,
+cream in both themes. The focus ring on it is `--paper-amber`. A sentence of
 TenderOS's own that stands in for the source's words ("No text was
-recorded.") is small, upright and in `--paper-2`, so it is not taken for a
+recorded.") is small, in Archivo and in `--paper-2`, so it is not taken for a
 quote.
 
 Text a role may not read is replaced by who can ("Only pricing roles can
@@ -745,7 +836,7 @@ it, when it is so: "This file has been replaced by a newer version." or
 
 **Built** (`components/ui/EvidenceSlip.tsx`): one piece of evidence behind an
 answer. 4px radius, the outline of a small page, the title in Newsreader at
-`--text-quote`, the excerpt in Newsreader italic at 15px in quotation marks,
+`--text-quote`, the excerpt in Newsreader at 15px in quotation marks,
 then the file, the place and, for a past project, its client and years in
 `--paper-2`. The state ("Valid", "Expired") is at the far end in a paper
 colour. All of the slip opens the document, but its title is the button: a
@@ -772,8 +863,8 @@ that counts them ("4 need your judgement") and names the list.
 **Built** (`components/ui/Queue.tsx`): 10px radius, 12px by 14px padding, a
 transparent border. First the code and place ("R-012 · p. 67") with
 "Mandatory" at the far end, then the text, two lines at most, then the
-state's pill. Hover takes `--sunk`; the open item takes `--surface`, a
-`--rule` border and `--shadow`, and carries `aria-current`. One that is done
+state's pill. Hover takes `--sunk`; the open item takes `--surface` and a
+`--rule` border, and carries `aria-current`. One that is done
 has a check after its pill, and its words for a screen reader. One set aside
 is struck through and its pill says "Set aside"; it is not faded, or its
 small print would be too pale to read. A queue that is the page's main
@@ -835,9 +926,11 @@ undone, so each opens a question in the bar, in the place of the buttons.
 ### Outcome
 
 **Built** (`components/ui/Outcome.tsx`): what takes the place of a review and
-its bar once it is decided. 760px at most: a heading at `--display-lg`, what
-happens now at `--text-lead`, and where to go next. The italic word is
-`--amber` for a send-back too, because the action worked.
+its bar once it is decided. 760px at most: a heading at `--text-page-title`,
+what happens now at `--text-lead`, and where to go next. The heading is one
+whole sentence that says what is true now: "The requirements are confirmed.",
+"This review was sent back to Pricing." It is in `--ink` for every outcome.
+The sentences are in `src/gates/outcomeWords.ts`.
 
 - **Who decided it** is a line of text under the heading, when it was
   somebody else.
@@ -894,7 +987,9 @@ their first line's baseline.
 ### Notices
 
 **Built** (`components/ui/Notice.tsx`): an icon and a message in `--ink` on a
-soft fill, 9px radius. The icon has the meaning colour.
+soft fill, 9px radius. The icon has the meaning colour. A link in the message
+is in `--ink` too, with its underline: amber on the alarm tint falls under
+4.5:1 on the light page.
 
 | Variant | Colour | Icon | For |
 |---|---|---|---|
@@ -949,14 +1044,14 @@ there is nothing to do.
 ### Empty, loading and error states
 
 **Built:** an empty state (`components/ui/EmptyState.tsx`) is a dashed
-`--rule` box where the list will be: a Newsreader title (a styled `<p>`, so
-no extra heading enters `<main>`), one sentence saying what will fill it, and
-the action that does. A table always renders, `aria-busy` while loading, with
-the empty state after it once the response is empty. Outside a table, loading
-is grey lines in the shape of the text (`components/ui/SkeletonLines.tsx`),
-hidden from a screen reader, inside a part that carries `aria-busy`. They do
-not move. An error is a notice naming what failed, with a retry where one
-exists.
+`--rule` box where the list will be: a title at `--text-subsection` (a styled
+`<p>`, so no extra heading enters `<main>`), one sentence saying what will
+fill it, and the action that does. A table always renders, `aria-busy` while
+loading, with the empty state after it once the response is empty. Outside a
+table, loading is grey lines in the shape of the text
+(`components/ui/SkeletonLines.tsx`), hidden from a screen reader, inside a
+part that carries `aria-busy`. They do not move. An error is a notice naming
+what failed, with a retry where one exists.
 
 ### Navigation
 
@@ -972,7 +1067,7 @@ the first Tab stop.
 
 **Built** (`shell/AccountMenu.tsx`): a 40px circle with the person's
 initials in `--on-ink` on `--ink`, and the panel it opens, 320px wide on
-`--surface` with `--shadow` and a 14px radius. The panel holds the person's
+`--surface` with `--shadow` and a 10px radius. The panel holds the person's
 name, their role and organisation, the link "Organisation and your account",
 the list of organisations when they have two or more, the theme, and Sign
 out.
@@ -1021,7 +1116,8 @@ The new screens' patterns are written here as each screen is built.
 **Organisation** (built, `routes/Organisation.tsx`): the name, how many
 people and who may change them; a row for each person; adding someone, for an
 admin; what each role can do, from the server's own table; and the person's
-own name, theme, organisation and Sign out.
+own name, theme, organisation and Sign out. Adding someone is one form, so it
+is the page's one card; the rest are sections.
 
 - **A role is saved by its button.** Picking one shows "Not saved yet" and
   "Save role" beside it (decision 30).
@@ -1061,16 +1157,17 @@ Today's screens keep their patterns until rebuilt:
 - **Do** keep real `<table>`, `<section>` and heading-then-sibling
   structure; the end-to-end specs depend on it.
 - **Do** show money through the shared INR formatter only.
-- **Do** use the canvas's own copy as the reference for tone: short, plain,
-  specific.
+- **Do** write by Words below. The canvas's own copy is a good guide to tone,
+  short, plain and specific, but where the two differ, Words holds.
 
 ### Don't:
 - **Don't** use a theme colour on paper, or put TenderOS's own text on
   paper.
-- **Don't** use Newsreader in tables, forms, labels, buttons or numbers.
-- **Don't** uppercase labels or add eyebrow text above headings.
-- **Don't** use gradients, glows, blur, emoji or sparkle icons.
-- **Don't** use marketing words ("seamless", "powerful", "AI-powered").
+- **Don't** use Newsreader for anything but a title or a document's words, or
+  under 400.
+- **Don't** emphasise a word to make a sentence look better (Emphasis).
+- **Don't** do what a template does (Not the template), or use its words
+  (Words).
 - **Don't** render a raw enum value or `JSON.stringify` output to an
   operator, except where a test reads that exact text (recorded in code).
 - **Don't** show GBP, USD or a bare number for money.
@@ -1083,22 +1180,22 @@ Today's screens keep their patterns until rebuilt:
   both themes, with the WCAG 2 formula (a translucent colour first laid
   over the ground it sits on).
 - **Text (measured):** all six inks and meaning colours pass on all three
-  grounds in both themes. The tightest pair is `--ink-3` on `--sunk`:
-  4.91 in light, 4.89 in dark.
+  grounds in both themes. The tightest pair is `--ink-3`: 4.92 on `--bg` in
+  light, 4.89 on `--sunk` in dark.
 - **Buttons (measured):** `--on-ink` on `--ink` 16.34 / 16.01, on
   `--amber` 5.87 / 8.18, on `--alarm` 6.24 / 6.82 (light / dark).
 - **Pills (measured):** each meaning colour on its own soft fill, over each
   ground. The tightest is the alarm pill over `--sunk` in dark (4.57) and
-  the amber pill over `--sunk` in light (4.59, the reason light
-  `--amber-soft` is 10%, not 17%).
+  the amber pill over `--bg` in light (4.61, the reason light `--amber-soft`
+  is 10%, not 17%).
 - **Paper (measured):** `--paper-ink` 15.80, `--paper-ink-2` 11.97,
   `--paper-2` 5.66; the paper constants 6.26 to 6.64.
 - **Lines and shapes (measured):** the meaning colours and `--ink-3` pass
-  3:1 on every ground; `--control-border` 3.17 to 3.45; `--alarm-fill`
+  3:1 on every ground; `--control-border` 3.14 to 3.45; `--alarm-fill`
   3.09 or more. The amber and slate fills in light do not, and are held by
   The Label Beside Rule.
 - **Focus ring:** 2px solid `--amber`, 2px offset, on `:focus-visible`
-  only (4.95 or more on every ground, measured). Checkbox and radio ticks
+  only (4.97 or more on every ground, measured). Checkbox and radio ticks
   use `--amber` too. On paper it is `--paper-amber`: the theme's amber is
   2.13 on paper in dark. Tab scrolls a control into view with 8px to spare
   (`scroll-padding`), so the window's edge does not cut the ring, and with
@@ -1115,7 +1212,8 @@ Today's screens keep their patterns until rebuilt:
 - **Reduced motion:** every transition sits behind
   `@media (prefers-reduced-motion: no-preference)`; under `reduce`, changes
   are instant. Durations: `--dur-fast` 120ms, `--dur-base` 180ms,
-  `--dur-panel` 240ms; ease-out only; no page-load sequences.
+  `--dur-panel` 240ms; ease-out only; no page-load sequences in the app. The
+  landing page has one: its heading's band (Emphasis).
 - **Live regions:** processing updates are announced politely; errors keep
   `role="alert"`. The shell has one status region for results that have no
   region of their own; a component speaks through `useAnnounce()`
@@ -1143,7 +1241,43 @@ Today's screens keep their patterns until rebuilt:
   and it checks only that a name contains the visible label, not that it
   equals it.
 
-## Copy rules
+## Words
+
+For everything a person reads, in the app and on the landing page.
+
+- **A heading says what is here or what happened.** "The six mandatory
+  criteria in this tender, and the page each is on", not a promise. The line
+  under it adds something; it does not say the heading again.
+- **Whole sentences.** No clipped pairs ("Approved. Carrying on."), no three
+  short ones in a row for effect, no "not only this, but that".
+- **A number is shown only if it comes from data.** On the landing page the
+  data is made up, the footer says so, and a count in the text is read from
+  the same list the page draws.
+- **A button says what it does,** and the same one is not on a page twice.
+- **A middle dot stands between separate facts** on one line of details, such
+  as a file, a page and a date ("R-012 · p. 67"). Inside a sentence it is a
+  comma or two sentences.
+
+**Words that are not used:** real, actually, quietly, worth, named, seamless,
+unlock, powerful, effortless, leverage, streamline, elevate. They add weight
+and no fact. A tender's own words are left as they are ("net worth", "all
+subcontractors shall be named"), because they are quoted.
+
+**Not "AI-powered", and no model's name as a claim.** "AI-powered",
+"AI-verified" and "Powered by Gemini" say nothing about what the product
+does. Two things are allowed:
+
+- saying what a run is waiting for ("Waiting on the AI provider");
+- **the stack, beside the source.** The landing page's "Built with LangGraph,
+  Gemini, PostgreSQL and Neo4j." stands under "See the code on GitHub", as a
+  plain line for a reader who opens the code. It is stated once, there.
+
+`notTheTemplate.test.ts` finds the words, the claims and the model names, with
+each exception listed by its file and phrase, the stack line among them. It
+cannot see a slogan, a clipped pair, a number from nowhere, a repeated heading
+or a dot inside a sentence. A person reads for those.
+
+### Copy rules
 
 - **Never claim more than the code does.** A label, empty state or success
   message describes only what the response confirms: "Graph is fresh" only
@@ -1226,12 +1360,18 @@ and they go when it lands:
 - **Older rule names cited in code comments.** The Reserved Amber Rule
   (amber only for what you act on) and the Tone-Not-Shadow Rule (no
   shadows) describe today's screens and are replaced on each rebuilt
-  screen by Colors and Elevation and shape above. The Three Signals Rule
+  screen by Colors and by Elevation and shape above, which keeps shadows for
+  what lies over the page. The Three Signals Rule
   (hue, icon and label) holds for today's status badge; on a rebuilt screen
   The Label Beside Rule replaces it, and a pill has no icon. The One Serif
-  Rule (one Newsreader line per screen) is replaced by Typography. A comment
+  Rule (one Newsreader line per screen) is replaced by The Serif Rule. A
+  comment
   citing "Restyle batches", a batch number or the previous system refers to
   History.
+
+- **Headings in a colour.** The old trace drawer has a label in slate, and the
+  graph's contradictions one in alarm: each is the state of what is under it.
+  A rebuilt screen says the state in a pill and keeps the heading in ink.
 
 ## Decisions
 
@@ -1242,10 +1382,8 @@ in force are restated here with their numbers, because code cites them.
    no runtime request to a font host, no font package.
 2. *Dark only.* Replaced by decision 10.
 3. *Amber is never a state.* Replaced by decision 10: amber now means met.
-4. **Newsreader scope (in force on today's screens):** page titles and
-   empty-state headings only, and Login's wordmark is Archivo. The header
-   and rebuilt screens follow Typography, which adds section and card
-   titles; the header's wordmark is Newsreader.
+4. **Newsreader for page titles and empty states (in force),** at the steps
+   and weights of decision 31, and for the other titles too.
 5. **INR (in force, reworded for the canvas):** one shared formatter on
    `Intl.NumberFormat('en-IN')`, with `words` (`₹1.2 crore`) for sentences,
    facts and cards and `figures` (`₹1,20,00,000`) for table columns. The
@@ -1269,12 +1407,12 @@ in force are restated here with their numbers, because code cites them.
     `public/theme-boot.js`, a file because the Content Security Policy
     forbids inline script. The account menu's theme control writes it.
 12. **The focus ring and ticks use `--amber`,** not the amber fill, which
-    measures 2.30 to 2.87 on the light grounds.
+    measures 2.31 to 2.87 on the light grounds.
 13. **`--control-border` marks fields, selects, checkboxes and radios.**
     The canvas's hairline measures 1.3 to 1.5, so a field would be marked
     by a line almost nobody can see.
 14. **Light `--amber-soft` is 10%,** not the canvas's 17%: at 17% an amber
-    pill on a hovered row measures 4.35. The amber text colour is
+    pill on the page measures 4.37. The amber text colour is
     unchanged.
 15. **The fills stay as drawn,** held by The Label Beside Rule, rather
     than darkened to pass alone.
@@ -1283,18 +1421,16 @@ in force are restated here with their numbers, because code cites them.
 17. **`--surface` means a card and `--bg` the page,** as on the canvas;
     the old page-ground uses were renamed in place, so no name means two
     things.
-18. **Five display steps** (52, 48, 40, 28 and 23px); an off-step title
-    snaps to the nearest when its screen is built.
+18. *Five display steps* (52, 48, 40, 28 and 23px). Replaced by decision 31.
 19. **Transition names keep old screens working** while screens are rebuilt
     one at a time, and are removed with the last one.
 20. **One variable file per subset,** as Google serves them, keeping
-    Newsreader's optical-size axis. The first page with a Newsreader title
-    fetches 132,000 bytes instead of the 58,212 of the weight-300 file it
-    replaces.
-21. **The Noto families are in the display stack too,** after Newsreader,
-    so a Hindi or Tamil bid name in a title gets Noto, not a system face,
-    and their rules claim 300 to 600, so a title's weight 300 is drawn at
-    300.
+    Newsreader's optical-size axis. The first page a browser opens fetches
+    132,000 bytes instead of the 58,212 of the weight-300 file it replaces.
+21. **The Noto families are in the serif stack too,** after Newsreader, so a
+    Hindi or Tamil title or quotation gets Noto, not a system face. Their
+    rules claim 300 to 600, which titles at weight 300 needed until decision
+    31.
 22. **Every time is IST, for every viewer.** A deadline is an IST time, so
     two people reading one screen must read the same hour. A viewer whose
     browser is in another zone sees "IST" after the time. Days left count
@@ -1307,9 +1443,9 @@ in force are restated here with their numbers, because code cites them.
 24. **A confirm is a group, not an alert dialog** as the canvas marks it. An
     alert dialog tells a screen reader that the rest of the page is out of
     reach, and here it is not.
-25. **No slanted letters.** Text in a face with no italic stays upright
-    (Indian scripts), by one line for the whole app, so no later use has to
-    remember it.
+25. **No slanted letters.** Text in a face with no italic stays upright, by
+    one line for the whole app, so no later use has to remember it. Since
+    decision 31 that is every face.
 26. **The queue is one Tab stop,** with arrow keys inside. A stop for each
     row would put a hundred presses between a person and the work. The cost
     is that someone who sees the page and uses the keyboard has to know to
@@ -1327,6 +1463,21 @@ in force are restated here with their numbers, because code cites them.
 30. **A role is saved with a button, not by picking it.** On a closed list
     each arrow key picks, so a person on their way to one role would give
     out every role they pass, admin included. The cost is one more press.
+31. **The look of a template is out,** in the app and on the landing page. A
+    large thin serif with one amber italic word, soft shadows, glows and small
+    labels above headings are what a generated page looks like, so they said
+    the opposite of what this product is for. **The tell was the thin,
+    oversized serif with an italic word, not the serif.** With every title in
+    Archivo the pages were plain and belonged to no product in particular, and
+    nothing in them said that a bid is a document. So titles are Newsreader at
+    400, 500 at the smallest step, upright, in one colour and smaller than
+    before. Emphasis is kept for what means something. The light page is a
+    warmer cream with no grain or light on it. This replaces the canvas's thin
+    titles, its italic word and its card shadow, decision 18, and the rule
+    that the landing page kept the type and words of its first version. The
+    canvas still holds for layout and behaviour. The cost is a canvas that no
+    longer shows the type that is built, and 132,000 bytes of Newsreader on
+    the first page.
 
 ## History
 
@@ -1337,3 +1488,7 @@ replaced by "Paper trail", drawn on a design canvas: light and dark,
 following the system setting, with the screens themselves redesigned. The
 earlier text, including the restyle's batches and decisions 1 to 9 as
 first written, can be read in this file at commit `a9b4186`.
+
+"Paper trail" itself first had thin serif titles with an amber italic word and
+cards on a shadow. Decision 31 took them out; the text before it is in this
+file at commit `f084667`.

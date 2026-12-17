@@ -40,13 +40,7 @@ export function Outcome({
   return (
     <div className="outcome">
       <h2 ref={heading} className="outcome__title" tabIndex={-1}>
-        {title.plain}
-        {title.italic !== null && (
-          <>
-            {" "}
-            <em>{title.italic}</em>
-          </>
-        )}
+        {title}
       </h2>
       {late !== null ? (
         <Notice variant="warning" alert>

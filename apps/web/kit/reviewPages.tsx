@@ -136,7 +136,7 @@ export function PaperPage() {
           opener={READY}
         />
       </Sample>
-      <Sample name="Slips in Hindi and Tamil: upright, with no italic of their own">
+      <Sample name="Slips in Hindi and Tamil">
         <EvidenceSlip
           title="मेट्रो लाइन 4, सिग्नलिंग"
           excerpt="कार्य मार्च 2023 में अनुबंध मूल्य के भीतर और ग्राहक की संतुष्टि के अनुसार पूरा किया गया।"

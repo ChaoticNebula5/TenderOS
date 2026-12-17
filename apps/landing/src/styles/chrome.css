@@ -5,20 +5,20 @@ header{position:fixed;top:0;left:0;right:0;z-index:20;display:flex;align-items:c
      backdrop-filter over the world, and without the blur scrolled text would show through */
   background:var(--bg);
   border-bottom:1px solid var(--rule-2)}
-.mark{font-family:var(--display);font-weight:300;font-size:20px;text-decoration:none;letter-spacing:-.01em}
+.mark{font-family:var(--serif);font-size:20px;text-decoration:none;letter-spacing:-.01em}
 .mark span{color:var(--amber)}
-#where{font-size:12.5px;color:var(--ink-3);display:flex;gap:8px;align-items:baseline;margin-inline:auto}
-#where b{color:var(--amber);font-weight:600}
 /* the hairline at its end sets the theme button apart from the links */
-header nav{display:flex;gap:22px;align-items:center;font-size:13px;padding-right:26px;border-right:1px solid var(--rule)}
+header nav{display:flex;gap:22px;align-items:center;margin-left:auto;font-size:13px;padding-right:26px;border-right:1px solid var(--rule)}
 header nav a{color:var(--ink-2);text-decoration:none}
+/* the chapter on screen; world/frame.ts moves the mark */
+header nav a[aria-current]{color:var(--ink);text-decoration:underline;text-underline-offset:6px}
 header nav a:hover{color:var(--amber)}
 /* 44 px to press around a 20 px icon. The margins let it reach into the header's own
    padding, so the header stays as tall as its text and the icon ends at the page's edge. */
 #th{flex:none;display:grid;place-items:center;width:44px;height:44px;margin:-8px -12px -8px -5px;
   background:none;border:0;color:var(--ink-2);cursor:pointer}
 #th:hover{color:var(--amber)}
-#th svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+#th svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 
 footer{position:relative;z-index:4;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;
   padding:26px var(--gx) calc(26px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--rule-2);

@@ -819,7 +819,7 @@ describe("plan item 73: live counts, then the snapshot taken when the gate opene
     const { container } = render(<GateDecisionPanel gate={gate} onDecided={vi.fn()} />);
 
     const labels = [...container.querySelectorAll(".gate-panel__asof")].map((p) => p.textContent);
-    expect(labels).toEqual(["Now", "When this gate opened · " + formatDate(BASE.requested_at)]);
+    expect(labels).toEqual(["Now", "When this gate opened, " + formatDate(BASE.requested_at)]);
     const [live, snapshot] = [...container.querySelectorAll("dl.gate-summary")];
     expect(gridValues(live)).toEqual({
       "Compliance entries": "2",
@@ -844,7 +844,7 @@ describe("plan item 73: live counts, then the snapshot taken when the gate opene
 
     expect(container.querySelectorAll("dl.gate-summary")).toHaveLength(1);
     expect(
-      screen.getByText("Unchanged since this gate opened · " + formatDate(BASE.requested_at)),
+      screen.getByText("Unchanged since this gate opened, " + formatDate(BASE.requested_at)),
     ).toBeInTheDocument();
   });
 
@@ -991,7 +991,7 @@ describe("restyle batch 3: status, decided line, busy state", () => {
   it("labels the summary as the snapshot taken when the gate opened", () => {
     render(<GateDecisionPanel gate={complianceReviewGate()} onDecided={vi.fn()} />);
     expect(
-      screen.getByText(`When this gate opened · ${formatDate(BASE.requested_at)}`),
+      screen.getByText(`When this gate opened, ${formatDate(BASE.requested_at)}`),
     ).toBeInTheDocument();
   });
 

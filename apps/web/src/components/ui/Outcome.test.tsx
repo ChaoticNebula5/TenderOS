@@ -8,26 +8,21 @@ afterEach(() => {
 });
 
 const CONFIRMED = {
-  title: { plain: "Compliance", italic: "confirmed." },
+  title: "The compliance check is confirmed.",
   by: "Asha Rao finished this review, 16 Dec, 08:25.",
   note: null,
 };
-const STOPPED = { title: { plain: "This bid is stopped.", italic: null }, by: null, note: null };
+const STOPPED = { title: "This bid is stopped.", by: null, note: null };
 
 describe("Outcome", () => {
-  it("has a heading with its last words in italic, in amber", () => {
-    render(<Outcome words={CONFIRMED} />);
-    const heading = screen.getByRole("heading", { level: 2, name: "Compliance confirmed." });
-    expect(heading.querySelector("em")).toHaveTextContent(/^confirmed\.$/);
-    expect(cssRule("Outcome.css", ".outcome__title > em")).toBe("color: var(--amber);");
-  });
-
-  it("has nothing in italic for a bid that is stopped", () => {
-    render(<Outcome words={STOPPED} />);
-    expect(screen.getByRole("heading", { name: "This bid is stopped." }).innerHTML).toBe(
-      "This bid is stopped.",
-    );
-  });
+  it.each([CONFIRMED, STOPPED])(
+    "says what came of it in words, all one colour: $title",
+    (words) => {
+      render(<Outcome words={words} />);
+      expect(screen.getByRole("heading", { level: 2 }).innerHTML).toBe(words.title);
+      expect(cssRule("Outcome.css", ".outcome__title")).not.toContain("color:");
+    },
+  );
 
   it("takes focus only when the review was decided while the person was on it", () => {
     const { rerender } = render(<Outcome words={CONFIRMED} />);

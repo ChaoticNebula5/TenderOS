@@ -14239,3 +14239,16 @@ Every member has a page with who is in the organisation, what each role can do, 
 - **Home says little to a person in no organisation:** "No organization is linked to this account." The Organisation page says what to do. Home changes when it is rebuilt.
 - **Only new pages name themselves in the browser tab.** Every other page is "TenderOS" there, until it is rebuilt.
 - **No screen reader and no real Safari has been tried** on this page: on focus after a change, on the sentences the shell speaks, or on the roles table. The browser checks run in Chromium.
+
+## [Phase 4 screens, before PR 75, 2026-12-17] A plainer look for the app and the landing page: what stays open
+
+Titles are in Newsreader at 400 or 500, upright, in one colour and smaller than before; Archivo is for the rest of the interface; and only what lies over the page has a shadow. DESIGN.md's sections "Not the template", "Typography" and "Words" hold the rules. Both italic font files are gone, which closes the entry above on the italic's uneven figures. What this leaves open:
+
+- **The first page a browser opens fetches Newsreader,** 132,000 bytes, and that now includes Login, which fetched only Archivo. The browser keeps it for every page after. The entry above on the cost of a Newsreader title stays open, without the italic's 146,872 bytes.
+- **Two fills are fainter on the light page.** The warmer ground leaves the amber and slate fills at 2.31 and 2.12 against it, where 3:1 is the aim. Each has its number or word beside it. On the landing page the documents' state rings (2.44 at the lowest) and the wires across a document (2.23) are under 3:1 too, with floors in `apps/landing/src/styles/tokens.test.ts`.
+
+- **The guard sees only part of it.** `apps/web/src/notTheTemplate.test.ts` finds what a stylesheet or one sentence shows. A slogan, a clipped pair, a number from nowhere, a card in a card and a label above a heading are for a person to see. The API's own sentences are not read either.
+- **A banned word that comes from data is shown,** as it must be: a tender's text, a person's name, a draft. The drafting prompts are not changed here.
+- **The landing page has no way to start.** The app has no public address, so its first button leads to the next section and its last to the code. "Start a tender" comes back with the address.
+- **On a phone the landing page's highlight is hard to read on the document.** The certificate is about 80 px wide there, so its cited line shows as a band and not as words. The heading's own band reads at every width.
+- **The design canvas still shows large thin titles with an amber italic word.** It holds for layout and behaviour; DESIGN.md holds for type, shadows and words.

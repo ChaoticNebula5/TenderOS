@@ -4,7 +4,6 @@ import { ApiError, updateMyName } from "../api/client";
 import type { MeResponse } from "../api/client";
 import { useReadAgain } from "../auth/readAgain";
 import { Button } from "../components/ui/Button";
-import { Card } from "../components/ui/Card";
 import { TextField } from "../components/ui/FormFields";
 import { Notice } from "../components/ui/Notice";
 import { useAnnounce } from "../shell/announce";
@@ -15,15 +14,15 @@ import { checkName } from "./nameRule";
 
 // The person's own part of the page: their name, the theme, the organisation
 // they are working in and Sign out. The last three are the account panel's own
-// parts.
+// parts. Each is changed on its own, so they are a section and not one card.
 
 const SAVED = "Your name is saved.";
 
 export function YourAccount({ me }: { me: MeResponse }) {
   const signOut = useSignOut();
   return (
-    <Card as="section">
-      <h2 className="card__title">Your account</h2>
+    <section>
+      <h2>Your account</h2>
       <div className="your-account">
         <YourName saved={me.user.display_name} />
         <ThemeControl />
@@ -34,7 +33,7 @@ export function YourAccount({ me }: { me: MeResponse }) {
           <Button {...signOut}>Sign out</Button>
         </div>
       </div>
-    </Card>
+    </section>
   );
 }
 

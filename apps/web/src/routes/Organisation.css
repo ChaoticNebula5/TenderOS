@@ -18,10 +18,6 @@
 
 .organisation h1 {
   margin: 0;
-  font-size: var(--display-lg);
-  font-weight: var(--display-lg-weight);
-  line-height: var(--display-lg-leading);
-  letter-spacing: var(--display-lg-tracking);
 }
 
 .organisation__lead {
@@ -34,7 +30,7 @@
   color: var(--ink);
 }
 
-/* A section on the page itself. The two cards bring their own title. */
+/* A section on the page itself. The card for adding someone has its own title. */
 .organisation > section:not(.card) {
   display: flex;
   flex-direction: column;
@@ -43,11 +39,6 @@
 
 .organisation > section:not(.card) > h2 {
   margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--display-sm);
-  font-weight: var(--display-sm-weight);
-  line-height: var(--display-sm-leading);
-  letter-spacing: var(--display-sm-tracking);
 }
 
 /* Focus is put on these, and they do nothing when pressed, so no ring. */

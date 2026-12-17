@@ -10,7 +10,6 @@ import { TenderPage } from "./TenderPage";
  * - `.cw` carries translate, rotate and a fine scale of a few percent, on the GPU.
  * - `.sc` carries the coarse scale, which changes in steps; only a step re-renders text.
  * - `.card` holds the content and is never scaled directly.
- * The glows sit beside the card inside `.sc` and fade by opacity alone (rule 6).
  * Rendered once; the frame loop writes styles through the refs registered here.
  */
 export const Doc = memo(function Doc({ id }: { id: number }) {
@@ -27,8 +26,6 @@ export const Doc = memo(function Doc({ id }: { id: number }) {
           if (el) els.sc[id] = el;
         }}
       >
-        <i className="glow ga" />
-        <i className="glow gr" />
         <div
           className="card"
           ref={(el) => {

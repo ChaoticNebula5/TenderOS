@@ -7,20 +7,14 @@ import { Wires } from "./Wires";
 const IDS = Array.from({ length: N }, (_, i) => i);
 
 /**
- * The fixed layers behind the chapters, in the reference's stacking order: the world
- * (atmosphere and documents), the two scrims, labels, wires, and the layer thrown
- * pages fly in. All decorative to assistive tech; the chapters carry the content.
+ * The fixed layers behind the chapters, in the reference's stacking order: the world's
+ * documents, the two scrims, labels, wires, and the layer thrown pages fly in. All
+ * decorative to assistive tech; the chapters carry the content.
  */
 export function WorldLayers() {
   return (
     <>
       <div id="world" aria-hidden="true">
-        <div
-          id="atmo"
-          ref={(el) => {
-            els.atmo = el;
-          }}
-        />
         <div
           id="cards"
           ref={(el) => {

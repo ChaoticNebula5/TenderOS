@@ -28,8 +28,9 @@
    match). Every file is variable: Archivo on weight, Newsreader on weight
    and optical size (the browser picks the optical size from the font
    size), the Noto families on weight. Each rule's font-weight range sits
-   inside its file's own axis (Noto's runs 100 to 900), so a weight-300
-   title gets Noto at 300 rather than clamped to the rule's lowest.
+   inside its file's own axis (Noto's runs 100 to 900). Newsreader starts at
+   400, so it cannot be drawn thinner. No family has an italic here: nothing in
+   TenderOS is set in one (DESIGN.md "Typography").
 
    Archivo and Newsreader are split the way Google serves them - a latin
    file and a latin-ext file, chosen by unicode-range - so the latin-ext
@@ -64,7 +65,7 @@
 @font-face {
   font-family: "Newsreader";
   font-style: normal;
-  font-weight: 300 500;
+  font-weight: 400 500;
   font-display: swap;
   src: url("/fonts/newsreader-latin-ext.woff2") format("woff2");
   unicode-range:
@@ -75,30 +76,9 @@
 @font-face {
   font-family: "Newsreader";
   font-style: normal;
-  font-weight: 300 500;
+  font-weight: 400 500;
   font-display: swap;
   src: url("/fonts/newsreader-latin.woff2") format("woff2");
-  unicode-range:
-    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
-    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: "Newsreader";
-  font-style: italic;
-  font-weight: 300 400;
-  font-display: swap;
-  src: url("/fonts/newsreader-italic-latin-ext.woff2") format("woff2");
-  unicode-range:
-    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
-    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113,
-    U+2C60-2C7F, U+A720-A7FF;
-}
-@font-face {
-  font-family: "Newsreader";
-  font-style: italic;
-  font-weight: 300 400;
-  font-display: swap;
-  src: url("/fonts/newsreader-italic-latin.woff2") format("woff2");
   unicode-range:
     U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
@@ -128,11 +108,12 @@
 :root {
   color-scheme: light;
 
-  /* Grounds: the page, a card or panel on it, and a sunk fill (hover,
-     current item, neutral pill, well). */
-  --bg: #f3efe7;
+  /* Grounds: the page, a card or panel on it, and the fill for hover, the
+     current item, a neutral pill and a well. --sunk lies between the other two,
+     so it shows on both: lighter than the page and darker than a card. */
+  --bg: #ece4d6;
   --surface: #fffdf9;
-  --sunk: #eae4d8;
+  --sunk: #f5efe4;
 
   /* Inks. --on-ink is text on an ink, amber or alarm fill. */
   --ink: #1e1913;
@@ -151,7 +132,7 @@
      review and TenderOS working; alarm is not met, no evidence and failed.
      A colour is never the only signal: a label is always beside it.
      --amber-soft is 0.10 here, not the canvas's 0.17: at 0.17 an amber pill
-     on a hovered row measured 4.35:1, under 4.5. */
+     on the page measures 4.37:1, under 4.5. */
   --amber: #855620;
   --amber-soft: rgba(201, 138, 71, 0.1);
   --slate: #3b5e64;
@@ -159,8 +140,9 @@
   --alarm: #a03b27;
   --alarm-soft: rgba(207, 95, 69, 0.12);
 
+  /* For what lies over the page, and nothing else: the account menu and the
+     trace drawer (DESIGN.md "Elevation and shape"). */
   --shadow: 0 1px 2px rgba(60, 40, 15, 0.05), 0 14px 34px -20px rgba(60, 40, 15, 0.32);
-  --paper-shadow: 0 1px 2px rgba(60, 40, 15, 0.08), 0 18px 30px -22px rgba(60, 40, 15, 0.45);
 }
 
 /* 2. Theme tokens, dark, following the system. Identical to block 3. */
@@ -184,7 +166,6 @@
     --alarm: #e58068;
     --alarm-soft: rgba(207, 95, 69, 0.18);
     --shadow: 0 1px 0 rgba(0, 0, 0, 0.25), 0 20px 44px -24px rgba(0, 0, 0, 0.85);
-    --paper-shadow: 0 26px 44px -26px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(0, 0, 0, 0.25);
   }
 }
 
@@ -208,7 +189,6 @@
   --alarm: #e58068;
   --alarm-soft: rgba(207, 95, 69, 0.18);
   --shadow: 0 1px 0 rgba(0, 0, 0, 0.25), 0 20px 44px -24px rgba(0, 0, 0, 0.85);
-  --paper-shadow: 0 26px 44px -26px rgba(0, 0, 0, 0.9), 0 0 0 1px rgba(0, 0, 0, 0.25);
 }
 
 /* 4. The same in both themes. */
@@ -236,40 +216,36 @@
   /* Type. Both stacks name the two Indian-script families after their
      Latin face, so a Hindi or Tamil word in a title or a line of UI text
      gets Noto rather than a system font. Their files carry no Latin
-     glyphs, so Latin text keeps its own face. */
-  --font-display:
+     glyphs, so Latin text keeps its own face. --font-serif is for titles, the
+     wordmark and the words of a document on its paper, and nothing else;
+     notTheTemplate.test.ts names the rules that may use it. */
+  --font-serif:
     "Newsreader", "Noto Sans Devanagari", "Noto Sans Tamil", Georgia, "Times New Roman", serif;
   --font-ui:
     "Archivo", "Noto Sans Devanagari", "Noto Sans Tamil", system-ui, -apple-system, "Segoe UI",
     sans-serif;
 
-  /* Display steps (Newsreader). xl is Home's title, lg every other page
-     title, md a large figure, sm a section title, xs a card title. */
-  --display-xl: 3.25rem;
-  --display-xl-weight: 300;
-  --display-xl-leading: 1.04;
-  --display-xl-tracking: -0.028em;
-  --display-lg: 3rem;
-  --display-lg-weight: 300;
-  --display-lg-leading: 1.05;
-  --display-lg-tracking: -0.025em;
-  --display-md: 2.5rem;
-  --display-md-weight: 300;
-  --display-md-leading: 1.05;
-  --display-md-tracking: 0;
-  --display-sm: 1.75rem;
-  --display-sm-weight: 400;
-  --display-sm-leading: 1.15;
-  --display-sm-tracking: -0.015em;
-  --display-xs: 1.4375rem;
-  --display-xs-weight: 400;
-  --display-xs-leading: normal;
-  --display-xs-tracking: -0.01em;
+  /* The three title steps: a page's title or an outcome, a section's, and a
+     card's. The smallest is heavier, so it still stands out from the text. */
+  --text-page-title: 2rem;
+  --weight-title: 400;
+  --leading-page-title: 1.15;
+  --tracking-page-title: -0.01em;
+  --text-section: 1.375rem;
+  --leading-section: 1.25;
+  --text-subsection: 1.0625rem;
+  --weight-subsection: 500;
+  --leading-subsection: 1.35;
 
-  /* UI steps (Archivo). Body 14px, data 13px and label 12px are below. The two
-     quote steps are Newsreader on paper: the larger in the work, the smaller in
-     a rail. */
+  /* Text. The two quote steps are for a document's words on paper: the larger
+     in the work, the smaller in a rail. */
   --text-lead: 0.9375rem;
+  --text-body: 0.875rem;
+  --leading-body: 1.5;
+  --text-data: 0.8125rem;
+  --leading-data: 1.4;
+  --text-label: 0.75rem;
+  --leading-label: 1.3;
   --text-quote-lg: 1.1875rem;
   --text-quote: 1.0625rem;
 
@@ -290,7 +266,7 @@
   --radius-button: 7px;
   --radius-field: 9px;
   --radius-row: 10px;
-  --radius-card: 14px;
+  --radius-card: 10px;
 
   /* Frame. The 760px and 1240px breakpoints are constants in DESIGN.md: a media
      query cannot read a custom property. */
@@ -302,22 +278,7 @@
   --page-top-home: 56px;
   --page-bottom: 96px;
 
-  /* Text sizes, spacing, shapes and density in use by the screens on main.
-     The canvas's 14, 13 and 12px are body, data and label. */
-  --text-page-title: 1.75rem;
-  --leading-page-title: 1.15;
-  --tracking-page-title: -0.015em;
-  --text-section: 1.125rem;
-  --leading-section: 1.3;
-  --text-subsection: 1rem;
-  --leading-subsection: 1.35;
-  --text-body: 0.875rem;
-  --leading-body: 1.5;
-  --text-data: 0.8125rem;
-  --leading-data: 1.4;
-  --text-label: 0.75rem;
-  --leading-label: 1.3;
-
+  /* Spacing, shapes and density in use by the screens on main. */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;

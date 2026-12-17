@@ -28,9 +28,9 @@ html {
   scroll-padding-bottom: calc(var(--finish-bar-height, 0px) + var(--space-2));
   /* And below the outcome lines, which lie over the head of it. */
   scroll-padding-top: calc(var(--outcome-line-height, 0px) + var(--space-2));
-  /* The Noto families and Archivo have no italic. The browser would slant the
+  /* None of the four families has an italic here. The browser would slant the
      upright letters; it leaves them upright instead (DESIGN.md, "Indian
-     scripts"). Newsreader has a real italic, which this does not touch. */
+     scripts"). */
   font-synthesis-style: none;
 }
 
@@ -49,28 +49,39 @@ body {
   color: var(--on-accent);
 }
 
-/* Headings. h1 is the page title, the one Newsreader line per screen. */
+/* Headings: the page, a section, a card (DESIGN.md, "Title steps"). */
 h1 {
   margin: var(--space-5) 0 var(--space-4);
-  font-family: var(--font-display);
+  font-family: var(--font-serif);
   font-size: var(--text-page-title);
-  font-weight: 300;
+  font-weight: var(--weight-title);
   line-height: var(--leading-page-title);
   letter-spacing: var(--tracking-page-title);
 }
 
 h2 {
   margin: var(--space-5) 0 var(--space-3);
+  font-family: var(--font-serif);
   font-size: var(--text-section);
-  font-weight: 600;
+  font-weight: var(--weight-title);
   line-height: var(--leading-section);
 }
 
 h3 {
   margin: var(--space-4) 0 var(--space-2);
+  font-family: var(--font-serif);
   font-size: var(--text-subsection);
-  font-weight: 600;
+  font-weight: var(--weight-subsection);
   line-height: var(--leading-subsection);
+}
+
+/* A heading that names the list or the panel under it, inside something that has a
+   title of its own: the words are a label, so they are in the interface's face.
+   notTheTemplate.test.ts names each one. */
+.heading-label {
+  font-family: var(--font-ui);
+  font-size: var(--text-lead);
+  font-weight: 600;
 }
 
 p {
@@ -149,12 +160,22 @@ textarea {
   padding: var(--control-pad-y) var(--input-pad-x);
   border: 1px solid var(--control-border);
   border-radius: var(--radius-md);
-  background-color: var(--surface-sunk);
+  background-color: var(--surface);
 }
 
 input:not([type="checkbox"], [type="radio"], [type="file"]),
 select {
   min-height: var(--control-height);
+}
+
+/* As the new fields (FormFields.css): the fill says whether it can be typed in. */
+input:not([type="checkbox"], [type="radio"], [type="file"]):disabled,
+select:disabled,
+textarea:disabled {
+  background-color: var(--sunk);
+  color: var(--ink-3);
+  opacity: 1;
+  cursor: not-allowed;
 }
 
 ::placeholder {

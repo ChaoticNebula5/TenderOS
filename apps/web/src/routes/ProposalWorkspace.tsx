@@ -203,7 +203,7 @@ export function ProposalWorkspace() {
                 </div>
               )}
 
-            <h3>Claims</h3>
+            <h3 className="heading-label">Claims</h3>
             <ul className="claims">
               {claims.map((claim) => (
                 <li key={claim.id} className="claim">

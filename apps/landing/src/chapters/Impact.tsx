@@ -3,7 +3,7 @@ import { CAUSES, GATE, NODES, UNREACHED, WAVE } from "../data/impact";
 import { seedImpact } from "../world/actions";
 import { motion } from "../world/math";
 
-/** Each summary line appears as the wave reaches that step: source, step 1, 2, 3, total. */
+/** Each summary line appears as the wave reaches it: source, requirements, sections, sign-off, total. */
 const DELAYS = [0.05, 1 / WAVE, 2 / WAVE, 3 / WAVE, 3 / WAVE + 0.35];
 const at = (k: number) => (motion.reduced ? undefined : { animationDelay: `${DELAYS[k].toFixed(2)}s` });
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -25,7 +25,7 @@ function Summary({ k, hop }: { k: number; hop: number[] }) {
         </span>
       </p>
       <p style={at(1)}>
-        <span>Step 1</span>
+        <span>Requirements</span>
         <span>
           <b>
             {r1.length} requirement{r1.length > 1 ? "s" : ""}
@@ -34,7 +34,7 @@ function Summary({ k, hop }: { k: number; hop: number[] }) {
         </span>
       </p>
       <p style={at(2)}>
-        <span>Step 2</span>
+        <span>Sections</span>
         <span>
           <b>
             {r2.length} proposal section{r2.length > 1 ? "s" : ""}
@@ -44,14 +44,14 @@ function Summary({ k, hop }: { k: number; hop: number[] }) {
       </p>
       {gate && (
         <p className="bad" style={at(3)}>
-          <span>Step 3</span>
+          <span>Sign-off</span>
           <span>
-            <b>Submission is blocked</b> at the readiness gate until these are resolved.
+            <b>The bid cannot be signed off</b> until these are resolved or an approver waives them.
           </span>
         </p>
       )}
       <p className="tot" style={at(4)}>
-        <em>{n}</em> dependent items affected
+        {n} items in the bid rely on it
       </p>
     </>
   );
@@ -75,14 +75,10 @@ export function Impact() {
     <section className="ch pin mfree" id="stress" data-ch="4" data-hold=".42">
       <div className="stick">
         <div className="col">
-          <p className="lbl">
-            <span>5</span>Change impact
-          </p>
-          <h2>Know what a change affects before you submit.</h2>
+          <h2>See what a change affects before you submit</h2>
           <p className="txt">
-            Each bid is stored as a dependency graph linking source documents, requirements and
-            proposal sections. When a certificate expires or a team member leaves, TenderOS
-            identifies every affected section in seconds.
+            When a certificate expires or a person leaves, TenderOS lists the requirements and
+            sections that relied on it.
           </p>
           <div className="causes" id="causes">
             {CAUSES.map((c, k) => (

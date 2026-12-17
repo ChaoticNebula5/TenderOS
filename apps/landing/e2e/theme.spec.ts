@@ -5,7 +5,7 @@ import { NO_FONTS, expect, ground, open, reopen, test, toggle } from "./support.
 // first paint. src/world/theme.test.ts covers the same rules without a browser.
 
 const KEY = "tenderos.theme";
-const LIGHT = "rgb(243, 239, 231)";
+const LIGHT = "rgb(236, 228, 214)";
 const DARK = "rgb(21, 17, 13)";
 
 /** The lowest opacity of a document on the overview: the world's depth fade. */
@@ -138,7 +138,7 @@ test.describe("a page without Google's fonts is refused", () => {
   test("when one face of several is missing", async ({ page }) => {
     await page.route("https://fonts.googleapis.com/**", async (route) => {
       const answer = await route.fetch();
-      const css = (await answer.text()).replaceAll("font-style: italic", "font-style: oblique");
+      const css = await answer.text();
       await route.fulfill({ response: answer, body: css.replaceAll("'Newsreader'", "'Another'") });
     });
     await expect(open(page, 3_000)).rejects.toThrow(NO_FONTS);

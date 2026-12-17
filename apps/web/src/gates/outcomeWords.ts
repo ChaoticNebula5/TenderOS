@@ -6,26 +6,21 @@ import { signOffStepLabel } from "./signOffSteps";
 // its heading, who decided it when that was somebody else, and the note that
 // sent it back. Why a person's own decision did not count is endWords'.
 
-// The heading, with the words that are set in italic, or null for none.
-export interface OutcomeTitle {
-  plain: string;
-  italic: string | null;
-}
-
 export interface OutcomeWords {
-  title: OutcomeTitle;
+  // One whole sentence. It is drawn in one colour, so it says the result itself.
+  title: string;
   by: string | null;
   note: { label: string; text: string } | null;
 }
 
-const FINISHED: Readonly<Record<GateType, OutcomeTitle>> = {
-  requirement_review: { plain: "Requirements", italic: "confirmed." },
-  compliance_review: { plain: "Compliance", italic: "confirmed." },
-  resource_selection: { plain: "Team", italic: "confirmed." },
-  commercial_approval: { plain: "Pricing", italic: "approved." },
-  cost_budget: { plain: "Approved.", italic: "Carrying on." },
-  finding_resolution: { plain: "Sent to", italic: "sign-off." },
-  final_readiness: { plain: "Signed", italic: "off." },
+const FINISHED: Readonly<Record<GateType, string>> = {
+  requirement_review: "The requirements are confirmed.",
+  compliance_review: "The compliance check is confirmed.",
+  resource_selection: "The team is confirmed.",
+  commercial_approval: "The pricing is approved.",
+  cost_budget: "The cost is approved and the run carries on.",
+  finding_resolution: "The bid has gone to sign-off.",
+  final_readiness: "The bid is signed off.",
 };
 
 const DID: Readonly<Record<string, string>> = {
@@ -34,11 +29,11 @@ const DID: Readonly<Record<string, string>> = {
   changes_requested: "sent this review back",
 };
 
-function titleOf(gate: GateResponse): OutcomeTitle {
+function titleOf(gate: GateResponse): string {
   if (gate.status === "approved") return FINISHED[gate.gate_type];
-  if (gate.status === "rejected") return { plain: "This bid is stopped.", italic: null };
+  if (gate.status === "rejected") return "This bid is stopped.";
   const step = signOffStepLabel(gate.decision_payload?.send_back_to);
-  return { plain: "Sent back to", italic: `${step ?? "TenderOS"}.` };
+  return `This review was sent back to ${step ?? "TenderOS"}.`;
 }
 
 // Null while the review is open.
@@ -49,7 +44,7 @@ export function outcomeWords(gate: GateResponse, myId: string | null): OutcomeWo
   // Nobody stopped the bid: its run was cancelled, and that closes the review.
   if (gate.decision_payload?.closed_by === "run_cancelled") {
     return {
-      title: { plain: "This review is closed.", italic: null },
+      title: "This review is closed.",
       by: `Its run was cancelled${at}.`,
       note: null,
     };

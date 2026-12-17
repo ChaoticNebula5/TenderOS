@@ -1,5 +1,5 @@
 /* Finish bar (DESIGN.md, "Finish bar"). The line above it is all that lifts it
-   off the page: only cards and paper carry a shadow. */
+   off the page: it ends the page and does not lie over it, so it has no shadow. */
 
 .finish-bar {
   position: sticky;

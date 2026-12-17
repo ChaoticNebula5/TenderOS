@@ -20,7 +20,7 @@ import { expect, test } from "./support/harnessTest.js";
 // browser; this spec is the one that runs it under the real CSP.
 
 const THEME_KEY = "tenderos.theme";
-const LIGHT_GROUND = "rgb(243, 239, 231)";
+const LIGHT_GROUND = "rgb(236, 228, 214)";
 const DARK_GROUND = "rgb(21, 17, 13)";
 
 type Watch = {

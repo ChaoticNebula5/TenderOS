@@ -197,7 +197,7 @@ export function TraceabilityDrawer({ claimId, onClose, returnFocusTo }: Traceabi
 
             <PeopleBlock trace={trace} />
 
-            <h3>Cited</h3>
+            <h3 className="heading-label">Cited</h3>
             {trace.evidence.length === 0 ? (
               <p className="trace-drawer__none">No evidence cited.</p>
             ) : (
@@ -224,7 +224,7 @@ export function TraceabilityDrawer({ claimId, onClose, returnFocusTo }: Traceabi
               // proof of an error - the model may have had good reason to
               // prefer other sources.
               <div role="alert" className="trace-drawer__uncited">
-                <h3>
+                <h3 className="heading-label">
                   <StatusIcon tone="warning" className="trace-drawer__uncited-icon" />
                   {trace.currently_in_scope_evidence.length} piece
                   {trace.currently_in_scope_evidence.length === 1 ? "" : "s"} of in-scope evidence
@@ -266,7 +266,7 @@ function PeopleBlock({ trace }: { trace: ProposalClaimTraceResponse }) {
   const everyoneCounts = people.every((person) => person.counts);
   return (
     <>
-      <h3>People</h3>
+      <h3 className="heading-label">People</h3>
       <ul className="evidence-list">
         {people.map((person) => (
           <li key={person.knowledge_item_id} className="evidence">
@@ -278,7 +278,7 @@ function PeopleBlock({ trace }: { trace: ProposalClaimTraceResponse }) {
               {person.selected_roles.length > 0
                 ? `Selected for ${person.selected_roles.join(", ")}`
                 : "Not selected on this bid"}
-              {person.cited ? "" : " · Named in the text, not cited"}
+              {person.cited ? "" : " · Mentioned in the text, not cited"}
             </p>
             <p className="evidence__badges">
               <StatusBadge

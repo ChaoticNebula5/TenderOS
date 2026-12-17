@@ -31,7 +31,7 @@
 /* The line breaks are the document's. */
 .paper-figure__quote {
   margin: 0;
-  font-family: var(--font-display);
+  font-family: var(--font-serif);
   font-size: var(--text-quote-lg);
   line-height: 1.55;
   white-space: pre-line;

@@ -1,7 +1,7 @@
 /* Traceability drawer - DESIGN.md Components, "Traceability drawer": a
    right-side panel on wide screens, a full-height sheet at phone width.
-   The one shadow in the system (--shadow-overlay, DESIGN.md Elevation)
-   belongs here, because the drawer overlays content. */
+   It lies over the page, so it has a shadow (--shadow-overlay, DESIGN.md
+   Elevation); what lies on the page has none. */
 
 .trace-drawer__scrim {
   position: fixed;

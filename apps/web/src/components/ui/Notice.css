@@ -13,6 +13,12 @@
   line-height: 1.55;
 }
 
+/* Part of the message, so ink as well; its underline says it is a link. Amber on
+   the failed notice's tint is 4.38:1 on the light page. */
+.notice a:not(.btn) {
+  color: inherit;
+}
+
 /* Centred on the first line of the message. */
 .notice__icon {
   flex: none;

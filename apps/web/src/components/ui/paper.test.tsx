@@ -251,11 +251,13 @@ describe("the ground under them", () => {
   });
 });
 
-describe("italics", () => {
-  // The Noto families have no italic, so a Hindi excerpt would be slanted by
-  // the browser. Newsreader has one, so an English excerpt is in true italics.
-  it("are never made by the browser", () => {
+describe("an excerpt", () => {
+  // Its quotation marks and its paper say it is quoted, in every script.
+  it("stands upright, and the browser slants nothing of its own accord", () => {
+    expect(cssRule("EvidenceSlip.css", ".slip__excerpt")).toContain(
+      "font-family: var(--font-serif);",
+    );
+    expect(cssRule("EvidenceSlip.css", ".slip__excerpt")).not.toContain("font-style");
     expect(cssRule("../../index.css", "html")).toContain("font-synthesis-style: none;");
-    expect(cssRule("EvidenceSlip.css", ".slip__excerpt")).toContain("font-style: italic;");
   });
 });

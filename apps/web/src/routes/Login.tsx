@@ -87,7 +87,7 @@ export function Login() {
   return (
     <div className="page">
       <main className="old-density login">
-        <h1 className="wordmark wordmark--title">TenderOS</h1>
+        <h1>TenderOS</h1>
         {/* Read from the tab, so a reload still says it. It does not say who. */}
         {signedOutForSomeoneElse() && (
           <Notice variant="info" status>

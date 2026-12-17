@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 // Reads the stylesheets as text and checks their colours: light is the web app's, the
 // two dark blocks agree, and every text and line colour meets its contrast number on
 // every ground it is drawn on, in both themes. Contrast is the WCAG 2 formula, with a
-// translucent colour first laid over its ground. Shadows and the vignette also darken
-// a ground; only the drawn page shows that, and e2e/checks.spec.ts measures it there.
+// translucent colour first laid over its ground. A document's shadow also darkens the
+// ground; only the drawn page shows that, and e2e/checks.spec.ts measures it there.
 
 type Rgba = [number, number, number, number];
 type Rule = { media: string | null; selectors: string[]; props: Map<string, string> };
@@ -101,13 +101,12 @@ const under = (min: number, pairs: Pair[]) =>
     .filter(({ ratio }) => ratio < min)
     .map(({ name, ratio }) => `${name} is ${ratio.toFixed(2)}, needs ${min}`);
 
-// The grounds that are paper, read from the rules that paint them.
-const gradient = declared("documents", ".card", "background").match(/#[0-9a-f]{6}/gi) ?? [];
-const DOCUMENT: [string, Rgba][] = gradient.map((hex) => [`document ${hex}`, colour(hex)]);
-const SHEET = colour(declared("chapters", ".sheet", "background"));
-const PICKED = over(colour(declared("chapters", ".cl.on", "background")), SHEET);
-const HOVERED = over(colour(declared("chapters", ".cl:hover", "background")), SHEET);
-const LIT = colour(declared("documents", '[data-s="lit"] .ct', "background"));
+// The documents and the draft sheet are one flat paper, the same in both themes.
+const PAPER = token("light", "--paper");
+const PICKED = over(colour(declared("chapters", ".cl.on", "background")), PAPER);
+const HOVERED = over(colour(declared("chapters", ".cl:hover", "background")), PAPER);
+// The band over a cited line, on a document and in the overview's heading.
+const BAND = token("light", "--cited");
 
 /** Every fixed text colour in a stylesheet, with the selector that sets it. */
 const fixedText = (file: string): [string, Rgba][] =>
@@ -161,9 +160,9 @@ describe("the web app's colours", () => {
     expect(colour(light.props.get(name))).toEqual(colour(appLight.props.get(name)));
   });
 
-  it("the focus ring on paper is the app's", () => {
-    const name = "--paper-amber";
+  it.each(["--paper-line", "--paper-amber"])("%s is the app's, in both themes", (name) => {
     expect(colour(constants.props.get(name))).toEqual(colour(appConstants.props.get(name)));
+    expect(light.props.has(name)).toBe(false);
   });
 });
 
@@ -174,6 +173,11 @@ describe.each(Object.keys(THEMES) as Theme[])("contrast on the page in %s", (the
   it("text meets 4.5:1", () => {
     const names = ["--ink", "--ink-2", "--ink-3", "--amber", "--slate", "--alarm"];
     expect(under(4.5, names.map((name): Pair => [name, t(name), bg]))).toEqual([]);
+  });
+
+  it("the heading's text meets 4.5:1 on its band", () => {
+    expect(declared("chapters", ".cited", "color")).toBe("inherit");
+    expect(under(4.5, [["--ink on the band", t("--ink"), over(BAND, bg)]])).toEqual([]);
   });
 
   it("button labels and selected text meet 4.5:1 on their fills", () => {
@@ -187,7 +191,7 @@ describe.each(Object.keys(THEMES) as Theme[])("contrast on the page in %s", (the
     expect(
       under(3, [
         ["--amber", t("--amber"), bg],
-        ["--paper-amber on the sheet", t("--paper-amber"), SHEET],
+        ["--paper-amber on the sheet", t("--paper-amber"), PAPER],
         ["--paper-amber on the selected row", t("--paper-amber"), PICKED],
       ]),
     ).toEqual([]);
@@ -195,23 +199,34 @@ describe.each(Object.keys(THEMES) as Theme[])("contrast on the page in %s", (the
 });
 
 describe("contrast on paper, the same in both themes", () => {
-  it("every text colour of the documents meets 4.5:1 on both ends of the paper", () => {
+  it("the documents and the draft sheet are the same flat paper", () => {
+    expect(declared("documents", ".card", "background")).toBe("var(--paper)");
+    expect(declared("chapters", ".sheet", "background")).toBe("var(--paper)");
+    for (const name of ["--paper", "--cited"]) {
+      expect(constants.props.has(name)).toBe(true);
+      expect(light.props.has(name)).toBe(false);
+    }
+  });
+
+  it("a cited line and the overview's heading wear the same band", () => {
+    expect(declared("chapters", ".cited", "background")).toContain("(var(--cited),var(--cited))");
+    for (const state of ["lit", "cited"]) {
+      expect(declared("documents", `[data-s="${state}"] .ct`, "background")).toBe("var(--cited)");
+    }
+  });
+
+  it("every text colour of the documents meets 4.5:1", () => {
     const texts = fixedText("documents");
     expect(texts.length).toBeGreaterThan(10);
-    const pairs = texts.flatMap(([name, text]) =>
-      DOCUMENT.map(([ground, paper]): Pair => [`${name} on ${ground}`, text, paper]),
-    );
-    expect(under(4.5, pairs)).toEqual([]);
+    expect(under(4.5, texts.map(([name, text]): Pair => [name, text, PAPER]))).toEqual([]);
   });
 
   it("the text a cited line can hold meets 4.5:1 on its highlight", () => {
-    const pairs = [".c-row", ".c-t", ".row b", '[data-s="lit"] .ct span'].flatMap((name) =>
-      DOCUMENT.map(([ground, paper]): Pair => [
-        `${name} on the highlight on ${ground}`,
-        colour(declared("documents", name, "color")),
-        over(LIT, paper),
-      ]),
-    );
+    const pairs = [".c-row", ".c-t", ".row b", '[data-s="lit"] .ct span'].map((name): Pair => [
+      `${name} on the highlight`,
+      colour(declared("documents", name, "color")),
+      over(BAND, PAPER),
+    ]);
     expect(under(4.5, pairs)).toEqual([]);
   });
 
@@ -219,7 +234,7 @@ describe("contrast on paper, the same in both themes", () => {
     const texts = fixedText("chapters");
     expect(texts.map(([name]) => name)).toContain(".sh");
     const pairs = texts.flatMap(([name, text]): Pair[] => [
-      [`${name} on the sheet`, text, SHEET],
+      [`${name} on the sheet`, text, PAPER],
       // The sheet's heading is not in a row.
       ...(name === ".sh"
         ? []
@@ -251,23 +266,19 @@ describe("lines under 3:1, each with its floor", () => {
     );
 
   it("the state rings on the documents, whose labels say the state", () => {
-    const pairs = ["lit", "part", "gap"].flatMap((state) =>
-      DOCUMENT.map(([ground, paper]): Pair => [`${state} ring on ${ground}`, ring(state), paper]),
-    );
-    expect(under(2.3, pairs)).toEqual([]);
+    const pairs = ["lit", "part", "gap"].map((state): Pair => [`${state} ring`, ring(state), PAPER]);
+    expect(under(2.4, pairs)).toEqual([]);
   });
 
   it("the wires where they cross a document", () => {
     const pairs = (Object.keys(THEMES) as Theme[]).flatMap((theme) =>
-      ["--amber", "--slate", "--alarm"].flatMap((name) =>
-        DOCUMENT.map(([ground, paper]): Pair => [
-          `${theme} ${name} on ${ground}`,
-          token(theme, name),
-          paper,
-        ]),
-      ),
+      ["--amber", "--slate", "--alarm"].map((name): Pair => [
+        `${theme} ${name}`,
+        token(theme, name),
+        PAPER,
+      ]),
     );
-    expect(under(2.1, pairs)).toEqual([]);
+    expect(under(2.2, pairs)).toEqual([]);
   });
 
   it("the impact lines, button outlines and hairlines on the page", () => {
@@ -285,16 +296,23 @@ describe("lines under 3:1, each with its floor", () => {
     expect(under(1.6, [["box on the selected row", box, PICKED]])).toEqual([]);
   });
 
-  it("the outline that parts a light document from the light page", () => {
+  it("the outlines that part a document and the draft sheet from the light page", () => {
     const outline = colour(/rgba\([^)]+\)$/.exec(light.props.get("--cshadow") ?? "")?.[0]);
-    expect(light.props.get("--sheet-shadow")).toMatch(/0 0 0 1px rgba\(70,48,24,\.14\)$/);
-    expect(under(1.25, [["outline on --bg", outline, token("light", "--bg")]])).toEqual([]);
+    // An outline and nothing else: the sheet lies in the page and has no shadow.
+    expect(declared("chapters", ".sheet", "box-shadow")).toBe("0 0 0 1px var(--paper-line)");
+    const bg = token("light", "--bg");
+    expect(
+      under(1.25, [
+        ["a document's outline", outline, bg],
+        ["the sheet's outline", token("light", "--paper-line"), bg],
+      ]),
+    ).toEqual([]);
   });
 });
 
 describe("fixed colours", () => {
   // Paper is the one thing drawn in colours that are not tokens.
-  const PAPER = /^\.(sheet|sh|cl|bx)\b/;
+  const ON_SHEET = /^\.(sheet|sh|cl|bx)\b/;
   const THEMED = /^(\.lb|\.w-|\.pulse|#thread|#tend)/;
 
   it("appear only in the rules that draw paper", () => {
@@ -303,7 +321,7 @@ describe("fixed colours", () => {
         .filter((rule) => [...rule.props.values()].some((v) => /#[0-9a-f]{3,8}\b|rgba?\(/i.test(v)))
         .flatMap((rule) => rule.selectors)
         .filter((selector) =>
-          name === "documents" ? THEMED.test(selector) : !(name === "chapters" && PAPER.test(selector)),
+          name === "documents" ? THEMED.test(selector) : !(name === "chapters" && ON_SHEET.test(selector)),
         )
         .map((selector) => `${name}.css: ${selector}`),
     );

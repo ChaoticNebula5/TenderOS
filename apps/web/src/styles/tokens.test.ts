@@ -90,6 +90,8 @@ const darkTokens = asMap(withoutScheme(declarations(darkChosenBlock.body)));
 const constants = asMap(declarations(constantsBlock.body));
 const transition = declarations(transitionBlock.body);
 
+const pointedAt = (value = "") => /^var\((--[a-z0-9-]+)\)$/.exec(value)?.[1];
+
 type Theme = "light" | "dark";
 const THEMES: Theme[] = ["light", "dark"];
 
@@ -215,6 +217,59 @@ describe("tokens.css structure", () => {
   it("defines the same theme tokens for light and dark, and none of them as a constant", () => {
     expect([...darkTokens.keys()].sort()).toEqual([...lightTokens.keys()].sort());
     expect([...lightTokens.keys()].filter((name) => constants.has(name))).toEqual([]);
+  });
+});
+
+describe.each(THEMES)("the fill for hover, wells and neutral pills in %s", (theme) => {
+  it("shows on the page and on a card", () => {
+    // Nothing else says which row is hovered, so a fill that meets its ground
+    // has to fail here. Text contrast would not notice.
+    const apart = ["--bg", "--surface"].map((ground) =>
+      ratio(painted(theme, "--sunk"), painted(theme, ground)),
+    );
+    expect(Math.min(...apart)).toBeGreaterThan(1.09);
+  });
+});
+
+describe.each([
+  ["a new field", "components/ui/FormFields.css", ".form-field .form-field__control"],
+  // The old screens' fields have no class: index.css styles the elements.
+  ["a bare input", "index.css", 'input:not([type="checkbox"], [type="radio"], [type="file"])'],
+  ["a bare list", "index.css", "select"],
+  ["a bare text area", "index.css", "textarea"],
+])("the fill of %s", (_name, file, control) => {
+  // The token each state is filled with, read from the rules that name it.
+  const fill = (state = ""): string => {
+    const selector = control + state;
+    const css = stripComments(readFileSync(join(SRC, file), "utf8"));
+    const value = blocks(css)
+      .filter((block) =>
+        block.selector
+          // A comma inside :not(a, b) does not end a selector.
+          .split(/,(?![^(]*\))/)
+          .some((one) => one.trim() === selector),
+      )
+      .flatMap((block) => declarations(block.body))
+      .findLast(([property]) => property === "background-color")?.[1];
+    // An old name stands for the token it points at.
+    const token = asMap(transition).get(pointedAt(value) ?? "") ?? value;
+    return pointedAt(token) ?? `for ${selector}`;
+  };
+  const contrast = (name: string, ground: string) =>
+    ratio(painted("light", name), painted("light", ground));
+
+  it("is lighter on the light page when it can be typed in than when it is disabled", () => {
+    expect(luminance(painted("light", fill()))).toBeGreaterThan(
+      luminance(painted("light", fill(":disabled"))),
+    );
+    expect(contrast(fill(), "--bg")).toBeGreaterThan(contrast(fill(":disabled"), "--bg"));
+  });
+
+  it.each(THEMES)("is the card's own in %s, and only a disabled one differs from it", (theme) => {
+    const apart = (state?: string) =>
+      ratio(painted(theme, fill(state)), painted(theme, "--surface"));
+    expect(apart()).toBe(1);
+    expect(apart(":disabled")).toBeGreaterThan(1.09);
   });
 });
 

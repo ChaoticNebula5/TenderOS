@@ -1,11 +1,11 @@
 import { els } from "../world/store";
-import { tend, thread, threadGlow } from "../world/thread";
+import { tend, thread } from "../world/thread";
 import { MATCH_WIRES, gapWire, impactEdge, matchWire } from "../world/wires";
 
 /**
  * The wire layer, with every path rendered once and empty. Groups: wg holds the base
  * wires (eligibility and impact edges), wh the impact wave's hot wires, wd its pulse
- * dots; the thread paths are the evidence trace. The frame loop writes geometry and opacity.
+ * dots; the thread is the evidence trace. The frame loop writes geometry and opacity.
  */
 export function Wires() {
   return (
@@ -67,12 +67,6 @@ export function Wires() {
           />
         ))}
       </g>
-      <path
-        id="threadGlow"
-        ref={(el) => {
-          threadGlow.el = el;
-        }}
-      />
       <path
         id="thread"
         ref={(el) => {

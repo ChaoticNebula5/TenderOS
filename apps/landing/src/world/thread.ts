@@ -10,12 +10,10 @@ import { cubicLen, type Pt } from "./wires";
 
 type El<T> = { el: T | null };
 export const thread: El<SVGPathElement> = { el: null };
-export const threadGlow: El<SVGPathElement> = { el: null };
 export const tend: El<SVGCircleElement> = { el: null };
 
 // change-only caches
 let dC = "",
-  glowC = "",
   dashC = "",
   offC = "",
   opC = "",
@@ -24,10 +22,9 @@ let dC = "",
   colourC = "";
 
 export function resetThread() {
-  dC = glowC = dashC = offC = opC = endOpC = endPosC = colourC = "";
+  dC = dashC = offC = opC = endOpC = endPosC = colourC = "";
   thread.el?.removeAttribute("d");
-  threadGlow.el?.removeAttribute("d");
-  for (const e of [thread.el, threadGlow.el, tend.el]) if (e) e.style.opacity = "0";
+  for (const e of [thread.el, tend.el]) if (e) e.style.opacity = "0";
 }
 
 const f1 = (v: number) => v.toFixed(1);
@@ -36,10 +33,6 @@ function hide() {
   if (dC !== "") {
     thread.el?.setAttribute("d", "");
     dC = "";
-  }
-  if (glowC !== "") {
-    threadGlow.el?.setAttribute("d", "");
-    glowC = "";
   }
   if (endOpC !== "0") {
     if (tend.el) tend.el.style.opacity = "0";
@@ -54,7 +47,7 @@ function hide() {
  * right of the text, -1 when it is left of it.
  */
 export function placeThread(sel: number, rc: DOMRect | null, at: number, p: number, dir: number) {
-  if (!thread.el || !threadGlow.el || !tend.el) return;
+  if (!thread.el || !tend.el) return;
   if (sel < 0 || at < 0.02 || !rc) return hide();
 
   const cl = CLAIMS[sel],
@@ -63,7 +56,6 @@ export function placeThread(sel: number, rc: DOMRect | null, at: number, p: numb
   const colour = ok ? "var(--amber)" : cl.kind === "flag" ? "var(--slate)" : "var(--alarm)";
   if (colour !== colourC) {
     thread.el.style.stroke = colour;
-    threadGlow.el.style.stroke = colour;
     tend.el.style.stroke = colour;
     colourC = colour;
   }
@@ -88,30 +80,22 @@ export function placeThread(sel: number, rc: DOMRect | null, at: number, p: numb
   if (d !== dC) {
     thread.el.setAttribute("d", d);
     dC = d;
-    const g = ok ? d : "";
-    if (g !== glowC) {
-      threadGlow.el.setAttribute("d", g);
-      glowC = g;
-    }
   }
   // the dash is one path length long, padded so the computed length always covers the real one
   const len = cubicLen(a, c1, c2, b) * 1.002 + 1;
   const dash = f1(len);
   if (dash !== dashC) {
     thread.el.style.strokeDasharray = `${dash} ${dash}`;
-    threadGlow.el.style.strokeDasharray = `${dash} ${dash}`;
     dashC = dash;
   }
   const off = f1(len * (1 - p));
   if (off !== offC) {
     thread.el.style.strokeDashoffset = off;
-    threadGlow.el.style.strokeDashoffset = off;
     offC = off;
   }
   const op = at.toFixed(2);
   if (op !== opC) {
     thread.el.style.opacity = op;
-    threadGlow.el.style.opacity = op;
     opC = op;
   }
   // the end ring marks a dead end, once the thread has fully drawn

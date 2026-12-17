@@ -35,7 +35,7 @@
 .slip__title,
 .slip__open.btn {
   color: var(--paper-ink);
-  font-family: var(--font-display);
+  font-family: var(--font-serif);
   font-size: var(--text-quote);
   font-weight: 400;
   line-height: 1.25;
@@ -60,9 +60,8 @@
 
 .slip__excerpt {
   color: var(--paper-ink-2);
-  font-family: var(--font-display);
+  font-family: var(--font-serif);
   font-size: var(--text-lead);
-  font-style: italic;
   line-height: 1.45;
 }
 
