@@ -24,10 +24,9 @@
   gap: 14px;
   min-width: 0;
   padding: 20px;
-  border: 1px solid var(--rule-2);
+  border: 1px solid var(--rule);
   border-radius: var(--radius-card);
   background: var(--surface);
-  box-shadow: var(--shadow);
 }
 
 /* The rail goes under the work, in its column. The queue stands beside both, so

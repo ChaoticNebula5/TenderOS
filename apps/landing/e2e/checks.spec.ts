@@ -106,7 +106,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
           // No empty navigation is left for a screen reader to announce.
           await expect(page.getByRole("navigation")).toHaveCount(0);
         } else {
-          const [evidence, impact] = [await boxOf(links.nth(1)), await boxOf(links.nth(2))];
+          const [evidence, impact] = [await boxOf(links.nth(2)), await boxOf(links.nth(3))];
           const betweenLinks = impact.x - (evidence.x + evidence.width);
           expect(icon.x - (impact.x + impact.width)).toBeGreaterThan(2 * betweenLinks);
           const rule = theme === "light" ? "rgba(30, 25, 19, 0.13)" : "rgba(243, 236, 225, 0.14)";
@@ -146,6 +146,82 @@ for (const [size, viewport] of Object.entries(SIZES)) {
   });
 }
 
+test("the heading's band draws in once, then marks a cited line, and never runs again", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  // Every event of the band, with its width and the cited lines on the documents then.
+  await page.addInitScript(() => {
+    const seen: unknown[] = ((window as unknown as { __band: unknown[] }).__band = []);
+    for (const kind of ["transitionrun", "transitionend", "animationstart"]) {
+      document.addEventListener(
+        kind,
+        ({ target }) => {
+          if (!(target instanceof Element) || !target.matches("h1 .cited")) return;
+          const cited = document.querySelectorAll('[data-s="cited"]').length;
+          seen.push([kind, parseFloat(getComputedStyle(target).backgroundSize), cited]);
+        },
+        true,
+      );
+    }
+  });
+  const seen = () =>
+    page.evaluate(() => (window as unknown as { __band: [string, number, number][] }).__band);
+
+  await open(page);
+  const band = page.locator("h1 .cited");
+  await expect.poll(seen).toHaveLength(2);
+  const [start, end] = await seen();
+  expect([start[0], start[2]]).toEqual(["transitionrun", 0]);
+  // The event comes a frame or two after the start, when the band is still narrow.
+  expect(start[1]).toBeLessThan(40);
+  expect(end).toEqual(["transitionend", 100, 0]);
+  await expect(page.locator('[data-s="cited"] .ct')).toHaveText("ISO/IEC 27001:2022");
+  await expect(band).toHaveCSS("transition-property", "background-size");
+  await expect(band).toHaveCSS("transition-duration", "0.65s");
+
+  // Away and back: the document's mark goes with the overview, and the band stays.
+  await goTo(page, "match");
+  await expect(page.locator('[data-s="cited"]')).toHaveCount(0);
+  await goTo(page, "top");
+  await expect(page.locator('[data-s="cited"]')).toHaveCount(1);
+  await page.waitForTimeout(1_000);
+  await expect(band).toHaveCSS("background-size", "100% 100%");
+  expect(await seen()).toHaveLength(2);
+});
+
+test("with reduced motion both highlights are simply there, and wait for nothing", async ({ page }) => {
+  // The sweep waits for the fonts. Here that never ends, so nothing is ever drawn in.
+  await page.addInitScript(() => {
+    Object.defineProperty(document.fonts, "ready", { value: new Promise(() => {}) });
+  });
+  await open(page);
+  const band = page.locator("h1 .cited");
+  await expect(page.locator('[data-s="cited"] .ct')).toHaveText("ISO/IEC 27001:2022");
+  await expect(band).toHaveCSS("background-size", "100% 100%");
+  await expect(band).not.toHaveClass(/drawn/);
+});
+
+test("the header marks the link of the chapter on screen, and none in the first and last", async ({
+  page,
+}) => {
+  await open(page);
+  const links = page.getByRole("navigation").getByRole("link");
+  await expect(links).toHaveText(["Analysis", "Eligibility", "Evidence", "Impact"]);
+  const marked: Record<string, string[]> = {};
+  // Down the page and back up, so a mark left behind is seen.
+  for (const chapter of [...CHAPTERS, "match", "top"] as Chapter[]) {
+    await goTo(page, chapter);
+    marked[chapter] = await links.and(page.locator("[aria-current]")).allTextContents();
+  }
+  expect(marked).toEqual({
+    top: [],
+    pack: ["Analysis"],
+    match: ["Eligibility"],
+    proof: ["Evidence"],
+    stress: ["Impact"],
+    bid: [],
+  });
+});
+
 test("with motion allowed the documents turn, so the stillness above is not a frozen page", async ({
   page,
 }) => {
@@ -160,7 +236,7 @@ async function boxOf(part: Locator) {
   return box;
 }
 
-/** Whether the page goes on moving once a chapter has settled (a glow takes 0.45 s to go). */
+/** Whether the page goes on moving once a chapter has settled. */
 async function moves(page: Page): Promise<boolean> {
   await page.waitForTimeout(1_000);
   const before = await page.screenshot();

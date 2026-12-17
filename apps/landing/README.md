@@ -6,9 +6,9 @@ sphere, a helix, an eligibility board, an evidence wall with a traced thread, a 
 and a submission stack you can throw pages from.
 
 It is a port of `reference/tenderos-v3.html`, a working single-file version of the page. That file
-is the specification for layout, copy, motion and interaction, but no longer for colour or for the
-header's theme button: its light theme, its dark default and the button's word were replaced (see
-"Theme").
+is the specification for layout, motion and interaction. It is no longer one for type, copy, colour
+or surfaces: its thin headings with an italic word, its words, its light theme, its glows and its header were replaced
+(see "Theme" and "Look and words").
 
 ## Run, build, check
 
@@ -49,7 +49,23 @@ holds both drawings and keeps the icon and the name in step.
 
 Light takes its colours from the web app's tokens (`apps/web/src/styles/tokens.css`). Dark is this
 page's own palette. `src/styles/tokens.test.ts` fails if light drifts from the app. The documents
-are paper, in the same colours in both themes.
+are paper, in the same colours in both themes. That paper (`--paper`) is this page's own, a little
+warmer than the app's, so no test ties the two.
+
+## Look and words
+
+The page follows the repository's `DESIGN.md`, its sections "Not the template", "Emphasis" and
+"Words" first. The headings and the wordmark are in Newsreader at 400, upright, and so is what is a
+document: the pages in the world and the statements on the draft sheet. Everything else is in
+Archivo. A count in the text comes from the data the page shows.
+
+The overview's heading marks "against its source" with the band a cited line has on a document
+(`--cited`). `src/world/highlight.ts` draws it in once, after the fonts have loaded and the documents
+have stood for 0.6 s; when it ends, the certificate at the front of the sphere shows the same band.
+With reduced motion both are there from the first frame.
+
+`apps/web/src/notTheTemplate.test.ts` checks this page's stylesheets and text together with the web
+app's. It runs with the web app's unit tests, so run those too after a change here.
 
 ## Hosting
 
@@ -85,12 +101,12 @@ From `docs/landing-v3-rebuild.md`. Breaking any of them brings the lag back.
 4. Every document is three nested layers: wrapper `.cw` (translate, rotate, a fine scale of a few
    percent), inner `.sc` (coarse scale quantized with `QSTEP = 24`), page `.card` (never scaled).
 5. Final on-screen scale is capped at 1; a document being read lands exactly on scale 1.
-6. Nothing inside a document animates a paint property. State rings switch instantly; glows are
-   separate layers that fade by opacity.
-7. No per-frame writes to root CSS custom properties. The atmosphere layer moves by transform.
+6. Nothing inside a document animates a paint property. State rings and the cited line switch at
+   once; the band that is drawn is in the text, outside the world.
+7. No per-frame writes to root CSS custom properties.
 8. Write only what changed: transform, opacity, z-index, label and SVG path strings are cached.
 9. Read layout (`getBoundingClientRect`) once at the start of a frame, before any writes.
-10. No `mix-blend-mode` or `backdrop-filter` over the world. Grain lives in the page background.
+10. No `mix-blend-mode` or `backdrop-filter` over the world.
 11. Framing is computed from geometry and the live aspect, never hand-tuned distances.
 12. All money in INR, Indian context throughout, no em dashes in any copy.
 
@@ -99,13 +115,12 @@ From `docs/landing-v3-rebuild.md`. Breaking any of them brings the lag back.
 The module map is in `docs/landing-v3-v0-report.md`, section 4. In short: `src/data` holds the
 copy and data, `src/documents` the document templates, `src/world` the engine (store, arrangements,
 layout, labels, wires, thread, manipulation, frame loop), `src/chapters` and `src/components` the
-React markup, `src/styles` the reference CSS split by section. Outbound link destinations are in
-`src/data/links.ts`.
+React markup, `src/styles` the reference CSS split by section. The destinations of the page's buttons
+are in `src/data/links.ts`.
 
 ## Known limitations
 
-- The four outbound buttons point at in-page anchors from the reference (`src/data/links.ts`);
-  real destinations are not chosen yet.
+- There is no button to start a tender: the app has no public address yet.
 - The 0.45 s theme fade (kept from the reference) restyles the whole page on every frame because
   `body` transitions the inherited text colour. At device pixel ratio 2 the longest task per fade
   measured 13.4 to 19.4 ms (median 16.5), against 11.7 to 18.2 ms (median 15.3) on the reference, so
@@ -116,6 +131,7 @@ React markup, `src/styles` the reference CSS split by section. Outbound link des
   beside it. `src/styles/tokens.test.ts` lists them, each with a floor.
 - Tabbing down to a control scrolls it only just into view, so the window's edge can cut the lowest
   5 px of its focus ring (Reset at 1440 x 900).
-- On a phone, unpinned chapters let the text column scroll over the bottom edge of the world.
+- On a phone, unpinned chapters let the text column scroll over the bottom edge of the world. The
+  impact map's wires are drawn above the text, so they cross the heading while it scrolls past.
 - Left and right safe-area insets are not handled (landscape notches); the top inset is.
 - Safe areas and touch were verified by emulation only, not on a real device.

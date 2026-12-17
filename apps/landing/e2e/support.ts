@@ -50,8 +50,7 @@ export async function settle(page: Page): Promise<void> {
 // Every face index.html asks Google for that the page uses, with a rupee sign, which
 // Google keeps in a file of its own.
 const FACES = [
-  ...[200, 300].map((weight) => `${weight} 16px Newsreader`),
-  "italic 200 16px Newsreader",
+  "400 16px Newsreader",
   ...[400, 500, 600, 700].map((weight) => `${weight} 16px Archivo`),
 ];
 

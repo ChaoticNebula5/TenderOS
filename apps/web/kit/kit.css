@@ -39,9 +39,6 @@
 /* What a screen lays out for itself: an item's heading, and its options. */
 .kit__item {
   margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--display-xs);
-  font-weight: var(--display-xs-weight);
 }
 
 /* As wide as a review's rail leaves it. */
@@ -101,11 +98,8 @@
   align-items: center;
 }
 
-.kit__list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
+/* The ground a card has, for what can be drawn on one. */
+.kit__surface {
+  padding: var(--space-4);
+  background: var(--surface);
 }

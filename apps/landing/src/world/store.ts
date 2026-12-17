@@ -9,12 +9,11 @@ export const els = {
   wrap: [] as HTMLDivElement[], // .cw: translate, rotate, fine scale
   sc: [] as HTMLDivElement[], // .sc: quantized coarse scale
   card: [] as HTMLDivElement[], // .card: never scaled directly
-  atmo: null as HTMLDivElement | null,
   scrimL: null as HTMLDivElement | null,
   scrimR: null as HTMLDivElement | null,
   wires: null as SVGSVGElement | null,
-  whereN: null as HTMLElement | null,
-  whereT: null as HTMLElement | null,
+  navLink: [] as HTMLAnchorElement[], // the header's links, by chapter: 1 to 4 have one
+  cited: null as HTMLElement | null, // the band in the overview's heading
   themeBtn: null as HTMLButtonElement | null, // the header's light and dark toggle
   themeIcon: null as SVGPathElement | null, // its moon or sun
   cards: null as HTMLDivElement | null, // #cards: where documents rest
@@ -58,6 +57,7 @@ export const CT = new Float32Array(N);
 /** Pointer input that the loop eases toward, and hover/selection state from the page. */
 export const input = {
   curP: 0, // chapter progress from the last frame, used to route pointer events
+  cited: false, // whether the band in the overview's heading has been drawn
   mxT: 0, // mouse parallax target
   myT: 0,
   idxHover: -1, // index row under the pointer or keyboard focus, by MAND position
@@ -132,7 +132,7 @@ export const rv = { y: 0, p: 0 };
 export function resetStore() {
   Object.assign(ctx, { T: 0, yv: 0, mx: 0, my: 0, portrait: false, dyaw: 0, dpitch: 0, y1: 1, hoff: 0 });
   Object.assign(input, {
-    curP: 0, mxT: 0, myT: 0, idxHover: -1, hoverCard: -1, hoffT: 0,
+    curP: 0, cited: false, mxT: 0, myT: 0, idxHover: -1, hoverCard: -1, hoffT: 0,
     sel: -1, threadP: 0, cause: -1, causeNode: -1, hop: [], wave: 0,
   });
   clearTimeout(drag.timer);

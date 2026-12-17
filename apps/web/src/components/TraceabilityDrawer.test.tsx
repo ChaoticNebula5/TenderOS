@@ -300,7 +300,7 @@ describe("TraceabilityDrawer (restyle batch 5)", () => {
     render(<TraceabilityDrawer claimId="c1" onClose={vi.fn()} />);
 
     expect(
-      await screen.findByText("Not selected on this bid · Named in the text, not cited"),
+      await screen.findByText("Not selected on this bid · Mentioned in the text, not cited"),
     ).toBeInTheDocument();
     expect(screen.getByText("Not selected for a role on this bid")).toBeInTheDocument();
     expect(

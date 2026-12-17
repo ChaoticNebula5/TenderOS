@@ -214,18 +214,18 @@ function GateDecisionPanelForGate({
           <SummaryGrid items={live} />
           {snapshot !== null && sameItems(live, snapshot) ? (
             <p className="gate-panel__asof gate-panel__asof--unchanged">
-              Unchanged since this gate opened · {openedAt}
+              Unchanged since this gate opened, {openedAt}
             </p>
           ) : (
             <>
-              <p className="gate-panel__asof">When this gate opened · {openedAt}</p>
+              <p className="gate-panel__asof">When this gate opened, {openedAt}</p>
               <GateSummary gate={gate} />
             </>
           )}
         </>
       ) : (
         <>
-          <p className="gate-panel__asof">When this gate opened · {openedAt}</p>
+          <p className="gate-panel__asof">When this gate opened, {openedAt}</p>
           <GateSummary gate={gate} />
         </>
       )}

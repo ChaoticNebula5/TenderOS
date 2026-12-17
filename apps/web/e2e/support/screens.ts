@@ -496,7 +496,12 @@ export const SCREENS: Screen[] = [
     { staysBusy: true },
   ),
   kitPage("pill", "Pills", []),
-  kitPage("card", "Cards", ['button "Add"']),
+  kitPage("card", "Cards", [
+    'textbox "Email"',
+    'button "Add"',
+    'button "Review the pricing"',
+    'link "Solar rooftops, Jaipur"',
+  ]),
   kitPage("field", "Fields", [
     'textbox "Name"',
     'textbox "Organisation"',
@@ -506,6 +511,8 @@ export const SCREENS: Screen[] = [
     'combobox "Second role"',
     'combobox "Third role" [invalid]',
     'combobox "Role of Priya Nair"',
+    'textbox "Their email"',
+    'textbox "Their phone" [invalid]',
     'textbox "Note"',
     'textbox "Reason"',
     'textbox "What should change" [invalid]',

@@ -16,6 +16,8 @@ const fontFiles = readdirSync(FONTS_DIR);
 interface FontFace {
   family: string;
   file: string;
+  style: string | undefined;
+  weight: string | undefined;
   display: string | undefined;
   unicodeRange: string | undefined;
 }
@@ -32,6 +34,8 @@ function fontFaces(css: string): FontFace[] {
     return {
       family: (read("font-family") ?? "").replace(/"/g, ""),
       file: url ? url[1] : src,
+      style: read("font-style"),
+      weight: read("font-weight"),
       display: read("font-display"),
       unicodeRange: read("unicode-range"),
     };
@@ -90,6 +94,15 @@ describe("self-hosted fonts", () => {
       expect(face.display, `${face.file} font-display`).toBe("swap");
       expect(face.unicodeRange, `${face.file} unicode-range`).toBeTruthy();
     }
+  });
+
+  it("has no italic: nothing is set in one, and a file nobody uses is still shipped", () => {
+    expect(faces.filter((face) => face.style !== "normal")).toEqual([]);
+  });
+
+  it("offers Newsreader from 400 to 500, so no title can be drawn thinner", () => {
+    const serif = faces.filter((face) => face.family === "Newsreader");
+    expect(serif.map((face) => face.weight)).toEqual(["400 500", "400 500"]);
   });
 
   // The Noto files hold no Latin glyphs. If a Noto range reached Basic

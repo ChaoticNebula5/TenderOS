@@ -4,8 +4,9 @@ import { expect, test } from "./support/harnessTest.js";
 
 // The self-hosted fonts, in a real browser against the production nginx
 // build and its Content Security Policy (font-src 'self'). Two checks:
-//   1. Login, a first visit, fetches one font file, archivo-latin.woff2 (the
-//      one index.html preloads), and no Noto file;
+//   1. Login, a first visit, fetches two font files, archivo-latin.woff2 (the
+//      one index.html preloads) and newsreader-latin.woff2 for its title, and no
+//      Noto file;
 //   2. a page showing a Devanagari name and a Tamil name fetches the two
 //      Noto files and draws each name with its own Noto face, while the
 //      Latin digits beside the Tamil name still come from Archivo.
@@ -63,7 +64,7 @@ function listDrawn(drawn: Drawn[]): string {
   return drawn.map((font) => `${font.family}: ${font.glyphs}`).join(", ");
 }
 
-test("Login fetches only archivo-latin.woff2, and no Noto file", async ({ page }) => {
+test("Login fetches one Latin file for each face, and no Noto file", async ({ page }) => {
   const fontResponses = recordFontResponses(page);
   await page.goto("/login");
   await expect(page.getByRole("heading", { name: "TenderOS" })).toBeVisible();
@@ -71,12 +72,12 @@ test("Login fetches only archivo-latin.woff2, and no Noto file", async ({ page }
   await page.waitForLoadState("networkidle");
 
   expect(
-    fontResponses,
-    "This guards the first visit's font weight: Login should fetch archivo-latin.woff2 " +
-      "and nothing else. If a rebuilt Login now sets text in another face, update this " +
-      "list on purpose, and DESIGN.md's Font loading with it.",
-  ).toEqual(["archivo-latin.woff2 200"]);
-  expect(await loadedFamilies(page)).toEqual(["Archivo"]);
+    fontResponses.sort(),
+    "This guards the first visit's font weight: Login should fetch archivo-latin.woff2, " +
+      "newsreader-latin.woff2 for its title, and nothing else. If a rebuilt Login now sets " +
+      "text in another face, update this list on purpose, and DESIGN.md's Font loading with it.",
+  ).toEqual(["archivo-latin.woff2 200", "newsreader-latin.woff2 200"]);
+  expect((await loadedFamilies(page)).sort()).toEqual(["Archivo", "Newsreader"]);
 });
 
 test("a Devanagari and a Tamil name fetch and draw with their Noto faces", async ({ page }) => {

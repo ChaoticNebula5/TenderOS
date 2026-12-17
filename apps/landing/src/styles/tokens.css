@@ -14,14 +14,12 @@
    With no data-theme attribute the page follows the system setting;
    public/theme-boot.js sets the attribute before first paint when a theme is stored. */
 :root{
-  --bg:#f3efe7;
+  --bg:#ece4d6;
   --ink:#1e1913; --ink-2:#4a4136; --ink-3:#6b5f50;
   --amber:#855620; --slate:#3b5e64; --alarm:#a03b27;
   --rule:rgba(30,25,19,.13); --rule-2:rgba(30,25,19,.08);
-  --pool:rgba(138,90,43,.10); --vig:rgba(120,96,64,.16);
+  /* only for a document in the world, which floats; its outline parts it from the page */
   --cshadow:0 22px 36px -24px rgba(70,48,24,.55),0 0 0 1px rgba(70,48,24,.14);
-  /* the app's paper shadow and an outline: the sheet is as light as the page */
-  --sheet-shadow:0 1px 2px rgba(60,40,15,.08),0 18px 30px -22px rgba(60,40,15,.45),0 0 0 1px rgba(70,48,24,.14);
   --edge:rgba(35,30,25,.22);
   color-scheme:light;
 }
@@ -31,9 +29,7 @@
     --ink:#F3ECE1; --ink-2:#BCB0A0; --ink-3:#8B8073;
     --amber:#C98A47; --slate:#7FA5AA; --alarm:#CF5F45;
     --rule:rgba(243,236,225,.14); --rule-2:rgba(243,236,225,.07);
-    --pool:rgba(201,138,71,.12); --vig:rgba(6,5,4,.62);
     --cshadow:0 26px 44px -26px rgba(0,0,0,.9),0 0 0 1px rgba(0,0,0,.25);
-    --sheet-shadow:0 26px 54px -30px rgba(0,0,0,.85),0 0 0 1px rgba(0,0,0,.08);
     --edge:rgba(243,236,225,.2);
     color-scheme:dark;
   }
@@ -43,17 +39,22 @@
   --ink:#F3ECE1; --ink-2:#BCB0A0; --ink-3:#8B8073;
   --amber:#C98A47; --slate:#7FA5AA; --alarm:#CF5F45;
   --rule:rgba(243,236,225,.14); --rule-2:rgba(243,236,225,.07);
-  --pool:rgba(201,138,71,.12); --vig:rgba(6,5,4,.62);
   --cshadow:0 26px 44px -26px rgba(0,0,0,.9),0 0 0 1px rgba(0,0,0,.25);
-  --sheet-shadow:0 26px 54px -30px rgba(0,0,0,.85),0 0 0 1px rgba(0,0,0,.08);
   --edge:rgba(243,236,225,.2);
   color-scheme:dark;
 }
 :root{
-  /* The focus ring on paper, which is cream in both themes: dark's amber is too
-     pale there. The web app's value. */
+  /* Paper, a warm cream in both themes. It is this page's own: a little darker than the
+     web app's, which is for reading on all day. */
+  --paper:#f2eada;
+  /* The line round paper, and the focus ring on it, where dark's amber is too pale. The
+     web app's values. */
+  --paper-line:rgba(34,27,18,.14);
   --paper-amber:#7a4e1c;
-  --display:"Newsreader",Georgia,"Times New Roman",serif;
+  /* the band over a cited line, on a document and in the overview's heading */
+  --cited:rgba(201,138,71,.32);
+  /* for titles, the wordmark and what is a document; everything else is in --ui */
+  --serif:"Newsreader",Georgia,"Times New Roman",serif;
   --ui:"Archivo",system-ui,-apple-system,"Segoe UI",sans-serif;
   --gx:clamp(20px,4.2vw,64px);
   --colw:min(470px,36vw);

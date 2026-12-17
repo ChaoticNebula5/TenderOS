@@ -11,19 +11,16 @@ const at = formatDate(DECIDED_AT);
 
 const ofType = (gate_type: GateType, gate: GateResponse) =>
   ({ ...gate, gate_type }) as GateResponse;
-const heading = (gate: GateResponse) => {
-  const { plain, italic } = outcomeWords(gate, ME)!.title;
-  return italic === null ? plain : `${plain} *${italic}*`;
-};
+const heading = (gate: GateResponse) => outcomeWords(gate, ME)!.title;
 
 const TYPES = {
-  requirement_review: "Requirements *confirmed.*",
-  compliance_review: "Compliance *confirmed.*",
-  resource_selection: "Team *confirmed.*",
-  commercial_approval: "Pricing *approved.*",
-  cost_budget: "Approved. *Carrying on.*",
-  finding_resolution: "Sent to *sign-off.*",
-  final_readiness: "Signed *off.*",
+  requirement_review: "The requirements are confirmed.",
+  compliance_review: "The compliance check is confirmed.",
+  resource_selection: "The team is confirmed.",
+  commercial_approval: "The pricing is approved.",
+  cost_budget: "The cost is approved and the run carries on.",
+  finding_resolution: "The bid has gone to sign-off.",
+  final_readiness: "The bid is signed off.",
 } satisfies Record<GateType, string>;
 
 describe("the heading of a decided review", () => {
@@ -31,7 +28,7 @@ describe("the heading of a decided review", () => {
     expect(heading(ofType(type, decidedGate(I)))).toBe(words);
   });
 
-  it("is the same wherever the bid is stopped, with nothing in italic", () => {
+  it("is the same wherever the bid is stopped", () => {
     for (const type of Object.keys(TYPES) as GateType[]) {
       expect(heading(ofType(type, decidedGate(I, "reject")))).toBe("This bid is stopped.");
     }
@@ -40,14 +37,14 @@ describe("the heading of a decided review", () => {
   it("says where a review was sent back to", () => {
     const back = (send_back_to?: string) =>
       heading(decidedGate(I, "request_changes", "Again.", { send_back_to }));
-    expect(back()).toBe("Sent back to *TenderOS.*");
-    expect(back("pricing")).toBe("Sent back to *Pricing.*");
-    expect(back("constructor")).toBe("Sent back to *TenderOS.*");
+    expect(back()).toBe("This review was sent back to TenderOS.");
+    expect(back("pricing")).toBe("This review was sent back to Pricing.");
+    expect(back("constructor")).toBe("This review was sent back to TenderOS.");
   });
 
   it("does not say a bid is stopped when its run was cancelled", () => {
     expect(outcomeWords(closedGate(), ME)).toEqual({
-      title: { plain: "This review is closed.", italic: null },
+      title: "This review is closed.",
       by: `Its run was cancelled, ${at}.`,
       note: null,
     });

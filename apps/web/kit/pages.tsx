@@ -79,45 +79,52 @@ export function PillPage() {
           </Pill>
         </div>
       </Sample>
-      <Sample name="On a card">
-        <Card>
-          <div className="kit__row">
-            <Pill tone="amber">Approved</Pill>
-            <Pill tone="slate">Partly met</Pill>
-            <Pill tone="alarm">Run failed</Pill>
-            <Pill tone="neutral">Bid admin</Pill>
-          </div>
-        </Card>
+      <Sample name="On the ground of a card">
+        <div className="kit__row kit__surface">
+          <Pill tone="amber">Approved</Pill>
+          <Pill tone="slate">Partly met</Pill>
+          <Pill tone="alarm">Run failed</Pill>
+          <Pill tone="neutral">Bid admin</Pill>
+        </div>
       </Sample>
     </>
   );
 }
 
+// What a card is for: each of these is acted on as a whole.
 export function CardPage() {
   return (
     <>
-      <Sample name="A section, named by its title">
+      <Sample name="A form">
         <Card as="section" aria-labelledby="add-someone">
           <h3 id="add-someone" className="card__title">
             Add someone
           </h3>
-          <p>They get an invitation by email, and join when they accept it.</p>
+          <p>They need a TenderOS account first.</p>
+          <TextField label="Email" type="email" />
           <div className="kit__row">
             <Button>Add</Button>
           </div>
         </Card>
       </Sample>
-      <Sample name="Two in a list">
-        <ul className="kit__list">
-          <Card as="li">
-            <h3 className="card__title">Solar rooftops, Jaipur</h3>
-            <p>Closes 12 January 2027, 3:00 PM IST</p>
-          </Card>
-          <Card as="li">
-            <h3 className="card__title">District data centre</h3>
-            <p>Closes 4 February 2027, 11:00 AM IST</p>
-          </Card>
-        </ul>
+      <Sample name="A decision">
+        <Card as="section" aria-labelledby="price-check">
+          <h3 id="price-check" className="card__title">
+            The pricing review is waiting for you
+          </h3>
+          <p>It opened on 14 Dec, 09:10. Karan Bhatia can decide it too.</p>
+          <div className="kit__row">
+            <Button variant="primary">Review the pricing</Button>
+          </div>
+        </Card>
+      </Sample>
+      <Sample name="An item that opens">
+        <Card as="article">
+          <h3 className="card__title">
+            <a href="?part=card">Solar rooftops, Jaipur</a>
+          </h3>
+          <p>Closes 12 Jan 2027, 15:00</p>
+        </Card>
       </Sample>
     </>
   );
@@ -160,6 +167,16 @@ export function FieldPage() {
         <SelectField label="Role of Priya Nair" hideLabel>
           {roles}
         </SelectField>
+      </Sample>
+      <Sample name="In a card: ready, wrong, off">
+        <Card as="section" aria-labelledby="in-a-card">
+          <h3 id="in-a-card" className="card__title">
+            Add someone
+          </h3>
+          <TextField label="Their email" type="email" />
+          <TextField label="Their phone" defaultValue="98" error="A phone number has ten digits." />
+          <TextField label="Their organisation" defaultValue="Rao Infrastructure" disabled />
+        </Card>
       </Sample>
       <Sample name="Text area">
         <TextAreaField label="Note" />
@@ -337,13 +354,13 @@ export function EmptyPage() {
 
 export function LoadingPage() {
   return (
-    <Sample name="Three lines, and one in a card">
+    <Sample name="Three lines, and one on the ground of a card">
       <div aria-busy="true">
         <SkeletonLines />
       </div>
-      <Card aria-busy="true">
+      <div className="kit__surface" aria-busy="true">
         <SkeletonLines lines={1} />
-      </Card>
+      </div>
     </Sample>
   );
 }

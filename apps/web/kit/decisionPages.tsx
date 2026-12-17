@@ -70,7 +70,7 @@ function LivePanel() {
       suggested="partly"
       noteFor={reasonFor}
       recorded={recorded}
-      recordedWords="Confirmed. You can change it later."
+      recordedWords="Confirmed, and you can still change it."
       saving={saving}
       onDecide={(verdict) => {
         setSaving(true);
@@ -154,7 +154,7 @@ export function OutcomePage() {
     <>
       <Sample name="Finished">
         <Outcome
-          words={{ title: { plain: "Compliance", italic: "confirmed." }, by: null, note: null }}
+          words={{ title: "The compliance check is confirmed.", by: null, note: null }}
           actions={
             <>
               <Button variant="primary">Confirm the team</Button>
@@ -168,7 +168,7 @@ export function OutcomePage() {
       <Sample name="Sent back, with the note">
         <Outcome
           words={{
-            title: { plain: "Sent back to", italic: "TenderOS." },
+            title: "This review was sent back to TenderOS.",
             by: null,
             note: { label: "Your note:", text: NOTE },
           }}
@@ -179,7 +179,7 @@ export function OutcomePage() {
       </Sample>
       <Sample name="Stopped">
         <Outcome
-          words={{ title: { plain: "This bid is stopped.", italic: null }, by: null, note: null }}
+          words={{ title: "This bid is stopped.", by: null, note: null }}
           actions={<Button variant="primary">Back to Home</Button>}
         >
           <p>It was rejected at the compliance review. Everything found so far stays on the bid.</p>
@@ -188,7 +188,7 @@ export function OutcomePage() {
       <Sample name="Decided by somebody else">
         <Outcome
           words={{
-            title: { plain: "Pricing", italic: "approved." },
+            title: "The pricing is approved.",
             by: "Asha Rao finished this review, 16 Dec, 08:25.",
             note: null,
           }}
@@ -197,7 +197,7 @@ export function OutcomePage() {
       <Sample name="Decided by somebody else, while you were writing">
         <Outcome
           words={{
-            title: { plain: "Team", italic: "confirmed." },
+            title: "The team is confirmed.",
             by: "Asha Rao finished this review, 16 Dec, 08:25.",
             note: null,
           }}
@@ -208,7 +208,7 @@ export function OutcomePage() {
       <Sample name="Closed, because the run was cancelled">
         <Outcome
           words={{
-            title: { plain: "This review is closed.", italic: null },
+            title: "This review is closed.",
             by: "Its run was cancelled, 16 Dec, 08:25.",
             note: null,
           }}

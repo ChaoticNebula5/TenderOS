@@ -1,10 +1,11 @@
 /* Paper (DESIGN.md, "Paper"): the ground under a quoted page and a piece of
    evidence. It is cream in both themes, so only the paper tokens are used on
-   it. Shared by PaperFigure and EvidenceSlip. */
+   it. Its own outline parts it from a light page. Shared by PaperFigure and
+   EvidenceSlip. */
 
 .paper {
+  border: 1px solid var(--paper-line);
   background: var(--paper);
-  box-shadow: var(--paper-shadow);
   color: var(--paper-ink);
 }
 
@@ -14,7 +15,7 @@
 }
 
 /* A sentence of ours that stands in for the source's words: who can read them,
-   or that there are none. Upright and small, so it is not taken for a quote. */
+   or that there are none. In the app's own face, so it is not taken for a quote. */
 .paper__note {
   margin: 0;
   color: var(--paper-2);

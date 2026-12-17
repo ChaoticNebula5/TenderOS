@@ -1,13 +1,9 @@
-// Every outbound destination on the page, in one place. The values are the reference's
-// placeholders (in-page anchors) until real destinations are chosen.
+// Every destination of the page's buttons, in one place. There is no way to start a
+// tender yet: the app has no public address to send anyone to.
 
 export const LINKS = {
-  /** Hero, primary button: "Start a tender". */
-  heroStart: "#bid",
-  /** Hero, secondary button: "See how it works". */
-  heroHowItWorks: "#pack",
-  /** Submission chapter, primary button: "Start a tender". */
-  closingStart: "#top",
-  /** Submission chapter, secondary button: "Read the architecture". */
-  closingArchitecture: "#top",
+  /** Overview: "See how it works". */
+  howItWorks: "#pack",
+  /** Submission: "See the code on GitHub". */
+  code: "https://github.com/ChaoticNebula5/TenderOS",
 } as const;

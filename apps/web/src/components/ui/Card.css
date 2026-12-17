@@ -1,24 +1,23 @@
-/* Card (DESIGN.md, "Card"). What is in it sits in one column; a card that needs
-   another layout passes a class of its own. */
+/* Card (DESIGN.md, "Card"). An outline and no shadow: it lies on the page, not
+   over it. What is in it sits in one column; a card that needs another layout
+   passes a class of its own. */
 
 .card {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
   padding: var(--space-5);
-  border: 1px solid var(--rule-2);
+  border: 1px solid var(--rule);
   border-radius: var(--radius-card);
   background: var(--surface);
-  box-shadow: var(--shadow);
 }
 
 .card__title {
   margin: 0;
-  font-family: var(--font-display);
-  font-size: var(--display-xs);
-  font-weight: var(--display-xs-weight);
-  line-height: var(--display-xs-leading);
-  letter-spacing: var(--display-xs-tracking);
+  font-family: var(--font-serif);
+  font-size: var(--text-subsection);
+  font-weight: var(--weight-subsection);
+  line-height: var(--leading-subsection);
 }
 
 /* Weaker than any class, so a field's help in a card keeps its own margin. */

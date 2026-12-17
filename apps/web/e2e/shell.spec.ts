@@ -15,7 +15,7 @@ import { signInAs } from "./support/people.js";
 // Headless Chromium sends no focus event then, so src/auth/quietReRead.test.tsx
 // covers it.
 
-const LIGHT_GROUND = "rgb(243, 239, 231)";
+const LIGHT_GROUND = "rgb(236, 228, 214)";
 const DARK_GROUND = "rgb(21, 17, 13)";
 
 const account = (page: Page) => page.getByRole("button", { name: "AR, account: Asha Rao" });

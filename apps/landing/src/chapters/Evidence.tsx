@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { CLAIMS, type Claim } from "../data/claims";
+import { count } from "../data/count";
 import { EV, NP } from "../data/tender";
 import { Evidence as EvidenceDoc } from "../documents/Evidence";
 import { CH, CW } from "../world/math";
@@ -7,16 +8,14 @@ import { clearClaims, selectClaim } from "../world/actions";
 import { els } from "../world/store";
 
 const verdict = (c: Claim) => ("src" in c ? "ok" : c.kind);
+const having = (v: ReturnType<typeof verdict>) => CLAIMS.filter((c) => verdict(c) === v).length;
 
 /** The trace panel for a selected statement: three hops to the source, or the reason it has none. */
 function Trace({ c }: { c: Claim }) {
   if ("src" in c) {
     return (
       <>
-        <p className="kick">
-          <i />
-          Supported. Traced to source in three steps.
-        </p>
+        <p className="kick">Supported by this source</p>
         <p className="hop">
           <span>Knowledge item</span>
           <b>{c.k}</b>
@@ -34,18 +33,12 @@ function Trace({ c }: { c: Claim }) {
   }
   return c.kind === "flag" ? (
     <>
-      <p className="kick flag">
-        <i />
-        Commitment. Flagged for approval.
-      </p>
+      <p className="kick flag">A commitment that needs approval</p>
       <p className="why">{c.why}</p>
     </>
   ) : (
     <>
-      <p className="kick bad">
-        <i />
-        Unsupported. No evidence found.
-      </p>
+      <p className="kick bad">No document supports this</p>
       <p className="why">{c.why}</p>
     </>
   );
@@ -113,13 +106,10 @@ export function Evidence() {
     <section className="ch pin mfree r" id="proof" data-ch="3" data-hold=".42">
       <div className="stick">
         <div className="col">
-          <p className="lbl">
-            <span>4</span>Evidence tracing
-          </p>
-          <h2>Select a statement to see the evidence behind it.</h2>
+          <h2>Select a statement to see the evidence behind it</h2>
           <p className="txt">
-            Every sentence in the draft resolves to a knowledge item, a document extract and a source
-            file. Statements without support are flagged before the bid is submitted.
+            A supported statement leads to a record, an extract and a source file. A statement
+            without support is marked before the bid is submitted.
           </p>
           <div className="sheet">
             <p className="sh">Technical bid, Section 4: Capability and experience</p>
@@ -161,7 +151,7 @@ export function Evidence() {
             <span id="cstat" aria-live="polite">
               {n < total
                 ? `${n} of ${total} statements reviewed`
-                : "All five reviewed. One statement is unsupported and one is a commitment that needs approval. Both are flagged before submission."}
+                : `You have opened all ${count(total)}: ${count(having("ok"))} have a source, ${count(having("no"))} has none and ${count(having("flag"))} is a commitment that needs approval.`}
             </span>
           </div>
         </div>

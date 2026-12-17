@@ -543,7 +543,7 @@ export function UploadAndProcessingStatus() {
             )}
             {costGate && (
               <>
-                <h2>Cost budget gate</h2>
+                <h2 className="heading-label">Cost budget gate</h2>
                 <GateDecisionPanel
                   gate={costGate}
                   onDecided={setCostGate}

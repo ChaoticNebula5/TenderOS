@@ -1,9 +1,10 @@
 // The one frame loop (architecture rule 2) and the world's lifecycle.
 
 import { CLAIMS } from "../data/claims";
-import { MAND, N, REQ, isEv, isM } from "../data/tender";
-import { NAMES, SIDE } from "../data/chapters";
+import { E, MAND, N, REQ, isEv, isM } from "../data/tender";
+import { SIDE } from "../data/chapters";
 import { DL, L, NC, ZMAX, type Pose } from "./arrangements";
+import { drawHighlight } from "./highlight";
 import { placeLabels, resetLabels } from "./labels";
 import { W, W0, W1, measure, pOf, view } from "./layout";
 import { attachPointer, landAll, stepOv } from "./manipulation";
@@ -27,7 +28,6 @@ const cZ = new Int32Array(N);
 const cQ = new Float32Array(N);
 const vis = new Uint8Array(N);
 const state: string[] = new Array(N).fill("");
-let atmoTf = "";
 let lastNear = -1;
 let lastSw = -1;
 let hotPrev = -1;
@@ -50,7 +50,6 @@ function resetCaches() {
   cQ.fill(0);
   vis.fill(0);
   state.fill("");
-  atmoTf = "";
   lastNear = -1;
   lastSw = -1;
   hotPrev = -1;
@@ -68,8 +67,12 @@ function resetCaches() {
   for (const b of els.idxBtn) b?.classList.remove("on");
 }
 
-/** The state ring a document wears in the nearest chapter: lit, part, gap, or none. */
+/** The overview's cited document: the ISO certificate, at the front when the page loads. */
+const CITED = E(3);
+
+/** The state a document shows in the nearest chapter: cited, lit, part, gap, or none. */
 function desired(i: number, near: number): string {
+  if (near === 0) return i === CITED && (input.cited || motion.reduced) ? "cited" : "";
   if (near === 1) return isM[i] ? "lit" : "";
   if (near === 2) {
     const r = REQ.find((q) => q.pg === i);
@@ -144,24 +147,17 @@ function frame(now: number) {
   W.h = W0.h;
   W.cx = W.x + W.w / 2;
   W.cy = W.y + W.h / 2;
-  // the atmosphere follows the world centre by transform, never by restyling (rule 7)
-  if (els.atmo) {
-    const tf = `translate3d(${W.cx.toFixed(1)}px,${W.cy.toFixed(1)}px,0) translate(-50%,-50%)`;
-    if (tf !== atmoTf) {
-      els.atmo.style.transform = tf;
-      atmoTf = tf;
-    }
-  }
   if (Math.abs(sw - lastSw) > 0.002 && els.scrimL && els.scrimR) {
     els.scrimL.style.opacity = (1 - sw).toFixed(3);
     els.scrimR.style.opacity = sw.toFixed(3);
     lastSw = sw;
   }
 
-  if (near !== lastNear && els.whereN && els.whereT) {
+  // the header marks the link of the chapter on screen; the first and last have none
+  if (near !== lastNear) {
+    els.navLink[lastNear]?.removeAttribute("aria-current");
+    els.navLink[near]?.setAttribute("aria-current", "true");
     lastNear = near;
-    els.whereN.textContent = String(near + 1);
-    els.whereT.textContent = NAMES[near];
   }
 
   // the highlighted helix page: the hovered index row's page, else the hovered page
@@ -270,7 +266,7 @@ function frame(now: number) {
       wr.style.zIndex = String(zi);
       cZ[i] = zi;
     }
-    // state rings switch instantly; only the glow layers fade (rule 6)
+    // state rings switch at once, with no transition (rule 6)
     const ds = desired(i, near);
     if (ds !== state[i]) {
       // the swell starts only on the change into src or hit, never on its own
@@ -346,6 +342,7 @@ export function startWorld(): () => void {
   });
   attachPointer(signal);
   watchTheme(signal);
+  drawHighlight(signal);
   // reduced motion is followed live; switching it on drops the parallax target, as a page
   // loaded with it on never sets one
   watchMotion(signal, (reduced) => {

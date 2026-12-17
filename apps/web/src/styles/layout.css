@@ -95,21 +95,6 @@
   transform: none;
 }
 
-/* Login's "TenderOS" heading: Archivo 600 at page-title size, until that
-   screen is rebuilt. The header's is components/Wordmark.tsx. */
-.wordmark {
-  font-family: var(--font-ui);
-  font-size: var(--text-subsection);
-  font-weight: 600;
-  letter-spacing: 0;
-  line-height: 1.25;
-}
-
-.wordmark--title {
-  font-size: var(--text-page-title);
-  line-height: var(--leading-page-title);
-}
-
 /* Form screens cap at --width-form (DESIGN.md Layout, "Content width":
    forms and prose 640px). */
 .form-column {

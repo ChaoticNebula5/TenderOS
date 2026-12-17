@@ -17,7 +17,7 @@
   padding: 10px 12px;
   border: 1px solid var(--control-border);
   border-radius: var(--radius-field);
-  background-color: var(--bg);
+  background-color: var(--surface);
   color: var(--ink);
   font-size: var(--text-body);
   line-height: 1.5;

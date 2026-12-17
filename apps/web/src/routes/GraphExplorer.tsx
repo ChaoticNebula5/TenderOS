@@ -122,10 +122,10 @@ export function GraphExplorer() {
         <p className="graph__status">
           <StatusBadge {...describeGraphFreshness(status.fresh)} />
           <span>
-            State version {status.current_state_version} · projected{" "}
+            State version {status.current_state_version}, projected{" "}
             {status.projected_state_version ?? "never"}
             {status.last_projected_at && (
-              <> · last projected {formatDate(status.last_projected_at)}</>
+              <>, last projected {formatDate(status.last_projected_at)}</>
             )}
           </span>
         </p>
@@ -136,7 +136,7 @@ export function GraphExplorer() {
         // is the same defect the red team reports as critical
         // (deselected_fact_in_use), so one meaning gets one hue.
         <div role="alert" className="graph__contradictions">
-          <h2>
+          <h2 className="heading-label">
             <StatusIcon tone="failed" className="graph__contradictions-icon" />
             {contradictions.length} graph contradiction{contradictions.length === 1 ? "" : "s"}
           </h2>
@@ -228,7 +228,7 @@ export function GraphExplorer() {
             })}
           </dl>
 
-          <h3>Neighbors</h3>
+          <h3 className="heading-label">Neighbors</h3>
           {trace.neighbors.length === 0 ? (
             <p className="graph__none">No neighbors.</p>
           ) : (
