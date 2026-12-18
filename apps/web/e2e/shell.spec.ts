@@ -106,7 +106,9 @@ test("another organisation, by keyboard: its Home, its role, and still there aft
   await expect(page.getByRole("link", { name: "Organisation and your account" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(organizations(page)).toBeFocused();
-  await page.keyboard.press("ArrowDown");
+  // The list jumps to the option that starts with the letter typed. Its order
+  // follows when each membership was made, which a clock step can swap.
+  await page.keyboard.press("V");
 
   await expect(page).toHaveURL("/");
   await expect(page.getByRole("heading", { name: "Bids" })).toBeVisible();

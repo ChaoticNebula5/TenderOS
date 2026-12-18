@@ -28,7 +28,11 @@ async function answered(response: APIResponse, what: string): Promise<unknown> {
   return response.json();
 }
 
-type Registered = { email: string; token: string; organizationId: string };
+type Registered = { email: string; token: string; userId: string; organizationId: string };
+
+// The key the app keeps a person's chosen organization under
+// (src/auth/organizationChoice.ts).
+const organizationKey = (userId: string) => `tenderos.organization.${userId}`;
 
 // Registers a person, with an organization of their own as sign-up always
 // makes one, and leaves this browser context signed in by its cookie.
@@ -47,11 +51,35 @@ export async function registerPerson(
       display_name: name,
     },
   });
-  const { access_token: token, organization_id: organizationId } = (await answered(
-    response,
-    "Registering",
-  )) as { access_token: string; organization_id: string };
-  return { email, token, organizationId };
+  const {
+    access_token: token,
+    organization_id: organizationId,
+    user: { id: userId },
+  } = (await answered(response, "Registering")) as {
+    access_token: string;
+    organization_id: string;
+    user: { id: string };
+  };
+  return { email, token, userId, organizationId };
+}
+
+// Makes this context open on an organization while the person has not chosen
+// one. The app opens on the remembered choice, else on the first membership
+// /auth/me lists, which is ordered by when each was made, and the Docker VM's
+// clock can step back between two of them. Every page of the context gets the
+// script, before the app runs; it writes only when nothing is remembered, so a
+// choice made in a test still holds after a reload.
+async function startIn(context: BrowserContext, userId: string, organizationId: string) {
+  await context.addInitScript(
+    ({ key, value }) => {
+      try {
+        if (window.localStorage.getItem(key) === null) window.localStorage.setItem(key, value);
+      } catch {
+        // A page with no storage, such as about:blank, is not the app.
+      }
+    },
+    { key: organizationKey(userId), value: organizationId },
+  );
 }
 
 // Signs a registered person in to this browser without a page of the app: its
@@ -75,9 +103,13 @@ export type SignedInAs = "one organisation" | "two organisations";
 
 // Signs a new person in to this browser context, for harness.spec.ts: Asha
 // Rao, an admin of their own organisation, and in the other case a bid manager
-// in a second one as well. Both are empty.
+// in a second one as well. Both are empty, and the app opens on their own.
 export async function signInAs(context: BrowserContext, who: SignedInAs): Promise<void> {
-  const { email } = await registerPerson(context, {
+  const {
+    email,
+    userId,
+    organizationId: konark,
+  } = await registerPerson(context, {
     name: "Asha Rao",
     organization: "Konark Infra Systems",
   });
@@ -94,6 +126,7 @@ export async function signInAs(context: BrowserContext, who: SignedInAs): Promis
   });
   await answered(response, "Adding a person to a second organisation");
   await other.close();
+  await startIn(context, userId, konark);
 }
 
 type Me = {
@@ -119,8 +152,8 @@ export async function addMember(
 ): Promise<{ organizationName: string }> {
   const { token, me } = await signedInAs(page);
   const shown = await page.evaluate(
-    (userId) => localStorage.getItem(`tenderos.organization.${userId}`),
-    me.user.id,
+    (key) => localStorage.getItem(key),
+    organizationKey(me.user.id),
   );
   const organization =
     me.memberships.find((membership) => membership.organization_id === shown) ?? me.memberships[0];
