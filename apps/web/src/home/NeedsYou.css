@@ -1,0 +1,63 @@
+/* The cards under Home's title (home/NeedsYou.tsx): two to a row where they
+   fit, one on a phone, as the canvas lays them out. */
+
+.needs-you__cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  gap: 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.needs-you__card {
+  gap: var(--space-4);
+  padding: 28px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .needs-you__card {
+    padding: var(--space-5);
+  }
+}
+
+.needs-you__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* A card here is one of the main things on the page, so its title takes the
+   section step, not the card step (DESIGN.md, Screen patterns: Home). */
+.needs-you__title {
+  margin: 0;
+  font-size: var(--text-section);
+  font-weight: var(--weight-title);
+  line-height: var(--leading-section);
+}
+
+.needs-you__meta {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: var(--text-data);
+}
+
+.needs-you__text {
+  color: var(--ink-2);
+  font-size: var(--text-lead);
+  line-height: 1.6;
+}
+
+.needs-you__act {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-top: var(--space-1);
+}
+
+.needs-you__who {
+  color: var(--ink-3);
+  font-size: var(--text-data);
+}

@@ -28,6 +28,12 @@ colors-dark:
   paper: "#FBF6EC"
   paper-ink: "#221B12"
 typography:
+  home-title:
+    fontFamily: "Newsreader, 'Noto Sans Devanagari', 'Noto Sans Tamil', Georgia, 'Times New Roman', serif"
+    fontSize: "clamp(1.875rem, 1.54rem + 1.4vw, 2.625rem)"
+    fontWeight: 400
+    lineHeight: 1.2
+    letterSpacing: "-0.01em"
   page-title:
     fontFamily: "Newsreader, 'Noto Sans Devanagari', 'Noto Sans Tamil', Georgia, 'Times New Roman', serif"
     fontSize: "2rem"
@@ -164,6 +170,22 @@ in, the paper figure, amber for what is met, and the amber focus ring.
   Archivo for everything else.
 - Outlines, not shadows. Only what lies over the page has a shadow.
 
+## What matters looks it
+
+Rules for every screen: a new one when it is built, an old one when it is
+rebuilt.
+
+1. **The most important thing is the biggest, and comes first.** It is what
+   the person must do or know now. Hierarchy is size and order, never
+   decoration (Title steps).
+2. **News that matters is never small grey text.** It has its state pill and
+   a whole sentence in `--ink`.
+3. **A screen that is the person's own speaks to them by name.** Home and
+   First time do now.
+4. **The band marks words in two places only:** what needs the person, in
+   Home's title, and the cited line on the landing page. Every other screen
+   shows importance by size, order and state colours (Emphasis).
+
 ## Not the template
 
 A generated page is recognised at sight: a large thin serif with one italic
@@ -196,8 +218,8 @@ matches anything fails. **Review** is a person: no test can see it.
 | An icon above every heading | None. An icon is in a button, a notice or a state | Review |
 | One radius and one space for everything | A radius for each kind of box; more space between two things than inside one | Review |
 | Inter or Roboto; a mono face "for code" | Archivo and Newsreader, and nothing else | Review |
-| A heading with one word italic or in colour | One sentence, one face, one colour, no italic anywhere. The landing page's first heading marks the words that name a citation, in the band a cited line has (Emphasis) | Test |
-| A large thin serif for a calm, edited look | The serif is never under 400, and a title is 32px at most in the app and 48px on the landing page | Test for the weight and where the serif is, review for the size |
+| A heading with one word italic or in colour | One face, one colour, no italic anywhere. Two headings mark words, each in the band a cited line has: Home's, what needs the person; the landing page's first, what names a citation (Emphasis) | Test |
+| A large thin serif for a calm, edited look | The serif is never under 400, and a title is 32px at most in the app, 42px for the two that greet a person (Title steps), and 48px on the landing page | Test for the weight and where the serif is, review for the size |
 | Tracked capitals, a small label above a heading | No capitals and no tracking; the heading stands alone | Test for the type, review for the label |
 | Text too small to read | 12px is the smallest. The documents in the landing page's world are pictures of pages, and what a reader needs from them is in the text too | Review |
 | A centred hero over three cards; a row of big numbers; a pill above the headline | None. The landing page's first screen is a sentence, what the product does, and one button | Review |
@@ -416,6 +438,13 @@ italic and never in two colours, and it is an ordinary size for a title.
 It is for **titles**: a page's, a section's, a card's and an empty state's, an
 outcome, and the wordmark.
 
+And for **one figure**: a bid's days left, in its row on Home and Bids
+(`.bid-row__days`), at the section step and 400, as the canvas draws it. It is
+what a person reads down the list for. "Due today" takes its place in the same
+face. "Deadline passed" and "No deadline set" are not figures, so they are set
+as the date line is: Archivo, the label step, `--ink-3`. Newsreader's figures
+are tabular already.
+
 **A heading can also be a label,** and a label stays in Archivo. A title names a
 part of the page, or the thing that is shown. A label names the list or the panel
 under it, inside something that has a title already: "Cited" in the claim trace,
@@ -439,6 +468,7 @@ weight under 400. A new rule is added there with the component.
 
 | Step | Size | Leading | Tracking | Weight | For |
 |---|---|---|---|---|---|
+| `--text-home-title` | 30 to 42px | 1.2 | -0.01em | 400 | Home's title and First time's, and no other |
 | `--text-page-title` | 2rem (32px) | 1.15 | -0.01em | 400 | A page's title, an outcome |
 | `--text-section` | 1.375rem (22px) | 1.25 | 0 | 400 | A section's heading, the wordmark |
 | `--text-subsection` | 1.0625rem (17px) | 1.35 | 0 | 500 | A card's title, an empty state's |
@@ -448,6 +478,15 @@ that is a label is not one of them (The serif). The weights are
 `--weight-title` and `--weight-subsection`: at 17px, 400 looks weaker than the
 Archivo 600 labels round it. A title on the canvas, whatever its size there,
 takes the step for what it is.
+
+**The two titles that greet a person** are larger than the 32px a title in the
+app is held to: Home's ("Good afternoon, Asha. Two things need you today.")
+and First time's ("Welcome, Asha."). They are what a person lands on, and what
+needs them is the most important thing the app has to say, so it has to look
+it. They go from 30px on a phone to 42px from 1240px up
+(`clamp(1.875rem, 1.54rem + 1.4vw, 2.625rem)`), in the same face at 400,
+upright, with a leading that suits two lines. Every other title in the app
+stays at 32px or under.
 
 **The landing page** has sizes of its own for its one sentence and its
 chapters: 34 to 48px and 26 to 34px by the window's width (34px and 26px on a
@@ -459,16 +498,36 @@ at 400.
 At most one thing on a screen is emphasised, and only if it is one of these:
 
 - **a state:** its pill or its word, in its colour (Meaning colours);
-- **an action needed:** what is waiting for this person, the "Needs you" pill;
-- **a deadline** that is near, in `--alarm` (not yet built: it comes with the
-  screens that show one);
+- **an action needed:** what is waiting for this person, the "Needs you" pill,
+  or on Home the band in its title;
+- **a deadline** that is near;
 - **a citation:** the line an answer rests on, in the amber band.
 
 It is never decoration, and never a word made to look better. In the app a
-title is plain: if a word in it matters most, the sentence is written so that
-it says so. No italic, anywhere, and no italic face is loaded; a quotation has
-its quotation marks and its paper. A `Pill` in every row of a table is the
-row's own state, not a screen's emphasis.
+title is plain, but for Home's: if a word in it matters most, the sentence is
+written so that it says so. No italic, anywhere, and no italic face is loaded;
+a quotation has its quotation marks and its paper.
+
+**A row's own state is not the screen's emphasis.** A `Pill` in every row of a
+list is one, and so is a near deadline in a bid's row on Home and Bids: the
+days left in `--alarm`, only on an open bid that is not signed off, due today
+or within 3 IST calendar days. A signed-off bid never takes alarm, however
+close its deadline. Once the deadline has passed, the row reads "Deadline
+passed" in `--ink-3`, never alarm and never "overdue": TenderOS cannot know
+whether the bid was submitted outside it, and nothing marks it submitted yet.
+`homeWords.test.ts` holds each case.
+
+**Home's title** marks what needs the person: "Two things need you" in "Two
+things need you today." An action needed is what Home is for, so the band is
+that screen's one emphasis. It is on the count and "need you", never on
+"today" or the greeting, and it is there only while something needs the
+person: none at zero, and none on First time. It is a `<mark>` in the landing
+page's band: the same value in a token of the app's own (`--cited`;
+`tokens.test.ts` holds the two equal), the same corner, and the text in
+`--ink` (10.75 in light, 9.33 in dark, computed). These words always start
+their line, so on the left the band starts on the column, where the greeting,
+the news and the cards do; on the right it ends as the landing page's does.
+It does not move.
 
 **The landing page's first heading** marks "against its source". It is the
 band a cited line has on a document, from one token (`--cited`, the amber fill
@@ -476,8 +535,10 @@ at 32%), with the text in `--ink` (10.75 in light, 9.33 in dark, computed). It
 draws in from the left once, in 0.65s, when the documents have settled, and as
 it ends the same band appears on one document's cited line: a statement and its
 source, which is what TenderOS does. It does not run again on scrolling back.
-With reduced motion both are there from the start. No other heading may have
-one; the test names this class.
+With reduced motion both are there from the start.
+
+No other heading may mark words, and neither of these more than one set; the
+test names both classes.
 
 ### Text steps
 
@@ -1055,7 +1116,7 @@ what failed, with a retry where one exists.
 
 ### Navigation
 
-**Built:** the header's `<nav aria-label="Main">`, with Home and Talent: 6px
+**Built:** the header's `<nav aria-label="Main">`, with Home, Bids and Talent: 6px
 radius, Archivo 500 14px in `--ink-2`; hover and current take `--ink` on
 `--sunk`. A page joins it when it is rebuilt. The workflow nav inside a bid,
 `<nav aria-label="Tender workflow">`, is still the old strip, with its
@@ -1124,6 +1185,69 @@ is the page's one card; the rest are sections.
 - **An admin's change to themself is asked about first,** because they
   cannot undo it. What came of it is said at the top of the page, which by
   then may be another organisation's.
+
+**Home** (built, `routes/Home.tsx`, the parts in `home/`): a title in
+two sentences on two lines, which greets the person and counts what needs
+them ("Good afternoon, Asha." then "Two things need you today."), the news,
+the cards, then "Your bids", open bids closest deadline first. The browser
+tab says "Home". The most important things look it: the title is larger than
+any other in the app (Title steps), and what needs the person is in the band
+(Emphasis).
+
+- **The greeting** goes by the browser's clock: morning before 12:00,
+  afternoon until 17:00, then evening. It is the person's own day, so it is
+  not IST, which a deadline is. Nothing sits above the title.
+- **The name** is the first word of the display name, or the whole name when
+  that word is a title or an initial: it ends in a full stop, or it is one
+  or two letters of Latin, Greek or Cyrillic (`format/firstName.ts`). With no
+  name the greeting stands alone: "Good afternoon."
+- **The news** is a list of at most two bids that are not a card: one signed
+  off, one whose run failed. Each line is the bid's state pill, the same as
+  in its row, then its sentence, in `--ink` at the lead step. The pill comes
+  first in the reading order too. A line is whole: a failed run's says who
+  can start it again, on every such line.
+- **A card is one thing this person can do now,** with one button they can
+  use: a review they may decide, documents to add, a file to fix, a run to
+  start. `home/bidState.ts` decides each bid's card and row, so Home and Bids
+  never disagree. A review's counts are the snapshot from when it opened, and
+  its sentence says so.
+- **A card's title takes the section step** (22px, 400), not the card step:
+  the cards are the main things on the page. Under the title, one line names
+  the bid, its client and the time; then the sentence, the tally and the
+  action.
+- **A row is one link to the bid,** with no other control in it: what the
+  bid is, how far it has come, who holds it, and its deadline. Rows are
+  parted by hairlines, with no card round the list. The deadline column is
+  one width on every row from 761px up, so every row's other columns start
+  at the same place: 106px, for "Due today" at the figure's size and a date
+  under it. On a phone the parts wrap.
+- **A closed bid's phase bar** shows how far its run got: every phase done
+  only when it was signed off; otherwise as the run left it, with nothing
+  marked now; with no run, nothing done. Its words read "Closed".
+- **It stays current without a press:** read again while a bid is moving
+  (the bounded poll), and quietly when the window comes back, at most once in
+  10 seconds. A card that appears while the page is open is said once in the
+  status region. A read that fails after the first keeps the list and says it
+  may be out of date.
+- **First time** (`home/FirstTime.tsx`) is Home while the organisation has no
+  bid in any state, for everyone in it, with only the steps each person can
+  take. Its title is "Welcome, {name}."; the lead begins "Here is how to set
+  up {organisation}." Steps are numbered when there are two or more, each
+  number on its title's line, and the first is the one primary button. A
+  step's title takes the section step, as Home's cards do. "Bring your team
+  in" is for an admin who is the only member, its button beside the
+  sentence, under it on a phone. A member with no step to take is welcomed
+  too, and told that the organisation has no bids yet and who can start one.
+  It goes when the first bid exists; nothing marks a step done.
+
+**Bids** (built, `routes/Bids.tsx`): every bid, with the chips Open, Closed
+and All. The chip is in the address (`/bids?state=closed`; Open has none), so
+a reload and the way back from a bid keep it, and a chip pressed replaces the
+address rather than adding to the history. The rows are Home's. Open is
+closest deadline first and All earliest first, both the server's order;
+Closed is latest first (`home/bidOrder.ts`), so the bid closed last is at the
+top. Undated bids are last in each, and the line under the title names the
+order.
 
 Today's screens keep their patterns until rebuilt:
 
@@ -1313,9 +1437,12 @@ or a dot inside a sentence. A person reads for those.
   - `formatDue`, a bid's due date: as above, or `18 Dec, time not set` when
     the bid was given a date alone.
   - `formatDaysLeft`, beside a due date: `18 days`, `1 day`, `due today`,
-    `overdue`, counted in IST calendar days. On the day itself it turns to
-    `overdue` when the due time comes, or when the day ends if no time was
-    set.
+    `deadline passed`, counted in IST calendar days. On the day itself it
+    turns to `deadline passed` when the due time comes, or when the day ends
+    if no time was set. Never `overdue`: TenderOS cannot know whether the bid
+    went in outside it.
+  - `formatDayOf`, the IST day of an instant with no time: `30 Nov`, with
+    the year when it is not the current year in IST.
   - `formatDay`, a date with no time: `31 Mar 2025`, always with the year.
   - Month names are one fixed list of three letters, the server's own, so
     September is `Sep` in every browser and never `Sept`.
@@ -1397,9 +1524,11 @@ in force are restated here with their numbers, because code cites them.
 8. **Money inside backend prose (in force):** only structured amounts are
    formatted; an amount the backend wrote into a sentence stays as written,
    and this file says so rather than hide it.
-9. **Bid list status (in force on today's bid list):** the list shows no
-   Status column, because the stored status it carries is not written by
-   the workflow (KNOWN_LIMITATIONS.md).
+9. **Bid list status (replaced):** the old bid list showed no Status
+   column, because nothing wrote the stored status. A person now sets it,
+   and Home and Bids use it only to tell an open bid from a closed one: a
+   closed bid's pill says Submitted, Won, Lost or Withdrawn. Where a bid is
+   comes from its run and its reviews (KNOWN_LIMITATIONS.md).
 10. **Paper trail replaces the previous system:** light and dark, following
     the system setting; amber, slate and alarm carry meaning, each with its
     label beside it.

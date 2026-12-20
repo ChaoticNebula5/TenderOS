@@ -1,0 +1,117 @@
+/* First time (home/FirstTime.tsx): the title and what TenderOS does, the steps
+   in one list with a hairline between them, then the team and the empty list
+   of bids. An organisation's name is whatever was typed, so it may break
+   anywhere. */
+
+.first-time {
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+  overflow-wrap: anywhere;
+}
+
+.first-time h1,
+.first-time h2 {
+  margin: 0;
+}
+
+.first-time__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* The size of Home's title, which this page becomes (DESIGN.md, Title steps). */
+.first-time__head h1 {
+  font-size: var(--text-home-title);
+  line-height: var(--leading-home-title);
+}
+
+.first-time__lead {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-lead);
+  line-height: 1.6;
+}
+
+.first-time__steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--rule-2);
+  border-bottom: 1px solid var(--rule-2);
+}
+
+/* The number sits on the title's line, and the button in the step's middle. */
+.first-time__step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 14px 24px;
+  padding: 24px 0;
+}
+
+.first-time__step + .first-time__step {
+  border-top: 1px solid var(--rule-2);
+}
+
+/* The order is true, so the numbers stay: in the interface's face and in ink. */
+.first-time__number {
+  flex: 0 0 auto;
+  min-width: 1.5em;
+  font-size: var(--text-subsection);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.first-time__body {
+  display: flex;
+  flex: 1 1 320px;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* The steps are the main things on the page, so their titles take the section
+   step (DESIGN.md, Screen patterns: First time). */
+.first-time__title {
+  font-size: var(--text-section);
+  font-weight: var(--weight-title);
+  line-height: var(--leading-section);
+}
+
+.first-time__text {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-lead);
+  line-height: 1.6;
+}
+
+.first-time__action {
+  flex: 0 0 auto;
+  align-self: center;
+}
+
+.first-time__team-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-self: stretch;
+  justify-content: space-between;
+  gap: var(--space-4) 24px;
+}
+
+.first-time__team-row .first-time__text {
+  flex: 1 1 420px;
+}
+
+.first-time__team,
+.first-time__bids {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.first-time__bids {
+  align-items: stretch;
+}

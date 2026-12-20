@@ -1,0 +1,37 @@
+/* Bids (routes/Bids.tsx): the title, its count and New bid, the chips, then
+   Home's rows (home/BidRow.css). */
+
+.bids {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.bids h1 {
+  margin: 0;
+}
+
+.bids .notice {
+  margin: 0;
+}
+
+/* New bid goes under the title on a phone. */
+.bids__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.bids__title {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.bids__count {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: var(--text-data);
+}

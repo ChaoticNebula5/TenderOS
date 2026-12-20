@@ -34,7 +34,7 @@ for (const width of [1440, 380]) {
     await page.keyboard.press("Tab");
     await expect(skip).toBeFocused();
     await expect(skip).toBeInViewport();
-    for (const name of ["TenderOS", "Home", "Talent"]) {
+    for (const name of ["TenderOS", "Home", "Bids", "Talent"]) {
       await page.keyboard.press("Tab");
       await expect(page.getByRole("link", { name, exact: true })).toBeFocused();
     }
@@ -111,7 +111,12 @@ test("another organisation, by keyboard: its Home, its role, and still there aft
   await page.keyboard.press("V");
 
   await expect(page).toHaveURL("/");
-  await expect(page.getByRole("heading", { name: "Bids" })).toBeVisible();
+  // Its Home: the organisation has no bid yet, and a bid manager can set it up.
+  // The greeting is the same in both; the lead names the organisation.
+  await expect(page.getByRole("heading", { level: 1, name: "Welcome, Asha." })).toBeVisible();
+  await expect(
+    page.getByText("Here is how to set up Vikram Menon's organisation.", { exact: false }),
+  ).toBeVisible();
   await expect(page.getByText("Bid manager at Vikram Menon's organisation")).toBeVisible();
   await expect(page.getByRole("status")).toHaveText("Now in Vikram Menon's organisation");
   await expect(organizations(page)).toBeFocused();

@@ -7,7 +7,6 @@ import { describe, expect, it } from "vitest";
 // screen takes the class off that screen and its name off this list.
 
 const OLD_SCREENS = [
-  "BidDashboard.tsx",
   "CommercialFindings.tsx",
   "ComplianceMatrix.tsx",
   "CreateBid.tsx",

@@ -1,12 +1,13 @@
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "./auth/AuthContext";
 import { RequireAuth } from "./auth/RequireAuth";
-import { BidDashboard } from "./routes/BidDashboard";
+import { Bids } from "./routes/Bids";
 import { ComplianceMatrix } from "./routes/ComplianceMatrix";
 import { CommercialFindings } from "./routes/CommercialFindings";
 import { CreateBid } from "./routes/CreateBid";
 import { EmployeeProfile } from "./routes/EmployeeProfile";
 import { GraphExplorer } from "./routes/GraphExplorer";
+import { Home } from "./routes/Home";
 import { KnowledgeSelections } from "./routes/KnowledgeSelections";
 import { Login } from "./routes/Login";
 import { Organisation } from "./routes/Organisation";
@@ -44,9 +45,10 @@ export function AppRoutes() {
         }
       >
         <Route element={<PageContent width="home" />}>
-          <Route path="/" element={<BidDashboard />} />
+          <Route path="/" element={<Home />} />
         </Route>
         <Route element={<PageContent />}>
+          <Route path="/bids" element={<Bids />} />
           <Route path="/tenders/new" element={<CreateBid />} />
           <Route path="/organisation" element={<Organisation />} />
           <Route path="/talent" element={<TalentLibrary />} />

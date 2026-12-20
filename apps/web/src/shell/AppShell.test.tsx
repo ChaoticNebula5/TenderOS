@@ -33,7 +33,8 @@ function renderShellAt(path: string) {
         <Routes>
           <Route element={<AppShell />}>
             <Route element={<PageContent />}>
-              <Route path="/" element={<main>dashboard screen</main>} />
+              <Route path="/" element={<main>home screen</main>} />
+              <Route path="/bids" element={<main>bids screen</main>} />
               <Route path="/talent" element={<main>talent screen</main>} />
               <Route path="/talent/import" element={<main>import screen</main>} />
             </Route>
@@ -95,20 +96,25 @@ describe("AppShell", () => {
 
   it.each([
     ["/", "Home"],
+    ["/bids", "Bids"],
     ["/talent", "Talent"],
     ["/talent/import", "Talent"],
     ["/tenders/t1", null],
-  ])("at %s the header's nav lists Home and Talent, and marks %s current", (path, current) => {
-    renderShellAt(path);
-    const links = within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("link");
+  ])(
+    "at %s the header's nav lists Home, Bids and Talent, and marks %s current",
+    (path, current) => {
+      renderShellAt(path);
+      const links = within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("link");
 
-    expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
-      ["Home", "/"],
-      ["Talent", "/talent"],
-    ]);
-    const marked = links.filter((link) => link.getAttribute("aria-current") === "page");
-    expect(marked.map((link) => link.textContent)).toEqual(current === null ? [] : [current]);
-  });
+      expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+        ["Home", "/"],
+        ["Bids", "/bids"],
+        ["Talent", "/talent"],
+      ]);
+      const marked = links.filter((link) => link.getAttribute("aria-current") === "page");
+      expect(marked.map((link) => link.textContent)).toEqual(current === null ? [] : [current]);
+    },
+  );
 
   it("links the wordmark to Home, under the one name TenderOS", () => {
     renderShellAt("/talent");

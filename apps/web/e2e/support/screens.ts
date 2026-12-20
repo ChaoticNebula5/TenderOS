@@ -1,6 +1,8 @@
 import type { Page } from "@playwright/test";
 
 import type { ScreenException } from "./findings.js";
+import { CANVAS_BIDS, CLOSED_BIDS, DEADLINE_BIDS, LONG_NAME_BIDS, showBids } from "./madeUpBids.js";
+import type { MadeUpBid } from "./madeUpBids.js";
 import { LONG_NAMES, showMembers, WITH_ANOTHER_ADMIN } from "./madeUpMembers.js";
 import { registerPerson } from "./people.js";
 import type { SignedInAs } from "./people.js";
@@ -62,7 +64,7 @@ export type Screen = {
 
 const SKIP_LINK = "Skip to content";
 // The header's Tab stops, up to the account button.
-const HEADER = ['link "TenderOS"', 'link "Home"', 'link "Talent"'];
+const HEADER = ['link "TenderOS"', 'link "Home"', 'link "Bids"', 'link "Talent"'];
 const ACCOUNT = 'button "AR, account: Asha Rao"';
 const ORGANISATION_LINK = 'link "Organisation and your account"';
 const ORGANISATION_LIST = 'combobox "Organisation you are working in"';
@@ -125,6 +127,74 @@ const organisationState = (
     'button "Sign out"',
   ],
 });
+
+// Home and Bids. A bid's row is one link, named by everything in it.
+const FIRST_STEPS = ['link "Add company documents"', 'link "Add people"', 'link "New bid"'];
+// What each made-up row says, on the canvas's afternoon (madeUpBids.ts): the
+// bid, its client and value, its phase, who holds it, and its deadline.
+const ROW_NAMES: Record<string, string> = {
+  "Port operations platform":
+    "Coastal Ports Authority · ₹38.4 crore 3 of 3 · Signed off Approved Signed off by Meera Iyer on 29 Nov 12 days 12 Dec, 15:00",
+  "Signalling and telecom works, Phase 2":
+    "Kaveri Metro Rail Corporation · ₹96 crore 2 of 3 · Our response Needs you Confirm compliance 18 days 18 Dec, 15:00",
+  "Canal automation and SCADA":
+    "Godavari Irrigation Department · ₹14 crore 1 of 3 · The tender Run failed Timed out while taking the requirements 26 days 26 Dec, 17:00",
+  "Patient records digitisation":
+    "Sahyadri Health Mission · ₹21 crore 1 of 3 · The tender TenderOS Reading the tender, 12 of 30 parts 39 days 8 Jan 2027, 17:00",
+  "Billing platform renewal":
+    "Narmada Water Board · value not set Not started Needs you Add the tender documents 53 days 22 Jan 2027, 15:00",
+  "Ring road toll system":
+    "Highways Authority · ₹5.2 crore Not started Needs you Add the tender documents Deadline passed 28 Nov, 15:00",
+  "Depot energy audit":
+    "City Transport · value not set Not started Needs you Add the tender documents Due today 30 Nov, 23:30",
+  "Harbour crane telemetry":
+    "Coastal Ports Authority · ₹85 lakh 3 of 3 · Signed off Approved Signed off by Meera Iyer on 30 Nov 1 day 1 Dec, 11:00",
+  "School meals logistics":
+    "Education Department · value not set Not started Needs you Start the run 3 days 3 Dec, 17:00",
+  "Museum ticketing":
+    "value not set Not started Needs you 1 of 3 files could not be read No deadline set",
+  "Water meter rollout": "Narmada Water Board · ₹6.1 crore Closed Won 10 Nov, 15:00",
+  "Bus shelter displays": "City Transport · value not set Closed Submitted 24 Nov, 17:00",
+  "Bridge inspection drones":
+    "Public Works Department · value not set Closed Withdrawn 28 Nov, 12:00",
+  [LONG_NAME_BIDS[0].name]:
+    "Kaveri Metro Rail Corporation Limited, Signalling and Telecommunications Directorate · ₹1,234.57 crore Not started Needs you Add the tender documents 5 days 5 Dec, 15:00",
+  [LONG_NAME_BIDS[1].name]:
+    "தமிழ்நாடுகுடிநீர்வடிகால்வாரியம் · value not set Not started Needs you Add the tender documents 9 days 9 Dec, 17:00",
+};
+const row = (bid: MadeUpBid) => `link "${bid.name} ${ROW_NAMES[bid.name]}"`;
+// Closed shows the latest deadline first; CLOSED_BIDS is in the server's order.
+const CLOSED_ROWS = [...CLOSED_BIDS].reverse().map(row);
+
+const homeState = (
+  id: string,
+  reach: (page: Page) => Promise<void>,
+  page: string[],
+): ScreenState => ({ id, checkedBy: HARNESS_SPEC, reach, stops: [...HEADER, ACCOUNT, ...page] });
+
+async function homeWith(page: Page, answers: Parameters<typeof showBids>[1]): Promise<void> {
+  await showBids(page, answers);
+  await page.getByRole("region", { name: "Your bids" }).getByRole("listitem").first().waitFor();
+}
+
+const CHIP_STOPS = (chosen: string) =>
+  ["Open", "Closed", "All"].map((chip) => `button "${chip}"${chip === chosen ? " [pressed]" : ""}`);
+
+const bidsState = (
+  id: string,
+  reach: (page: Page) => Promise<void>,
+  rows: string[],
+): ScreenState => ({
+  id,
+  checkedBy: HARNESS_SPEC,
+  reach,
+  stops: [...HEADER, ACCOUNT, 'link "New bid"', ...CHIP_STOPS("Open"), ...rows],
+});
+
+async function bidsWith(page: Page): Promise<void> {
+  await showBids(page, { open: [...CANVAS_BIDS, ...DEADLINE_BIDS], closed: CLOSED_BIDS });
+  await page.locator(".bid-list").getByRole("listitem").first().waitFor();
+}
 
 // One page of the gallery, as it opens.
 function kitPage(part: string, heading: string, stops: string[], more?: Partial<Screen>): Screen {
@@ -290,21 +360,18 @@ export const SCREENS: Screen[] = [
     ],
     exceptions: [],
   },
-  // The header and the account menu, on the two pages the nav lists. The page
-  // under them is still the old one: each is rebuilt in a PR of its own.
+  // Home opens as First time: the organisation Asha is signed in to has no
+  // bid. What each part does, against the real api, is in home.spec.ts. Here
+  // the bids are made up (madeUpBids.ts).
   {
     id: "home",
     name: "Home",
     path: "/",
-    heading: "Bids",
+    heading: "Welcome, Asha.",
     skipLink: SKIP_LINK,
     signedInAs: "two organisations",
     states: [
-      {
-        id: "menu-closed",
-        checkedBy: HARNESS_SPEC,
-        stops: [...HEADER, ACCOUNT, 'link "Create bid"'],
-      },
+      homeState("first-time-admin", async () => {}, [...FIRST_STEPS, 'link "Open Organisation"']),
       {
         id: "menu-open",
         checkedBy: HARNESS_SPEC,
@@ -318,9 +385,126 @@ export const SCREENS: Screen[] = [
           ORGANISATION_LIST,
           ...THEME_STOPS,
           'button "Sign out"',
-          'link "Create bid"',
+          ...FIRST_STEPS,
+          'link "Open Organisation"',
         ],
       },
+      homeState(
+        "first-time-with-others",
+        async (page) => {
+          await showBids(page, { open: [], members: 3 });
+          await page.getByRole("heading", { name: "Welcome, Asha." }).waitFor();
+        },
+        FIRST_STEPS,
+      ),
+      homeState(
+        "first-time-no-steps",
+        async (page) => {
+          await showBids(page, { open: [], role: "approver" });
+          await page.getByText("Konark Infra Systems has no bids yet.").waitFor();
+        },
+        [],
+      ),
+      homeState("canvas", (page) => homeWith(page, { open: CANVAS_BIDS }), [
+        'link "Review the 4"',
+        'link "Add them on the bid"',
+        'link "New bid"',
+        ...CANVAS_BIDS.map(row),
+      ]),
+      homeState("deadlines", (page) => homeWith(page, { open: DEADLINE_BIDS }), [
+        'link "Add them on the bid"',
+        'link "Add them on the bid"',
+        'link "Open the bid"',
+        'link "Open the documents"',
+        'link "New bid"',
+        ...DEADLINE_BIDS.map(row),
+      ]),
+      homeState(
+        "all-closed",
+        async (page) => {
+          await showBids(page, { open: [], closed: CLOSED_BIDS });
+          await page.getByText("No open bids").waitFor();
+        },
+        ['link "New bid"', 'link "See every bid"'],
+      ),
+      homeState("long-names", (page) => homeWith(page, { open: LONG_NAME_BIDS }), [
+        'link "Add them on the bid"',
+        'link "Add them on the bid"',
+        'link "New bid"',
+        ...LONG_NAME_BIDS.map(row),
+      ]),
+      homeState(
+        "loading",
+        async (page) => {
+          await showBids(page, { answers: "never" });
+          await page.locator('main[aria-busy="true"]').waitFor();
+        },
+        [],
+      ),
+      homeState(
+        "not-loaded",
+        async (page) => {
+          await showBids(page, { answers: "fails" });
+          await page.getByRole("button", { name: "Try again" }).waitFor();
+        },
+        ['button "Try again"'],
+      ),
+      homeState(
+        "in-none",
+        async (page) => {
+          await showBids(page, { inNone: true });
+          await page.getByRole("heading", { name: "You are not in an organisation" }).waitFor();
+        },
+        ['link "Open Organisation"'],
+      ),
+    ],
+    exceptions: [],
+  },
+  // Every bid, by chip. The rows are Home's.
+  {
+    id: "bids",
+    name: "Bids",
+    path: "/bids",
+    heading: "Bids",
+    skipLink: SKIP_LINK,
+    signedInAs: "one organisation",
+    states: [
+      bidsState(
+        "empty",
+        async (page) => {
+          await page.getByText("No open bids").waitFor();
+        },
+        [],
+      ),
+      bidsState("open", (page) => bidsWith(page), [...CANVAS_BIDS, ...DEADLINE_BIDS].map(row)),
+      {
+        ...bidsState(
+          "closed",
+          async (page) => {
+            await bidsWith(page);
+            await page.getByRole("button", { name: "Closed" }).click();
+            await page.getByRole("link", { name: CLOSED_BIDS[0].name }).waitFor();
+          },
+          CLOSED_ROWS,
+        ),
+        stops: [...HEADER, ACCOUNT, 'link "New bid"', ...CHIP_STOPS("Closed"), ...CLOSED_ROWS],
+      },
+      bidsState(
+        "loading",
+        async (page) => {
+          await showBids(page, { answers: "never" });
+          await page.locator('[aria-busy="true"]').waitFor();
+        },
+        [],
+      ),
+      bidsState(
+        "not-loaded",
+        async (page) => {
+          await showBids(page, { answers: "fails" });
+          await page.getByRole("button", { name: "Try again" }).waitFor();
+        },
+        ['button "Try again"'],
+      ),
     ],
     exceptions: [],
   },

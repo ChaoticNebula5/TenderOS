@@ -116,7 +116,7 @@ describe("destination survives a transient auth failure mid-flow", () => {
     // Login.tsx's own top-of-render guard now fires - asserting on the
     // ORIGINAL deep link's content, not a hardcoded "/", is what actually
     // pins the bug fixed: before this fix, this would render the bare "/"
-    // route (BidDashboard in the real app) instead.
+    // route (Home in the real app) instead.
     expect(await screen.findByText("Compliance matrix content")).toBeInTheDocument();
   });
 

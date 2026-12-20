@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { daysLeft, formatDate, formatDay, formatDaysLeft, formatDue } from "./date";
+import { daysLeft, formatDate, formatDay, formatDayOf, formatDaysLeft, formatDue } from "./date";
 
 // Fake dates. Every case passes `now`, and the zone where it matters, so no
 // result depends on the day or the machine the tests run on.
@@ -158,6 +158,22 @@ describe("formatDue", () => {
   });
 });
 
+describe("formatDayOf", () => {
+  it("is the day in India, with no time and no zone", () => {
+    expect(formatDayOf("2026-11-30T06:00:00Z", INDIA)).toBe("30 Nov");
+    expect(formatDayOf("2026-11-30T06:00:00Z", { now: NOW, viewerZone: "Europe/London" })).toBe(
+      "30 Nov",
+    );
+    // 20:00 UTC on the 30th is already 1 Dec in India.
+    expect(formatDayOf("2026-11-30T20:00:00Z", INDIA)).toBe("1 Dec");
+  });
+
+  it("adds the year when it is not this year in India, and is - with nothing", () => {
+    expect(formatDayOf("2025-12-09T06:00:00Z", INDIA)).toBe("9 Dec 2025");
+    expect(formatDayOf(null, INDIA)).toBe("-");
+  });
+});
+
 describe("days left", () => {
   const DUE = "2026-12-18T15:00:00+05:30";
   const at = (ist: string) => new Date(`${ist}+05:30`);
@@ -167,8 +183,8 @@ describe("days left", () => {
     ["2026-12-16T09:00:00", 2, "2 days"],
     ["2026-12-17T09:00:00", 1, "1 day"],
     ["2026-12-18T09:00:00", 0, "due today"],
-    ["2026-12-19T09:00:00", -1, "overdue"],
-    ["2027-01-18T09:00:00", -31, "overdue"],
+    ["2026-12-19T09:00:00", -1, "deadline passed"],
+    ["2027-01-18T09:00:00", -31, "deadline passed"],
   ])("at %s IST: %d, %s", (now, days, words) => {
     expect(daysLeft(DUE, at(now))).toBe(days);
     expect(formatDaysLeft(DUE, true, at(now))).toBe(words);
@@ -183,11 +199,11 @@ describe("days left", () => {
     expect(daysLeft("2026-12-18T00:30:00+05:30", at("2026-12-17T23:59:00"))).toBe(1);
   });
 
-  it("on the last day: due today until the time comes, then overdue", () => {
+  it("on the last day: due today until the time comes, then deadline passed", () => {
     expect(formatDaysLeft(DUE, true, at("2026-12-18T00:00:00"))).toBe("due today");
     expect(formatDaysLeft(DUE, true, at("2026-12-18T14:59:59"))).toBe("due today");
-    expect(formatDaysLeft(DUE, true, at("2026-12-18T15:00:00"))).toBe("overdue");
-    expect(formatDaysLeft(DUE, true, at("2026-12-18T23:59:59"))).toBe("overdue");
+    expect(formatDaysLeft(DUE, true, at("2026-12-18T15:00:00"))).toBe("deadline passed");
+    expect(formatDaysLeft(DUE, true, at("2026-12-18T23:59:59"))).toBe("deadline passed");
   });
 
   it("with no time set, the whole day is due today", () => {
@@ -195,7 +211,13 @@ describe("days left", () => {
     expect(formatDaysLeft(dateOnly, false, at("2026-12-18T00:00:00"))).toBe("due today");
     expect(formatDaysLeft(dateOnly, false, at("2026-12-18T23:59:59"))).toBe("due today");
     expect(formatDaysLeft(dateOnly, undefined, at("2026-12-18T23:59:59"))).toBe("due today");
-    expect(formatDaysLeft(dateOnly, false, at("2026-12-19T00:00:00"))).toBe("overdue");
+    expect(formatDaysLeft(dateOnly, false, at("2026-12-19T00:00:00"))).toBe("deadline passed");
+  });
+
+  it("never says overdue: nobody can tell whether the bid went in elsewhere", () => {
+    for (const now of ["2026-12-18T15:00:00", "2026-12-19T09:00:00", "2027-06-01T09:00:00"]) {
+      expect(formatDaysLeft(DUE, true, at(now))).not.toMatch(/overdue/i);
+    }
   });
 
   it("is null with no due date, so a screen shows nothing", () => {
