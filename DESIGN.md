@@ -265,11 +265,14 @@ on it. The test keeps it at least 1.09 from each.
 | `--rule` | ink at 13% | ink at 15% | Hairlines: card and button outlines, dividers |
 | `--rule-2` | ink at 8% | ink at 8% | Fainter hairlines between rows |
 | `--control-border` | ink at 50% | ink at 40% | The line that marks a text field, select, checkbox or radio |
+| `--drop-line` | ink at 28% | ink at 30% | The dashed line round a drop zone |
 
 `--rule` measures 1.3 to 1.5 against the grounds (measured). It is
 decoration: a card or button it outlines is identified by its fill or its
 label. A control whose edge is the only thing that shows where to type or
 tick uses `--control-border` (3.14 to 3.45, measured), meeting WCAG 1.4.11.
+`--drop-line` is decoration too, darker than `--rule` so the dashes read on
+`--sunk`: the words in the box say what it is for.
 
 ### Meaning colours
 
@@ -1101,6 +1104,100 @@ inline styles.
 "1 of 4 reviewed" over a 4px line, 260px wide at most, `--amber-fill` on
 `--rule`. The line is hidden from a screen reader, and there is none when
 there is nothing to do.
+
+### Drop zone
+
+**Built** (`home/DropZone.tsx`): where the tender documents go on Home's
+"Add the tender documents" card, under its title and its "bid · client ·
+Created" line. Only a person who may add documents has the card.
+
+- **Waiting:** a 1.5px dashed `--drop-line` box on `--sunk`, 10px radius,
+  centred. The upload icon in `--ink-2`, "Drop the tender documents here" at
+  `--text-body` in `--ink`, and under it, at `--text-label` in `--ink-3`, "or
+  browse. PDF, Word&nbsp;(.docx) or Excel&nbsp;(.xlsx), up to 50&nbsp;MB each." The limit is
+  `UPLOAD_LIMIT_MB` (`uploads/uploadLimit.ts`), held to the api's by a test.
+  That line wraps balanced (`text-wrap: balance`), so "each." never sits alone,
+  and its three non-breaking spaces keep "Word (.docx)", "Excel (.xlsx)" and
+  "50 MB" whole.
+- **The box fills the card's spare height** when the card beside it is
+  taller, with what it holds in the middle. Its own height is the least.
+- **"browse" is a button** with the text button's look: `--ink`, a `--rule`
+  underline that darkens on hover. A layer over it gives it 44px of height.
+- **Dragging:** files dragged anywhere over the window put every drop zone on
+  the page in its drop state at once: a solid `--ink` line, `--amber-soft`
+  ground, the icon in `--ink`, "Drop to add them to {bid}", and "{n} files"
+  under it in `--ink-2` when the browser gives the count (`--ink-3` falls
+  under 4.5:1 on the amber ground in the dark theme). The drop goes to the zone
+  under the pointer. It is a static change, with no motion. A file dropped
+  anywhere else is not opened: the window refuses it.
+- **No hover** (`hover: none`, a phone or a tablet): the box holds the
+  secondary button "Choose the tender documents" (the "New bid" look, 44px),
+  centred, with the types and the limit under it, and no "Drop" or "browse".
+- **The box shows** while nothing is on its way, and again when nothing was
+  added. While files go, the card shows only their lines, so it does not
+  change shape under the pointer.
+
+### File lines
+
+**Built** (`home/UploadList.tsx`): a bid's files on Home's card once some are
+given. The title says how many: "Adding 3 documents", then "2 documents
+added", counting only the files new to the bid. When every file was on the
+bid already it is "Already on this bid"; when none was added, "No documents
+added". A file already there says so on its own line.
+
+- **One line a file,** a `--rule-2` line between them, `--text-data`: the
+  name on the left, cut with an ellipsis, and on the right, in tabular
+  figures and `--ink-3`, "Waiting", "64% of 18.2 MB" with a 3px `--ink` bar
+  under the line, "Checking the file" once every byte has gone, then a check
+  and "Added", or "Already on this bid". A share never says 100% before the
+  last byte.
+- **TenderOS busy** (a 429): "TenderOS is busy. Sending again in 20
+  seconds", counted down in whole seconds. Only the words change; nothing
+  moves, and the countdown is never announced.
+- **Not added:** the alarm pill "Not added" before the name, a secondary
+  "Try again" for that file alone when sending the same bytes again could
+  change the answer, and why under it in `--ink-2`. That is no answer, a 5xx
+  the bid's documents do not settle as added, a 429 after its one wait, and a
+  408. A file refused in the browser (its type, empty, too large), or by the
+  api as empty, forbidden, for a bid gone, too large or not of its type (400,
+  403, 404, 413, 415), has no "Try again", on the card or in the line.
+- **When all are in,** under the title: "TenderOS is reading them now.
+  Starting the run takes the requirements from them." ("it" for one), and,
+  for a person who cannot start the run, who can. It counts only the files
+  new to the bid, and is left out when none was. Nothing says the
+  requirements are taken as a file arrives.
+- **The card keeps this** until the bid moves on: Home holds it while the
+  bid's files are on their way or being read, then the bid's own card (Start
+  the run, A file could not be read) takes its place.
+
+### Upload line
+
+**Built** (`shell/UploadLine.tsx`): the files this tab is adding, under the
+header and the outcome lines on every page, `--surface` with a `--rule` line
+below. It is in the flow, and scrolls away with the header.
+
+- **While files go:** "Sending 2 of 3 to Port operations platform · 64%" at
+  `--text-data` in `--ink-2`, cut with an ellipsis, and a 2px `--ink` bar
+  along its foot for all of that bid's files. Once every byte of a file has
+  gone, "· checking the file" in place of the share, the bar full.
+- **A file not added stays,** with the alarm pill, "{file} · {bid}", why, and
+  the text buttons "Try again" (as on the card) and "Dismiss", until it is
+  sent or dismissed.
+- **A bid whose card is on the page is left to the card.** On Home the "Add
+  the tender documents" card alone shows that bid's files, on their way or
+  not added, so the page does not grow and shrink as sending starts and ends,
+  and a file not added is never shown twice. On every other page, and once
+  the card has gone, the line shows them.
+- **Nothing to say, nothing drawn.** It never takes focus.
+- **What a screen reader hears:** the shell's status region says when each
+  file starts and ends, never a share. Each bar is a `progressbar` with its
+  value, and never a live region.
+- **Files go one at a time,** in the order given, across the tab. Leaving
+  the page while one is on its way asks first. When the session ends (sign
+  out, someone else signing in, a refresh refused), every file stops, and the
+  login page names those that did not arrive.
+
+Bars move with no transition.
 
 ### Empty, loading and error states
 

@@ -7,6 +7,8 @@ import { useAuth } from "../auth/useAuth";
 import { Button } from "../components/ui/Button";
 import { Field } from "../components/ui/Field";
 import { Notice } from "../components/ui/Notice";
+import { useLeftBehind } from "../uploads/leftBehind";
+import { leftBehindWords } from "../uploads/uploadWords";
 import "./Login.css";
 
 // Screen 1 (Part J). Covers both login and signup - auth_service.register
@@ -25,6 +27,7 @@ export function Login() {
   const [displayName, setDisplayName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const leftWords = leftBehindWords(useLeftBehind());
 
   // RequireAuth.tsx sets this when it redirects here - the path a user was
   // actually trying to reach, whether they arrived here genuinely logged
@@ -92,6 +95,12 @@ export function Login() {
         {signedOutForSomeoneElse() && (
           <Notice variant="info" status>
             You were signed out of this tab because someone else signed in on this browser.
+          </Notice>
+        )}
+        {/* The files the session's end stopped (uploads/leftBehind.ts). */}
+        {leftWords.length > 0 && (
+          <Notice variant="info" status>
+            {leftWords.join(" ")}
           </Notice>
         )}
         <div className="action-row login__modes">

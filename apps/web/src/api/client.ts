@@ -51,19 +51,32 @@ export function currentUserId(): string | null {
   return userIdOf(getAccessToken());
 }
 
-// From the token's user_id claim (the backend's core/security.py). Not
-// verified, which only the api can do: it decides what this tab sends, and
-// nothing about what it may. Null with no token, or with one that does not say.
-function userIdOf(token: string | null): string | null {
+// A token's claims (the backend's core/security.py). Not verified, which only
+// the api can do: they decide what this tab sends, and nothing about what it
+// may. Null with no token, or with one that cannot be read.
+function claimsOf(token: string | null): Record<string, unknown> | null {
   const claims = token?.split(".")[1];
   if (!claims) return null;
   try {
     // A JWT is base64url, and atob reads base64. It does without the padding.
-    const { user_id } = JSON.parse(atob(claims.replace(/-/g, "+").replace(/_/g, "/")));
-    return typeof user_id === "string" ? user_id : null;
+    const read: unknown = JSON.parse(atob(claims.replace(/-/g, "+").replace(/_/g, "/")));
+    return typeof read === "object" && read !== null ? (read as Record<string, unknown>) : null;
   } catch {
     return null;
   }
+}
+
+// From the token's user_id claim. Null when it does not say.
+function userIdOf(token: string | null): string | null {
+  const id = claimsOf(token)?.user_id;
+  return typeof id === "string" ? id : null;
+}
+
+// The seconds a token has left, from its exp claim and this browser's clock.
+// Null when it does not say.
+function secondsLeft(token: string): number | null {
+  const exp = claimsOf(token)?.exp;
+  return typeof exp === "number" ? exp - Date.now() / 1000 : null;
 }
 
 function setAccessToken(accessToken: string): void {
@@ -79,6 +92,15 @@ export function removeLegacyTokens(): void {
 // session that has since ended is dropped.
 let sessionGeneration = 0;
 
+// The files on their way to the api (xhrTransport), each with its stop. A file
+// belongs to the session it was sent in, so a new count stops every one.
+const filesBeingSent = new Set<() => void>();
+
+function nextSession(): void {
+  sessionGeneration += 1;
+  for (const stop of [...filesBeingSent]) stop();
+}
+
 // For AuthProvider's reads of /auth/me, which compare it the same way.
 export function currentSession(): number {
   return sessionGeneration;
@@ -89,7 +111,7 @@ export function currentSession(): number {
 export function clearTokens(): void {
   sessionStorage.removeItem(ACCESS_TOKEN_KEY);
   removeLegacyTokens();
-  sessionGeneration += 1;
+  nextSession();
 }
 
 export function logoutPending(): boolean {
@@ -103,7 +125,7 @@ export function startSession(accessToken: string): void {
   localStorage.removeItem(LOGOUT_MARKER_KEY);
   sessionStorage.removeItem(SOMEONE_ELSE_KEY);
   removeLegacyTokens();
-  sessionGeneration += 1;
+  nextSession();
   setAccessToken(accessToken);
   tellOtherTabs(userIdOf(accessToken));
 }
@@ -393,18 +415,117 @@ async function send<T>(
   return handleResponse<T>(await sendRaw(path, method, headers, body, auth));
 }
 
+// One attempt at a request, answered with a Response. Every request goes by
+// fetch but a file, which goes by xhrTransport: only XMLHttpRequest says how
+// many of its bytes have gone. sendWithRefresh takes either, so both keep the
+// same session rules.
+type Transport = (
+  url: string,
+  init: { method: string; headers: Record<string, string>; body: BodyInit | undefined },
+) => Promise<Response>;
+
+// same-origin is fetch's default; written out because the /api/auth routes
+// depend on the cookie it sends.
+const fetchTransport: Transport = (url, init) =>
+  fetch(url, { ...init, credentials: "same-origin" });
+
+// What a file's sender hears: how many bytes have gone, and a stop of its own.
+export interface FileSending {
+  onSent?: (sent: number, total: number) => void;
+  signal?: AbortSignal;
+}
+
+const stopped = () => new DOMException("The file was stopped before it was sent.", "AbortError");
+
+// A file, by XMLHttpRequest. It answers as fetch does, so everything after it
+// reads the two alike: a Response for any status (handleResponse, ApiError and
+// Retry-After as for fetch), a TypeError when no answer comes, an AbortError
+// when it was stopped. It is stopped by its own signal, or by the end of the
+// session it was sent in (nextSession).
+//
+// The bytes sent are not the file stored: nginx takes the whole body before
+// the api reads any of it, so the answer can come a while after the last byte.
+function xhrTransport({ onSent, signal }: FileSending = {}): Transport {
+  return (url, { method, headers, body }) =>
+    new Promise<Response>((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(stopped());
+        return;
+      }
+      const xhr = new XMLHttpRequest();
+      const stop = () => xhr.abort();
+      const done = () => {
+        filesBeingSent.delete(stop);
+        signal?.removeEventListener("abort", stop);
+      };
+      xhr.open(method, url);
+      for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+      // Set before send(), or a browser may send no upload events at all.
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable) onSent?.(event.loaded, event.total);
+      };
+      xhr.upload.onload = (event) => onSent?.(event.loaded, event.total);
+      xhr.onload = () => {
+        done();
+        if (xhr.status < 200 || xhr.status > 599) reject(new TypeError("No answer came."));
+        else resolve(responseOf(xhr));
+      };
+      xhr.onerror = () => {
+        done();
+        reject(new TypeError("The connection was lost."));
+      };
+      xhr.onabort = () => {
+        done();
+        reject(stopped());
+      };
+      filesBeingSent.add(stop);
+      signal?.addEventListener("abort", stop, { once: true });
+      xhr.send((body ?? null) as XMLHttpRequestBodyInit | null);
+    });
+}
+
+// The answer as a Response, headers and all, so Retry-After reads as it does
+// from fetch. Only the headers CORS lets this page see are there, as with fetch.
+function responseOf(xhr: XMLHttpRequest): Response {
+  const headers = new Headers();
+  for (const line of xhr.getAllResponseHeaders().split(/\r?\n/)) {
+    const colon = line.indexOf(":");
+    if (colon > 0) headers.append(line.slice(0, colon).trim(), line.slice(colon + 1).trim());
+  }
+  const noBody = [204, 205, 304].includes(xhr.status);
+  return new Response(noBody ? null : xhr.responseText, { status: xhr.status, headers });
+}
+
 // send() reads the Response as JSON; fetchDocumentFile reads a file's bytes.
-// Both get the same session handling, because both go through here.
+// Both get the same session handling, because both go through here, and so do
+// the files sent by xhrTransport.
 async function sendRaw(
   path: string,
   method: string,
   headers: Record<string, string>,
   body: BodyInit | undefined,
   auth: boolean,
+  transport: Transport = fetchTransport,
+  sendBytes?: number,
 ): Promise<Response> {
-  const response = await sendWithRefresh(path, method, headers, body, auth);
+  const response = await sendWithRefresh(path, method, headers, body, auth, transport, sendBytes);
   if (response.status === 403) forbiddenHandler?.();
   return response;
+}
+
+// How long a file of this many bytes may take to send: at 1 Mbit/s (125,000
+// bytes a second), as slow as a person adding a bid's documents is expected
+// to be, and a minute more for the api to read it and answer. Design numbers,
+// not measured. A token with less time left than that is refreshed before the
+// file goes (sendWithRefresh). A token that does not say when it ends is not:
+// its 401, if it comes, is handled as any other.
+const SLOWEST_SEND_BYTES_PER_SECOND = 125_000;
+const ANSWER_MARGIN_SECONDS = 60;
+
+function endsBeforeSent(token: string, sendBytes: number): boolean {
+  const left = secondsLeft(token);
+  if (left === null) return false;
+  return left < sendBytes / SLOWEST_SEND_BYTES_PER_SECOND + ANSWER_MARGIN_SECONDS;
 }
 
 // PR 54: the request and its one refresh-and-retry, returning the Response
@@ -413,29 +534,40 @@ async function sendRaw(
 // A request belongs to the session it was sent in. Once that has ended it is
 // not sent again, whoever is signed in by then, and its 401 ends nothing: the
 // caller gets the 401.
+//
+// A file's retry sends the whole file again: the api reads a form before it
+// checks the token, so its 401 comes after the last byte. So a file whose send
+// may outlast the token (sendBytes, its size) refreshes the token first, by
+// the same refresh a 401 makes, with the same rules: refused, or bringing
+// somebody else's token, it ends the session, and the file is not sent; not
+// answered (a network failure, a 5xx, a 429), it keeps the session, and the
+// file goes with the token there is.
 async function sendWithRefresh(
   path: string,
   method: string,
   headers: Record<string, string>,
   body: BodyInit | undefined,
   auth: boolean,
+  transport: Transport = fetchTransport,
+  sendBytes?: number,
 ): Promise<Response> {
   const attempt = (token: string | null) => {
     const withAuth = { ...headers };
     if (auth && token) withAuth["Authorization"] = `Bearer ${token}`;
-    // same-origin is fetch's default; written out because the /api/auth
-    // routes depend on the cookie it sends.
-    return fetch(`${BASE_URL}${path}`, {
-      method,
-      headers: withAuth,
-      body,
-      credentials: "same-origin",
-    });
+    return transport(`${BASE_URL}${path}`, { method, headers: withAuth, body });
   };
 
   const session = sessionGeneration;
   const ended = () => session !== sessionGeneration;
-  const sentToken = auth ? getAccessToken() : null;
+  let sentToken = auth ? getAccessToken() : null;
+  if (sentToken !== null && sendBytes !== undefined && endsBeforeSent(sentToken, sendBytes)) {
+    try {
+      sentToken = await freshAccessToken(sentToken);
+    } catch (err) {
+      if (refreshWasRejected(err) && !ended()) expireSession();
+    }
+    if (ended()) throw stopped();
+  }
   const response = await attempt(sentToken);
   if (response.status !== 401 || !auth || NO_REFRESH_PATHS.has(path) || ended()) {
     return response;
@@ -490,12 +622,24 @@ async function apiFetch<T>(path: string, options: RequestOptions = {}): Promise<
 // the multipart boundary) and is never JSON.stringify'd.
 // `fields`: plain text form fields sent beside the file (PR 57: the bid
 // upload's `kind`).
-async function apiUpload<T>(path: string, file: File, fields?: Record<string, string>): Promise<T> {
+//
+// Every file goes by xhrTransport, whichever screen sends it, so a file ends
+// with its session wherever it was sent from.
+function sendFile(
+  path: string,
+  file: File,
+  fields?: Record<string, string>,
+  sending?: FileSending,
+): Promise<Response> {
   const formData = new FormData();
   formData.append("file", file);
   for (const [name, value] of Object.entries(fields ?? {})) formData.append(name, value);
 
-  return send<T>(path, "POST", {}, formData, true);
+  return sendRaw(path, "POST", {}, formData, true, xhrTransport(sending), file.size);
+}
+
+async function apiUpload<T>(path: string, file: File, fields?: Record<string, string>): Promise<T> {
+  return handleResponse<T>(await sendFile(path, file, fields));
 }
 
 // uploadResumes (G6) is the one route taking multiple files under one
@@ -505,8 +649,9 @@ async function apiUpload<T>(path: string, file: File, fields?: Record<string, st
 async function apiUploadMultiple<T>(path: string, files: File[]): Promise<T> {
   const formData = new FormData();
   for (const file of files) formData.append("files", file);
+  const bytes = files.reduce((sum, file) => sum + file.size, 0);
 
-  return send<T>(path, "POST", {}, formData, true);
+  return handleResponse<T>(await sendRaw(path, "POST", {}, formData, true, xhrTransport(), bytes));
 }
 
 // ----------------------------------------------------------------------
@@ -1409,6 +1554,21 @@ export function uploadDocument(
     file,
     kind === undefined ? undefined : { kind },
   );
+}
+
+// The same route as uploadDocument, for Home's drop zone: with how many bytes
+// have gone, a stop, and whether the file was new. `existed` is the 200 the api
+// gives the same bytes already on the bid, under whatever name; a new file is
+// 202. Rejects as uploadDocument does, and with the transport's TypeError or
+// AbortError when no answer came.
+export async function uploadDocumentWithProgress(
+  tenderId: string,
+  file: File,
+  sending: FileSending,
+): Promise<{ document: DocumentResponse; existed: boolean }> {
+  const response = await sendFile(`/tenders/${tenderId}/documents`, file, undefined, sending);
+  const document = await handleResponse<DocumentResponse>(response);
+  return { document, existed: response.status === 200 };
 }
 
 // PR 57: gives a bid's document its kind. The roles that upload may call it.

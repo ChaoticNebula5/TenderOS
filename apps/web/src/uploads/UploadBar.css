@@ -1,0 +1,19 @@
+/* The bar under a file and along the upload line (uploads/UploadBar.tsx). No
+   transition: the motion PR decides how a bar moves. */
+
+.upload-bar {
+  display: block;
+  line-height: 0;
+}
+
+.upload-bar svg {
+  display: block;
+}
+
+.upload-bar__all {
+  fill: var(--rule-2);
+}
+
+.upload-bar__done {
+  fill: var(--ink);
+}

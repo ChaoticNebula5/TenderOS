@@ -13,6 +13,9 @@ import { AuthContext } from "../auth/authContextValue";
 import { membership, person } from "../auth/testPeople";
 import { actionsOf, bid, complianceGate, outcome, run } from "../home/testBids";
 import { AnnounceContext } from "../shell/announce";
+import { UploadsContext } from "../uploads/uploadsContext";
+import type { Uploads } from "../uploads/uploadsContext";
+import type { Batch, FileStep } from "../uploads/uploadStore";
 import { Home } from "./Home";
 
 // Home through its three reads (the bid list, the members, the role table),
@@ -52,8 +55,14 @@ function someone(role: Parameters<typeof actionsOf>[0]): MeResponse {
   ]);
 }
 
-function renderHome(me: MeResponse, organizationId: string | null = "org-1", announce = vi.fn()) {
-  const tree = (org: string | null) => (
+// uploads: the shell's (uploads/UploadsProvider.tsx), or null for Home alone.
+function renderHome(
+  me: MeResponse,
+  organizationId: string | null = "org-1",
+  announce = vi.fn(),
+  uploads: Uploads | null = null,
+) {
+  const tree = (org: string | null, theUploads: Uploads | null) => (
     <MemoryRouter>
       <AnnounceContext.Provider value={announce}>
         <AuthContext.Provider
@@ -66,13 +75,51 @@ function renderHome(me: MeResponse, organizationId: string | null = "org-1", ann
             loggedOut: false,
           }}
         >
-          <Home />
+          <UploadsContext.Provider value={theUploads}>
+            <Home />
+          </UploadsContext.Provider>
         </AuthContext.Provider>
       </AnnounceContext.Provider>
     </MemoryRouter>
   );
-  const view = render(tree(organizationId));
-  return { ...view, announce, switchTo: (org: string) => view.rerender(tree(org)) };
+  const view = render(tree(organizationId, uploads));
+  return {
+    ...view,
+    announce,
+    switchTo: (org: string) => view.rerender(tree(org, uploads)),
+    // The tab's uploads moved on.
+    uploadsNow: (next: Uploads) => view.rerender(tree(organizationId, next)),
+  };
+}
+
+// The shell's uploads, holding these batches.
+function uploadsOf(batches: Batch[] = []): Uploads {
+  return {
+    batches,
+    onCard: new Set(),
+    add: vi.fn(),
+    retry: vi.fn(),
+    dismiss: vi.fn(),
+    show: vi.fn(() => () => {}),
+    drag: null,
+  };
+}
+
+function batchOf(of: BidListItemResponse, ...steps: FileStep[]): Batch {
+  return {
+    tenderId: of.id,
+    bidName: of.name,
+    organizationId: of.organization_id,
+    run: 1,
+    files: steps.map((at, i) => ({
+      id: `upload-${i + 1}`,
+      name: `annexure ${i + 1}.pdf`,
+      size: 2_000_000,
+      refusedHere: false,
+      at,
+      run: 1,
+    })),
+  };
 }
 
 // Home's title, found by its whole name: the greeting, then what needs Pat.
@@ -300,10 +347,11 @@ describe("Home: what needs this person", () => {
       "href",
       `/tenders/${waiting.id}/compliance`,
     );
-    expect(within(cards[1]).getByRole("link", { name: "Add them on the bid" })).toHaveAttribute(
-      "href",
-      `/tenders/${fresh.id}`,
-    );
+    // Outside the shell there are no uploads to hand files to: the card keeps
+    // its sentence, with no button (the shell's card is below).
+    expect(within(cards[1]).queryByRole("link")).toBeNull();
+    expect(within(cards[1]).queryByRole("button")).toBeNull();
+    expect(cards[1]).toHaveTextContent(/Add the RFP, its annexures and any corrigenda/);
     const rows = within(screen.getByRole("region", { name: "Your bids" })).getAllByRole("link", {
       name: /Kaveri|Port|Mill/,
     });
@@ -386,6 +434,161 @@ describe("Home: what needs this person", () => {
       await vi.mocked(listTenders).mock.results[2].value;
     });
     expect(announce).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Home: the documents card, in the shell", () => {
+  const card = () =>
+    within(screen.getByRole("region", { name: "Needs you" })).getAllByRole("listitem")[0];
+  const preparing = { total: 2, parsed: 0, failed: 0 };
+
+  it("offers the drop zone, and hands the files dropped on it to the uploads", async () => {
+    const port = bid({ name: "Port Trust", client_name: "VOC Port" });
+    serve([port]);
+    const uploads = uploadsOf();
+    renderHome(someone("admin"), "org-1", vi.fn(), uploads);
+    await screen.findByRole("heading", { name: "Add the tender documents" });
+
+    expect(card()).toHaveTextContent("Drop the tender documents here");
+    expect(within(card()).getByRole("button", { name: "browse" })).toBeInTheDocument();
+    // The box takes the sentence's place: what happens next comes once files are in.
+    expect(card()).not.toHaveTextContent(/Add the RFP/);
+    expect(uploads.show).toHaveBeenCalledWith(port.id);
+
+    const rfp = new File(["%PDF-1.4"], "rfp.pdf", { type: "application/pdf" });
+    const zone = card().querySelector(".drop-zone")!;
+    fireEvent.drop(zone, { dataTransfer: { types: ["Files"], files: [rfp] } });
+    expect(uploads.add).toHaveBeenCalledWith(
+      { tenderId: port.id, bidName: "Port Trust", organizationId: "org-1" },
+      [rfp],
+    );
+  });
+
+  it("keeps the card while the files are on their way, though the bid now has documents", async () => {
+    // The list read after the first file arrived: the bid is preparing, which
+    // has no card of its own.
+    const port = bid({ name: "Port Trust", documents: { total: 1, parsed: 0, failed: 0 } });
+    serve([port]);
+    renderHome(
+      someone("admin"),
+      "org-1",
+      vi.fn(),
+      uploadsOf([
+        batchOf(port, { step: "added" }, { step: "sending", sent: 500_000, total: 2_000_000 }),
+      ]),
+    );
+    expect(await screen.findByRole("heading", { name: "Adding 2 documents" })).toBeInTheDocument();
+    // 2,000,000 bytes, in the MB of 1024 × 1024 that the limit is written in.
+    expect(card()).toHaveTextContent("25% of 1.9 MB");
+    // Nothing to drop on while the files go: the card keeps its shape.
+    expect(card().querySelector(".drop-zone")).toBeNull();
+  });
+
+  it("keeps the card while files are on their way, though the first is read already", async () => {
+    // The first file in and read before the second has gone: the bid alone
+    // would show Start the run.
+    const port = bid({ name: "Port Trust", documents: { total: 1, parsed: 1, failed: 0 } });
+    serve([port]);
+    renderHome(
+      someone("admin"),
+      "org-1",
+      vi.fn(),
+      uploadsOf([batchOf(port, { step: "added" }, { step: "waiting" })]),
+    );
+    expect(await screen.findByRole("heading", { name: "Adding 2 documents" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Start the run" })).toBeNull();
+  });
+
+  it("says what comes next once the files are in, and who starts the run", async () => {
+    const port = bid({ name: "Port Trust", documents: preparing });
+    serve([port]);
+    renderHome(
+      someone("proposal_writer"),
+      "org-1",
+      vi.fn(),
+      uploadsOf([batchOf(port, { step: "added" }, { step: "added" }, { step: "already" })]),
+    );
+    // Only the files new to the bid count; the third's line says it was there.
+    expect(await screen.findByRole("heading", { name: "2 documents added" })).toBeInTheDocument();
+    expect(
+      await within(card()).findByText(
+        "TenderOS is reading them now. Starting the run takes the requirements from them. " +
+          "An admin or a bid manager starts the run.",
+      ),
+    ).toBeInTheDocument();
+    expect(card()).toHaveTextContent("Already on this bid");
+  });
+
+  it("says the files were on the bid already, and nothing of reading them", async () => {
+    const port = bid({ name: "Port Trust", documents: preparing });
+    serve([port]);
+    renderHome(
+      someone("admin"),
+      "org-1",
+      vi.fn(),
+      uploadsOf([batchOf(port, { step: "already" }, { step: "already" })]),
+    );
+    expect(await screen.findByRole("heading", { name: "Already on this bid" })).toBeInTheDocument();
+    expect(card()).not.toHaveTextContent("reading");
+  });
+
+  it("gives way to the bid's own card once the bid moves on", async () => {
+    const port = bid({ name: "Port Trust", documents: { total: 2, parsed: 2, failed: 0 } });
+    serve([port]);
+    renderHome(
+      someone("admin"),
+      "org-1",
+      vi.fn(),
+      uploadsOf([batchOf(port, { step: "added" }, { step: "added" })]),
+    );
+    expect(await screen.findByRole("heading", { name: "Start the run" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "2 documents added" })).toBeNull();
+  });
+
+  it("offers the box again when nothing was added", async () => {
+    const port = bid({ name: "Port Trust" });
+    serve([port]);
+    renderHome(
+      someone("admin"),
+      "org-1",
+      vi.fn(),
+      uploadsOf([batchOf(port, { step: "failed", reason: "Not a PDF.", again: false })]),
+    );
+    expect(await screen.findByRole("heading", { name: "No documents added" })).toBeInTheDocument();
+    expect(card()).toHaveTextContent("Not added");
+    expect(card().querySelector(".drop-zone")).not.toBeNull();
+  });
+
+  it("reads the list again each time a file arrives, not while it is on its way", async () => {
+    const port = bid({ name: "Port Trust" });
+    serve([port]);
+    const { uploadsNow } = renderHome(
+      someone("admin"),
+      "org-1",
+      vi.fn(),
+      uploadsOf([batchOf(port, { step: "sending", sent: 1, total: 2_000_000 })]),
+    );
+    await screen.findByRole("heading", { name: "Adding 1 document" });
+    expect(listTenders).toHaveBeenCalledTimes(1);
+
+    uploadsNow(uploadsOf([batchOf(port, { step: "checking" })]));
+    expect(listTenders).toHaveBeenCalledTimes(1);
+
+    uploadsNow(uploadsOf([batchOf(port, { step: "added" })]));
+    await waitFor(() => expect(listTenders).toHaveBeenCalledTimes(2));
+  });
+
+  it("leaves another organisation's files out of this one's cards", async () => {
+    const port = bid({ name: "Port Trust" });
+    serve([port]);
+    const elsewhere = {
+      ...batchOf(port, { step: "sending", sent: 1, total: 2 }),
+      tenderId: "bid-x",
+    };
+    renderHome(someone("admin"), "org-1", vi.fn(), uploadsOf([elsewhere]));
+    expect(
+      await screen.findByRole("heading", { name: "Add the tender documents" }),
+    ).toBeInTheDocument();
   });
 });
 

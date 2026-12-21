@@ -126,6 +126,10 @@
   --rule: rgba(30, 25, 19, 0.13);
   --rule-2: rgba(30, 25, 19, 0.08);
   --control-border: rgba(30, 25, 19, 0.5);
+  /* The dashed line round a drop zone: stronger than a hairline, so the place
+     to drop shows on a card, and decoration all the same, since the zone's
+     words and its button say what it is. */
+  --drop-line: rgba(30, 25, 19, 0.28);
 
   /* What each colour means (DESIGN.md Colors): amber is met, approved and
      verified, and also links and the focus ring; slate is partly met, needs
@@ -159,6 +163,7 @@
     --rule: rgba(243, 236, 225, 0.15);
     --rule-2: rgba(243, 236, 225, 0.08);
     --control-border: rgba(243, 236, 225, 0.4);
+    --drop-line: rgba(243, 236, 225, 0.3);
     --amber: #d9a05e;
     --amber-soft: rgba(201, 138, 71, 0.2);
     --slate: #93b7bc;
@@ -182,6 +187,7 @@
   --rule: rgba(243, 236, 225, 0.15);
   --rule-2: rgba(243, 236, 225, 0.08);
   --control-border: rgba(243, 236, 225, 0.4);
+  --drop-line: rgba(243, 236, 225, 0.3);
   --amber: #d9a05e;
   --amber-soft: rgba(201, 138, 71, 0.2);
   --slate: #93b7bc;

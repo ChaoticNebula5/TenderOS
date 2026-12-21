@@ -4,6 +4,13 @@ import type { ScreenException } from "./findings.js";
 import { CANVAS_BIDS, CLOSED_BIDS, DEADLINE_BIDS, LONG_NAME_BIDS, showBids } from "./madeUpBids.js";
 import type { MadeUpBid } from "./madeUpBids.js";
 import { LONG_NAMES, showMembers, WITH_ANOTHER_ADMIN } from "./madeUpMembers.js";
+import {
+  answerSends,
+  chooseOnCard,
+  dragFilesOver,
+  slowUploads,
+  smallPdf,
+} from "./madeUpUploads.js";
 import { registerPerson } from "./people.js";
 import type { SignedInAs } from "./people.js";
 
@@ -405,15 +412,65 @@ export const SCREENS: Screen[] = [
         },
         [],
       ),
+      // The documents card's drop zone, waiting.
       homeState("canvas", (page) => homeWith(page, { open: CANVAS_BIDS }), [
         'link "Review the 4"',
-        'link "Add them on the bid"',
+        'button "browse"',
         'link "New bid"',
         ...CANVAS_BIDS.map(row),
       ]),
+      // Files held over the window: the zone's drop state, which has no button.
+      homeState(
+        "drop-dragging",
+        async (page) => {
+          await homeWith(page, { open: CANVAS_BIDS });
+          await dragFilesOver(page, 2);
+          await page.getByText("Drop to add them to ").waitFor();
+        },
+        ['link "Review the 4"', 'link "New bid"', ...CANVAS_BIDS.map(row)],
+      ),
+      // Two files, the first part sent at a slow upload speed: the card's file
+      // lines, with no Tab stop. The line under the header leaves the bid to
+      // its card, so it is not drawn.
+      homeState(
+        "drop-sending",
+        async (page) => {
+          await homeWith(page, { open: CANVAS_BIDS });
+          await slowUploads(page, 64 * 1024);
+          await chooseOnCard(page, [
+            smallPdf("RFP volume 1, technical.pdf", 8 * 1024 * 1024),
+            smallPdf("BOQ schedule.pdf"),
+          ]);
+          await page.getByRole("heading", { name: "Adding 2 documents" }).waitFor();
+          await page
+            .getByRole("region", { name: "Needs you" })
+            .getByText(/^[1-9]\d?% of 8 MB$/)
+            .waitFor({ timeout: 30_000 });
+        },
+        ['link "Review the 4"', 'link "New bid"', ...CANVAS_BIDS.map(row)],
+      ),
+      // A file the api could take if sent again: a 503, and the bid's
+      // documents do not have it. On the card, with Try again and the box
+      // again; the line under the header leaves it to the card.
+      homeState(
+        "drop-failed",
+        async (page) => {
+          await homeWith(page, { open: CANVAS_BIDS });
+          await answerSends(page, 503, "SERVICE_UNAVAILABLE", []);
+          await chooseOnCard(page, [smallPdf("BOQ schedule.pdf")]);
+          await page.getByRole("heading", { name: "No documents added" }).waitFor();
+        },
+        [
+          'link "Review the 4"',
+          'button "Try again"',
+          'button "browse"',
+          'link "New bid"',
+          ...CANVAS_BIDS.map(row),
+        ],
+      ),
       homeState("deadlines", (page) => homeWith(page, { open: DEADLINE_BIDS }), [
-        'link "Add them on the bid"',
-        'link "Add them on the bid"',
+        'button "browse"',
+        'button "browse"',
         'link "Open the bid"',
         'link "Open the documents"',
         'link "New bid"',
@@ -428,8 +485,8 @@ export const SCREENS: Screen[] = [
         ['link "New bid"', 'link "See every bid"'],
       ),
       homeState("long-names", (page) => homeWith(page, { open: LONG_NAME_BIDS }), [
-        'link "Add them on the bid"',
-        'link "Add them on the bid"',
+        'button "browse"',
+        'button "browse"',
         'link "New bid"',
         ...LONG_NAME_BIDS.map(row),
       ]),

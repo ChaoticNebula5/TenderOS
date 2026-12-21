@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 
 import type { Page } from "@playwright/test";
 
+import { apiGet } from "./support/bid.js";
 import { isLiveProviderRun } from "./support/runWait.js";
 import { expect, test } from "./support/harnessTest.js";
 import { addPerson, registerPerson } from "./support/people.js";
@@ -98,29 +99,38 @@ test("a new organisation is set up from First time, and its first bid comes to H
     await expect(row).toContainText("Not started");
     await expect(row).toContainText("Add the tender documents");
 
-    // Neha can add them too, and is told who starts the run.
+    // Neha can add them too, from the card.
     await neha.page.reload();
-    await expect(needsYou(neha.page)).toContainText("A bid manager or an admin starts the run.");
+    await expect(needsYou(neha.page).getByRole("button", { name: "browse" })).toBeVisible();
 
-    await needsYou(page).getByRole("link", { name: "Add them on the bid" }).click();
-    await expect(page).toHaveURL(/\/tenders\/[0-9a-f-]{36}$/);
-    tenderId = page.url().split("/tenders/")[1];
+    tenderId = (await row.getAttribute("href"))!.split("/tenders/")[1];
+    expect(tenderId).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  await test.step("every file in: a card to start the run, only for whoever can", async () => {
-    const rows = page.locator("table").first().locator("tbody tr");
-    for (const [i, file] of DOCUMENTS.entries()) {
-      await page
-        .locator('input[type="file"]')
-        .first()
-        .setInputFiles(path.join(SYNTHETIC_DIR, file));
-      await expect(rows).toHaveCount(i + 1, { timeout: 30_000 });
-    }
-    await page.goto("/");
+  await test.step("every file added from Home's card: a card to start the run, only for whoever can", async () => {
+    const card = needsYou(page).getByRole("listitem");
+    const chooser = page.waitForEvent("filechooser");
+    await card.getByRole("button", { name: "browse" }).click();
+    await (await chooser).setFiles(DOCUMENTS.map((file) => path.join(SYNTHETIC_DIR, file)));
+    // One at a time, in the order given, so the last one in means all three.
+    await expect
+      .poll(async () => (await apiGet<unknown[]>(page, `/tenders/${tenderId}/documents`)).length, {
+        timeout: 60_000,
+      })
+      .toBe(DOCUMENTS.length);
+    // The card says they are in until a read finds them prepared; that can
+    // come first on a quick stack.
+    await expect(
+      card
+        .getByRole("heading", { name: "3 documents added" })
+        .or(needsYou(page).getByRole("heading", { name: "Start the run" })),
+    ).toBeVisible();
     // Home follows the files being prepared without a reload.
     await expect(needsYou(page).getByRole("heading", { name: "Start the run" })).toBeVisible({
       timeout: 300_000,
     });
+    // Nothing is on its way, and nothing failed: the line under the header has gone.
+    await expect(page.getByRole("region", { name: "Files you are adding" })).toHaveCount(0);
     await neha.page.reload();
     await expect(yourBids(neha.page).getByRole("link", { name })).toContainText("Every file is in");
     await expect(needsYou(neha.page)).toHaveCount(0);

@@ -5,6 +5,8 @@ import { Card } from "../components/ui/Card";
 import { Tally } from "../components/ui/Tally";
 import { formatDate, formatDayOf } from "../format/date";
 import { gateScreenPath } from "../gates/gateScreens";
+import { useUploads } from "../uploads/uploadsContext";
+import { AddDocumentsCard } from "./AddDocumentsCard";
 import type { BidState, CardKind } from "./bidState";
 import {
   complianceTally,
@@ -58,8 +60,9 @@ interface CardWords {
   when: string;
   title: string;
   text: string;
-  action: string;
-  to: string;
+  // None on "Add the tender documents" outside the shell, where there is no
+  // drop zone to offer (AddDocumentsCard.tsx is the card inside it).
+  action?: { words: string; to: string };
   who?: string;
 }
 
@@ -77,8 +80,7 @@ function wordsOf(
         when: `Waiting since ${formatDate(gate.requested_at)}`,
         title: reviewTitle(gate.gate_type),
         text: reviewSentence(gate),
-        action: reviewButton(gate),
-        to: gateScreenPath(bid.id, gate.gate_type),
+        action: { words: reviewButton(gate), to: gateScreenPath(bid.id, gate.gate_type) },
         who: whoCanDecide(gate, myId),
       };
     }
@@ -91,8 +93,6 @@ function wordsOf(
           "each file as it arrives. It reads the requirements once the run starts, after " +
           "every file is in." +
           (starters === null ? "" : ` ${starters} starts the run.`),
-        action: "Add them on the bid",
-        to: bidPage,
       };
     case "fix_file": {
       const { failed, total } = bid.documents;
@@ -106,8 +106,7 @@ function wordsOf(
         when: created,
         title: failed === 1 ? "A file could not be read" : "Files could not be read",
         text: `${which} could not be read, so the run cannot start yet. Open the bid's documents to try again.`,
-        action: "Open the documents",
-        to: bidPage,
+        action: { words: "Open the documents", to: bidPage },
       };
     }
     case "start_run":
@@ -117,8 +116,7 @@ function wordsOf(
         text:
           "Every file is in, with its text taken out. Start the run on the bid's page, and " +
           "TenderOS reads the requirements.",
-        action: "Open the bid",
-        to: bidPage,
+        action: { words: "Open the bid", to: bidPage },
       };
   }
 }
@@ -133,7 +131,11 @@ function NeedsYouCard({
   starters: string | null;
 }) {
   const { bid } = item;
+  const uploads = useUploads();
   const words = wordsOf(item, myId, starters);
+  if (item.state.card === "add_documents" && uploads !== null) {
+    return <AddDocumentsCard bid={bid} when={words.when} starters={starters} uploads={uploads} />;
+  }
   const tally = item.state.card === "review" ? complianceTally(bid.open_gate!) : null;
   // The title first, then one line of which bid it is and since when: nothing
   // sits above a heading (DESIGN.md, Not the template).
@@ -146,12 +148,14 @@ function NeedsYouCard({
       </div>
       <p className="needs-you__text">{words.text}</p>
       {tally !== null && tally.length > 0 && <Tally parts={tally} />}
-      <div className="needs-you__act">
-        <Link to={words.to} className={buttonClassName("primary")}>
-          {words.action}
-        </Link>
-        {words.who && <span className="needs-you__who">{words.who}</span>}
-      </div>
+      {words.action !== undefined && (
+        <div className="needs-you__act">
+          <Link to={words.action.to} className={buttonClassName("primary")}>
+            {words.action.words}
+          </Link>
+          {words.who && <span className="needs-you__who">{words.who}</span>}
+        </div>
+      )}
     </Card>
   );
 }

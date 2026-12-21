@@ -135,6 +135,18 @@ export function CheckIcon(props: IconProps) {
   );
 }
 
+// Files to add: a tray with an arrow going up into it, as the design draws it
+// above a drop zone's words.
+export function UploadIcon(props: IconProps) {
+  return (
+    <Svg {...props} grid={24} strokeWidth={2}>
+      <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+      <path d="M7 9l5-5 5 5" />
+      <path d="M12 4v12" />
+    </Svg>
+  );
+}
+
 // Something a person can read and not change.
 export function LockIcon(props: IconProps) {
   return (

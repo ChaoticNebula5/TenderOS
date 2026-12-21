@@ -10,13 +10,16 @@ import { SkeletonLines } from "../components/ui/SkeletonLines";
 import { firstName } from "../format/firstName";
 import { BidRows, FirstReadFailed, ListNotices } from "../home/BidListParts";
 import { bidState } from "../home/bidState";
-import type { Actions } from "../home/bidState";
+import type { Actions, BidState, CardKind } from "../home/bidState";
 import { FirstTime } from "../home/FirstTime";
 import { homeTitle, newCardWords, newsLines, openLine, whoStartsRuns } from "../home/homeWords";
 import { NeedsYou } from "../home/NeedsYou";
 import type { NeedsYouItem } from "../home/NeedsYou";
 import { useBidList } from "../home/useBidList";
 import { useAnnounce } from "../shell/announce";
+import { useUploads } from "../uploads/uploadsContext";
+import type { Batch } from "../uploads/uploadStore";
+import { isFinished } from "../uploads/uploadWords";
 import { usePageTitle } from "../shell/usePageTitle";
 import "./Home.css";
 
@@ -39,23 +42,39 @@ export function Home() {
 function HomeIn({ me, here }: { me: MeResponse; here: MeMembership }) {
   const actions: Actions = useMemo(() => new Set(here.actions), [here.actions]);
   const list = useBidList(here.organization_id, "open", { askFirstTime: true });
-  const { bids } = list;
+  const { bids, checkAgain } = list;
   const states = useMemo(() => (bids ?? []).map((bid) => bidState(bid, actions)), [bids, actions]);
+  const batches = useUploads()?.batches;
   const items = useMemo(
     () =>
       (bids ?? []).flatMap((bid, i): NeedsYouItem[] => {
         const state = states[i];
-        return state.card === null ? [] : [{ bid, state: { ...state, card: state.card } }];
+        const card = cardWithUploads(
+          state,
+          batches?.find((batch) => batch.tenderId === bid.id),
+        );
+        return card === null ? [] : [{ bid, state: { ...state, card } }];
       }),
-    [bids, states],
+    [bids, states, batches],
   );
+
+  // A file arrived on one of this organisation's bids: read the list now, so
+  // the bid shows its documents and the poll follows them being read.
+  const arrived = (batches ?? [])
+    .filter((batch) => batch.organizationId === here.organization_id)
+    .flatMap((batch) => batch.files)
+    .filter((file) => file.at.step === "added").length;
+  useEffect(() => {
+    if (arrived > 0) checkAgain();
+  }, [arrived, checkAgain]);
 
   // Who starts a run, for a person who cannot: only read when a sentence on
   // the page needs it.
   const canStartRuns = actions.has("create_bid");
   const needsStarters =
     !canStartRuns &&
-    states.some((state) => state.holder === "failed" || state.card === "add_documents");
+    (states.some((state) => state.holder === "failed") ||
+      items.some((item) => item.state.card === "add_documents"));
   const starters = useStarters(needsStarters);
 
   useAnnounceNewCards(bids === null ? null : items);
@@ -141,6 +160,20 @@ function HomeIn({ me, here }: { me: MeResponse; here: MeMembership }) {
       </section>
     </main>
   );
+}
+
+// Home's card for a bid, with the tab's uploads (uploads/UploadsProvider.tsx).
+// Once a file arrives, the list read next says the bid is preparing, and
+// bidState gives it no card; the documents card stays while the bid's files
+// are on their way, and after, until the bid moves on from no documents or
+// documents being read. Then the bid's own card (Start the run, A file could
+// not be read) takes its place.
+function cardWithUploads(state: BidState, batch: Batch | undefined): CardKind | null {
+  if (batch === undefined) return state.card;
+  if (!batch.files.every(isFinished)) return "add_documents";
+  return state.holder === "no_documents" || state.holder === "preparing"
+    ? "add_documents"
+    : state.card;
 }
 
 // "A bid manager or an admin", from the served role table, read once when
