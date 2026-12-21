@@ -406,6 +406,9 @@ test("submission pack (PR 61): built before and after the sign-off, and download
   await expect(page).toHaveURL(/\/tenders\/[0-9a-f-]{36}$/);
   const tenderId = page.url().split("/tenders/")[1];
 
+  // Home has a file input of its own now, and the URL changes before
+  // Home leaves the page: wait for the bid page before taking its input.
+  await expect(page.getByRole("heading", { name: "Upload and processing status" })).toBeVisible();
   const fileInput = page.locator('input[type="file"]').first();
   for (const [i, filename] of TENDER_DOCS.entries()) {
     await fileInput.setInputFiles(path.resolve(SYNTHETIC_DIR, filename));

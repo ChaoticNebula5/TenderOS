@@ -1,0 +1,50 @@
+/* A bid's file lines on Home's card (home/UploadList.tsx; DESIGN.md, "File
+   lines"). */
+
+.upload-list {
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.upload-list__file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px var(--space-3);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--rule-2);
+  font-size: var(--text-data);
+}
+
+.upload-list__file:first-child {
+  border-top: 0;
+}
+
+.upload-list__name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ink);
+}
+
+.upload-list__status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* The bar spans the line, under the name and the share. */
+.upload-list__bar {
+  grid-column: 1 / -1;
+}
+
+.upload-list__why {
+  grid-column: 1 / -1;
+  color: var(--ink-2);
+}

@@ -1,0 +1,119 @@
+/* The drop zone on Home's "Add the tender documents" card (DESIGN.md, "Drop
+   zone"). Colours come from tokens only; nothing here moves. */
+
+/* The card is a flex column (Card.css), stretched to the height of the
+   tallest card in its row: the box takes what is spare, and keeps what it
+   holds in the middle. Its own height is the least it takes. */
+.drop-zone {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  justify-content: center;
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  border: 1.5px dashed var(--drop-line);
+  border-radius: var(--radius-card);
+  background-color: var(--sunk);
+  text-align: center;
+}
+
+/* Every zone on the page takes this while files are dragged over the window.
+   A static change: the line goes solid ink and the ground amber-soft. */
+.drop-zone--over {
+  border-style: solid;
+  border-color: var(--ink);
+  background-color: var(--amber-soft);
+}
+
+.drop-zone__icon {
+  display: block;
+  width: 22px;
+  height: 22px;
+  margin: 0 auto var(--space-2);
+  color: var(--ink-2);
+}
+
+.drop-zone--over .drop-zone__icon {
+  color: var(--ink);
+}
+
+/* --ink-3 on the amber ground is 4.0:1 in the dark theme, under the 4.5 small
+   text needs; the count is --ink-2 there, in both themes. */
+.drop-zone--over .drop-zone__second {
+  color: var(--ink-2);
+}
+
+.drop-zone__first {
+  margin: 0;
+  font-size: var(--text-body);
+  color: var(--ink);
+}
+
+/* Balanced, so a narrow box never leaves "each." alone on the last line. */
+.drop-zone__second {
+  margin: 3px 0 0;
+  font-size: var(--text-label);
+  color: var(--ink-3);
+  text-wrap: balance;
+}
+
+/* "browse": a button in the words, with the text button's look (ink, a rule
+   underline that darkens on hover). The line is small, so the button's own box
+   is the word; a wider layer over it gives the 44px a finger needs. */
+.drop-zone__browse {
+  position: relative;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  line-height: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.drop-zone__browse::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: calc(-1 * var(--space-2));
+  right: calc(-1 * var(--space-2));
+  height: 44px;
+  transform: translateY(-50%);
+}
+
+/* index.css tints a bare button on hover and press with (0,2,1) selectors;
+   these are (0,3,0), so a word stays a word. */
+.drop-zone .drop-zone__browse:hover,
+.drop-zone .drop-zone__browse:active {
+  background-image: none;
+  text-decoration-color: currentColor;
+}
+
+.drop-zone__browse:focus-visible {
+  border-radius: var(--radius-sm);
+}
+
+/* With no hover (a phone, a tablet) there is nothing to drag: the box holds
+   the secondary button that opens the chooser, as it is everywhere else
+   (Button.css), centred by the box's text-align, the types under it. */
+.drop-zone__by-touch {
+  display: none;
+}
+
+div.drop-zone__by-touch + .drop-zone__second {
+  margin-top: var(--space-2);
+}
+
+@media (hover: none) {
+  .drop-zone__by-pointer {
+    display: none;
+  }
+
+  .drop-zone__by-touch {
+    display: block;
+  }
+}

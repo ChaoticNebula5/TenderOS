@@ -76,6 +76,9 @@ export async function startBid(page: Page): Promise<{ name: string; tenderId: st
   await expect(page).toHaveURL(/\/tenders\/[0-9a-f-]{36}$/);
   const tenderId = page.url().split("/tenders/")[1];
 
+  // Home has a file input and a table of its own, and the URL changes
+  // before Home leaves the page: wait for the bid page before using them.
+  await expect(page.getByRole("heading", { name: "Upload and processing status" })).toBeVisible();
   const rows = page.locator("table").first().locator("tbody tr");
   for (const [i, file] of DOCUMENTS.entries()) {
     await page.locator('input[type="file"]').first().setInputFiles(path.join(SYNTHETIC_DIR, file));

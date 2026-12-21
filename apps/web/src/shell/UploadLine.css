@@ -1,0 +1,57 @@
+/* The upload line (shell/UploadLine.tsx; DESIGN.md, "Upload line"). Under the
+   header and the outcome lines, in the page's flow: it scrolls away with the
+   header. Nothing here moves; the bar's width changes with no transition. */
+
+.upload-line {
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface);
+  font-size: var(--text-data);
+}
+
+.upload-line > * + * {
+  border-top: 1px solid var(--rule-2);
+}
+
+.upload-line__words {
+  max-width: none;
+  margin: 0;
+  padding: 9px var(--page-gutter);
+  overflow: hidden;
+  color: var(--ink-2);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.upload-line__percent {
+  font-variant-numeric: tabular-nums;
+}
+
+.upload-line__failed {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px var(--page-gutter);
+}
+
+.upload-line__what {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.upload-line__why {
+  display: block;
+  color: var(--ink-2);
+}
+
+.upload-line__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+  align-items: center;
+}

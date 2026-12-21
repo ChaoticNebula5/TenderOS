@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AuthContext } from "../auth/authContextValue";
+import { forgetLeftBehind, keepLeftBehind } from "../uploads/leftBehind";
 import { Login } from "./Login";
 
 // Phase 4 plan item 2 (decision 0041). fetch is stubbed rather than the
@@ -99,5 +100,26 @@ describe("login while the API refuses sign-in (503 LOGIN_UNAVAILABLE)", () => {
     expect(
       await screen.findByText("Sign-in is briefly unavailable. Try again in a moment."),
     ).toBeInTheDocument();
+  });
+});
+
+describe("files the session's end stopped", () => {
+  afterEach(() => {
+    forgetLeftBehind();
+  });
+
+  it("says nothing when no file was on its way", () => {
+    renderLogin();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("names those that did not arrive, and those TenderOS may have added", () => {
+    keepLeftBehind({ notSent: ["volume 2.pdf", "schedule.xlsx"], maybe: ["volume 1.pdf"] });
+    renderLogin();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "volume 2.pdf and schedule.xlsx did not arrive. Add them again once you are signed in. " +
+        "volume 1.pdf had been sent when the session ended, and TenderOS may have added it. " +
+        "Check the bid's documents to see whether it arrived.",
+    );
   });
 });

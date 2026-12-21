@@ -17,6 +17,7 @@ import {
   startSession,
   uploadDocument,
 } from "./client";
+import { installFakeXhr } from "./testXhr";
 
 // A tab acts for one person. Asha is signed in on it, and Meera signs in on the
 // same browser, whose refresh cookie every tab shares. The client is the real
@@ -62,7 +63,7 @@ beforeEach(() => {
   ended.mockReset();
   startSession(A);
   setSessionExpiredHandler(ended);
-  vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
+  const network = async (url: string, init: RequestInit = {}) => {
     const { pathname } = new URL(url);
     const { Authorization } = init.headers as Record<string, string | undefined>;
     const who = NAMES[Authorization?.replace("Bearer ", "") ?? ""] ?? "nobody";
@@ -70,7 +71,11 @@ beforeEach(() => {
     if (pathname === "/auth/refresh") return next(refreshes);
     if (pathname === "/auth/logout") return logoutAnswer();
     return next(answers);
-  });
+  };
+  vi.stubGlobal("fetch", network);
+  // A file goes by XMLHttpRequest (client.ts, xhrTransport), answered from the
+  // same place.
+  installFakeXhr(network);
 });
 
 afterEach(() => {
