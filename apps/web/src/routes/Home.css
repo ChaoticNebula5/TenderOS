@@ -1,0 +1,104 @@
+/* Home (routes/Home.tsx): the title with what is new, the cards that need
+   this person, then the open bids. One column; the cards and the rows are
+   styled in home/. */
+
+.home {
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+}
+
+.home h1,
+.home h2 {
+  margin: 0;
+}
+
+.home__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+/* The greeting and what needs the person are the most important words in the
+   app, so they are set larger than a page's title (DESIGN.md, Title steps). */
+.home .home__title {
+  font-size: var(--text-home-title);
+  line-height: var(--leading-home-title);
+}
+
+/* The screen's one emphasis (DESIGN.md, Emphasis): the landing page's band on
+   a cited line, with no motion. These words always start their line, so the
+   band starts on the column, with the greeting and the cards; on the right it
+   ends as the landing page's does. */
+.home__marked {
+  margin: 0 -0.14em 0 0;
+  padding: 0 0.14em 0 0;
+  border-radius: var(--radius-sm);
+  background: var(--cited);
+  color: inherit;
+}
+
+/* A line for each bid with news: its pill, then the sentence. The pills share
+   a column, so the sentences start at one place. */
+.home__news {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-2) 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.home__news-line {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  color: var(--ink);
+  font-size: var(--text-lead);
+  line-height: 1.6;
+}
+
+.home__news-line > .pill {
+  justify-self: start;
+}
+
+.home__lead {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-lead);
+  line-height: 1.6;
+}
+
+.home .notice {
+  margin: 0;
+}
+
+.home__bids {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* The heading and its count on the left, New bid on the right; New bid goes
+   under them on a phone. */
+.home__bids-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.home__bids-title {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.home__count {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: var(--text-data);
+}

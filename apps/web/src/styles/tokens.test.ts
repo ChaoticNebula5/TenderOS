@@ -286,8 +286,21 @@ describe.each(THEMES)("contrast in %s", (theme) => {
     expect(failures(theme, PILL_PAIRS)).toEqual([]);
   });
 
+  it("the marked words in Home's title meet 4.5:1 on their band", () => {
+    const band = [{ fg: "--ink", bg: "--cited", under: "--bg", min: 4.5 }];
+    expect(failures(theme, band)).toEqual([]);
+  });
+
   it("the focus ring, field outlines, icons and the alarm fill meet 3:1 on each ground", () => {
     expect(failures(theme, LINE_PAIRS)).toEqual([]);
+  });
+});
+
+describe("the band", () => {
+  it("is the landing page's, value for value", () => {
+    const landing = readFileSync(resolve("../landing/src/styles/tokens.css"), "utf8");
+    const there = /--cited:\s*([^;]+);/.exec(stripComments(landing))?.[1];
+    expect(parseColour(there ?? "")).toEqual(parseColour(tokenValue("light", "--cited")));
   });
 });
 

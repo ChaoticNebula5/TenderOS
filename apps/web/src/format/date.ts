@@ -74,6 +74,15 @@ export function formatDate(
   return `${istDayText(date, now)}, ${istTimeText(date)}${zone}`;
 }
 
+/** The IST day of an instant, with no time: "30 Nov", "9 Dec 2025". */
+export function formatDayOf(
+  value: string | Date | null | undefined,
+  { now = new Date() }: DateView = {},
+): string {
+  const date = parsed(value);
+  return date === null ? PLACEHOLDER : istDayText(date, now);
+}
+
 /**
  * A bid's due date, from submission_due_at and due_time_set. A due date given
  * without a time is stored as the last second of its IST day, an hour nobody
@@ -105,14 +114,14 @@ export function daysLeft(dueAt: string | null | undefined, now: Date = new Date(
 }
 
 /**
- * The words beside a due date: "18 days", "1 day", "due today", "overdue".
- * On the day itself a bid with a time is overdue once that time has come; one
- * without a time is due until the day ends. null when there is no due date,
- * so the caller shows nothing.
+ * The words beside a due date: "18 days", "1 day", "due today", "deadline
+ * passed". On the day itself a bid with a time has passed its deadline once
+ * that time has come; one without a time is due until the day ends. null when
+ * there is no due date, so the caller shows nothing.
  *
- * "overdue" says only that the deadline has passed. TenderOS does not know
- * whether a signed-off bid was uploaded, so a screen that shows signed-off or
- * closed bids decides whether to show these words at all.
+ * Never "overdue": TenderOS cannot know whether the bid was submitted outside
+ * it, so the words say only what the clock says. A screen that shows closed
+ * bids decides whether to show them at all.
  */
 export function formatDaysLeft(
   dueAt: string | null | undefined,
@@ -123,7 +132,7 @@ export function formatDaysLeft(
   const days = daysLeft(dueAt, now);
   if (due === null || days === null) return null;
   const timeHasCome = timeSet === true && now.getTime() >= due.getTime();
-  if (days < 0 || (days === 0 && timeHasCome)) return "overdue";
+  if (days < 0 || (days === 0 && timeHasCome)) return "deadline passed";
   if (days === 0) return "due today";
   return days === 1 ? "1 day" : `${days} days`;
 }

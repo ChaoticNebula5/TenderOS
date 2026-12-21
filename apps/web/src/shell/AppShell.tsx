@@ -12,8 +12,7 @@ import "./AppShell.css";
 // were made on. Rendered once, by App.tsx's layout route, for every signed-in
 // screen; Login sits outside it.
 //
-// The nav lists a page once that page is rebuilt: Bids and Knowledge are
-// still to come.
+// The nav lists a page once that page is rebuilt: Knowledge is still to come.
 //
 // What the specs need of it (AppShell.test.tsx checks it, with the account
 // menu closed and no decision to tell about):
@@ -40,6 +39,9 @@ export function AppShell() {
             <nav className="header__nav" aria-label="Main" data-scroll-x>
               <NavLink to="/" className="header__link">
                 Home
+              </NavLink>
+              <NavLink to="/bids" className="header__link">
+                Bids
               </NavLink>
               <NavLink to="/talent" className="header__link">
                 Talent

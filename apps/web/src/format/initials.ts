@@ -19,7 +19,9 @@ const VIRAMAS = new Set([
 // Two invisible characters that may follow one.
 const JOINERS = new Set([0x200c, 0x200d]);
 
-const TWO_LETTER_SCRIPTS = /^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]/u;
+// Scripts whose letters stand alone, so one or two of them read as initials
+// (firstName.ts uses it too).
+export const TWO_LETTER_SCRIPTS = /^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]/u;
 
 function endsInVirama(text: string): boolean {
   const codes = [...text].map((character) => character.codePointAt(0)!);

@@ -26,6 +26,9 @@ const ALLOWED = {
     "web/src/components/ui/Card.css .card__title",
     "web/src/components/ui/EmptyState.css .empty-state__title",
     "web/src/components/ui/Outcome.css .outcome__title",
+    // A bid's days left, as the design draws them: the one figure a person reads
+    // down the list for.
+    "web/src/home/BidRow.css .bid-row__days",
     "landing/src/styles/chapters.css h1",
     "landing/src/styles/chapters.css h2",
     "landing/src/styles/chrome.css .mark",
@@ -54,8 +57,14 @@ const ALLOWED = {
       "web/src/components/ui/Queue.tsx: {heading}",
     ],
   },
-  // The one set of words marked in a heading: the overview's, in the band of a cited line.
-  emphasis: ["landing/src/chapters/Overview.tsx mark.cited"],
+  // The words marked in a heading, one set to a heading, each in the band of a cited line.
+  emphasis: [
+    // What needs this person: an action needed is what Home is for, so its title
+    // carries the screen's one emphasis. Only while something does.
+    "web/src/routes/Home.tsx mark.home__marked",
+    // The overview's, which is about citing a source.
+    "landing/src/chapters/Overview.tsx mark.cited",
+  ],
   // What floats: it lies over the page, or turns and can be thrown.
   shadow: [
     "web/src/shell/AccountMenu.css .account__panel",

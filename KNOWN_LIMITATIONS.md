@@ -10900,7 +10900,9 @@ actually has - three independent failures were reproduced, not inferred:
   `--tb=long` output if it recurs. The 1,149 s run above stays
   unexplained; it was not looked into again.
 
-## [found 2026-10-10 (phase1/design survey), open, docs only] `tenders.status` is never written by the workflow; the dashboard's Status column reads "created" for every tender, and the comment at `BidDashboard.tsx:7-9` is wrong
+## [found 2026-10-10 (phase1/design survey), closed 2026-12-18] `tenders.status` is never written by the workflow; the dashboard's Status column reads "created" for every tender, and the comment at `BidDashboard.tsx:7-9` is wrong
+
+- **Closed (2026-12-18):** the old dashboard is gone. Home and Bids show where a bid is from its run and its reviews, and use the stored status only to tell an open bid from a closed one, which a person sets (DESIGN.md, decision 9). The workflow still never writes it; the entry below on where a run is says so.
 
 - **Observed (measured, live dev database, 2026-10-10):** all 47 tenders
   have `status = 'created'` (`select distinct status from tenders` returns
@@ -13825,7 +13827,7 @@ PR 51 gave a run its step (where it is, or where it ended), its automatic revisi
 - **A changed revision limit applies to runs started after it.** `MAX_REVISIONS` (0 to 5, default 2) is stored on each run when it starts; a run keeps the limit it started with.
 - **Nothing in the workflow closes a bid.** Only a person does, by setting the status to `submitted`, `withdrawn`, `won` or `lost` (any other value is refused with 422); a signed-off bid stays open until then.
 - **A failure recorded nowhere reads "unexpected error".** A run that failed outside any task, with no run error code, has no more specific reason (3 development runs on 2026-12-03).
-- **No screen reads these fields yet.** `client.ts` carries the types; the redesign's Home uses them.
+- **Home and Bids read these fields (2026-12-18).** The bid's own page does not yet.
 
 ## [Phase 4 plan item 66, PR 52, 2026-12-04, decision 0148] Each bid's history: what stays open
 
@@ -14144,17 +14146,17 @@ A database clock can step back (see the entry on Postgres's `now()` above). A ru
 
 The web app's formatters now write money as "₹1.2 crore" or "₹1,20,00,000" and every time in IST (DESIGN.md, Copy rules). What this leaves open:
 
-- **No screen shows a bid's value, due date or days left yet.** `formatInr`, `formatDue` and `formatDaysLeft` are used by tests only, until the screens that show them are rebuilt.
+- **No screen shows a bid's value, due date or days left yet.** Closed on 2026-12-18: Home and Bids show all three on each bid's row.
 - **Dates the server writes into sentences are longer than the web's.** The server always writes the year, and "IST" after a time ("3 Dec 2026, 14:05 IST"); the web leaves out the current year, and leaves out IST for a viewer in India. Readiness sentences and the submission pack are the server's. The month names are the same three letters on both sides, kept in two lists that no test compares.
 - **Some server text carries raw values.** A pricing finding's note gives amounts as plain numbers with no rupee sign or grouping, and an evidence passage built from a certificate gives its dates as `2027-03-31`.
-- **"overdue" means only that the deadline has passed.** TenderOS does not know whether a signed-off bid was uploaded to the portal, so a screen that lists signed-off or closed bids has to decide whether to show it.
+- **A passed deadline reads "deadline passed", never "overdue" (2026-12-18).** TenderOS does not know whether a bid was uploaded to the portal, so the words say only what the clock says, in `--ink-3` and never alarm (DESIGN.md, Emphasis). A closed bid shows its date alone.
 - **Days left do not tick.** They are worked out when a screen draws, so one left open past midnight in India, or past the due time, shows the old words until it draws again.
 
 ## [Phase 4 screens, PR 69, 2026-12-15] The header, the account menu and the theme control: what stays open
 
 Every signed-in page has the new header: the wordmark, Home, Talent, and a menu with the person's role, their organisations, the theme and Sign out. The five pages outside a bid use the 1120 px frame. The web also reads `/auth/me` again while a person works, so a changed role reaches an open tab. What this leaves open:
 
-- **Home opens a page titled "Bids".** `/` is still the old bid list. The title and the page change when Home is rebuilt.
+- **Home opens a page titled "Bids".** Closed on 2026-12-18: Home is rebuilt, and Bids is a page of its own.
 - **`useCan` can answer for the wrong organisation for a moment.** When a person opens a link to a bid in another of their organisations, the app moves to that organisation only once the bid has loaded, and until then `useCan` answers for the last one. No screen uses it inside a bid yet. To be fixed with the bid's overview in PR 77, before one does. The API checks every request against the bid's own organisation either way.
 - **On a closed organisation list, each arrow key switches at once.** That is how a browser's own list works. The note under the list says that choosing opens the organisation's Home, and the menu stays open with focus on the list, so a person can go on to the one they want.
 - **On a phone, Tab reaches the nav before the account button drawn above it.** Below 760 px the nav has a row of its own, and one document order cannot match both layouts (DESIGN.md, "Keyboard order").
@@ -14237,7 +14239,7 @@ Every member has a page with who is in the organisation, what each role can do, 
 - **Two admins who change one person's role: the last one holds.** The second sees the role as it was when their page read it, and the API does not compare. Each change is in the audit trail. The list is read again after every change, and an unsaved pick is dropped, with a sentence, when the role under it has changed. It is not read again by itself while nobody does anything.
 - **Nobody is told that they were added.** TenderOS sends no email. The page tells the admin to say so. The person's app goes on opening on the organisation it had, until they pick this one.
 - **A removed person's open page still shows the organisation** until its next request or its next look at who is signed in. Nothing it sends is accepted.
-- **Home says little to a person in no organisation:** "No organization is linked to this account." The Organisation page says what to do. Home changes when it is rebuilt.
+- **Home says little to a person in no organisation.** Closed on 2026-12-18: Home says they are in none, to ask an admin to add them with the email they signed up with, and links to the Organisation page.
 - **Only new pages name themselves in the browser tab.** Every other page is "TenderOS" there, until it is rebuilt.
 - **No screen reader and no real Safari has been tried** on this page: on focus after a change, on the sentences the shell speaks, or on the roles table. The browser checks run in Chromium.
 
@@ -14253,3 +14255,18 @@ Titles are in Newsreader at 400 or 500, upright, in one colour and smaller than 
 - **The landing page has no way to start.** The app has no public address, so its first button leads to the next section and its last to the code. "Start a tender" comes back with the address.
 - **On a phone the landing page's highlight is hard to read on the document.** The certificate is about 80 px wide there, so its cited line shows as a band and not as words. The heading's own band reads at every width.
 - **The design canvas still shows large thin titles with an amber italic word.** It holds for layout and behaviour; DESIGN.md holds for type, shadows and words.
+
+## [Phase 4 screens, 2026-12-18] Home, Bids and First time: what stays open
+
+Home says what needs each person today, as one card each, with the open bids under it, closest deadline first. Bids lists every bid, with the chips Open, Closed and All in the address. While an organisation has no bid, Home is First time, with only the steps each person can take. What this leaves open:
+
+- **Documents are added on the bid's page, not on Home.** The card "Add the tender documents" links to today's documents page. The drop zone, upload progress and leaving the page while files go up come next, on Home itself.
+- **The compliance card does not say how many mandatory requirements have no evidence.** The review's snapshot has a count of each answer, but not which of them are mandatory. The tally shows "no evidence" for all of them.
+- **No row or card says who started a run.** The run's start is audited with who did it, and the bid's own page shows it when that page is rebuilt.
+- **Every read fetches every bid.** The list has no paging, and Home reads it again while a bid is moving, at most every 2 seconds and doubling to every 30. An organisation with hundreds of open bids sends all of them each time.
+- **A step on First time is never marked done.** Its words are instructions, and First time goes with the first bid. A person who has added their company's records and people still sees those steps until then.
+- **"Add company documents" opens Talent,** whose capability statement upload is today's one company upload. A Knowledge page with every company document comes later, with its own place in the nav.
+- **Closing a bid needs the API.** Nothing on screen sets a bid to submitted, won, lost or withdrawn yet, so the Closed chip is empty for an organisation that has not called the API.
+- **Days left and the greeting do not tick** while the page is open and nothing changes (the entry on formatters above). "Good morning" left open past noon stays until Home is read again.
+- **The greeting's name is read from the display name.** Its first word is used, or the whole name when that word ends in a full stop or is one or two Latin, Greek or Cyrillic letters. A title written with three or more letters and no full stop, such as "Shri", "Smt" or "Prof", is taken for a first name. There is no field for the name a person goes by.
+- **No screen reader and no real Safari has been tried** on Home or Bids: on the status region's sentence for a new card, or on a row read as one link. The browser checks run in Chromium.

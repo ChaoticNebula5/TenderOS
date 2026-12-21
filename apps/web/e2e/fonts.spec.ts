@@ -101,12 +101,16 @@ test("a Devanagari and a Tamil name fetch and draw with their Noto faces", async
   await page.getByRole("button", { name: "Create bid" }).click();
   await expect(page).toHaveURL("/");
 
-  // Home shows both: the name in the account menu, the bid as a link.
+  // Home shows both: the name in the account menu, the bid as a row's link.
+  // The probe goes on the bid's name inside that link: Chromium reports the
+  // fonts that drew a node's own text, and the link's text is all in children.
   await page.getByRole("button", { name: `अ, account: ${DEVANAGARI_NAME}` }).click();
   await expect(page.locator(".account__name")).toHaveText(DEVANAGARI_NAME);
   const bidLink = page.getByRole("link", { name: bidName });
   await expect(bidLink).toBeVisible();
-  await bidLink.evaluate((link) => link.setAttribute("data-font-probe", "tamil"));
+  await bidLink
+    .getByText(bidName, { exact: true })
+    .evaluate((name) => name.setAttribute("data-font-probe", "tamil"));
   await page.evaluate(() => document.fonts.ready);
   await page.waitForLoadState("networkidle");
 

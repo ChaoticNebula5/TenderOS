@@ -2,8 +2,8 @@ import "./Chips.css";
 
 // A row of filters, one of them chosen (DESIGN.md, "Chips and segmented
 // controls"). Each chip is a button with aria-pressed, so Tab reaches every one
-// and choosing is a press. Two to four settings of one thing are a
-// SegmentedControl instead.
+// and choosing is a press. Chips choose what a list shows; a choice made in a
+// form, as a setting, is a SegmentedControl instead.
 
 export interface Chip<Value extends string> {
   value: Value;

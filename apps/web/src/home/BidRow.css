@@ -1,0 +1,134 @@
+/* A bid's row on Home and Bids (home/BidRow.tsx). The canvas's four parts,
+   which wrap at narrow widths: what the bid is, how far it has come, who holds
+   it, and its deadline. Rows are parted by hairlines, with no card round the
+   list (DESIGN.md, Card). Names are whatever people typed, so they may break
+   anywhere. */
+
+.bid-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--rule-2);
+  border-bottom: 1px solid var(--rule-2);
+}
+
+.bid-row + .bid-row {
+  border-top: 1px solid var(--rule-2);
+}
+
+.bid-row__link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 28px;
+  padding: 20px var(--space-5);
+  color: var(--ink);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.bid-row__link:hover {
+  background: var(--sunk);
+  text-decoration: none;
+}
+
+.bid-row__what {
+  display: flex;
+  flex: 2 1 280px;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.bid-row__name {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.bid-row__meta {
+  color: var(--ink-3);
+  font-size: var(--text-data);
+}
+
+.bid-row__phase {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+
+.bid-row__state {
+  display: flex;
+  flex: 2 1 260px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.bid-row__line {
+  color: var(--ink-2);
+  font-size: var(--text-body);
+}
+
+.bid-row__deadline {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 92px;
+  margin-left: auto;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* One width on every row, so every row's other columns start at the same
+   place. It holds "Due today" at the figure's size (93px) and a date line such
+   as "28 Nov, time not set" (104px); a longer date line, with a year and no
+   time, takes two lines. */
+@media (min-width: 761px) {
+  .bid-row__deadline {
+    flex-basis: 106px;
+  }
+}
+
+/* The serif, as the canvas draws it: the days left are what a person reads
+   down the list for (DESIGN.md, Screen patterns: Home). Newsreader's figures
+   are tabular already; the setting says so. */
+.bid-row__days {
+  font-family: var(--font-serif);
+  font-size: var(--text-section);
+  font-weight: var(--weight-title);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+/* A near deadline: the row's own state, as its pill is (DESIGN.md, Emphasis). */
+.bid-row__days--near {
+  color: var(--alarm);
+}
+
+/* The date, and "Deadline passed" or "No deadline set" in the figure's place.
+   TenderOS cannot know whether a bid went in elsewhere, so a passed deadline is
+   quiet, never alarm. */
+.bid-row__date {
+  color: var(--ink-3);
+  font-size: var(--text-label);
+}
+
+/* A first read that failed (home/BidListParts.tsx): the notice, then its button. */
+.list-trouble {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.list-trouble .notice {
+  margin: 0;
+}
+
+@media (max-width: 760px) {
+  .bid-row__link {
+    padding-inline: 0;
+  }
+}

@@ -213,6 +213,12 @@
   --slate-fill: #7fa5aa;
   --alarm-fill: #cf5f45;
 
+  /* The band behind the words on Home that say what needs this person: the
+     landing page's --cited, the band a cited line has there. The landing is an
+     app of its own, so the value is written in both; tokens.test.ts holds them
+     equal. */
+  --cited: rgba(201, 138, 71, 0.32);
+
   /* Type. Both stacks name the two Indian-script families after their
      Latin face, so a Hindi or Tamil word in a title or a line of UI text
      gets Noto rather than a system font. Their files carry no Latin
@@ -231,6 +237,9 @@
   --weight-title: 400;
   --leading-page-title: 1.15;
   --tracking-page-title: -0.01em;
+  /* Home's title and First time's only: 30px on a phone, 42px from 1240px up. */
+  --text-home-title: clamp(1.875rem, 1.54rem + 1.4vw, 2.625rem);
+  --leading-home-title: 1.2;
   --text-section: 1.375rem;
   --leading-section: 1.25;
   --text-subsection: 1.0625rem;
