@@ -42,6 +42,10 @@ export default defineConfig({
     // the reduced-motion path every animated component must honour is the one
     // the golden path actually exercises.
     reducedMotion: "reduce",
+    // The people TenderOS is for are in India, so the browser is too. A CI
+    // runner's zone must not change the words a test reads (" IST" after a
+    // time, the greeting). outside-india.spec.ts runs in London.
+    timezoneId: "Asia/Kolkata",
     // B16: matches docker-compose.e2e.yml's own E2E_RATE_LIMIT_BYPASS_ENABLED
     // and main.py's _E2E_BYPASS_HEADER/_E2E_BYPASS_VALUE exactly. Only this
     // file (Playwright's own test config) ever sends this header - the real
