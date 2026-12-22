@@ -56,7 +56,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     removeLegacyTokens();
 
     // A log out whose call never answered (a closed tab, a network failure):
-    // send it again, and show the login screen whatever it answers. The
+    // send it again, and show the sign-in page whatever it answers. The
     // marker is cleared only once the api has revoked the family (client.ts,
     // logout()), so this repeats on every load until it has.
     if (logoutPending()) {
@@ -95,8 +95,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // No access token in this tab (a new tab, or a tab whose token was
     // cleared): the refresh cookie, if the browser holds a live one, gets a
     // new access token. A 401 is no session; a network failure or a 5xx,
-    // once retryTransient gives up, keeps the cookie and shows the login
-    // screen, as a failed /auth/me below does.
+    // once retryTransient gives up, keeps the cookie and shows the sign-in
+    // page, as a failed /auth/me below does.
     if (!getAccessToken()) {
       try {
         await ask(restoreSession);
@@ -141,7 +141,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // that call works (client.ts, logout()). Sign out in the account menu calls
   // it (plan item 39).
   //
-  // An access token after the wait means a poll landed the user on /login
+  // An access token after the wait means a poll landed the user on /sign-in
   // during it and they signed in again: that new session is theirs to keep.
   const logout = useCallback(async () => {
     await endSession();
@@ -157,7 +157,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Phase 4 plan item 34: client.ts refreshes an expired access token on
   // its own; this runs only when that fails (the refresh token rejected, or
   // a 401 again with the new token). client.ts has already cleared the
-  // tokens; nulling meResponse makes RequireAuth redirect to /login with
+  // tokens; nulling meResponse makes RequireAuth redirect to /sign-in with
   // the current location as `from`, so the user returns to it. Not while
   // logout() runs: a screen polling during its wait lands here too, and that
   // is a deliberate log out, with no page to return to (plan item 39). Nor when

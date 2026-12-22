@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { daysLeft, formatDate, formatDay, formatDayOf, formatDaysLeft, formatDue } from "./date";
+import {
+  daysLeft,
+  formatDate,
+  formatDay,
+  formatDayOf,
+  formatDaysLeft,
+  formatDue,
+  formatLetterDate,
+} from "./date";
 
 // Fake dates. Every case passes `now`, and the zone where it matters, so no
 // result depends on the day or the machine the tests run on.
@@ -231,6 +239,15 @@ describe("days left", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: at("2026-12-15T09:00:00") });
     expect(daysLeft(DUE)).toBe(3);
     expect(formatDaysLeft(DUE, true)).toBe("3 days");
+  });
+});
+
+describe("formatLetterDate", () => {
+  it("is the day in India, with its year", () => {
+    expect(formatLetterDate(NOW)).toBe("30 Nov 2026");
+    // 31 Dec, 18:30 UTC is 1 Jan, 00:00 in India.
+    expect(formatLetterDate(new Date("2026-12-31T18:29:59Z"))).toBe("31 Dec 2026");
+    expect(formatLetterDate(new Date("2026-12-31T18:30:00Z"))).toBe("1 Jan 2027");
   });
 });
 

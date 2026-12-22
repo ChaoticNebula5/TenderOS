@@ -6,7 +6,7 @@ import subprocess
 import sys
 from collections.abc import Callable
 from datetime import timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -37,7 +37,7 @@ async def _register_admin(client: AsyncClient, email: str, org_name: str) -> tup
         "/auth/register",
         json={
             "email": email,
-            "password": "hunter2",
+            "password": uuid4().hex,
             "organization_name": org_name,
             "display_name": "Test User",
         },

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { ComponentProps } from "react";
 import { Button } from "../src/components/ui/Button";
 import { buttonClassName } from "../src/components/ui/buttonClassName";
 import type { ButtonVariant } from "../src/components/ui/buttonClassName";
@@ -6,7 +7,13 @@ import { Card } from "../src/components/ui/Card";
 import { Chips } from "../src/components/ui/Chips";
 import { Confirm } from "../src/components/ui/Confirm";
 import { EmptyState } from "../src/components/ui/EmptyState";
-import { SelectField, TextAreaField, TextField } from "../src/components/ui/FormFields";
+import {
+  PasswordField,
+  SelectField,
+  TextAreaField,
+  TextField,
+} from "../src/components/ui/FormFields";
+import type { PasswordSight } from "../src/components/ui/FormFields";
 import { ArrowIcon, PlusIcon } from "../src/components/ui/icons";
 import { Notice } from "../src/components/ui/Notice";
 import { PhaseBar } from "../src/components/ui/PhaseBar";
@@ -130,6 +137,12 @@ export function CardPage() {
   );
 }
 
+// The field's caller holds whether the password is shown.
+function PasswordExample(props: { label: string } & Partial<ComponentProps<typeof PasswordField>>) {
+  const [sight, setSight] = useState<PasswordSight>("away");
+  return <PasswordField {...props} sight={sight} onSight={setSight} />;
+}
+
 export function FieldPage() {
   const roles = (
     <>
@@ -150,6 +163,15 @@ export function FieldPage() {
           error="This is not an email address. It needs an @ and a domain."
         />
         <TextField label="Organisation code" defaultValue="RAO-01" disabled />
+      </Sample>
+      <Sample name="Password">
+        <PasswordExample label="Password" />
+        <PasswordExample
+          label="New password"
+          autoComplete="new-password"
+          help="8 more characters."
+          error="Use at least 15 characters. This is 7."
+        />
       </Sample>
       <Sample name="List">
         <SelectField label="Role">{roles}</SelectField>

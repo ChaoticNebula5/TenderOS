@@ -1,7 +1,7 @@
 import { ApiError } from "./client";
 
 // Shared by every screen that renders a raw ApiError from a form submit
-// (CreateBid, Login - more will likely follow as more forms get built).
+// (CreateBid, the sign-in pages - more will likely follow as more forms get built).
 // FastAPI's own 422 response shape puts `detail` as an array of
 // {msg, loc, ...} objects, not a string - String(detail) on that array
 // renders the literal text "[object Object]" instead of anything a user

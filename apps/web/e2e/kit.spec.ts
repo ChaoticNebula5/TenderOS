@@ -110,20 +110,20 @@ test("the gallery is not in what the app serves", async ({ page }) => {
 // The busy button on a real screen. `disabled` would send focus to the page's
 // body, and the next Tab out of the page.
 for (const press of ["click", "Enter on it"]) {
-  test(`a refused sign-in keeps focus on Log in, after ${press}`, async ({ page }) => {
-    await page.goto("/login");
+  test(`a refused sign-in keeps focus on Sign in, after ${press}`, async ({ page }) => {
+    await page.goto("/sign-in");
     await page.getByLabel("Email").fill("nobody@example.com");
     await page.getByLabel("Password").fill("not the password");
-    const logIn = page.locator("form").getByRole("button", { name: "Log in" });
+    const signIn = page.getByRole("button", { name: "Sign in" });
     if (press === "click") {
-      await logIn.click();
+      await signIn.click();
     } else {
-      await logIn.focus();
+      await signIn.focus();
       await page.keyboard.press("Enter");
     }
 
     await expect(page.getByRole("alert")).toBeVisible();
-    await expect(logIn).toBeFocused();
-    await expect(logIn).toBeEnabled();
+    await expect(signIn).toBeFocused();
+    await expect(signIn).toBeEnabled();
   });
 }

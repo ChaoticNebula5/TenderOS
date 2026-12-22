@@ -90,7 +90,7 @@ test("a decision is never sent as whoever signed in since", async ({ page, trap 
     // The refresh worked, and brought Meera's token.
     expect((await refreshed).status()).toBe(200);
     await expect(page.getByText(SENTENCE)).toBeVisible();
-    await expect(page).toHaveURL("/login");
+    await expect(page).toHaveURL("/sign-in");
 
     const asked: string[] = [];
     page.on("request", (request) => asked.push(pathOf(request.url())));
@@ -136,11 +136,11 @@ test("a sign-in by somebody else signs the other tabs out at once", async ({ pag
   const meera = await register("Meera Iyer");
   await elsewhere.close();
 
-  // Meera's tab is on the login page before Asha signs in. One opened after
+  // Meera's tab is on the sign-in page before Asha signs in. One opened after
   // that would open signed in as Asha.
   const theirs = await context.newPage();
-  await theirs.goto("/login");
-  await page.goto("/login");
+  await theirs.goto("/sign-in");
+  await page.goto("/sign-in");
   await logInOn(page, asha.email);
   await expect(account(page, "Asha Rao")).toBeVisible();
   await expect(theirs.getByLabel("Email")).toBeVisible();
@@ -151,10 +151,16 @@ test("a sign-in by somebody else signs the other tabs out at once", async ({ pag
   page.on("request", (request) => asked.push(pathOf(request.url())));
   await logInOn(theirs, meera.email);
   await expect(page.getByText(SENTENCE)).toBeVisible();
-  await expect(page).toHaveURL("/login");
+  await expect(page).toHaveURL("/sign-in");
   expect(asked).toEqual([]);
 
   await expect(account(theirs, "Meera Iyer")).toBeVisible();
+  // This browser remembers Meera now. Asha's tab does not say so, also when it
+  // reads the browser again.
+  await page.reload();
+  await expect(page.getByText(SENTENCE)).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sign in");
+  await expect(page.locator("body")).not.toContainText("Meera");
   const talent = theirs.getByRole("navigation", { name: "Main" }).getByRole("link", {
     name: "Talent",
   });
@@ -167,5 +173,5 @@ test("a sign-in by somebody else signs the other tabs out at once", async ({ pag
   await expect(account(page, "Asha Rao")).toBeVisible();
   await expect(page.getByText(SENTENCE)).toHaveCount(0);
   await expect(theirs.getByText(SENTENCE)).toBeVisible();
-  await expect(theirs).toHaveURL("/login");
+  await expect(theirs).toHaveURL("/sign-in");
 });

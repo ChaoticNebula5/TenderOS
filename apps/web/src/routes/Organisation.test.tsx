@@ -801,7 +801,8 @@ describe("the organisation being worked in, and the account panel", () => {
 it("Sign out ends the session from this page", async () => {
   const user = await openWithList(konark(ONE_ADMIN));
   await user.click(button("Sign out", screen.getByRole("main")));
-  expect(await screen.findByRole("heading", { name: "TenderOS" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Sign in" })).toBeVisible();
   expect(server.sent("POST /auth/logout")).toBe(1);
-  expect(document.title).toBe("TenderOS");
+  // The organisation's name has left the tab with the page.
+  expect(document.title).toBe("Sign in, TenderOS");
 });

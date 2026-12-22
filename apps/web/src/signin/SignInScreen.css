@@ -1,0 +1,127 @@
+/* Signing in and signing up (DESIGN.md, "Sign in and sign up"). Outside the app
+   shell, so it sets its own ground, gutters and column. */
+
+.sign-in {
+  background: var(--bg);
+}
+
+.sign-in__inside {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.sign-in__desk {
+  display: none;
+}
+
+.sign-in__panel {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-5) var(--space-5) 40px;
+  background: var(--surface);
+}
+
+.sign-in__main {
+  width: 100%;
+  max-width: var(--width-auth);
+  margin: 56px auto auto;
+}
+
+.sign-in__title {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.sign-in__who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+  margin: var(--space-1) 0 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+/* The email may be longer than the column. */
+.sign-in__who > span {
+  min-width: 0;
+}
+
+/* Pulled left by the text button's own padding, so its words line up with the
+   email when it wraps under it. */
+.sign-in__who > .btn {
+  margin-left: calc(var(--space-1) * -1);
+}
+
+.sign-in__main > .notice {
+  margin-top: var(--space-4);
+}
+
+.sign-in__form {
+  display: grid;
+  gap: 18px;
+  margin-top: var(--space-5);
+}
+
+.sign-in__other {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+/* The letter, from DESIGN.md's 760px up (ceremony.ts asks the same). */
+@media (min-width: 760px) {
+  .sign-in__inside {
+    grid-template-columns: minmax(0, 1.3fr) minmax(320px, 1fr);
+  }
+
+  .sign-in__desk {
+    display: grid;
+    place-items: center;
+    padding: 36px clamp(24px, 4vw, 64px);
+    overflow: clip;
+  }
+
+  .sign-in__panel {
+    padding-inline: clamp(24px, 4vw, 64px);
+  }
+
+  .sign-in__main {
+    margin-block: auto;
+    padding-block: var(--space-5);
+  }
+}
+
+/* Over the page that was asked for, and catching every press meant for the
+   letter. 100vw, so the letter does not move when that page brings a scrollbar.
+   Above everything the page can have open. */
+.sign-in--leaving {
+  position: fixed;
+  inset: 0;
+  z-index: 22;
+  width: 100vw;
+  overflow: clip;
+}
+
+/* One after the other, so that nothing shows through anything else: the letter
+   goes up and out of the window, the form goes, and then the ground does, with
+   the page under it. The letter speeds up as it leaves (DESIGN.md's one
+   ease-in), and goes by its own height, so a tall one is clear of the window
+   too. */
+@media (prefers-reduced-motion: no-preference) {
+  .sign-in--leaving {
+    opacity: 0;
+    transition: opacity 0.22s ease-out 1.68s;
+  }
+
+  .sign-in--leaving .letter {
+    transform: translateY(calc(-50vh - 75%)) rotate(-3deg);
+    transition: transform 0.36s ease-in 1.32s;
+  }
+
+  .sign-in--leaving .sign-in__panel > * {
+    opacity: 0;
+    transition: opacity 0.2s ease-out 1.46s;
+  }
+}

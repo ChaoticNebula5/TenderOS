@@ -9,6 +9,7 @@ import jwt
 from tenderos_backend.core.display_name import normalize_display_name
 from tenderos_backend.core.enums import Role
 from tenderos_backend.core.metrics import REFRESH_TOKEN_REUSE
+from tenderos_backend.core.organization_name import normalize_organization_name
 from tenderos_backend.core.security import (
     create_access_token,
     create_refresh_token,
@@ -92,8 +93,12 @@ async def register(
 ) -> RegisterResult:
     """PR 48: a display name is required (core/display_name.py's rule, also
     applied here for callers that are not the API: scripts and tests).
-    InvalidDisplayNameError for a name that breaks it."""
+    InvalidDisplayNameError for a name that breaks it. The organization's
+    name the same way (core/organization_name.py,
+    InvalidOrganizationNameError). The password's length is the route's to
+    check (routes/auth.py says why)."""
     display_name = normalize_display_name(display_name)
+    organization_name = normalize_organization_name(organization_name)
     async with UnitOfWork() as uow:
         existing = await uow.users.get_by_email(email)
         if existing is not None:

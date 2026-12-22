@@ -2,6 +2,7 @@
 file validation, and the 202-without-parsing contract."""
 
 import io
+import uuid
 import zipfile
 
 import docx
@@ -29,7 +30,7 @@ async def _register_and_create_tender(client: AsyncClient, email: str, org_name:
         "/auth/register",
         json={
             "email": email,
-            "password": "hunter2",
+            "password": uuid.uuid4().hex,
             "organization_name": org_name,
             "display_name": "Test User",
         },
@@ -212,7 +213,7 @@ async def test_documents_are_not_visible_across_organizations():
             "/auth/register",
             json={
                 "email": "docs-api-outsider@example.com",
-                "password": "hunter2",
+                "password": uuid.uuid4().hex,
                 "organization_name": "Docs API Outsider Org",
                 "display_name": "Test User",
             },
@@ -252,7 +253,7 @@ async def test_documents_upload_list_and_reprocess_reject_a_caller_outside_the_o
             "/auth/register",
             json={
                 "email": "docs-api-outsider2@example.com",
-                "password": "hunter2",
+                "password": uuid.uuid4().hex,
                 "organization_name": "Docs API Outsider Org 2",
                 "display_name": "Test User",
             },

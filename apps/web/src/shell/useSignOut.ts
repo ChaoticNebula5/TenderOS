@@ -9,7 +9,7 @@ import { useAuth } from "../auth/useAuth";
 //
 // logout() can take up to 5 s (client.ts) and resolves whether or not the
 // server call worked. It ends the session, and RequireAuth then lands on
-// /login: this does not navigate itself, because the router's update would
+// /sign-in: this does not navigate itself, because the router's update would
 // race RequireAuth's redirect, and the redirect would win.
 export function useSignOut() {
   const { logout } = useAuth();

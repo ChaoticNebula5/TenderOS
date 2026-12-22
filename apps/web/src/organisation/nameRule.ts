@@ -1,6 +1,8 @@
-// The api's rule for a display name (core/display_name.py in the backend), so a
+// The api's rule for a display name and for an organisation's name at sign-up
+// (core/display_name.py and core/organization_name.py in the backend), so a
 // person is told what is wrong before it is sent: trimmed, 1 to 80 characters,
-// no tab, line break or other control character.
+// no tab, line break or other control character. `blank` is what an empty one
+// is answered with.
 
 const MOST = 80;
 // Control characters, and the two separators that break a line as one does.
@@ -11,9 +13,12 @@ const letters = new Intl.Segmenter("en", { granularity: "grapheme" });
 // the eye counts a whole family, seven code points, as one.
 const lengthOf = (name: string) => [...name].length;
 
-export function checkName(raw: string): { name: string; error: null } | { error: string } {
+export function checkName(
+  raw: string,
+  blank = "Enter your name.",
+): { name: string; error: null } | { error: string } {
   const name = raw.trim();
-  if (name === "") return { error: "Enter your name." };
+  if (name === "") return { error: blank };
   const length = lengthOf(name);
   if (length > MOST) {
     const error = `Use at most ${MOST} characters. This is ${length}.`;

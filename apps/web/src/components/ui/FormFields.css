@@ -23,6 +23,28 @@
   line-height: 1.5;
 }
 
+/* A password's button lies inside the box, at its end, and the text stops
+   short of it. */
+.form-field__password {
+  position: relative;
+}
+
+.form-field .form-field__password .form-field__control {
+  padding-right: 68px;
+}
+
+/* Edge draws a button of its own there. */
+.form-field__control::-ms-reveal {
+  display: none;
+}
+
+.btn.form-field__show {
+  position: absolute;
+  top: 0;
+  right: 6px;
+  padding: 0 var(--space-2);
+}
+
 .form-field textarea.form-field__control {
   resize: vertical;
 }

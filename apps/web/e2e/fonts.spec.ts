@@ -1,12 +1,15 @@
 import type { Page } from "@playwright/test";
 
 import { expect, test } from "./support/harnessTest.js";
+import { signUpOn } from "./support/people.js";
 
 // The self-hosted fonts, in a real browser against the production nginx
 // build and its Content Security Policy (font-src 'self'). Two checks:
-//   1. Login, a first visit, fetches two font files, archivo-latin.woff2 (the
-//      one index.html preloads) and newsreader-latin.woff2 for its title, and no
-//      Noto file;
+//   1. the sign-in page, a first visit, fetches archivo-latin.woff2 (the one
+//      index.html preloads) and newsreader-latin.woff2 for its title; where
+//      there is room for the letter, newsreader-latin-ext.woff2 too, which has
+//      the ₹ of its price; and no Noto file, nor the signature's
+//      (sign-in.spec.ts shows when that one comes);
 //   2. a page showing a Devanagari name and a Tamil name fetches the two
 //      Noto files and draws each name with its own Noto face, while the
 //      Latin digits beside the Tamil name still come from Archivo.
@@ -15,8 +18,6 @@ import { expect, test } from "./support/harnessTest.js";
 // against public/fonts/ without a browser; this spec is the one that shows
 // the browser fetching only what a page needs.
 
-// Already an audited value in .secrets.baseline (golden-path.spec.ts's).
-const TEST_USER_PHRASE = "correct horse battery staple 1";
 const DEVANAGARI_NAME = "अनन्या शर्मा";
 const TAMIL_BID_NAME = "சென்னை குடிநீர் திட்டம்";
 
@@ -64,35 +65,37 @@ function listDrawn(drawn: Drawn[]): string {
   return drawn.map((font) => `${font.family}: ${font.glyphs}`).join(", ");
 }
 
-test("Login fetches one Latin file for each face, and no Noto file", async ({ page }) => {
-  const fontResponses = recordFontResponses(page);
-  await page.goto("/login");
-  await expect(page.getByRole("heading", { name: "TenderOS" })).toBeVisible();
-  await page.evaluate(() => document.fonts.ready);
-  await page.waitForLoadState("networkidle");
+for (const [width, files] of [
+  [1440, ["archivo-latin.woff2", "newsreader-latin-ext.woff2", "newsreader-latin.woff2"]],
+  [380, ["archivo-latin.woff2", "newsreader-latin.woff2"]],
+] as const) {
+  test(`a first visit at ${width} px fetches ${files.length} font files`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const fontResponses = recordFontResponses(page);
+    await page.goto("/sign-in");
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    await page.waitForLoadState("networkidle");
 
-  expect(
-    fontResponses.sort(),
-    "This guards the first visit's font weight: Login should fetch archivo-latin.woff2, " +
-      "newsreader-latin.woff2 for its title, and nothing else. If a rebuilt Login now sets " +
-      "text in another face, update this list on purpose, and DESIGN.md's Font loading with it.",
-  ).toEqual(["archivo-latin.woff2 200", "newsreader-latin.woff2 200"]);
-  expect((await loadedFamilies(page)).sort()).toEqual(["Archivo", "Newsreader"]);
-});
+    expect(
+      fontResponses.sort(),
+      "This guards the first visit's font weight. If the sign-in page now sets text in another " +
+        "face, update this list on purpose, and DESIGN.md's Font loading with it.",
+    ).toEqual(files.map((file) => `${file} 200`));
+    expect([...new Set(await loadedFamilies(page))].sort()).toEqual(["Archivo", "Newsreader"]);
+  });
+}
 
 test("a Devanagari and a Tamil name fetch and draw with their Noto faces", async ({ page }) => {
   const fontResponses = recordFontResponses(page);
   const suffix = `${Date.now()}`;
 
   // Register: a fresh organization whose admin has a Devanagari name.
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Create organization" }).click();
-  await page.getByLabel("Email").fill(`e2e-fonts-${suffix}@example.com`);
-  await page.getByLabel("Password").fill(TEST_USER_PHRASE);
-  await page.getByLabel("Organization name").fill(`E2E Fonts Org ${suffix}`);
-  await page.getByLabel("Your display name").fill(DEVANAGARI_NAME);
-  await page.locator("form").getByRole("button", { name: "Create organization" }).click();
-  await expect(page).toHaveURL("/");
+  await signUpOn(page, {
+    email: `e2e-fonts-${suffix}@example.com`,
+    name: DEVANAGARI_NAME,
+    organization: `E2E Fonts Org ${suffix}`,
+  });
 
   // A bid named in Tamil, with Latin digits after it.
   const bidName = `${TAMIL_BID_NAME} ${suffix}`;

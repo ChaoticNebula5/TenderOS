@@ -48,7 +48,7 @@ async def _make_tender_with_requirements(
         "/auth/register",
         json={
             "email": email,
-            "password": "hunter2",
+            "password": uuid.uuid4().hex,
             "organization_name": org_name,
             "display_name": "Test User",
         },
@@ -401,7 +401,7 @@ async def test_requirements_are_not_visible_across_organizations():
             "/auth/register",
             json={
                 "email": "req-api-outsider@example.com",
-                "password": "hunter2",
+                "password": uuid.uuid4().hex,
                 "organization_name": "Req API Outsider Org",
                 "display_name": "Test User",
             },
@@ -431,7 +431,7 @@ async def test_requirements_routes_reject_a_caller_outside_the_organization():
             "/auth/register",
             json={
                 "email": "req-api-outsider2@example.com",
-                "password": "hunter2",
+                "password": uuid.uuid4().hex,
                 "organization_name": "Req API Outsider Org 2",
                 "display_name": "Test User",
             },
@@ -484,7 +484,7 @@ async def _make_tender_with_submission_item(
         "/auth/register",
         json={
             "email": email,
-            "password": "hunter2",
+            "password": uuid.uuid4().hex,
             "organization_name": org_name,
             "display_name": "Test User",
         },
@@ -566,7 +566,7 @@ async def test_submission_items_are_not_visible_across_organizations():
             "/auth/register",
             json={
                 "email": "sub-api-outsider@example.com",
-                "password": "hunter2",
+                "password": uuid.uuid4().hex,
                 "organization_name": "Sub API Outsider Org",
                 "display_name": "Test User",
             },

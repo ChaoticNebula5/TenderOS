@@ -13,7 +13,6 @@ const OLD_SCREENS = [
   "EmployeeProfile.tsx",
   "GraphExplorer.tsx",
   "KnowledgeSelections.tsx",
-  "Login.tsx",
   "ProposalWorkspace.tsx",
   "Readiness.tsx",
   "RedteamFindings.tsx",

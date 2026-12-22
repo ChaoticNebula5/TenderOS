@@ -10,21 +10,21 @@ export function RequireAuth({ children }: { children: ReactNode }) {
     return <p>Loading...</p>;
   }
   if (meResponse === null) {
-    // Carries the path this redirect interrupted so Login.tsx can send the
-    // user back to it once authenticated, instead of always landing on "/" -
+    // Carries the path this redirect interrupted so the sign-in page can send
+    // the user back to it once authenticated, instead of always landing on "/" -
     // see KNOWN_LIMITATIONS.md, "[B16, owner B17] Login.tsx's 'already
     // logged in' guard drops the user's original destination." pathname +
-    // search + hash (not the full Location object) - Login.tsx only ever
+    // search + hash (not the full Location object) - that page only ever
     // needs somewhere to navigate back to, not the rest of history state,
     // but that "somewhere" must include the fragment too: a protected URL
     // opened with one (e.g. a deep link to a specific section) otherwise
-    // loses it silently across the login round-trip.
+    // loses it silently across the sign-in.
     //
     // Not after a deliberate log out (plan item 39): the next person to sign
     // in may not be this one, and this page may not be theirs.
     return (
       <Navigate
-        to="/login"
+        to="/sign-in"
         state={
           loggedOut ? undefined : { from: location.pathname + location.search + location.hash }
         }

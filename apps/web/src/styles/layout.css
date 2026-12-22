@@ -22,8 +22,8 @@
 }
 
 /* The page gutter batch 1 deliberately left out (index.css zeroes body
-   margin). Login and the pages inside a bid use it, so content never sits
-   flush against the viewport edge. */
+   margin). The pages inside a bid use it, so content never sits flush
+   against the viewport edge. */
 .page {
   max-width: var(--width-table);
   margin: 0 auto;

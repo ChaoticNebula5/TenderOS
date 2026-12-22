@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -9,12 +9,12 @@ import { AuthProvider } from "../auth/AuthContext";
 import { RequireAuth } from "../auth/RequireAuth";
 import { person } from "../auth/testPeople";
 import { expectBusy } from "../components/ui/testBusy";
-import { Login } from "../routes/Login";
+import { SignInScreens } from "../signin/SignInScreens";
 import { AppShell } from "./AppShell";
 
 // Plan item 39: signing out, end to end inside the browser. The real
-// AuthProvider, client, RequireAuth, shell and Login, with only fetch stubbed,
-// so these fail if any link between the click and the login screen breaks.
+// AuthProvider, client, RequireAuth, shell and sign-in page, with only fetch
+// stubbed, so these fail if any link between the click and that page breaks.
 // AccountMenu.test.tsx covers the menu Sign out is in.
 //
 // Plan item 34, option 2: the refresh token is an HttpOnly cookie, so the
@@ -34,7 +34,7 @@ let calls: Call[];
 let answerLogout: (init?: RequestInit) => Response | Promise<Response>;
 // When true, /auth/me and /auth/refresh answer 401: the session has expired.
 // /auth/refresh answers 401 in every test here: no test needs a refresh to
-// work, and one that sent one by mistake would land on login and fail.
+// work, and one that sent one by mistake would land on /sign-in and fail.
 let sessionExpired: boolean;
 
 function json(status: number, body: unknown): Response {
@@ -109,8 +109,9 @@ function renderSignedInAt(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <AuthProvider>
+        <SignInScreens />
         <Routes>
-          <Route path="/login" element={<Login />} />
+          <Route path="/sign-in" element={null} />
           <Route
             element={
               <RequireAuth>
@@ -144,20 +145,23 @@ async function signOut(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Sign out" }));
 }
 
+// On either view of the sign-in page: a person who signed in through the form
+// before is greeted by name.
+const signInForm = () => screen.findByLabelText("Password");
+
 async function expectOnLoginSignedOut() {
-  expect(await screen.findByRole("heading", { name: "TenderOS" })).toBeInTheDocument();
-  expect(screen.getByTestId("path")).toHaveTextContent("/login");
+  expect(await signInForm()).toBeInTheDocument();
+  expect(screen.getByTestId("path")).toHaveTextContent("/sign-in");
   expect(screen.queryByRole("button", { name: ACCOUNT })).toBeNull();
   expect(screen.queryByText("Pat Person")).toBeNull();
   expect(getAccessToken()).toBeNull();
 }
 
 async function logInThroughTheForm(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(screen.getByLabelText("Email"), "person@example.com");
+  const email = screen.queryByLabelText("Email");
+  if (email) await user.type(email, "person@example.com");
   await user.type(screen.getByLabelText("Password"), "a-password");
-  // Two buttons say "Log in": the mode switch, and this one, the form's submit.
-  const form = screen.getByLabelText("Email").closest("form")!;
-  await user.click(within(form).getByRole("button", { name: "Log in" }));
+  await user.click(screen.getByRole("button", { name: "Sign in" }));
 }
 
 describe("Sign out in the account menu", () => {
@@ -237,7 +241,7 @@ describe("Sign out in the account menu", () => {
     await signOut(user);
     expectBusy(await screen.findByRole("button", { name: "Signing out..." }));
 
-    await waitFor(() => expect(screen.getByTestId("path")).toHaveTextContent("/login"), {
+    await waitFor(() => expect(screen.getByTestId("path")).toHaveTextContent("/sign-in"), {
       timeout: 7_000,
     });
     await expectOnLoginSignedOut();
@@ -267,9 +271,9 @@ describe("Sign out in the account menu", () => {
     // The screen's next poll, with storage already empty.
     await user.click(screen.getByRole("button", { name: "make a request" }));
 
-    // On login while the call is still out, and nothing tried to refresh.
-    expect(await screen.findByRole("heading", { name: "TenderOS" })).toBeInTheDocument();
-    expect(screen.getByTestId("path")).toHaveTextContent("/login");
+    // On /sign-in while the call is still out, and nothing tried to refresh.
+    expect(await signInForm()).toBeInTheDocument();
+    expect(screen.getByTestId("path")).toHaveTextContent("/sign-in");
     expect(callsTo("/auth/refresh")).toHaveLength(0);
 
     answer(new Response(null, { status: 204 }));
@@ -290,7 +294,7 @@ describe("Sign out in the account menu", () => {
     renderSignedInAt("/tenders/t1");
     await signOut(user);
     await user.click(await screen.findByRole("button", { name: "make a request" }));
-    await screen.findByRole("heading", { name: "TenderOS" });
+    await signInForm();
 
     await logInThroughTheForm(user);
     expect(callsTo("/auth/login")).toHaveLength(0);
@@ -330,8 +334,8 @@ describe("Sign out in the account menu", () => {
       await user.click(await screen.findByRole("link", { name: "open the tender" }));
       sessionExpired = true;
       await user.click(await screen.findByRole("button", { name: "make a request" }));
-      expect(await screen.findByRole("heading", { name: "TenderOS" })).toBeInTheDocument();
-      expect(screen.getByTestId("path")).toHaveTextContent("/login");
+      expect(await signInForm()).toBeInTheDocument();
+      expect(screen.getByTestId("path")).toHaveTextContent("/sign-in");
       sessionExpired = false;
 
       await logInThroughTheForm(user);
@@ -385,7 +389,7 @@ describe("Sign out in the account menu", () => {
 
       renderSignedInAt("/tenders/t1");
 
-      expect(await screen.findByRole("heading", { name: "TenderOS" })).toBeInTheDocument();
+      expect(await signInForm()).toBeInTheDocument();
       await waitFor(() => expect(callsTo("/auth/logout")).toHaveLength(1));
       // No session was looked up or restored.
       expect(callsTo("/auth/me")).toHaveLength(0);

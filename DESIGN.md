@@ -181,7 +181,10 @@ rebuilt.
 2. **News that matters is never small grey text.** It has its state pill and
    a whole sentence in `--ink`.
 3. **A screen that is the person's own speaks to them by name.** Home and
-   First time do now.
+   First time do, and the sign-in page for a person this browser remembers.
+   Beside its form is the one thing they are here for, a bid that goes out
+   under their own name: a letter of bid with their organisation at its head
+   and their name under its signature line (Screen patterns).
 4. **The band marks words in two places only:** what needs the person, in
    Home's title, and the cited line on the landing page. Every other screen
    shows importance by size, order and state colours (Emphasis).
@@ -206,10 +209,10 @@ matches anything fails. **Review** is a person: no test can see it.
 
 | Tell | Here | Checked by |
 |---|---|---|
-| Purple, indigo or neon | None. Every colour is a token, and each has a role | Review |
+| Purple, indigo or neon | None. Every colour is a token, and each has a role. One exception: the violet of the seal on the sign-in letter (`--paper-seal`) | Review |
 | A decorative gradient; text filled with one | None. The landing page's three fades keep text readable over the documents | Test |
 | A glow, a blurred blob, frosted glass | None. State is a ring, a fill or a word | Test |
-| A soft shadow on a box that lies on the page | None. A shadow means "this lies over the page" (Elevation and shape) | Test |
+| A soft shadow on a box that lies on the page | None. A shadow means "this lies over the page" (Elevation and shape). One exception: the sign-in letter's sheet | Test |
 | A card round everything, a card in a card | A card is for one thing acted on as a whole (Card) | Review |
 | A coloured stripe down one side of a box | None | Test |
 | Pure black or white | None, but for a shadow and the shade behind the open drawer | Test |
@@ -217,10 +220,10 @@ matches anything fails. **Review** is a person: no test can see it.
 | Emoji and sparkle icons | None | Test |
 | An icon above every heading | None. An icon is in a button, a notice or a state | Review |
 | One radius and one space for everything | A radius for each kind of box; more space between two things than inside one | Review |
-| Inter or Roboto; a mono face "for code" | Archivo and Newsreader, and nothing else | Review |
+| Inter or Roboto; a mono face "for code" | Archivo and Newsreader, and nothing else. One exception: the signature on the sign-in letter (Typography) | Review |
 | A heading with one word italic or in colour | One face, one colour, no italic anywhere. Two headings mark words, each in the band a cited line has: Home's, what needs the person; the landing page's first, what names a citation (Emphasis) | Test |
 | A large thin serif for a calm, edited look | The serif is never under 400, and a title is 32px at most in the app, 42px for the two that greet a person (Title steps), and 48px on the landing page | Test for the weight and where the serif is, review for the size |
-| Tracked capitals, a small label above a heading | No capitals and no tracking; the heading stands alone | Test for the type, review for the label |
+| Tracked capitals, a small label above a heading | No capitals and no tracking; the heading stands alone. One exception: the two rubber stamps on the sign-in letter, "SIGNATURE DIFFERS" and the organisation's name round the seal's ring, in capitals in the text itself and not tracked | Test for the type, review for the label |
 | Text too small to read | 12px is the smallest. The documents in the landing page's world are pictures of pages, and what a reader needs from them is in the text too | Review |
 | A centred hero over three cards; a row of big numbers; a pill above the headline | None. The landing page's first screen is a sentence, what the product does, and one button | Review |
 | Numbered sections | Only a true order has numbers: a proposal's sections, a bid's phases, first steps | Review |
@@ -314,6 +317,12 @@ an evidence slip.
 | `--paper-amber` | `#7A4E1C` | Amber text on paper |
 | `--paper-slate` | `#3E6167` | Slate text on paper |
 | `--paper-alarm` | `#9E3B2B` | Alarm text on paper |
+| `--paper-pen` | `#1F2D5C` | The signature on the sign-in letter, and nothing else |
+| `--paper-seal` | `#4B3F8A` | The seal on the sign-in letter, and nothing else |
+
+The pen and the seal are the inks of two real things, a fountain pen and an
+office's rubber seal, which in India is violet. They measure 12.28 and 8.20
+on paper, and the seal 6.35 at the 90% it is drawn at (measured).
 
 The landing page has a paper of its own, `#F2EADA`, flat like the app's and a
 little warmer and darker. There the documents are a picture beside the text;
@@ -336,7 +345,11 @@ kind are never shown as-is; the one shared map turns them into words
 (Label map).
 
 **The Paper Rule.** Paper shows source material only: the tender's words,
-an evidence excerpt. TenderOS's own text never sits on paper.
+an evidence excerpt. TenderOS's own text never sits on paper. **One
+exception:** the letter of bid on the sign-in pages. It is a picture of the
+document a bidder signs, made up but for the person's own name and
+organisation, and it is hidden from a screen reader because it says nothing
+the form does not.
 
 ### Status mapping
 
@@ -430,6 +443,11 @@ word tells them apart.
 Sans Tamil, then system-ui. Text, labels, buttons, pills, fields and tables.
 **Titles and documents** (`--font-serif`): Newsreader, then Noto Sans
 Devanagari and Noto Sans Tamil, then Georgia, "Times New Roman", serif.
+**One signature:** Mrs Saint Delafield, a handwriting face, for the one line
+that signs the sign-in letter and nowhere else. It has no token, so nothing
+else can ask for it. It can write ASCII and the letters of Latin-1; a name
+with any other character, a Devanagari or Tamil one among them, is signed
+upright in the interface face, as a whole (`signin/signatureFont.ts`).
 
 ### The serif
 
@@ -605,7 +623,7 @@ like the words around it unless it is given one.
 
 - Self-hosted woff2 in `apps/web/public/fonts/`, declared by `@font-face`
   rules in `tokens.css`, `font-display: swap`. Each file is a Google Fonts
-  file, unmodified and renamed only. All four families are SIL Open Font
+  file, unmodified and renamed only. All five families are SIL Open Font
   License; each OFL text ships next to the files. No runtime request to a
   font host, and no font package.
 - **Loaded:** Archivo 400 to 700; Newsreader 400 to 500, upright only, so no
@@ -617,7 +635,16 @@ like the words around it unless it is given one.
 - **What a page fetches:** `archivo-latin.woff2` (34,928 bytes), which
   `index.html` preloads, and `newsreader-latin.woff2` (132,000) for its title;
   a Hindi or Tamil word adds its Noto file. A browser keeps them, so only the
-  first page pays. `e2e/fonts.spec.ts` checks Login's list and the Noto files.
+  first page pays. From 760px wide the sign-in page also fetches
+  `newsreader-latin-ext.woff2` (86,608), which holds the ₹ of its letter's
+  price. `e2e/fonts.spec.ts` checks the sign-in page's list at 1440px and
+  380px, and the Noto files.
+- **The signature's file** (`mrs-saint-delafield-latin.woff2`, 18,812 bytes,
+  weight 400) is not fetched with the page: no text uses the face until a
+  letter is signed. The sign-in form asks for it when a person starts on it,
+  and again when it is sent, for a form a password manager filled, and only
+  where a letter can be signed. If it has not come by then, the name
+  is written upright. `e2e/sign-in.spec.ts` checks when it comes.
 - The landing page takes the same two families from Google, Newsreader at 400
   only.
 - `styles/fonts.test.ts` checks that every rule's file exists, every file
@@ -649,8 +676,9 @@ for nothing else. It is never italic and never under 400.
 - **Space around a page** (built): `--page-top` 36px above the title, 56px
   on Home (`--page-top-home`), and `--page-bottom` 96px below.
 - **Gutters:** `--page-gutter`, 3% of the window and never less than 16px,
-  for the header and every signed-in page. Login keeps 16px, and 24px from
-  600px up (`--gutter`, `--gutter-wide`), until it is rebuilt.
+  for the header and every signed-in page. The sign-in pages, which have no
+  header, set their own: 24px round the form, and from 760px 4% of the window,
+  between 24px and 64px, round the form and the letter.
 - **Breakpoints:** the new screens change layout at **760px**, and a review
   page also at **1240px**, from where its rail stands beside the work. A
   media query cannot read a custom property, so these are documented
@@ -689,8 +717,10 @@ line: a card and the open queue row have `--rule`, paper has `--paper-line`.
 **A shadow means one thing: this lies over the page.** Two things do, the
 account menu's panel and the trace drawer, and both use `--shadow`. On the
 landing page the documents that turn, overlap and can be thrown have one
-too, and a deeper one while held. Nothing else has a shadow. No glow, no
-gradient, no blur.
+too, and a deeper one while held. **One exception:** the sheet of the sign-in
+letter has `--shadow`. It is a picture of a sheet of paper lying on a desk,
+and without it the sheet and the one under it read as two flat boxes. Nothing
+else has a shadow. No glow, no gradient, no blur.
 
 **Radii:** 4px paper and evidence slip, 6px nav item, 7px button and
 segment, 9px field and decision option, 10px queue row, card and the account
@@ -794,6 +824,17 @@ text says the rest. Measured, light / dark:
 | Its line, against the fill | 3.33 / 3.44 | 3.23 / 3.35 |
 | Its line, against the page | 3.14 / 3.45 | 3.14 / 3.45 |
 | The focus ring, in a card and on the page | 6.17 / 7.67 and 4.97 / 8.18 | |
+
+**A password** (`PasswordField`) is a text box with a text button, "Show" or
+"Hide", at its far end. The button is outside the label, so the field is
+called "Password" and the button "Show", described by the label. A mouse
+press on it leaves the caret where it is. The password is hidden again when
+focus leaves the field and its button, and when the form is sent; the caller
+holds that state. A new password's help line counts as it is typed: "At least
+15 characters. A short sentence is easiest to remember.", then "4 more
+characters.", then "Long enough." The browser's own reveal button is turned off.
+Shown, it is a text field, so spelling checks, correction and automatic
+capitals are turned off on it: a phone would otherwise change a passphrase.
 
 A list's label is kept out of sight (`hideLabel`) only where its place on the
 page says what it is, as the role in a person's row does. It is still the
@@ -1067,6 +1108,10 @@ default: `alert` for an error that appears after an action, `status` for
 anything else that appears while the page is open. A notice that was there
 when the page loaded is neither.
 
+A form puts what is wrong with one field beside that field, and keeps the
+notice above its button for what no field can put right: a password that
+does not match, a rate limit, an outage.
+
 ### Confirm
 
 **Built** (`components/ui/Confirm.tsx`): "are you sure", asked in the page,
@@ -1195,7 +1240,7 @@ below. It is in the flow, and scrolls away with the header.
 - **Files go one at a time,** in the order given, across the tab. Leaving
   the page while one is on its way asks first. When the session ends (sign
   out, someone else signing in, a refresh refused), every file stops, and the
-  login page names those that did not arrive.
+  sign-in page names those that did not arrive.
 
 Bars move with no transition.
 
@@ -1270,6 +1315,87 @@ The new screens' patterns are written here as each screen is built.
   again, says how it ended next to what was changed, and moves focus if the
   control that had it is gone. When no answer comes, the list read again says
   whether the change was made.
+
+**Sign in and sign up** (built, `signin/SignInScreen.tsx`, at `/sign-in` and
+`/sign-up`; the old `/login` goes to `/sign-in` with its query, its fragment
+and the page that was asked for). Outside the shell: the form on a
+full-height `--surface` panel at the right, in a 360px column
+(`--width-auth`), and from 760px a letter of bid on the page's ground at the
+left. Under 760px there is the form alone.
+
+- **Three views.** *Coming back:* this browser remembers who signed in last,
+  so the title greets them as Home does ("Good morning, Asha."), their email
+  stands under it with "Not you?", and only the password is asked for. *New
+  device:* "Sign in", with an email and a password. *First time:* "Create
+  your organisation", with the organisation's name, the person's name, a work
+  email and a new password.
+- **The letter** is a picture, hidden from a screen reader, of what a bidder
+  signs: the organisation at its head, a line with the work email's domain,
+  today's date in IST, one made-up price that is the same for everyone, the
+  signature line with the person's name under it, and a place for the seal.
+  What is not known is a dotted line. Coming back fills it from what the
+  browser remembers; First time fills it as the form is filled; a new device
+  leaves it blank until the account has been read. It is on paper in both
+  themes, takes only paper tokens, and its sizes are shares of its own width,
+  so it shrinks as one thing. No text in it is under 12px; the sheet grows
+  taller instead, and still fits a window 760px wide and 800px high (558px
+  with the longest names, measured).
+- **No name is ever taken from an email address.** An email gives the line
+  with its domain and nothing else, and not for a public mail host such as
+  gmail.com, nor while what is typed is the start of one ("gmail.co"). A
+  display name that is exactly the part of the email before the
+  "@" was written by a migration, not by a person, so the letter is not
+  signed with it and the greeting has no name. Two cases count as a person's
+  own: the name typed at sign-up, and a name this browser already remembers
+  for that email.
+- **What the browser remembers** is a display name, an email and an
+  organisation's name, in `localStorage`: never a token, a bid or a price. It
+  is written once a sign-in or sign-up has been accepted and the account read,
+  and it follows a changed name or organisation while the person is signed
+  in. Signing out keeps it, "Not you?" clears it, and the next person to sign
+  in replaces it. A tab that was signed out because somebody else signed in
+  does not use it. Storage that is missing or throws means nobody is
+  remembered.
+- **While the password is typed** the price is covered by a bar in the
+  words' own ink, and seen through it while the password is shown.
+- **A password that does not match** says so above the button and stamps the
+  letter "SIGNATURE DIFFERS", clear of every word, until the next key. A rate
+  limit or an outage is said above the button with no stamp. What is wrong
+  with one field is beside it, and focus goes to the first. An email that
+  already has an account offers "Sign in instead", which takes that email to
+  the sign-in page in the router's state: not in the address, and never the
+  password. The person this browser remembers is greeted there only when the
+  email is theirs, capitals ignored; anybody else is asked for by the email
+  they typed. "Not you?" does nothing while a password is on its way.
+- **Once the password is accepted** the address changes at once and the page
+  asked for loads. Over it the letter is signed, then sealed, then leaves, in
+  1.9 seconds (`signin/ceremony.ts`), one thing after the other so that
+  nothing shows through anything else: the name is written from 0.1 to 0.8
+  seconds, across the name's own width, the seal lands by 0.95, the letter
+  goes up and out of the window from 1.32 to 1.68, the form goes from 1.46 to
+  1.66, and the ground goes last, from 1.68. From the moment the address
+  changes the sign-in layer is
+  inert and hidden from a screen reader, and it stands before the page in the
+  document, so focus and Tab meet only the page. Any key or a click ends it:
+  the key still does its work on the page, the click does not. A person who
+  asked for less motion, and one on a window under 760px, goes straight to
+  the page.
+- **The seal** has the organisation's name round its ring, in capitals as an
+  office seal has it, and two initials in the middle. "Private Limited",
+  "Pvt. Ltd.", "(P) Ltd.", "Limited", "Ltd." and "LLP" at the end of a name
+  are never counted in the initials, and are left off the ring only when the
+  whole name does not fit: "Konark Infra Systems Private Limited" is KONARK
+  INFRA SYSTEMS round KS. A name still too long is cut at a whole word. A
+  name in
+  Devanagari, Bengali or Gurmukhi leaves the ring plain, because on a curve
+  each letter turns alone and the line they hang from breaks.
+- **When the account cannot be read** after the password was accepted, the
+  form gives way to "You are signed in, but TenderOS could not load your
+  account." and "Try again", which asks for no password.
+- **There is no "Forgot password?"**, because there is no reset yet
+  (KNOWN_LIMITATIONS.md). The page keeps the sentence for a tab signed out
+  because somebody else signed in, and the names of files that did not
+  arrive.
 
 **Organisation** (built, `routes/Organisation.tsx`): the name, how many
 people and who may change them; a row for each person; adding someone, for an
@@ -1434,7 +1560,15 @@ Today's screens keep their patterns until rebuilt:
   `@media (prefers-reduced-motion: no-preference)`; under `reduce`, changes
   are instant. Durations: `--dur-fast` 120ms, `--dur-base` 180ms,
   `--dur-panel` 240ms; ease-out only; no page-load sequences in the app. The
-  landing page has one: its heading's band (Emphasis).
+  landing page has one: its heading's band (Emphasis). **One exception in the
+  app:** the sign-in letter moves. Its price is covered over 360ms, the stamp
+  lands in 160ms, and once the password is accepted the name is signed, the
+  seal lands and the letter leaves, 1.9 seconds in all and never 2.3 (Screen
+  patterns). Two of its curves are not ease-out: the name is written on one
+  that starts and ends slowly, as a hand does, and the letter speeds up as it
+  leaves, the one ease-in, because it is going out of the window and not
+  arriving in it. It follows something the person did, holds back nothing,
+  ends at a key or a click, and is not shown at all under `reduce`.
 - **Live regions:** processing updates are announced politely; errors keep
   `role="alert"`. The shell has one status region for results that have no
   region of their own; a component speaks through `useAnnounce()`
@@ -1475,6 +1609,9 @@ For everything a person reads, in the app and on the landing page.
   data is made up, the footer says so, and a count in the text is read from
   the same list the page draws.
 - **A button says what it does,** and the same one is not on a page twice.
+- **A person signs in and signs out.** Not "log in", "login" or "log out",
+  anywhere a person reads. The two pages are "Sign in" and "Create your
+  organisation".
 - **A middle dot stands between separate facts** on one line of details, such
   as a file, a page and a date ("R-012 · p. 67"). Inside a sentence it is a
   comma or two sentences.
@@ -1553,7 +1690,10 @@ or a dot inside a sentence. A person reads for those.
   icons are authored inline SVG, not an icon package).
 - No behaviour change smuggled into a visual change: a bug found while
   restyling a screen is recorded, not fixed in the same diff.
-- No orchestrated page-load animation, no decorative motion.
+- No orchestrated page-load animation, no decorative motion. The sign-in
+  letter is the one thing that moves (Accessibility).
+- No name taken from an email address, for a person or an organisation.
+- No "Forgot password?" link while there is no way to reset one.
 
 ## In transition
 
@@ -1704,6 +1844,22 @@ in force are restated here with their numbers, because code cites them.
     canvas still holds for layout and behaviour. The cost is a canvas that no
     longer shows the type that is built, and 132,000 bytes of Newsreader on
     the first page.
+32. **The sign-in page shows a letter of bid, and it is the one place with
+    exceptions to the rules.** A person signs in to send a bid under their
+    own name, so the page shows that letter, with their organisation and
+    their name on it, and signs it when the password is accepted. It is a
+    picture of a real object, and it is drawn as one: on paper though the
+    words are TenderOS's (The Paper Rule), with one shadow under the sheet
+    (Elevation and shape), a signature in a handwriting face (Typography), a
+    seal in the violet an office seal has (Paper), a refusal and the seal's
+    ring stamped in capitals, and motion as it is signed, with the one
+    ease-in as the letter leaves (Accessibility). Each exception is
+    written where its rule is, and holds for the letter alone. What the
+    prototype had and the build does not: a title larger than 32px, a letter
+    that tilts with the pointer, a seal and a stamp that overshoot as they
+    land, and text under 12px. The cost is 18,812 bytes for the signature's
+    face, fetched only when a person starts on the form or sends it, 86,608
+    for the ₹ on a wide window, and 1.9 seconds that a key or a click ends.
 
 ## History
 

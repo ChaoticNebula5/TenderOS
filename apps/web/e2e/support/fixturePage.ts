@@ -5,7 +5,7 @@ import type { Page } from "@playwright/test";
 // request itself, on the app's own address, so nothing here reaches nginx or
 // ships with the app.
 //
-// The page gets the app's real Content Security Policy, read from /login, so
+// The page gets the app's real Content Security Policy, read from /sign-in, so
 // its styles and script have to be files, as in the app.
 
 const FOLDER = "/__harness__";
@@ -14,9 +14,9 @@ const FOLDER = "/__harness__";
 // report-uri is left out: CI fails a run whose proxy log holds any request to
 // /csp-report, and one proof breaks the policy on purpose.
 export async function appPolicy(page: Page): Promise<string> {
-  const login = await page.request.get("/login");
-  const policy = login.headers()["content-security-policy"];
-  if (!policy) throw new Error("/login has no Content-Security-Policy: is this the nginx build?");
+  const signIn = await page.request.get("/sign-in");
+  const policy = signIn.headers()["content-security-policy"];
+  if (!policy) throw new Error("/sign-in has no Content-Security-Policy: is this the nginx build?");
   return policy.replace(/;\s*report-uri[^;]*/, "");
 }
 

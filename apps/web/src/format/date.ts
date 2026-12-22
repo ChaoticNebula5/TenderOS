@@ -83,6 +83,12 @@ export function formatDayOf(
   return date === null ? PLACEHOLDER : istDayText(date, now);
 }
 
+/** Today's date in IST as a letter carries it, always with its year: "22 Dec 2026". */
+export function formatLetterDate(now: Date = new Date()): string {
+  const ist = inIst(now);
+  return `${ist.getUTCDate()} ${MONTHS[ist.getUTCMonth()]} ${ist.getUTCFullYear()}`;
+}
+
 /**
  * A bid's due date, from submission_due_at and due_time_set. A due date given
  * without a time is stored as the last second of its IST day, an hour nobody

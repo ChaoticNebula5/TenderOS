@@ -165,7 +165,7 @@ const RATE_LIMIT_RECOVERY_WAIT_MS = 65_000;
 // failure": a single 429 on /auth/me - confirmed reachable at this spec's
 // own real request volume even after throttling every poll below to a 2s
 // reload floor (rate_limit_middleware.py's global ceiling, B15) -
-// permanently strands the browser on "/" or "/login", with nothing in the
+// permanently strands the browser on "/" or "/sign-in", with nothing in the
 // app itself able to recover. Every reloadAndSettle(page) call that sits
 // inside a poll below goes through this wrapper instead, so a bounce gets
 // detected and manually re-navigated past, loudly, rather than silently
@@ -191,12 +191,12 @@ const RATE_LIMIT_RECOVERY_WAIT_MS = 65_000;
 // out incomplete.
 //
 // B17 Phase 0: the bare count above conflated two different things - a
-// real /login landing (the destination-loss symptom this instrument exists
+// real /sign-in landing (the destination-loss symptom this instrument exists
 // to measure) and any other route mismatch (e.g. a poll that reloads while
 // the page is on a different screen than the one it names - run 4's only
 // "bounce" was exactly that: on /redteam, expected /compliance). Each
 // recovery now records the URL the page actually landed on, and the
-// attachment reports /login landings separately. Only loginLandings is
+// attachment reports /sign-in landings separately. Only loginLandings is
 // evidence on the destination-preservation fix.
 type RouteBounceRecovery = { expectedPath: string; landedUrl: string; loginLanding: boolean };
 const routeBounceRecoveries: RouteBounceRecovery[] = [];
@@ -219,7 +219,7 @@ async function reloadAndSettleOnRoute(page: Page, expectedPath: string): Promise
     routeBounceRecoveries.push({
       expectedPath,
       landedUrl,
-      loginLanding: new URL(landedUrl).pathname === "/login",
+      loginLanding: new URL(landedUrl).pathname === "/sign-in",
     });
     await page.waitForTimeout(RATE_LIMIT_RECOVERY_WAIT_MS);
     await page.goto(expectedPath);
@@ -334,17 +334,12 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
   // (auth_service.register), same as every other live check this
   // project has done.
   const email = `e2e-${uniqueSuffix()}@example.com`;
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Create organization" }).click();
-  await page.getByLabel("Email").fill(email);
+  await page.goto("/sign-up");
+  await page.getByLabel("Organisation name").fill(`E2E Org ${uniqueSuffix()}`);
+  await page.getByLabel("Your name").fill("E2E Person");
+  await page.getByLabel("Work email").fill(email);
   await page.getByLabel("Password").fill(TEST_USER_PHRASE);
-  await page.getByLabel("Organization name").fill(`E2E Org ${uniqueSuffix()}`);
-  // PR 48: a display name is required at sign-up (decision 3).
-  await page.getByLabel("Your display name").fill("E2E Person");
-  // The mode-switch button and the form's own submit button carry
-  // identical text ("Create organization") once in register mode - the
-  // submit button is the one inside <form>.
-  await page.locator("form").getByRole("button", { name: "Create organization" }).click();
+  await page.getByRole("button", { name: "Create organisation" }).click();
   await expect(page).toHaveURL("/");
 
   // 0b. Import all 4 distinct-candidate resumes the fixture provides
@@ -578,8 +573,8 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
   }
 
   // ------------------------------------------------------------------
-  // 1. Login - already done above (register IS the first login for a
-  // fresh org; Part J's step 1 covers both per Login.tsx's own design).
+  // 1. Sign in - already done above (signing up signs the person in too, so
+  // it covers this step).
   // 2. Create bid
   // ------------------------------------------------------------------
   const tenderName = `E2E Tender ${uniqueSuffix()}`;

@@ -1,3 +1,5 @@
+import uuid
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 from tenderos_api.main import app
@@ -23,7 +25,7 @@ async def test_cross_organization_tender_access_is_rejected():
             "/auth/register",
             json={
                 "email": "cross-admin@example.com",
-                "password": "hunter2",
+                "password": uuid.uuid4().hex,
                 "organization_name": "Cross Org A",
                 "display_name": "Test User",
             },
@@ -45,7 +47,7 @@ async def test_cross_organization_tender_access_is_rejected():
             "/auth/register",
             json={
                 "email": "outsider@example.com",
-                "password": "hunter2",
+                "password": uuid.uuid4().hex,
                 "organization_name": "Cross Org B",
                 "display_name": "Test User",
             },
@@ -66,7 +68,7 @@ async def test_member_of_the_organization_can_access_its_tender():
             "/auth/register",
             json={
                 "email": "member-admin@example.com",
-                "password": "hunter2",
+                "password": uuid.uuid4().hex,
                 "organization_name": "Member Org",
                 "display_name": "Test User",
             },

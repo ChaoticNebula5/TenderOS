@@ -638,7 +638,7 @@ test("CSP: a violation nobody asked about fails the test", async ({ page }) => {
 });
 
 test("theme: a theme stored in the browser is refused, not checked twice", async ({ page }) => {
-  await page.goto("/login");
+  await page.goto("/sign-in");
   await page.evaluate(() => localStorage.setItem("tenderos.theme", "light"));
   await page.reload();
 
@@ -646,22 +646,23 @@ test("theme: a theme stored in the browser is refused, not checked twice", async
   await expect(setTheme(page, "dark")).rejects.toThrow('The page is in "light", not dark');
 });
 
-test("a whole state: Login broken in every way is reported in every way", async ({
+test("a whole state: a sign-in page broken in every way is reported in every way", async ({
   page,
   trap,
 }) => {
-  // The violation comes first, on a test page: one on the real Login would be
+  // The violation comes first, on a test page: one on the real page would be
   // reported to nginx, and CI fails a run whose log holds a report.
   await openFixture(page, { body: '<main><p style="color: red">x</p></main>' });
   await settle(page);
 
-  const [screen, state] = findState("login", "log-in");
+  const [screen, state] = findState("sign-in", "new-device");
   await page.goto(screen.path);
   await expect(page.getByRole("heading", { name: screen.heading })).toBeVisible();
   await page.evaluate(() => {
     const wide = document.createElement("div");
     wide.textContent = "Wide";
-    wide.style.width = "900px";
+    // Too wide for a phone, and not for the form's side of a wide window.
+    wide.style.width = "420px";
     document.querySelector("main")!.append(document.createElement("input"), wide);
     wide.animate([{ opacity: 0.9 }, { opacity: 1 }], 60);
   });
@@ -683,10 +684,10 @@ test("a whole state: Login broken in every way is reported in every way", async 
 });
 
 test("a state is refused from a spec the registry does not name", async ({ page, trap }) => {
-  await expect(checkState(page, trap, "login", "log-in")).rejects.toThrow(
+  await expect(checkState(page, trap, "sign-in", "new-device")).rejects.toThrow(
     "The registry says harness.spec.ts checks this state, not harness-proofs.spec.ts.",
   );
-  await expect(checkState(page, trap, "login", "nowhere")).rejects.toThrow('No state "nowhere"');
+  await expect(checkState(page, trap, "sign-in", "nowhere")).rejects.toThrow('No state "nowhere"');
 });
 
 test("people: a second person joins with a role, and an unknown one is refused", async ({

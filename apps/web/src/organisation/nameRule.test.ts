@@ -46,6 +46,12 @@ describe("what a name may hold", () => {
     expect(checkName(raw)).toEqual({ error: "Enter your name." });
   });
 
+  it("is asked for in the caller's own words", () => {
+    expect(checkName(" ", "Enter your organisation name.")).toEqual({
+      error: "Enter your organisation name.",
+    });
+  });
+
   it.each([0x09, 0x0a, 0x07, 0x2028, 0x2029])("is no control character: %i", (code) => {
     expect(checkName(`Asha${String.fromCharCode(code)}Rao`)).toEqual({
       error: "Take out the tab or line break.",

@@ -6,7 +6,7 @@ import { createContext, useContext } from "react";
 
 export type Announce = (message: string) => void;
 
-// Outside the shell (Login, a screen's own test) nothing is said.
+// Outside the shell (the sign-in pages, a screen's own test) nothing is said.
 export const AnnounceContext = createContext<Announce>(() => {});
 
 export function useAnnounce(): Announce {

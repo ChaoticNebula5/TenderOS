@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 from tenderos_backend.core.enums import Role
+from tenderos_backend.core.password_rule import InvalidNewPasswordError, check_new_password
 from tenderos_backend.db.models.user import User
 from tenderos_backend.domain.policies.rbac import actions_for
 from tenderos_backend.domain.services import auth_service
@@ -10,6 +11,7 @@ from tenderos_api.errors import (
     EmailAlreadyRegisteredError,
     InvalidCredentialsError,
     InvalidTokenError,
+    PasswordRefusedError,
     error_response,
 )
 from tenderos_api.schemas.auth import (
@@ -42,6 +44,15 @@ _WEB_CLIENT_ONLY = [Depends(require_web_client)]
     "/register", response_model=RegisterResponse, status_code=201, dependencies=_WEB_CLIENT_ONLY
 )
 async def register(body: RegisterRequest, response: Response) -> RegisterResponse:
+    # Here and not in the request schema: a schema's 422 repeats the value it
+    # refused, and this one is a password. Not in auth_service either: sign-up
+    # is the only public way to make an account, and tests and scripts make
+    # theirs through the service.
+    try:
+        check_new_password(body.password)
+    except InvalidNewPasswordError as exc:
+        raise PasswordRefusedError(str(exc)) from None
+
     try:
         result = await auth_service.register(
             email=body.email,
