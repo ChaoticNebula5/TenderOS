@@ -362,7 +362,7 @@ for (const { width, height, name, organisation } of [
   { width: 1440, height: 900, name: "Asha Rao", organisation: ORGANIZATION },
   { width: 1366, height: 600, name: LONG_NAME, organisation: LONG_ORGANISATION },
 ]) {
-  test(`the name is written over its own width, and the letter is gone before the form is, ${width} by ${height}`, async ({
+  test(`the name is written over its own width, and the form and the letter are gone before the ground goes, ${width} by ${height}`, async ({
     page,
   }) => {
     const other = await page.context().browser()!.newContext();

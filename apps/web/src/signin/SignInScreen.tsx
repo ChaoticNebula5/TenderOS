@@ -90,7 +90,11 @@ export function SignInScreen({ page, leaving, onLeaving }: SignInScreenProps) {
   // What the links between the two pages take along: the page asked for.
   const onward = { from };
   const signUp = page === "sign-up";
-  const carried = !signUp && typeof arrived?.email === "string" ? arrived.email : null;
+  // Read once: as the letter leaves, the address is another page's already, and
+  // its state has no email.
+  const [carried] = useState(() =>
+    !signUp && typeof arrived?.email === "string" ? arrived.email : null,
+  );
 
   const [phase, setPhase] = useState<Phase>("form");
   const [accepted, setAccepted] = useState<Accepted | null>(null);

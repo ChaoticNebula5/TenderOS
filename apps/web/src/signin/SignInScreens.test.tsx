@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LOGOUT_MARKER_KEY } from "../api/client";
 import { forgetLeftBehind, keepLeftBehind } from "../uploads/leftBehind";
 import { CEREMONY_MS } from "./ceremony";
-import { readRememberedPerson } from "./rememberedPerson";
+import { readRememberedPerson, rememberPerson } from "./rememberedPerson";
 import {
   accountOf,
   ASHA,
@@ -176,6 +176,92 @@ describe("the letter, once the password is accepted", () => {
     expect(pen()).toBeEmptyDOMElement();
     expect(document.querySelector(".letter")).not.toHaveTextContent("asha.rao");
   });
+});
+
+// While the letter is signed the address is the next page's already, and
+// nothing the form shows may be read from it again.
+describe("the page beside the letter, while it is signed", () => {
+  const BINA = {
+    email: "bina.shah@konarkinfra.in",
+    name: "Bina Shah",
+    organisation: "Konark Infra Systems",
+  };
+
+  // Everything beside the letter, with what each field holds, and without the
+  // one button that says the form is on its way. Found by its kind and not by
+  // its words: "Sign in" is the title too.
+  function beside(): string {
+    const panel = document.querySelector(".sign-in__panel")!;
+    const copy = panel.cloneNode(true) as HTMLElement;
+    const fields = [...panel.querySelectorAll("input")];
+    copy.querySelectorAll("input").forEach((field, at) => {
+      field.setAttribute("value", fields[at].value);
+    });
+    copy.querySelector('button[type="submit"]')!.remove();
+    return copy.innerHTML;
+  }
+
+  const WAYS_IN: [string, string, () => Promise<void>][] = [
+    [
+      "coming back",
+      "Sign in",
+      async () => {
+        rememberPerson(ASHA);
+        fakeApi();
+        await openPage();
+        fill({ Password: PHRASE });
+      },
+    ],
+    [
+      "on a new device",
+      "Sign in",
+      async () => {
+        fakeApi();
+        await openPage();
+        fill({ Email: ASHA.email, Password: PHRASE });
+      },
+    ],
+    [
+      // As "Sign in instead" opens the page (SignInScreen.test.tsx holds what
+      // the link takes along).
+      "sent on from sign-up, in a browser that remembers somebody else",
+      "Sign in",
+      async () => {
+        rememberPerson(ASHA);
+        fakeApi({
+          "/auth/me": () => json(200, accountOf(BINA.name, BINA.email, BINA.organisation)),
+        });
+        await openPage({ pathname: "/sign-in", state: { from: "/", email: BINA.email } });
+        fill({ Password: PHRASE });
+      },
+    ],
+    [
+      "the first time",
+      "Create organisation",
+      async () => {
+        fakeApi();
+        await openPage("/sign-up");
+        fill({
+          "Organisation name": ASHA.organisation,
+          "Your name": ASHA.name,
+          "Work email": ASHA.email,
+          Password: PHRASE,
+        });
+      },
+    ],
+  ];
+
+  it.each(WAYS_IN)(
+    "is as it was before the button was pressed: %s",
+    async (_way, button, arrive) => {
+      await arrive();
+      const before = beside();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      await press(button);
+      expect(layer()).toHaveClass("sign-in--leaving");
+      expect(beside()).toBe(before);
+    },
+  );
 });
 
 describe("no letter is signed", () => {
