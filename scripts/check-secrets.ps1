@@ -46,6 +46,18 @@
   hook therefore runs in Python's UTF-8 mode (PYTHONUTF8=1), set for the
   child processes only and restored when they finish.
 
+  Path separators. On Windows detect-secrets keeps every file name with
+  backslashes: the baseline's own names, and each file it scans. But it
+  decides that a file has lost its last finding by looking the baseline's
+  name up in the list of files it was given, as given (SecretsCollection.trim,
+  `fileset`). Git lists files with forward slashes, so no name was ever
+  found there, and a baseline entry whose file has no finding left was kept:
+  the hook exited 0 here, while CI (Linux, forward slashes on both sides)
+  dropped the entry, rewrote the baseline and failed. The hook is therefore
+  given backslash paths. A file that still had a finding was always compared
+  correctly, which is why a moved line and a new finding were caught before
+  this.
+
   Scope: tracked files only, like CI, unless -Files is given. A new file is
   checked by a full run once it is tracked (git add).
 
@@ -171,9 +183,13 @@ try {
         Write-Host "command:  PYTHONUTF8=1 detect-secrets-hook --baseline $baselineName <files>  ($(& uv run --project $repo detect-secrets --version))"
         for ($b = 0; $b -lt $batches.Count; $b++) {
             $batch = $batches[$b]
+            # Backslashes, as detect-secrets itself names files on Windows (see
+            # Path separators in the description): with forward slashes a file
+            # whose last finding is gone is never noticed.
+            $hookPaths = @($batch | ForEach-Object { $_ -replace '/', '\' })
             # Captured (and echoed in full) so new findings can be listed below. The
             # hook prints type and location only, never the value.
-            $out = @(& uv run --project $repo detect-secrets-hook --baseline $baselineName @batch 2>&1 | ForEach-Object { "$_" })
+            $out = @(& uv run --project $repo detect-secrets-hook --baseline $baselineName @hookPaths 2>&1 | ForEach-Object { "$_" })
             $code = $LASTEXITCODE
             $codes += $code
             Write-Host "batch $($b + 1)/$($batches.Count): $($batch.Count) files, exit $code"
