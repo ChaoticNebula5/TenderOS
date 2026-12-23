@@ -134,13 +134,13 @@ test("Sign out ends the session, and Back does not bring it back", async ({ page
 
   await account(page).click();
   await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("heading", { name: "TenderOS" })).toBeVisible();
-  await expect(page).toHaveURL("/login");
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await expect(page).toHaveURL("/sign-in");
   const names = (await context.cookies()).map((cookie) => cookie.name);
   expect(names).not.toContain("tenderos_refresh");
 
   await page.goBack();
-  await expect(page.getByRole("heading", { name: "TenderOS" })).toBeVisible();
-  await expect(page).toHaveURL("/login");
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await expect(page).toHaveURL("/sign-in");
   await expect(account(page)).toHaveCount(0);
 });

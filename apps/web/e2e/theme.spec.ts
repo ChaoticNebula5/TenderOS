@@ -7,8 +7,8 @@ import { expect, test } from "./support/harnessTest.js";
 // public/theme-boot.js, a classic script in the document head, applies a
 // stored choice (localStorage "tenderos.theme", "light" or "dark") before the
 // page draws. These checks set that key themselves; shell.spec.ts sets it with
-// the app's theme control. Five checks, all on the Login page (no sign-in
-// needed):
+// the app's theme control. Five checks, all on the sign-in page (nobody has to
+// be signed in):
 //   1. a light system gives the light ground;
 //   2. a dark system gives the dark ground;
 //   3. a stored "light" under a dark system gives light, and the attribute is
@@ -54,9 +54,9 @@ function watchThePage() {
   });
 }
 
-async function openLogin(page: Page) {
-  await page.goto("/login");
-  await expect(page.getByRole("heading", { name: "TenderOS" })).toBeVisible();
+async function openSignIn(page: Page) {
+  await page.goto("/sign-in");
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 }
 
 async function ground(page: Page) {
@@ -80,24 +80,24 @@ test.beforeEach(async ({ page }) => {
 
 test("a light system gives the light ground, with no stored choice", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
-  await openLogin(page);
+  await openSignIn(page);
   expect(await page.locator("html").getAttribute("data-theme")).toBeNull();
   expect(await ground(page)).toBe(LIGHT_GROUND);
 });
 
 test("a dark system gives the dark ground, with no stored choice", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
-  await openLogin(page);
+  await openSignIn(page);
   expect(await page.locator("html").getAttribute("data-theme")).toBeNull();
   expect(await ground(page)).toBe(DARK_GROUND);
 });
 
 test("a stored light choice wins over a dark system, before the body exists", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
-  await openLogin(page);
+  await openSignIn(page);
   await storeChoice(page, "light");
   await page.reload();
-  await expect(page.getByRole("heading", { name: "TenderOS" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 
   expect(await page.locator("html").getAttribute("data-theme")).toBe("light");
   expect(await ground(page)).toBe(LIGHT_GROUND);
@@ -111,10 +111,10 @@ test("a stored light choice wins over a dark system, before the body exists", as
 
 test("a junk stored value is ignored, so the system setting applies", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
-  await openLogin(page);
+  await openSignIn(page);
   await storeChoice(page, "Light");
   await page.reload();
-  await expect(page.getByRole("heading", { name: "TenderOS" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 
   expect(await page.locator("html").getAttribute("data-theme")).toBeNull();
   expect(await ground(page)).toBe(DARK_GROUND);

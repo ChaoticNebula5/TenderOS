@@ -13,15 +13,16 @@ import {
 import type { GateResponse } from "../api/client";
 import { GateDecisionPanel } from "../components/GateDecisionPanel";
 import { openGate } from "../gates/testGates";
-import { Login } from "../routes/Login";
 import { AppShell } from "../shell/AppShell";
 import { useAnnounce } from "../shell/announce";
+import { readRememberedPerson, rememberPerson } from "../signin/rememberedPerson";
+import { SignInScreens } from "../signin/SignInScreens";
 import { AuthProvider } from "./AuthContext";
 import { RequireAuth } from "./RequireAuth";
 import { accessTokenOf, person } from "./testPeople";
 
 // What a person sees when somebody else signs in on the same browser. The real
-// provider, guard, login page, shell and client; only the network, and the
+// provider, guard, sign-in page, shell and client; only the network, and the
 // other tab, are made up.
 
 const ASHA = "u-asha";
@@ -120,8 +121,9 @@ function load(entry: string | { pathname: string; state: unknown } = "/review") 
   return render(
     <MemoryRouter initialEntries={[entry]}>
       <AuthProvider>
+        <SignInScreens />
         <Routes>
-          <Route path="/login" element={<Login />} />
+          <Route path="/sign-in" element={null} />
           <Route
             element={
               <RequireAuth>
@@ -159,7 +161,7 @@ function elsewhere(value: string | null) {
 }
 
 function expectSignedOutWithTheSentence() {
-  expect(screen.getByTestId("path")).toHaveTextContent("/login");
+  expect(screen.getByTestId("path")).toHaveTextContent("/sign-in");
   expect(screen.getByRole("status")).toHaveTextContent(SENTENCE);
   expect(screen.queryByText(/Asha|Meera/)).toBeNull();
   expect(getAccessToken()).toBeNull();
@@ -182,6 +184,26 @@ describe("somebody else signs in in another tab", () => {
 
     expectSignedOutWithTheSentence();
     expect(sent).toEqual([]);
+  });
+
+  it("does not greet whoever this browser remembers, who may be them", async () => {
+    await openAsAsha();
+    const meera = { email: "m@example.com", name: "Meera Iyer", organisation: "Iyer Works" };
+    rememberPerson(meera);
+    await elsewhere(MEERA);
+
+    expectSignedOutWithTheSentence();
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Email")).toHaveValue("");
+    expect(document.body).not.toHaveTextContent(/Iyer|m@example\.com/);
+    // Theirs, so this tab leaves it alone.
+    expect(readRememberedPerson()).toEqual(meera);
+
+    // The same after a reload.
+    load("/review");
+    await settled();
+    expectSignedOutWithTheSentence();
+    expect(document.body).not.toHaveTextContent(/Iyer|m@example\.com/);
   });
 
   it.each<[string, string | null]>([
@@ -208,9 +230,9 @@ describe("somebody else signs in in another tab", () => {
     expect(await shows("Asha Rao")).toBeInTheDocument();
   });
 
-  it("says nothing on a login page where nobody was signed in", async () => {
+  it("says nothing on a sign-in page where nobody was signed in", async () => {
     answers["/auth/refresh"] = () => json(401, {});
-    load("/login");
+    load("/sign-in");
     await settled();
     await elsewhere(MEERA);
 
@@ -220,7 +242,7 @@ describe("somebody else signs in in another tab", () => {
 });
 
 describe("a refresh that brings somebody else", () => {
-  it("shows the login page with the sentence", async () => {
+  it("shows the sign-in page with the sentence", async () => {
     await openAsAsha();
     answers["/tenders/t1"] = () => json(401, {});
     await act(() => getTender("t1").catch(() => {}));
@@ -242,11 +264,11 @@ describe("a refresh that brings somebody else", () => {
 });
 
 describe("a page load", () => {
-  it("keeps the signed-out tab on the login page, and asks for nobody", async () => {
+  it("keeps the signed-out tab on the sign-in page, and asks for nobody", async () => {
     await openAsAsha();
     await elsewhere(MEERA);
 
-    load({ pathname: "/login", state: { from: "/review" } });
+    load({ pathname: "/sign-in", state: { from: "/review" } });
     await settled();
     expectSignedOutWithTheSentence();
 
@@ -376,7 +398,7 @@ describe("an answer about who is signed in that comes late", () => {
     await me.answer(answer());
     await settled();
 
-    expect(screen.getByTestId("path")).toHaveTextContent("/login");
+    expect(screen.getByTestId("path")).toHaveTextContent("/sign-in");
     expect(screen.queryByText(/Asha/)).toBeNull();
     expect(calls("/auth/refresh")).toEqual([]);
   });
@@ -431,7 +453,7 @@ describe("an answer about who is signed in that comes late", () => {
 it("a restore that fails after somebody has signed in leaves them there", async () => {
   const restore = held();
   answers["/auth/refresh"] = () => restore.promise;
-  load("/login");
+  load("/sign-in");
   await logIn();
   await shows("Meera Iyer");
   await restore.answer(json(401, {}));
@@ -441,39 +463,46 @@ it("a restore that fails after somebody has signed in leaves them there", async 
   expect(currentUserId()).toBe(MEERA);
 });
 
-it("a sign-in over somebody the tab was still restoring takes their page away at once", async () => {
-  // A new tab: the login page shows while the cookie, Meera's, is tried.
+it("a sign-in over somebody the tab was still restoring never opens as them", async () => {
+  // A new tab: the sign-in page shows while the cookie, Meera's, is tried.
   const restore = held();
   const login = held();
   const me = held();
   answers["/auth/refresh"] = () => restore.promise;
   answers["/auth/login"] = () => login.promise;
-  load("/login");
+  load("/sign-in");
   await logIn();
+  // Meera's account is read, but a password is on its way: the form waits.
   await restore.answer(json(200, { access_token: M }));
-  await shows("Meera Iyer");
+  await settled();
+  expect(calls("/auth/me")).toEqual(["/auth/me as Meera"]);
+  expect(screen.getByRole("button", { name: "Signing in..." })).toBeInTheDocument();
 
   answers["/auth/me"] = () => me.promise;
   await login.answer(json(200, { access_token: A }));
+  await settled();
   expect(currentUserId()).toBe(ASHA);
-  expect(screen.queryByRole("button", { name: /Meera Iyer$/ })).toBeNull();
-  expect(screen.getByText("Loading...")).toBeInTheDocument();
+  // Not opened with the account it still had, and that one is not remembered.
+  expect(screen.getByTestId("path")).toHaveTextContent("/sign-in");
+  expect(readRememberedPerson()).toBeNull();
 
   await me.answer(json(200, PEOPLE.Asha));
   expect(await shows("Asha Rao")).toBeInTheDocument();
+  expect(readRememberedPerson()?.name).toBe("Asha Rao");
 });
 
-it("a person signing in again over themselves keeps their page while it is read", async () => {
+it("a person signing in again over themselves does not wait for their account twice", async () => {
   const restore = held();
   const login = held();
   answers["/auth/refresh"] = () => restore.promise;
   answers["/auth/login"] = () => login.promise;
-  load("/login");
+  load("/sign-in");
   await logIn();
   await restore.answer(json(200, { access_token: M }));
-  await shows("Meera Iyer");
+  await settled();
   answers["/auth/me"] = () => held().promise;
   await login.answer(json(200, { access_token: M }));
+  await settled();
 
   const header = within(screen.getByRole("banner"));
   expect(header.getByRole("button", { name: /Meera Iyer$/ })).toBeInTheDocument();

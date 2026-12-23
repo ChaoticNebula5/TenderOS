@@ -92,11 +92,30 @@ export async function logInUnseen(context: BrowserContext, email: string): Promi
   await answered(response, "Logging in");
 }
 
-// Signs them in on the login page this tab shows.
+// Signs them in on the sign-in page this tab shows. It asks for no email when
+// this browser remembers whoever signed in last.
 export async function logInOn(page: Page, email: string): Promise<void> {
+  const password = page.getByLabel("Password");
+  await password.waitFor();
+  const notYou = page.getByRole("button", { name: "Not you?" });
+  if (await notYou.isVisible()) await notYou.click();
   await page.getByLabel("Email").fill(email);
+  await password.fill(TEST_USER_PHRASE);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+}
+
+// Signs a new person up on the page itself, and waits for their Home.
+export async function signUpOn(
+  page: Page,
+  { email, name, organization }: { email: string; name: string; organization: string },
+): Promise<void> {
+  await page.goto("/sign-up");
+  await page.getByLabel("Organisation name").fill(organization);
+  await page.getByLabel("Your name").fill(name);
+  await page.getByLabel("Work email").fill(email);
   await page.getByLabel("Password").fill(TEST_USER_PHRASE);
-  await page.locator("form").getByRole("button", { name: "Log in" }).click();
+  await page.getByRole("button", { name: "Create organisation" }).click();
+  await expect(page).toHaveURL("/");
 }
 
 export type SignedInAs = "one organisation" | "two organisations";

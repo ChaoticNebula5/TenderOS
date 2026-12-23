@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import type { BrowserContext, Page } from "@playwright/test";
 
+import { signUpOn } from "./support/people.js";
+
 // Plan item 34, option 2: the refresh token in an HttpOnly cookie. A small
 // spec of its own, beside the golden path (once the frozen full-flow.spec.ts,
 // deleted in PR 48 under decision 0141), against the same
@@ -22,14 +24,11 @@ async function refreshCookie(context: BrowserContext) {
 
 async function registerThroughTheForm(page: Page) {
   const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Create organization" }).click();
-  await page.getByLabel("Email").fill(`cookie-${suffix}@example.com`);
-  await page.getByLabel("Password").fill(`pw-${suffix}-${suffix}`);
-  await page.getByLabel("Organization name").fill(`Cookie Org ${suffix}`);
-  // PR 48: a display name is required at sign-up.
-  await page.getByLabel("Your display name").fill("Cookie Person");
-  await page.locator("form").getByRole("button", { name: "Create organization" }).click();
+  await signUpOn(page, {
+    email: `cookie-${suffix}@example.com`,
+    name: "Cookie Person",
+    organization: `Cookie Org ${suffix}`,
+  });
   await expect(page.getByRole("button", { name: ACCOUNT })).toBeVisible();
 }
 
@@ -57,7 +56,7 @@ test("the refresh cookie: reload, script access, the header check, log out", asy
   // 1. Still signed in after a reload.
   await page.reload();
   await expect(page.getByRole("button", { name: ACCOUNT })).toBeVisible();
-  expect(new URL(page.url()).pathname).not.toBe("/login");
+  expect(new URL(page.url()).pathname).not.toBe("/sign-in");
 
   // 2. Not readable from script.
   const scriptSees = await page.evaluate(() => document.cookie);
@@ -89,11 +88,12 @@ test("the refresh cookie: reload, script access, the header check, log out", asy
   await page.getByRole("button", { name: ACCOUNT }).click();
   await page.getByRole("button", { name: "Sign out" }).click();
   await loggedOut;
-  await expect(page.getByRole("heading", { name: "TenderOS" })).toBeVisible();
+  const signIn = page.getByRole("button", { name: "Sign in", exact: true });
+  await expect(signIn).toBeVisible();
   expect(await refreshCookie(context)).toBeUndefined();
   const marker = await page.evaluate(() => localStorage.getItem("tenderos_logged_out"));
   expect(marker).toBeNull();
   await page.reload();
-  await expect(page.getByRole("heading", { name: "TenderOS" })).toBeVisible();
+  await expect(signIn).toBeVisible();
   await expect(page.getByRole("button", { name: ACCOUNT })).toHaveCount(0);
 });

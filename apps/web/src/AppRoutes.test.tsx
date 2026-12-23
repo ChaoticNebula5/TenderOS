@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { MeResponse } from "./api/client";
@@ -14,7 +14,7 @@ import { person } from "./auth/testPeople";
 // layout route around the app shell (App.tsx). destinationPreservation.test
 // .tsx builds its own per-route tree, so it does not exercise that change;
 // this file renders the REAL route tree (AppRoutes) and pins the same
-// contract through it: an unauthenticated deep link goes to /login and,
+// contract through it: an unauthenticated deep link goes to /sign-in and,
 // once signed in, comes back to that link - with the shell and workflow
 // nav around it.
 //
@@ -40,7 +40,7 @@ const MEMBER = person();
 
 // Same stand-in for AuthProvider as destinationPreservation.test.tsx: the
 // button flips meResponse from null to a member, which is what a successful
-// sign-in looks like from RequireAuth's and Login's point of view.
+// sign-in looks like from RequireAuth's and the sign-in page's point of view.
 function AuthHarness({ children }: { children: ReactNode }) {
   const [meResponse, setMeResponse] = useState<MeResponse | null>(null);
   return (
@@ -63,7 +63,7 @@ function AuthHarness({ children }: { children: ReactNode }) {
 }
 
 describe("AppRoutes: the shell's layout route keeps deep links", () => {
-  it("redirects an unauthenticated deep link to login, then returns to it after sign-in", async () => {
+  it("redirects an unauthenticated deep link to the sign-in page, then returns to it after sign-in", async () => {
     const user = userEvent.setup();
     render(
       <MemoryRouter initialEntries={["/tenders/t1/compliance"]}>
@@ -73,8 +73,8 @@ describe("AppRoutes: the shell's layout route keeps deep links", () => {
       </MemoryRouter>,
     );
 
-    // Login is showing and the shell is not (Login sits outside it).
-    expect(await screen.findByRole("heading", { level: 1, name: "TenderOS" })).toBeInTheDocument();
+    // The sign-in page is showing and the shell is not (it sits outside it).
+    expect(await screen.findByRole("heading", { level: 1, name: "Sign in" })).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Tender workflow" })).toBeNull();
 
     await user.click(screen.getByText("simulate sign-in"));
@@ -89,6 +89,51 @@ describe("AppRoutes: the shell's layout route keeps deep links", () => {
       "href",
       "/tenders/t1/compliance",
     );
+  });
+});
+
+describe("AppRoutes: signing in and signing up", () => {
+  function open(
+    entry: string | { pathname: string; search?: string; hash?: string; state?: unknown },
+  ) {
+    render(
+      <MemoryRouter initialEntries={[entry]}>
+        <AuthHarness>
+          <AppRoutes />
+        </AuthHarness>
+        <Address />
+      </MemoryRouter>,
+    );
+  }
+
+  function Address() {
+    const { pathname, search, hash } = useLocation();
+    return <p data-testid="address">{pathname + search + hash}</p>;
+  }
+
+  it.each([
+    ["/sign-in", "Sign in"],
+    ["/sign-up", "Create your organisation"],
+  ])("%s has a page of its own", async (path, heading) => {
+    open(path);
+    expect(await screen.findByRole("heading", { level: 1, name: heading })).toBeInTheDocument();
+  });
+
+  it("sends the old address on, with its query, its fragment and the page asked for", async () => {
+    const user = userEvent.setup();
+    open({
+      pathname: "/login",
+      search: "?from=mail",
+      hash: "#form",
+      state: { from: "/tenders/t1/compliance" },
+    });
+    expect(await screen.findByRole("heading", { level: 1, name: "Sign in" })).toBeInTheDocument();
+    expect(screen.getByTestId("address")).toHaveTextContent("/sign-in?from=mail#form");
+
+    await user.click(screen.getByText("simulate sign-in"));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Compliance matrix" }),
+    ).toBeInTheDocument();
   });
 });
 

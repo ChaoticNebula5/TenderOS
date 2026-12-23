@@ -709,6 +709,14 @@ class EmailAlreadyRegisteredError(APIError):
         super().__init__(409, "EMAIL_ALREADY_REGISTERED", "That email is already registered.")
 
 
+class PasswordRefusedError(APIError):
+    """A new password that breaks core/password_rule.py. The message is the
+    rule's own: it says what the length must be and never holds the password."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(422, "PASSWORD_REFUSED", message)
+
+
 class InvalidCredentialsError(APIError):
     def __init__(self) -> None:
         super().__init__(401, "INVALID_CREDENTIALS", "Incorrect email or password.")

@@ -1,5 +1,6 @@
-import { useId } from "react";
+import { useId, useRef } from "react";
 import type { ComponentProps, KeyboardEvent, ReactNode } from "react";
+import { Button } from "./Button";
 import { StatusIcon } from "./icons";
 import "./FormFields.css";
 
@@ -41,7 +42,11 @@ function useField({ label, hideLabel = false, help, error }: FieldText & HiddenL
     },
     wrap: (control: ReactNode) => (
       <div className="form-field">
-        <label htmlFor={id} className={hideLabel ? "visually-hidden" : "form-field__label"}>
+        <label
+          id={`${id}-label`}
+          htmlFor={id}
+          className={hideLabel ? "visually-hidden" : "form-field__label"}
+        >
           {label}
         </label>
         {control}
@@ -64,6 +69,74 @@ function useField({ label, hideLabel = false, help, error }: FieldText & HiddenL
 export function TextField({ label, help, error, ...rest }: FieldText & Control<"input">) {
   const { control, wrap } = useField({ label, help, error });
   return wrap(<input {...rest} {...control} />);
+}
+
+// Where a password field is: nobody is in it, somebody is and it shows dots, or
+// they asked to see it.
+type Sight = "away" | "hidden" | "shown";
+export type PasswordSight = Sight;
+
+// A password, with a button that shows it. It hides again as soon as the person
+// leaves the field or its button. The caller holds the state, because sending
+// the form has to hide it too.
+//
+// The button sits outside the label, so the field is called "Password" and not
+// "Password Show". Its own name is only "Show"; the label describes it.
+export function PasswordField({
+  label,
+  help,
+  error,
+  sight,
+  onSight,
+  ...rest
+}: FieldText &
+  Omit<Control<"input">, "type" | "ref"> & {
+    sight: PasswordSight;
+    onSight: (sight: PasswordSight) => void;
+  }) {
+  const { control, wrap } = useField({ label, help, error });
+  const input = useRef<HTMLInputElement>(null);
+  const shown = sight === "shown";
+  return wrap(
+    <div
+      className="form-field__password"
+      onFocus={() => {
+        if (sight === "away") onSight("hidden");
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) onSight("away");
+      }}
+    >
+      {/* Once shown it is a text field, and a phone would correct a passphrase
+          or give it a capital. */}
+      <input
+        {...rest}
+        {...control}
+        ref={input}
+        type={shown ? "text" : "password"}
+        spellCheck={false}
+        autoCapitalize="none"
+        autoCorrect="off"
+      />
+      <Button
+        variant="text"
+        className="form-field__show"
+        aria-describedby={`${control.id}-label`}
+        // A mouse press leaves the caret where it is.
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={(event) => {
+          // Pressed from elsewhere on the page: the person is in the field now,
+          // so that leaving it hides the password.
+          if (!event.currentTarget.parentElement?.contains(document.activeElement)) {
+            input.current?.focus();
+          }
+          onSight(shown ? "hidden" : "shown");
+        }}
+      >
+        {shown ? "Hide" : "Show"}
+      </Button>
+    </div>,
+  );
 }
 
 export function SelectField({

@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { signUpOn } from "./support/people.js";
 import {
   isLiveProviderRun,
   newestRun,
@@ -33,8 +34,6 @@ import type { GateRow, RunRow, TaskRow } from "./support/runWait.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SYNTHETIC_DIR = path.resolve(__dirname, "../../../data/synthetic/tender_a");
-// Already an audited value in .secrets.baseline (golden-path.spec.ts's).
-const TEST_USER_PHRASE = "correct horse battery staple 1";
 const DISPLAY_NAME = "E2E Person";
 const WAIVER = "Signed off for the E2E run with its known blockers.";
 const RESUME_FILES = ["resume_dana_whitfield.docx", "resume_marcus_ilori.docx"];
@@ -385,14 +384,11 @@ test("submission pack (PR 61): built before and after the sign-off, and download
   test.setTimeout((LIVE_PROVIDER ? 150 : 60) * 60_000);
 
   // Register: a fresh organization, its admin signed in.
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Create organization" }).click();
-  await page.getByLabel("Email").fill(`e2e-pack-${uniqueSuffix()}@example.com`);
-  await page.getByLabel("Password").fill(TEST_USER_PHRASE);
-  await page.getByLabel("Organization name").fill(`E2E Pack Org ${uniqueSuffix()}`);
-  await page.getByLabel("Your display name").fill(DISPLAY_NAME);
-  await page.locator("form").getByRole("button", { name: "Create organization" }).click();
-  await expect(page).toHaveURL("/");
+  await signUpOn(page, {
+    email: `e2e-pack-${uniqueSuffix()}@example.com`,
+    name: DISPLAY_NAME,
+    organization: `E2E Pack Org ${uniqueSuffix()}`,
+  });
 
   await importAndVerifyResumes(page);
 

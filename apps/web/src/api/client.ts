@@ -250,7 +250,7 @@ let sessionExpiredHandler: (() => void) | null = null;
 
 // AuthProvider registers this, so a session that cannot be refreshed
 // reaches the screens: it nulls meResponse and RequireAuth redirects to
-// /login with the current location as `from`, unless logout() is running.
+// /sign-in with the current location as `from`, unless logout() is running.
 export function setSessionExpiredHandler(handler: (() => void) | null): void {
   sessionExpiredHandler = handler;
 }

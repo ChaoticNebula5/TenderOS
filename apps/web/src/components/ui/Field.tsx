@@ -10,7 +10,7 @@ import "./Field.css";
 // substring getByLabel("Password") matches.
 //
 // Today's inline label-then-input layout wraps mid-pair at 390px (DESIGN.md
-// "Current state", Login at 390px); stacking fixes that.
+// "Current state"); stacking fixes that.
 
 interface FieldProps {
   label: string;

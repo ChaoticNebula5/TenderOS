@@ -1,9 +1,10 @@
-import { createRef } from "react";
+import { createRef, useState } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cssRule } from "./cssRule";
-import { SelectField, TextAreaField, TextField } from "./FormFields";
+import { PasswordField, SelectField, TextAreaField, TextField } from "./FormFields";
+import type { PasswordSight } from "./FormFields";
 
 afterEach(() => {
   cleanup();
@@ -63,6 +64,85 @@ describe.each(FIELDS)("%s", (_name, role, field) => {
     );
     expect(screen.getByLabelText("Email")).not.toBe(screen.getByLabelText("Role"));
     expect(screen.getByLabelText("Role")).not.toHaveAccessibleDescription();
+  });
+});
+
+describe("PasswordField", () => {
+  function Password({ onSight = () => {}, ...words }: Partial<Words> & { onSight?: Seen }) {
+    const [sight, setSight] = useState<PasswordSight>("away");
+    return (
+      <>
+        <PasswordField
+          label="Password"
+          {...words}
+          sight={sight}
+          onSight={(next) => {
+            onSight(next);
+            setSight(next);
+          }}
+        />
+        <button>Elsewhere</button>
+      </>
+    );
+  }
+  type Seen = (sight: PasswordSight) => void;
+  const field = () => screen.getByLabelText("Password");
+  const show = () => screen.getByRole("button", { name: "Show" });
+
+  it("is named by its label alone, and its button is described by it", () => {
+    render(<Password help="At least 15 characters." error="Too short." />);
+    expect(field()).toHaveAccessibleName("Password");
+    expect(field()).toHaveAccessibleDescription("At least 15 characters. Too short.");
+    expect(field()).toHaveAttribute("type", "password");
+    expect(show()).toHaveAccessibleDescription("Password");
+    expect(show()).toHaveAttribute("type", "button");
+  });
+
+  it("says where the person is, and hides what was shown once they leave", async () => {
+    const seen = vi.fn<Seen>();
+    render(<Password onSight={seen} />);
+    const user = userEvent.setup();
+
+    await user.click(field());
+    expect(seen.mock.calls.flat()).toEqual(["hidden"]);
+
+    await user.click(show());
+    expect(field()).toHaveAttribute("type", "text");
+    // A mouse press leaves the caret where it was.
+    expect(field()).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Hide" }));
+    expect(field()).toHaveAttribute("type", "password");
+
+    // By keyboard, from the field to its button: still in it.
+    await user.tab();
+    expect(show()).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(field()).toHaveAttribute("type", "text");
+    await user.tab();
+    expect(screen.getByText("Elsewhere")).toHaveFocus();
+    expect(field()).toHaveAttribute("type", "password");
+    expect(seen.mock.calls.flat()).toEqual(["hidden", "shown", "hidden", "shown", "away"]);
+  });
+
+  it("takes the person to the field when the button is pressed first", async () => {
+    render(<Password />);
+    await userEvent.setup().click(show());
+    expect(field()).toHaveAttribute("type", "text");
+    expect(field()).toHaveFocus();
+  });
+
+  // Shown, it is a text field, and a phone treats it as one.
+  it("is never corrected, given a capital or checked for spelling, hidden or shown", async () => {
+    render(<Password />);
+    const leftAsTyped = () => {
+      expect(field()).toHaveAttribute("spellcheck", "false");
+      expect(field()).toHaveAttribute("autocapitalize", "none");
+      expect(field()).toHaveAttribute("autocorrect", "off");
+    };
+    leftAsTyped();
+    await userEvent.setup().click(show());
+    expect(field()).toHaveAttribute("type", "text");
+    leftAsTyped();
   });
 });
 

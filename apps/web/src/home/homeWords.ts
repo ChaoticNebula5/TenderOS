@@ -36,11 +36,17 @@ export interface HomeTitle {
 // to nine in words, then figures. The name is firstName's; without one the
 // greeting stands alone.
 export function homeTitle(count: number, name: string | null, now = new Date()): HomeTitle {
-  const greeting = name === null ? `${timeOfDay(now)}.` : `${timeOfDay(now)}, ${name}.`;
-  if (count === 0) return { greeting, marked: null, rest: "Nothing needs you today." };
+  const hello = greeting(name, now);
+  if (count === 0) return { greeting: hello, marked: null, rest: "Nothing needs you today." };
   const number = count < NUMBER_WORDS.length ? capital(NUMBER_WORDS[count]) : String(count);
   const marked = count === 1 ? `${number} thing needs you` : `${number} things need you`;
-  return { greeting, marked, rest: " today." };
+  return { greeting: hello, marked, rest: " today." };
+}
+
+// "Good afternoon, Asha.", or "Good afternoon." with no name. The sign-in page
+// greets a person it remembers with the same words.
+export function greeting(name: string | null, now = new Date()): string {
+  return name === null ? `${timeOfDay(now)}.` : `${timeOfDay(now)}, ${name}.`;
 }
 
 // By the browser's clock, not IST: it is the person's own day that is greeted.

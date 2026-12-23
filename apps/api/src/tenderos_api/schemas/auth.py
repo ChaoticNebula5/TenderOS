@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, EmailStr
 from tenderos_backend.core.display_name import normalize_display_name
+from tenderos_backend.core.organization_name import normalize_organization_name
 
 from tenderos_api.schemas.permissions import PermissionAction
 
@@ -12,11 +13,16 @@ from tenderos_api.schemas.permissions import PermissionAction
 # a name that breaks the rule is a 422 naming the part it broke.
 DisplayName = Annotated[str, AfterValidator(normalize_display_name)]
 
+# The same for an organization's name (core/organization_name.py).
+OrganizationName = Annotated[str, AfterValidator(normalize_organization_name)]
+
 
 class RegisterRequest(BaseModel):
     email: EmailStr
+    # 15 to 128 characters (core/password_rule.py). The route checks it, so
+    # that a refusal does not repeat the password.
     password: str
-    organization_name: str
+    organization_name: OrganizationName
     display_name: DisplayName
 
 

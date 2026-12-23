@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { signUpOn } from "./support/people.js";
 import {
   isLiveProviderRun,
   newestRun,
@@ -29,8 +30,6 @@ import type { GateRow, RunRow, TaskRow } from "./support/runWait.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SYNTHETIC_DIR = path.resolve(__dirname, "../../../data/synthetic/tender_a");
-// Already an audited value in .secrets.baseline (golden-path.spec.ts's).
-const TEST_USER_PHRASE = "correct horse battery staple 1";
 const DISPLAY_NAME = "E2E Person";
 const NOTE = "Check the insurance and certification evidence again.";
 
@@ -133,14 +132,11 @@ test("send-back (PR 59): a Compliance review sent back with a note runs again an
   test.setTimeout((LIVE_PROVIDER ? 120 : 45) * 60_000);
 
   // Register: a fresh organization, its admin signed in.
-  await page.goto("/login");
-  await page.getByRole("button", { name: "Create organization" }).click();
-  await page.getByLabel("Email").fill(`e2e-sb-${uniqueSuffix()}@example.com`);
-  await page.getByLabel("Password").fill(TEST_USER_PHRASE);
-  await page.getByLabel("Organization name").fill(`E2E Send-back Org ${uniqueSuffix()}`);
-  await page.getByLabel("Your display name").fill(DISPLAY_NAME);
-  await page.locator("form").getByRole("button", { name: "Create organization" }).click();
-  await expect(page).toHaveURL("/");
+  await signUpOn(page, {
+    email: `e2e-sb-${uniqueSuffix()}@example.com`,
+    name: DISPLAY_NAME,
+    organization: `E2E Send-back Org ${uniqueSuffix()}`,
+  });
 
   // A bid with tender A's documents, as the golden path uploads them.
   const tenderName = `E2E Send-back ${uniqueSuffix()}`;

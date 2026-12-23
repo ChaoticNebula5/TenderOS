@@ -1,5 +1,5 @@
 import io
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import docx
 import pytest
@@ -45,7 +45,7 @@ async def _register_and_create_tender(client: AsyncClient, email: str, org_name:
         "/auth/register",
         json={
             "email": email,
-            "password": "hunter2",
+            "password": uuid4().hex,
             "organization_name": org_name,
             "display_name": "Test User",
         },
@@ -146,7 +146,7 @@ async def test_create_workflow_run_rejects_a_caller_outside_the_organization():
             "/auth/register",
             json={
                 "email": "wf-api-create-403-outsider@example.com",
-                "password": "hunter2",
+                "password": uuid4().hex,
                 "organization_name": "WF API Create 403 Outsider Org",
                 "display_name": "Test User",
             },
@@ -182,7 +182,7 @@ async def test_cancel_workflow_run_requires_the_new_rbac_action():
             "/auth/register",
             json={
                 "email": "wf-api-outsider@example.com",
-                "password": "hunter2",
+                "password": uuid4().hex,
                 "organization_name": "Outsider Org",
                 "display_name": "Test User",
             },
@@ -288,7 +288,7 @@ async def test_stream_workflow_events_rejects_a_caller_outside_the_organization(
             "/auth/register",
             json={
                 "email": "wf-api-sse-403-outsider@example.com",
-                "password": "hunter2",
+                "password": uuid4().hex,
                 "organization_name": "WF API SSE 403 Outsider Org",
                 "display_name": "Test User",
             },
@@ -322,7 +322,7 @@ async def test_mint_events_ticket_rejects_a_caller_outside_the_organization():
             "/auth/register",
             json={
                 "email": "wf-api-ticket-403-outsider@example.com",
-                "password": "hunter2",
+                "password": uuid4().hex,
                 "organization_name": "WF API Ticket 403 Outsider Org",
                 "display_name": "Test User",
             },

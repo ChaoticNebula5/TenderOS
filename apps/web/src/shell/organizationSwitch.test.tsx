@@ -82,7 +82,7 @@ function Shown() {
   );
 }
 
-// Signs the next person in the way Login.tsx does: a new access token, then
+// Signs the next person in the way SignInScreen.tsx does: a new access token, then
 // the context reads /auth/me again. The same AuthProvider stays mounted.
 function SignIn() {
   const { refresh } = useAuth();

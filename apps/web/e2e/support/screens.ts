@@ -11,7 +11,7 @@ import {
   slowUploads,
   smallPdf,
 } from "./madeUpUploads.js";
-import { registerPerson } from "./people.js";
+import { registerPerson, signInAs } from "./people.js";
 import type { SignedInAs } from "./people.js";
 
 // The screens under the harness: every rebuilt screen, with each state that
@@ -293,77 +293,190 @@ const barState = (id: string, name: string, stops: string[], press?: string): Sc
   stops: [BAR_CHOICE, ...stops],
 });
 
+const NEW_DEVICE_STOPS = [
+  'textbox "Email"',
+  'textbox "Password"',
+  'button "Show"',
+  'button "Sign in"',
+  'link "Create an organisation"',
+];
+const COMING_BACK_STOPS = [
+  'button "Not you?"',
+  'textbox "Password"',
+  'button "Show"',
+  'button "Sign in"',
+];
+
+// The fields named are the ones that are wrong. An email that is taken has a
+// link beside it.
+function signUpStops(...wrong: ("organisation" | "name" | "email" | "password")[]): string[] {
+  const invalid = (field: (typeof wrong)[number]) => (wrong.includes(field) ? " [invalid]" : "");
+  return [
+    `textbox "Organisation name"${invalid("organisation")}`,
+    `textbox "Your name"${invalid("name")}`,
+    `textbox "Work email"${invalid("email")}`,
+    ...(wrong.length === 1 && wrong[0] === "email" ? ['link "Sign in instead"'] : []),
+    `textbox "Password"${invalid("password")}`,
+    'button "Show"',
+    'button "Create organisation"',
+    'link "Sign in"',
+  ];
+}
+
+const signInState = (id: string, reach: ScreenState["reach"], stops: string[]): ScreenState => ({
+  id,
+  checkedBy: HARNESS_SPEC,
+  reach,
+  stops,
+});
+
+// This browser remembers Asha, as it does after a sign-in
+// (src/signin/rememberedPerson.ts).
+async function comeBack(page: Page): Promise<void> {
+  await page.evaluate(() =>
+    localStorage.setItem(
+      "tenderos.last_person",
+      JSON.stringify({
+        email: "asha.rao@coastalinfra.in",
+        name: "Asha Rao",
+        organisation: "Coastal Infra Projects",
+      }),
+    ),
+  );
+  await page.reload();
+  await page.getByRole("button", { name: "Not you?" }).waitFor();
+}
+
+// One of /api/auth's calls, refused as the api words it.
+async function answerAuth(page: Page, call: string, status: number, code: string): Promise<void> {
+  await page.route(`**/api/auth/${call}`, (route) =>
+    route.fulfill({ status, json: { error: { code, message: code } } }),
+  );
+}
+
+// Names about as long as the api takes, which is 80 characters.
+async function fillWithLongNames(page: Page): Promise<void> {
+  // First, so that focus ends outside it: while a person is in the password
+  // field the letter's price is covered, and no check can read covered words.
+  await page.getByLabel("Password").fill("a long made up sentence");
+  await page
+    .getByLabel("Organisation name")
+    .fill("Southern Regional Construction, Engineering and Infrastructure Consortium, Ltd.");
+  await page.getByLabel("Your name").fill(LONG_NAMES[0].name);
+  await page.getByLabel("Work email").fill(LONG_NAMES[1].email!);
+}
+
 export const SCREENS: Screen[] = [
   {
-    id: "login",
-    name: "Login",
-    path: "/login",
-    heading: "TenderOS",
+    // What the letter beside the form does, and what a person does with both, is
+    // in sign-in.spec.ts. A screen reader does not meet the letter, and axe
+    // still checks the contrast of its words, which sighted people read.
+    id: "sign-in",
+    name: "Sign in",
+    path: "/sign-in",
+    heading: "Sign in",
     skipLink: null,
     states: [
-      {
-        id: "log-in",
-        checkedBy: HARNESS_SPEC,
-        stops: [
-          'button "Log in" [pressed]',
-          'button "Create organization"',
-          'textbox "Email"',
-          'textbox "Password"',
-          'button "Log in"',
-        ],
-      },
-      {
-        id: "create-organization",
-        checkedBy: HARNESS_SPEC,
-        reach: async (page) => {
-          await page.getByRole("button", { name: "Create organization" }).click();
-          await page.getByLabel("Organization name").waitFor();
-        },
-        stops: [
-          'button "Log in"',
-          'button "Create organization" [pressed]',
-          'textbox "Email"',
-          'textbox "Password"',
-          'textbox "Organization name"',
-          'textbox "Your display name"',
-          'button "Create organization"',
-        ],
-      },
-      {
-        id: "refused",
-        checkedBy: HARNESS_SPEC,
-        reach: async (page) => {
+      signInState("new-device", undefined, NEW_DEVICE_STOPS),
+      signInState("coming-back", comeBack, COMING_BACK_STOPS),
+      // The real api's answer. The other states' are made up here, because it
+      // takes few sign-ins a minute.
+      signInState(
+        "refused",
+        async (page) => {
           await page.getByLabel("Email").fill("nobody@example.com");
           await page.getByLabel("Password").fill("not the password");
-          await page.locator("form").getByRole("button", { name: "Log in" }).click();
-          await page.getByRole("alert").waitFor();
+          await page.getByRole("button", { name: "Sign in" }).click();
+          await page.getByText("don't match an account").waitFor();
         },
-        stops: [
-          'button "Log in" [pressed]',
-          'button "Create organization"',
-          'textbox "Email"',
-          'textbox "Password"',
-          'button "Log in"',
-        ],
-      },
+        NEW_DEVICE_STOPS,
+      ),
+      signInState(
+        "coming-back-refused",
+        async (page) => {
+          await comeBack(page);
+          await answerAuth(page, "login", 401, "INVALID_CREDENTIALS");
+          await page.getByLabel("Password").fill("not the password");
+          await page.getByRole("button", { name: "Sign in" }).click();
+          await page.getByText("don't match an account").waitFor();
+        },
+        COMING_BACK_STOPS,
+      ),
       // The mark a tab keeps. someone-else.spec.ts has a real second person
       // leave it.
-      {
-        id: "someone-else",
-        checkedBy: HARNESS_SPEC,
-        reach: async (page) => {
+      signInState(
+        "someone-else",
+        async (page) => {
           await page.evaluate(() => sessionStorage.setItem("tenderos_someone_else", "1"));
           await page.reload();
           await page.getByText("someone else signed in on this browser").waitFor();
         },
-        stops: [
-          'button "Log in" [pressed]',
-          'button "Create organization"',
-          'textbox "Email"',
-          'textbox "Password"',
-          'button "Log in"',
-        ],
-      },
+        NEW_DEVICE_STOPS,
+      ),
+      // Signed out with files on their way. The bids are made up.
+      signInState(
+        "files-left-behind",
+        async (page) => {
+          await signInAs(page.context(), "one organisation");
+          await page.goto("/");
+          await page.getByRole("heading", { name: "Welcome, Asha." }).waitFor();
+          await homeWith(page, { open: CANVAS_BIDS });
+          await slowUploads(page, 64 * 1024);
+          await chooseOnCard(page, [
+            smallPdf("RFP volume 1, technical.pdf", 8 * 1024 * 1024),
+            smallPdf("BOQ schedule.pdf"),
+          ]);
+          await page.getByRole("heading", { name: "Adding 2 documents" }).waitFor();
+          await openAccountMenu(page);
+          await page.getByRole("button", { name: "Sign out" }).click();
+          await page.getByText("did not arrive").waitFor({ timeout: 30_000 });
+        },
+        NEW_DEVICE_STOPS,
+      ),
+      signInState(
+        "account-not-loaded",
+        async (page) => {
+          await comeBack(page);
+          await page.route("**/api/auth/login", (route) =>
+            route.fulfill({ status: 200, json: { access_token: "made.up.token" } }),
+          );
+          await answerAuth(page, "me", 429, "RATE_LIMITED");
+          await page.getByLabel("Password").fill("a made up password");
+          await page.getByRole("button", { name: "Sign in" }).click();
+          await page.getByRole("button", { name: "Try again" }).waitFor();
+        },
+        ['button "Try again"'],
+      ),
+    ],
+    exceptions: [],
+  },
+  {
+    id: "sign-up",
+    name: "Sign up",
+    path: "/sign-up",
+    heading: "Create your organisation",
+    skipLink: null,
+    states: [
+      signInState("empty", undefined, signUpStops()),
+      signInState("filled-long-names", fillWithLongNames, signUpStops()),
+      signInState(
+        "field-errors",
+        async (page) => {
+          await page.getByRole("button", { name: "Create organisation" }).click();
+          await page.getByText("Choose a password.").waitFor();
+        },
+        signUpStops("organisation", "name", "email", "password"),
+      ),
+      signInState(
+        "email-taken",
+        async (page) => {
+          await fillWithLongNames(page);
+          await answerAuth(page, "register", 409, "EMAIL_ALREADY_REGISTERED");
+          await page.getByRole("button", { name: "Create organisation" }).click();
+          await page.getByText("already has an account").waitFor();
+        },
+        signUpStops("email"),
+      ),
     ],
     exceptions: [],
   },
@@ -748,6 +861,10 @@ export const SCREENS: Screen[] = [
     'textbox "Organisation"',
     'textbox "Email"',
     'textbox "Work email" [invalid]',
+    'textbox "Password"',
+    'button "Show"',
+    'textbox "New password" [invalid]',
+    'button "Show"',
     'combobox "Role"',
     'combobox "Second role"',
     'combobox "Third role" [invalid]',

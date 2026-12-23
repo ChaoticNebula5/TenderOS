@@ -4,6 +4,7 @@ import { Wordmark } from "../components/Wordmark";
 import { GateDecisions } from "../gates/GateDecisions";
 import { AccountMenu } from "./AccountMenu";
 import { DecisionLine } from "./DecisionLine";
+import { useRememberedPersonFollows } from "../signin/useRememberedPersonFollows";
 import { UploadsProvider } from "../uploads/UploadsProvider";
 import { StatusRegion } from "./StatusRegion";
 import { UploadLine } from "./UploadLine";
@@ -14,7 +15,7 @@ import "./AppShell.css";
 // reviews' decisions and the files being added. The files' line under the
 // header (UploadLine) leaves out a bid whose card the page shows, as Home's
 // "Add the tender documents" does. Rendered once, by App.tsx's layout route,
-// for every signed-in screen; Login sits outside it.
+// for every signed-in screen; the sign-in pages sit outside it.
 //
 // The nav lists a page once that page is rebuilt: Knowledge is still to come.
 //
@@ -27,6 +28,7 @@ import "./AppShell.css";
 
 export function AppShell() {
   const { meResponse } = useAuth();
+  useRememberedPersonFollows();
 
   return (
     <div className="app-shell">

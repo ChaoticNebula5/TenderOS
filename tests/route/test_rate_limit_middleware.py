@@ -58,7 +58,7 @@ async def test_login_has_its_own_tighter_limit(client: TestClient, monkeypatch, 
         "/auth/register",
         json={
             "email": email,
-            "password": "hunter2",
+            "password": uuid.uuid4().hex,
             "organization_name": "Rate Limit Org",
             "display_name": "Test User",
         },

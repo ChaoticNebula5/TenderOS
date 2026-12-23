@@ -194,8 +194,19 @@ const LINE_PAIRS = on(
   ["--amber", "--slate", "--alarm", "--ink-3", "--control-border", "--alarm-fill"],
   3,
 );
+// The pen and the seal are on screen for a second and a half, once the letter
+// is signed, which no state of the harness holds still. They are held here.
 const PAPER_PAIRS = on(
-  ["--paper-ink", "--paper-ink-2", "--paper-2", "--paper-amber", "--paper-slate", "--paper-alarm"],
+  [
+    "--paper-ink",
+    "--paper-ink-2",
+    "--paper-2",
+    "--paper-amber",
+    "--paper-slate",
+    "--paper-alarm",
+    "--paper-pen",
+    "--paper-seal",
+  ],
   4.5,
   ["--paper"],
 );

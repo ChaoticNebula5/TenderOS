@@ -36,6 +36,10 @@ const ALLOWED = {
     "web/src/components/ui/EvidenceSlip.css .slip__open.btn",
     "web/src/components/ui/EvidenceSlip.css .slip__excerpt",
     "web/src/components/ui/PaperFigure.css .paper-figure__quote",
+    // The letter beside the sign-in form is a document, and its seal's initials are
+    // cut in the letter's own face.
+    "web/src/signin/Letter.css .letter__sheet",
+    "web/src/signin/Letter.css .letter__initials",
     "landing/src/styles/chapters.css .tx",
     "landing/src/styles/documents.css .c-t",
     "landing/src/styles/documents.css .c-p",
@@ -69,6 +73,8 @@ const ALLOWED = {
   shadow: [
     "web/src/shell/AccountMenu.css .account__panel",
     "web/src/components/TraceabilityDrawer.css .trace-drawer",
+    // A sheet of paper on a desk: the letter beside the sign-in form is a picture of one.
+    "web/src/signin/Letter.css .letter__sheet",
     "landing/src/styles/documents.css .card",
     "landing/src/styles/documents.css .card.held",
   ],

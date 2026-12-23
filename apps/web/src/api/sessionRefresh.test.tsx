@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "../auth/AuthContext";
 import { RequireAuth } from "../auth/RequireAuth";
 import { accessTokenOf, person } from "../auth/testPeople";
-import { Login } from "../routes/Login";
+import { SignInScreens } from "../signin/SignInScreens";
 import {
   ApiError,
   LOGOUT_MARKER_KEY,
@@ -376,8 +376,9 @@ function renderApp(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <AuthProvider>
+        <SignInScreens />
         <Routes>
-          <Route path="/login" element={<Login />} />
+          <Route path="/sign-in" element={null} />
           <Route
             path="/*"
             element={
@@ -413,20 +414,20 @@ describe("start-up with no access token in this tab", () => {
     expect(getAccessToken()).toBe(NEW);
   });
 
-  it("with no live cookie (the refresh is 401) shows the login screen without asking /auth/me", async () => {
+  it("with no live cookie (the refresh is 401) shows the sign-in page without asking /auth/me", async () => {
     stubFetch(() => EXPIRED.clone());
 
     renderApp("/tenders/t1");
 
-    expect(await screen.findByRole("heading", { name: "TenderOS" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     expect(calls.map((call) => call.path)).toEqual(["/auth/refresh"]);
     expect(getAccessToken()).toBeNull();
   });
 });
 
-// The real AuthProvider, RequireAuth and Login: a screen's request gets a
-// 401, the refresh is rejected, and the user must land on the login screen
-// and, after logging in again, back on the page they were on.
+// The real AuthProvider, RequireAuth and sign-in page: a screen's request gets
+// a 401, the refresh is rejected, and the user must land on the sign-in page
+// and, after signing in again, back on the page they were on.
 function TenderPage() {
   const location = useLocation();
   const [name, setName] = useState<string | null>(null);
@@ -440,7 +441,7 @@ function TenderPage() {
 }
 
 describe("a refresh the API rejects", () => {
-  it("lands on the login screen, and logging in returns to the same page", async () => {
+  it("lands on the sign-in page, and signing in returns to the same page", async () => {
     stubFetch((call) => {
       const bearer = call.headers["Authorization"];
       if (call.path === "/auth/me") return json(200, MEMBER);
@@ -455,8 +456,9 @@ describe("a refresh the API rejects", () => {
     const { container } = render(
       <MemoryRouter initialEntries={["/tenders/t1/compliance?tab=findings#row-7"]}>
         <AuthProvider>
+          <SignInScreens />
           <Routes>
-            <Route path="/login" element={<Login />} />
+            <Route path="/sign-in" element={null} />
             <Route
               path="/tenders/:tenderId/compliance"
               element={
@@ -470,14 +472,14 @@ describe("a refresh the API rejects", () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByRole("heading", { name: "TenderOS" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     expect(getAccessToken()).toBeNull();
     expect(callsTo("/auth/refresh")).toHaveLength(1);
 
     const form = within(container.querySelector("form")!);
     await user.type(form.getByLabelText("Email"), "person@example.com");
     await user.type(form.getByLabelText("Password"), "a-password");
-    await user.click(form.getByRole("button", { name: "Log in" }));
+    await user.click(form.getByRole("button", { name: "Sign in" }));
 
     expect(await screen.findByText("Tender One ?tab=findings#row-7")).toBeInTheDocument();
     expect(callsTo("/auth/refresh")).toHaveLength(1);

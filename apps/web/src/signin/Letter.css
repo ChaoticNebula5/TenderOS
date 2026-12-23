@@ -1,0 +1,313 @@
+/* The letter beside the sign-in form (DESIGN.md, "Sign in and sign up"). A
+   picture of a paper letter, so it is on paper in both themes and takes only
+   the paper tokens. Sizes are shares of the sheet's own width (cqi), so it
+   shrinks as one thing; no text goes under 12px, and the sheet grows taller
+   instead. */
+
+.letter {
+  position: relative;
+  width: 100%;
+  max-width: 560px;
+}
+
+/* The sheet under it. */
+.letter__under {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-paper);
+  background: color-mix(in srgb, var(--paper) 80%, var(--paper-amber));
+  transform: rotate(1.7deg) translate(5px, 5px);
+}
+
+.letter__sheet {
+  position: relative;
+  container-type: inline-size;
+  border-radius: var(--radius-paper);
+  background: var(--paper);
+  box-shadow: var(--shadow);
+  color: var(--paper-ink);
+  font-family: var(--font-serif);
+}
+
+.letter__text {
+  padding: 8.5cqi 9cqi 7cqi;
+  font-size: max(12px, 2.72cqi);
+  line-height: 1.62;
+}
+
+.letter__text p {
+  max-width: none;
+  margin: 0 0 2.6cqi;
+}
+
+.letter__small {
+  color: var(--paper-2);
+  font-family: var(--font-ui);
+  font-size: max(12px, 2.15cqi);
+  line-height: 1.5;
+}
+
+/* ---- The letterhead ---- */
+
+.letter__head {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 15cqi;
+  padding-bottom: 2.6cqi;
+  border-bottom: 1px solid var(--paper-ink);
+}
+
+.letter__from {
+  font-size: 6.6cqi;
+  line-height: 1.12;
+  letter-spacing: var(--tracking-page-title);
+  overflow-wrap: anywhere;
+}
+
+.letter__from--long {
+  font-size: 4.9cqi;
+}
+
+/* Its line is kept while there is none, so the letter does not jump. */
+.letter__domain {
+  min-height: 1.5em;
+  margin-top: 0.6em;
+  overflow-wrap: anywhere;
+}
+
+.letter__line {
+  display: flex;
+  justify-content: space-between;
+  gap: 2cqi;
+  margin: 3.4cqi 0 3.6cqi;
+  font-variant-numeric: tabular-nums;
+}
+
+.letter__blank {
+  display: inline-block;
+  width: 42cqi;
+  max-width: 100%;
+  height: 1.1em;
+  border-bottom: 1px dotted var(--paper-2);
+  vertical-align: baseline;
+}
+
+.letter__blank--head {
+  width: 100%;
+  height: 5cqi;
+}
+
+/* ---- The price and its cover ---- */
+
+.letter__sum {
+  display: block;
+  margin: 1.4cqi 0 0.4cqi;
+  font-size: 5cqi;
+  line-height: 1.3;
+  font-variant-numeric: lining-nums;
+}
+
+/* The cover is the words' own background, in the words' own ink, so there is
+   nothing left to read; it goes where the words go when they wrap. It is there
+   only while it covers. */
+.letter__price {
+  --cover: var(--paper-ink);
+  /* Room above the tall letters, so the band seen through is not tight on them. */
+  padding: 0.1em 0.14em 0;
+  margin-inline: -0.14em;
+  background-repeat: no-repeat;
+  background-size: 0% 100%;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.letter__price--covered,
+.letter__price--peek {
+  background-image: linear-gradient(var(--cover), var(--cover));
+  background-size: 100% 100%;
+}
+
+.letter__price--peek {
+  --cover: color-mix(in srgb, var(--paper-ink) 22%, transparent);
+}
+
+/* ---- The signature ---- */
+
+.letter__sign {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max(116px, 24cqi);
+  align-items: end;
+  gap: 5cqi;
+  margin-top: 4.4cqi;
+}
+
+.letter__pad {
+  position: relative;
+  height: max(44px, 12cqi);
+  margin-bottom: 1.2cqi;
+  border-bottom: 1px solid var(--paper-2);
+}
+
+.letter__name {
+  color: var(--paper-ink);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+/* Upright, in the interface's own face, for a name the signature's face cannot
+   write, or one it came too late for. As wide as the name and no wider, so the
+   signing takes its whole time over a short name too. */
+.letter__pen {
+  position: absolute;
+  bottom: 0.24em;
+  left: 0;
+  width: max-content;
+  max-width: 100%;
+  color: var(--paper-pen);
+  font-size: 5.4cqi;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+  clip-path: inset(-1em 100% -1em 0);
+}
+
+.letter__pen--medium {
+  font-size: 4.4cqi;
+}
+
+.letter__pen--long {
+  font-size: 3.4cqi;
+}
+
+.letter__pen--longest {
+  font-size: max(12px, 2.7cqi);
+}
+
+.letter__pen--script {
+  bottom: -0.26em;
+  font-family: "Mrs Saint Delafield";
+  font-size: 10cqi;
+}
+
+.letter__pen--script.letter__pen--medium {
+  font-size: 6.4cqi;
+}
+
+.letter__pen--script.letter__pen--long {
+  font-size: 4.6cqi;
+}
+
+.letter__pen--script.letter__pen--longest {
+  font-size: 3.9cqi;
+}
+
+.letter--signed .letter__pen {
+  clip-path: inset(-1em -0.5em -1em 0);
+}
+
+/* A rubber stamp on the empty line. The capitals are the stamp's. */
+.letter__differs {
+  position: absolute;
+  bottom: 2.3cqi;
+  left: 0;
+  padding: 0.2em 0.7em;
+  border: 2px solid var(--paper-alarm);
+  border-radius: var(--radius-paper);
+  color: var(--paper-alarm);
+  font-size: max(12px, 2.9cqi);
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  transform: rotate(-2.5deg);
+}
+
+/* ---- The seal ---- */
+
+.letter__stamp {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  padding: 0 22%;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.letter__stamp::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px dashed var(--paper-2);
+  border-radius: 50%;
+}
+
+.letter__seal {
+  position: absolute;
+  inset: -4%;
+  width: 108%;
+  height: 108%;
+  color: var(--paper-seal);
+  opacity: 0;
+  transform: rotate(-16deg) scale(1.25);
+}
+
+.letter--signed .letter__seal {
+  opacity: 0.9;
+  transform: rotate(-11deg);
+}
+
+/* Stamped over: the place it marked is gone. */
+.letter--signed .letter__stamp:has(.letter__seal)::before,
+.letter--signed .letter__stamp:has(.letter__seal) .letter__stamp-here {
+  opacity: 0;
+}
+
+/* In the seal's own units (Seal.tsx): 12px at the smallest it is drawn. */
+.letter__ring {
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.letter__initials {
+  font-family: var(--font-serif);
+  font-size: 25px;
+}
+
+/* The signature from left to right, then the seal. SignInScreen.css has the
+   rest of the times. */
+@media (prefers-reduced-motion: no-preference) {
+  .letter__price--covered,
+  .letter__price--peek {
+    transition: background-size 0.36s ease-out;
+  }
+
+  .letter__differs {
+    transition:
+      transform 0.16s ease-out,
+      opacity 0.08s ease-out;
+  }
+
+  @starting-style {
+    .letter__differs {
+      opacity: 0;
+      transform: rotate(-2.5deg) scale(1.35);
+    }
+  }
+
+  /* A hand starts slowly and ends slowly. */
+  .letter--signed .letter__pen {
+    transition: clip-path 0.7s cubic-bezier(0.4, 0.15, 0.6, 1) 0.1s;
+  }
+
+  .letter--signed .letter__seal {
+    transition:
+      transform 0.15s ease-out 0.8s,
+      opacity 0.07s ease-out 0.8s;
+  }
+
+  .letter--signed .letter__stamp::before,
+  .letter--signed .letter__stamp-here {
+    transition: opacity 0.1s ease-out 0.8s;
+  }
+}
