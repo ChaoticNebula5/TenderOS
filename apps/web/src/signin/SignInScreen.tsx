@@ -61,11 +61,14 @@ interface Accepted {
   domain: string | null;
   script: boolean;
   left: LeftBehind;
+  // The page asked for, as it was read while this page had the address.
+  to: string;
 }
 
 interface SignInScreenProps {
   page: SignInPage;
-  // The address has changed, and only the letter is still to go.
+  // The password is accepted, and only the letter is still to go. The address
+  // changes once this has been drawn, not before.
   leaving: boolean;
   onLeaving: () => void;
 }
@@ -141,10 +144,23 @@ export function SignInScreen({ page, leaving, onLeaving }: SignInScreenProps) {
       domain: companyDomain(user.email),
       script: name !== null && canSignInScript(name),
       left: leftNow,
+      to: from,
     });
+    // With a letter to sign, the address changes below, a moment later.
     if (letterCanBeSigned()) onLeaving();
-    navigate(from, { replace: true });
+    else navigate(from, { replace: true });
   }, [meResponse, organizationId, accepted, phase, signUp, leftNow, onLeaving, navigate, from]);
+
+  // The address changes only once the layer is drawn out of reach: an effect
+  // runs after that is in the page. Changed in the same step, the address was
+  // the next page's a moment before the layer was marked, and a frame could be
+  // drawn between the two.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!leaving || accepted === null || opened.current) return;
+    opened.current = true;
+    navigate(accepted.to, { replace: true });
+  }, [leaving, accepted, navigate]);
 
   // Already signed in: nothing to ask.
   if (meResponse && phase === "form") return <Navigate to={from} replace />;

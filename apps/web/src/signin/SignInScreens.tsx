@@ -12,9 +12,10 @@ import { SignInScreen } from "./SignInScreen";
 // is signed and leaves over it.
 //
 // While it does, it is a picture. It is inert and hidden from a screen reader
-// from the moment the address changes, so the keyboard and a screen reader meet
-// only the page under it. It stands before that page in the document, so Tab
-// starts at the page's own first stop.
+// from just before the address changes (SignInScreen.tsx changes it only once
+// that has been drawn), so the keyboard and a screen reader meet only the page
+// under it. It stands before that page in the document, so Tab starts at the
+// page's own first stop.
 //
 // A key or a click ends it at once. The key still does its work on the page.
 // The click does not: the page could not be seen, so nobody aimed at it.

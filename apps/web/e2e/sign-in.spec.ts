@@ -24,29 +24,51 @@ async function ashaElsewhere(page: Page): Promise<string> {
   return email;
 }
 
-type Frame = { at: number; path: string; hidden: boolean; inert: boolean };
+type Frame = { at: number; path: string; hidden: boolean; inert: boolean; leaving: boolean };
+// The sign-in layer at the instant the address was given to another page.
+type Handover = { at: number; path: string; hidden: boolean; inert: boolean };
+type Watched = { __letterFrames: Frame[]; __handovers: Handover[] };
 
-// Every frame the letter is drawn in after the sign-in page's address is gone.
-// It runs in the page, so nothing between it and the test can miss one.
+// Every frame the sign-in layer is drawn in after the sign-in page's address is
+// gone, and what the layer was at the instant the address was given to the
+// next page. It runs in the page, so nothing between it and the test can miss
+// one.
 async function watchLetter(page: Page): Promise<void> {
   await page.evaluate(() => {
     const frames: Frame[] = [];
-    Object.assign(window, { __letterFrames: frames });
+    const handovers: Handover[] = [];
+    Object.assign(window, { __letterFrames: frames, __handovers: handovers });
+    const reach = (layer: Element) => ({
+      hidden: layer.getAttribute("aria-hidden") === "true",
+      inert: layer.firstElementChild!.hasAttribute("inert"),
+    });
     const look = (at: number) => {
       const layer = document.querySelector(".sign-in");
       const path = window.location.pathname;
       if (layer && path !== "/sign-in") {
-        const hidden = layer.getAttribute("aria-hidden") === "true";
-        const inert = layer.firstElementChild!.hasAttribute("inert");
-        frames.push({ at, path, hidden, inert });
+        const leaving = layer.classList.contains("sign-in--leaving");
+        frames.push({ at, path, ...reach(layer), leaving });
       }
       requestAnimationFrame(look);
     };
     requestAnimationFrame(look);
+
+    // The router gives the address to the next page with replaceState. A frame
+    // may or may not be drawn in the moment after; this is the moment itself.
+    const replace = history.replaceState.bind(history);
+    history.replaceState = (data, unused, url) => {
+      const layer = document.querySelector(".sign-in");
+      const path = new URL(String(url), window.location.href).pathname;
+      if (layer && path !== "/sign-in") {
+        handovers.push({ at: performance.now(), path, ...reach(layer) });
+      }
+      replace(data, unused, url);
+    };
   });
 }
 const lettersFrames = (page: Page) =>
-  page.evaluate(() => (window as unknown as { __letterFrames: Frame[] }).__letterFrames);
+  page.evaluate(() => (window as unknown as Watched).__letterFrames);
+const handovers = (page: Page) => page.evaluate(() => (window as unknown as Watched).__handovers);
 
 test("the letter is signed and leaves while the page asked for loads under it", async ({
   page,
@@ -72,6 +94,11 @@ test("the letter is signed and leaves while the page asked for loads under it", 
   expect(frames.length).toBeGreaterThan(10);
   // Out of reach in every one of them, the first included.
   expect(frames.filter((frame) => !frame.hidden || !frame.inert)).toEqual([]);
+  // And it was so before the address was the page's: at the instant the address
+  // was handed over, which no frame may happen to show.
+  expect(await handovers(page)).toEqual([
+    { at: expect.any(Number), path: "/talent", hidden: true, inert: true },
+  ]);
   const [start, end] = [frames[0].at, frames.at(-1)!.at];
   expect(end - start).toBeGreaterThan(1500);
   expect(end - start).toBeLessThan(2300);
@@ -130,8 +157,14 @@ for (const [who, width, motion] of [
     await watchLetter(page);
     await logInOn(page, email);
     await expect(page.getByRole("heading", { name: "Welcome, Asha." })).toBeVisible();
-    // At most the frame in which the page takes its place.
-    expect((await lettersFrames(page)).length).toBeLessThanOrEqual(1);
+    await expect(page.locator(".sign-in")).toHaveCount(0);
+    // No letter is signed: the form stands, as it was, until the page is drawn.
+    const frames = await lettersFrames(page);
+    expect(frames.filter((frame) => frame.leaving)).toEqual([]);
+    // And that is soon, on a slow machine too: a letter would take 1.9 seconds.
+    const changed = await handovers(page);
+    expect(changed.map(({ path }) => path)).toEqual(["/"]);
+    expect((frames.at(-1)?.at ?? changed[0].at) - changed[0].at).toBeLessThan(1000);
     expect(fonts).not.toContain(SIGNATURE_FONT);
   });
 }

@@ -1,7 +1,8 @@
 // The moment after an accepted sign-in: the letter is signed and sealed, then
 // leaves, while the page asked for loads under it (SignInScreens.tsx).
 
-// From the change of address to the last of the letter. The stylesheets hold
+// From the layer being marked as leaving, a moment before the address changes
+// (SignInScreen.tsx), to the last of the letter. The stylesheets hold
 // the steps inside it: the signature from 0.1 to 0.8s and the seal to 0.95s
 // (Letter.css); then the letter goes up from 1.32 to 1.68s, the form goes from
 // 1.46 to 1.66s, and the ground from 1.68s to this (SignInScreen.css).
