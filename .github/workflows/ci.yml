@@ -618,19 +618,43 @@ jobs:
       # the ignores, after checking its release date and that PyPI shows it
       # published by Trusted Publishing from orjson's own repository; if none
       # exists, re-check TenderOS's exposure before moving the date.
+      #
+      # Two more advisories are ignored until the same day (2026-12-23):
+      #   CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9), pillow 13.0.0 locked:
+      #     ImageMath's integer divide and modulo guard against a zero
+      #     divisor but not against INT32_MIN by -1, which crashes the
+      #     process; a crafted TIFF can carry that value. 13.0.0 (16 Oct) is
+      #     the latest release and none has a fix. TenderOS does not reach
+      #     it: no TenderOS file uses ImageMath, and neither do pdfplumber or
+      #     pytesseract, the two packages that bring pillow in; importing
+      #     them does not load PIL.ImageMath. At the expiry: upgrade once a
+      #     release has the fix and drop the ignore; if none has, check again
+      #     that nothing uses ImageMath before moving the date.
+      #   CVE-2026-145808 (GHSA-p9cj-vqc4-6qf6), transformers 5.14.1 locked:
+      #     the `transformers serve` command does not hold a client to the
+      #     model it was started with, so anyone who can reach it can make it
+      #     load any model, and run that model's own code where remote code
+      #     is trusted. Fixed in 5.25.0. TenderOS never runs that command:
+      #     transformers comes in through sentence-transformers, no TenderOS
+      #     file imports it or starts its command line, and importing it
+      #     does not load the serve module. The upgrade needs huggingface-hub
+      #     2.x (1.26.1 is locked) and a new package, kernels, so it gets a
+      #     PR of its own before the date, and the ignore goes with it.
       - run: |
           uv run pip-audit \
             --ignore-vuln PYSEC-2026-4403 \
             --ignore-vuln PYSEC-2026-4405 \
-            --ignore-vuln PYSEC-2026-4406
-      - name: orjson ignores expire 2027-01-11
+            --ignore-vuln PYSEC-2026-4406 \
+            --ignore-vuln CVE-2026-137940 \
+            --ignore-vuln CVE-2026-145808
+      - name: pip-audit ignores expire 2027-01-11
         run: |
           today=$(date -u +%Y-%m-%d)
           if [[ ! "$today" < "2027-01-11" ]]; then
-            echo "::error::The pip-audit ignores for orjson (PYSEC-2026-4403, PYSEC-2026-4405, PYSEC-2026-4406) expired on 2027-01-11 (UTC) and need a re-check: once orjson has a fixed release, upgrade to it and remove the ignores, after checking its release date and that PyPI shows it published by Trusted Publishing from orjson's own repository; if none exists, re-check that TenderOS still does not reach orjson before moving the date."
+            echo "::error::The five pip-audit ignores expired on 2027-01-11 (UTC) and need a re-check. orjson (PYSEC-2026-4403, PYSEC-2026-4405, PYSEC-2026-4406): once orjson has a fixed release, upgrade to it and remove the ignores, after checking its release date and that PyPI shows it published by Trusted Publishing from orjson's own repository; if none exists, re-check that TenderOS still does not reach orjson before moving the date. pillow (CVE-2026-137940): once pillow has a fixed release, upgrade to it and remove the ignore; if none exists, re-check that no TenderOS file, pdfplumber or pytesseract uses ImageMath before moving the date. transformers (CVE-2026-145808): upgrade to 5.25.0 or later, which was due before this date, and remove the ignore."
             exit 1
           fi
-          echo "orjson ignores in force until 2027-01-10 (UTC); today is $today"
+          echo "pip-audit ignores (orjson, pillow, transformers) in force until 2027-01-10 (UTC); today is $today"
       # Phase 4 item 8: pip-audit skips torch (the +cpu build is not on
       # PyPI), so its advisories are queried from OSV directly. Exit 1 on
       # any advisory, exit 2 if the check could not run.
