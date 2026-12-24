@@ -9,7 +9,6 @@ import { describe, expect, it } from "vitest";
 const OLD_SCREENS = [
   "CommercialFindings.tsx",
   "ComplianceMatrix.tsx",
-  "CreateBid.tsx",
   "EmployeeProfile.tsx",
   "GraphExplorer.tsx",
   "KnowledgeSelections.tsx",

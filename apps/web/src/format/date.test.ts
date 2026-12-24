@@ -6,6 +6,7 @@ import {
   formatDayOf,
   formatDaysLeft,
   formatDue,
+  formatDueInFull,
   formatLetterDate,
 } from "./date";
 
@@ -163,6 +164,62 @@ describe("formatDue", () => {
     expect(formatDue(null, false, INDIA)).toBe("-");
     expect(formatDue(null, true, INDIA)).toBe("-");
     expect(formatDue(undefined, undefined, INDIA)).toBe("-");
+  });
+});
+
+describe("formatDueInFull", () => {
+  it("gives the weekday, the day, the year and the time in IST", () => {
+    expect(formatDueInFull("2026-12-31T15:00:00+05:30", true)).toBe(
+      "Thursday, 31 Dec 2026, 15:00 IST",
+    );
+    expect(formatDueInFull("2026-12-31T09:30:00Z", true)).toBe("Thursday, 31 Dec 2026, 15:00 IST");
+  });
+
+  it("says the time is not set, and never shows the stored 23:59", () => {
+    expect(formatDueInFull("2026-12-31T23:59:59+05:30", false)).toBe(
+      "Thursday, 31 Dec 2026, time not set",
+    );
+    expect(formatDueInFull("2026-12-31T23:59:59+05:30", undefined)).toBe(
+      "Thursday, 31 Dec 2026, time not set",
+    );
+  });
+
+  // 31 Dec, 18:30 UTC is 1 Jan, 00:00 in India: the weekday, the day, the
+  // month and the year all change together there, and nowhere else.
+  it("takes the weekday and the day from the calendar in India, across midnight", () => {
+    expect(formatDueInFull("2026-12-31T18:29:00Z", true)).toBe("Thursday, 31 Dec 2026, 23:59 IST");
+    expect(formatDueInFull("2026-12-31T18:30:00Z", true)).toBe("Friday, 1 Jan 2027, 00:00 IST");
+    // Midnight in UTC is half past five in the morning in India, the same day.
+    expect(formatDueInFull("2026-12-31T00:00:00Z", true)).toBe("Thursday, 31 Dec 2026, 05:30 IST");
+    expect(formatDueInFull("2026-12-30T23:59:00Z", true)).toBe("Thursday, 31 Dec 2026, 05:29 IST");
+  });
+
+  it("names every weekday", () => {
+    // 30 Nov 2026 is a Monday.
+    const shown = Array.from({ length: 7 }, (_, i) =>
+      formatDueInFull(`2026-12-${String(i + 1).padStart(2, "0")}T12:00:00+05:30`, true),
+    );
+    expect(shown.map((words) => words.split(",")[0])).toEqual([
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+      "Sunday",
+      "Monday",
+    ]);
+  });
+
+  it("writes September as Sep, and always the year, this year or not", () => {
+    expect(formatDueInFull("2026-09-05T15:00:00+05:30", true)).toBe(
+      "Saturday, 5 Sep 2026, 15:00 IST",
+    );
+    expect(formatDueInFull("2031-09-05", false)).toBe("Friday, 5 Sep 2031, time not set");
+  });
+
+  it.each([null, undefined, "", "not a date"])("%s -> -", (value) => {
+    expect(formatDueInFull(value, true)).toBe("-");
+    expect(formatDueInFull(value, false)).toBe("-");
   });
 });
 

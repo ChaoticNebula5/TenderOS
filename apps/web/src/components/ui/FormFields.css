@@ -10,6 +10,11 @@
   font-weight: 600;
 }
 
+/* "(optional)", in the label and lighter than it. */
+.form-field__optional {
+  font-weight: 400;
+}
+
 .form-field .form-field__control {
   display: block;
   width: 100%;
@@ -47,6 +52,17 @@
 
 .form-field textarea.form-field__control {
   resize: vertical;
+}
+
+/* A date or a time field has one more Tab stop inside it in Chromium, after
+   its last part: the calendar or the clock button. Focus is then on that
+   button, the field itself no longer matches :focus-visible, and it would
+   drop its ring. So the field keeps the ring for as long as focus is anywhere
+   in it; the browser marks the button itself. */
+.form-field .form-field__control[type="date"]:focus-within,
+.form-field .form-field__control[type="time"]:focus-within {
+  outline: var(--focus-ring-width) solid var(--amber);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .form-field .form-field__control[aria-invalid="true"] {

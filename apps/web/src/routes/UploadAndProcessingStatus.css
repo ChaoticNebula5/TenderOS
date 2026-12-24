@@ -34,6 +34,29 @@
   color: var(--ink-2);
 }
 
+/* Beside "Start processing": why a press will not start a run while this
+   tab's files are still arriving, and which files were not added. In ink: it
+   is the reason the button does nothing. One under the other, and under the
+   button on a narrow page, where the row wraps. */
+.processing__reasons {
+  display: flex;
+  flex: 1 1 28ch;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 60ch;
+}
+
+.processing__held {
+  margin: 0;
+  color: var(--ink);
+}
+
+/* Where the documents will be listed, while the first of them is arriving. */
+.documents__arriving {
+  margin: var(--space-3) 0 0;
+  color: var(--ink);
+}
+
 /* A vertical sequence: task type, then its status badge. */
 .task-list {
   margin: 0;

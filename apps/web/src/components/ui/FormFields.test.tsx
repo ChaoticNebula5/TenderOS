@@ -187,6 +187,40 @@ describe("the fields", () => {
     expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: "nearest" });
   });
 
+  it("says a text field is optional in its label, so in its name too", () => {
+    render(
+      <>
+        <TextField label="Bid name" />
+        <TextField label="Client" optional />
+      </>,
+    );
+    expect(screen.getByRole("textbox", { name: "Bid name" })).toBeVisible();
+    const client = screen.getByRole("textbox", { name: "Client (optional)" });
+    expect(screen.getByLabelText("Client (optional)")).toBe(client);
+    expect(screen.getByText("(optional)")).toHaveClass("form-field__optional", { exact: true });
+    expect(cssRule("FormFields.css", ".form-field__optional")).toBe("font-weight: 400;");
+  });
+
+  it("describes a text field by words elsewhere too, after its help and before its error", () => {
+    render(
+      <>
+        <TextField
+          label="Due date"
+          help="As on the notice."
+          error="This date is not complete."
+          describedBy="said"
+        />
+        <TextField label="Time" describedBy="said" />
+        <p id="said">12 days from now</p>
+      </>,
+    );
+    expect(screen.getByLabelText("Due date")).toHaveAccessibleDescription(
+      "As on the notice. 12 days from now This date is not complete.",
+    );
+    expect(screen.getByLabelText("Time")).toHaveAccessibleDescription("12 days from now");
+    expect(screen.getByLabelText("Time")).not.toHaveAttribute("aria-invalid");
+  });
+
   it("are as high as a button, outlined in the control line, and in alarm when wrong", () => {
     const control = cssRule("FormFields.css", ".form-field .form-field__control");
     expect(control).toContain("min-height: var(--button-height)");

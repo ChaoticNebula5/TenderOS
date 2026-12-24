@@ -85,6 +85,47 @@ describe("the drop zone, waiting", () => {
   });
 });
 
+describe("the drop zone, with a note of the page's own", () => {
+  const NOTE = "They are sent once the bid is created.";
+  const zoneWith = (drag: FileDrag | null) => {
+    const uploads: Uploads = {
+      batches: [],
+      onCard: new Set(),
+      add: vi.fn(),
+      retry: vi.fn(),
+      dismiss: vi.fn(),
+      show: vi.fn(() => () => {}),
+      drag,
+    };
+    const view = render(
+      <UploadsContext.Provider value={uploads}>
+        <DropZone bidName="this bid" onFiles={vi.fn()} note={NOTE} />
+      </UploadsContext.Provider>,
+    );
+    return view.container.querySelector(".drop-zone")!;
+  };
+
+  it("says it under the types, for the pointer and the phone alike", () => {
+    const zone = zoneWith(null);
+    const lines = [...zone.querySelectorAll(".drop-zone__second")];
+    expect(lines.at(-1)?.textContent).toBe(NOTE);
+    // Neither set of words owns it, so the stylesheet hides it for neither.
+    expect(lines.at(-1)).toHaveClass("drop-zone__second", { exact: true });
+  });
+
+  it("has no such line unless a page gives one", () => {
+    const { zone } = renderZone();
+    expect(zone).not.toHaveTextContent(NOTE);
+    expect(zone.querySelectorAll(".drop-zone__second")).toHaveLength(2);
+  });
+
+  it("leaves it out while files are dragged, when the zone says where the drop goes", () => {
+    const zone = zoneWith({ count: 2 });
+    expect(zone).not.toHaveTextContent(NOTE);
+    expect(zone).toHaveTextContent("Drop to add them to this bid");
+  });
+});
+
 describe("the drop zone, while files are dragged", () => {
   it("names the bid the drop goes to, and how many files", () => {
     const { zone } = renderZone({ count: 3 });

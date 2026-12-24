@@ -34,8 +34,11 @@ async function aBidOnHome(page: Page): Promise<{ name: string; tenderId: string 
   await page.goto("/");
   await page.getByRole("link", { name: "New bid" }).click();
   const name = `Port operations ${Date.now()}`;
-  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByLabel("Bid name").fill(name);
   await page.getByRole("button", { name: "Create bid" }).click();
+  // New bid opens the bid's own page: back to Home.
+  await expect(page).toHaveURL(/\/tenders\/[0-9a-f-]{36}$/);
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Home" }).click();
   await expect(page).toHaveURL("/");
   await expect(card(page).getByRole("heading")).toHaveText("Add the tender documents");
   const href = await page

@@ -1,0 +1,158 @@
+/* New bid (routes/NewBid.tsx; DESIGN.md, Screen patterns: New bid). The
+   details on the left and the tender documents on the right, then the bid as
+   Home will show it across the page, then the buttons. One column from 760px
+   down, in that order. */
+
+.new-bid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.new-bid h1 {
+  margin: 0;
+}
+
+.new-bid .notice {
+  margin: 0;
+}
+
+/* For a person who cannot start a bid: who can, at the size of a lead. */
+.new-bid__lead {
+  margin: 0;
+  font-size: var(--text-lead);
+}
+
+.new-bid__back {
+  margin: 0;
+}
+
+.new-bid__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.new-bid__parts {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: var(--space-6) var(--space-7);
+}
+
+/* A role that may not add documents has no box: the details take the page. */
+.new-bid__parts--alone {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.new-bid__details {
+  display: grid;
+  align-content: start;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.new-bid__pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-4);
+}
+
+/* The bid's name is its title on every page after this one, so the field it
+   is typed in is set as a title: the serif, between the section step and the
+   page's (DESIGN.md, The serif). As strong as the field's own rule
+   (FormFields.css) and one class more. */
+.new-bid__name .form-field .form-field__control {
+  min-height: 64px;
+  padding: 12px 16px;
+  font-family: var(--font-serif);
+  font-size: 1.625rem;
+  font-weight: var(--weight-title);
+  line-height: 1.3;
+}
+
+/* What was understood, under the field: the figure, then the same in full. */
+.new-bid__said {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--space-3);
+  margin: 10px 0 0;
+  color: var(--ink-2);
+  font-size: var(--text-body);
+  overflow-wrap: anywhere;
+}
+
+/* The days left and the amount are there to catch a slip, so they are set as
+   a bid's days left are in its row (home/BidRow.css): the serif at the
+   section step. A near date, and one due today, are in ink: this is a
+   reading of what was typed, not the bid's state. */
+.new-bid__figure {
+  color: var(--ink);
+  font-family: var(--font-serif);
+  font-size: var(--text-section);
+  font-weight: var(--weight-title);
+  line-height: var(--leading-section);
+}
+
+/* "Already passed" alone is in alarm: a date behind today is more often last
+   year's, or the wrong month, than meant. The date beside it stays as it is,
+   and the field is not marked wrong, since the bid can still be created. */
+.new-bid__figure--passed {
+  color: var(--alarm);
+}
+
+.new-bid__docs {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* The label of the documents, as a field's label is (FormFields.css). */
+.new-bid__label {
+  margin: 0 0 6px;
+  color: var(--ink-3);
+  font-size: var(--text-data);
+  font-weight: 600;
+}
+
+.new-bid__optional {
+  font-weight: 400;
+}
+
+/* The zone takes what is left of the column's height, and is never smaller
+   than this. Home's card sets it off from the words above it; here the label
+   or the list is above it. */
+.new-bid__docs .drop-zone {
+  min-height: 190px;
+  margin-top: 0;
+}
+
+.new-bid__docs .held-list + .drop-zone {
+  margin-top: var(--space-4);
+}
+
+.new-bid__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+@media (max-width: 760px) {
+  .new-bid__parts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Each button is as wide as the page allows, so neither is a small target. */
+  .new-bid__actions .btn {
+    flex: 1 1 auto;
+  }
+}
+
+/* A date and a time side by side need about 150px each. */
+@media (max-width: 420px) {
+  .new-bid__pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

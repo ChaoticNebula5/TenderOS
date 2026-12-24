@@ -13,8 +13,17 @@ import "./FormFields.css";
 
 interface FieldText {
   label: string;
+  // Says "(optional)" after the label, in the label, so it is part of the
+  // control's name: "Client (optional)". For a form where one field is needed
+  // and the rest are not, which is said on the many and not with a star on
+  // the one.
+  optional?: boolean;
   help?: ReactNode;
   error?: ReactNode;
+  // The id of words elsewhere on the page that describe this control too: a
+  // read-back under a pair of fields belongs to both (DESIGN.md, Fields). It
+  // is read after the help and before the error.
+  describedBy?: string;
 }
 
 // For a list whose place on the page already says what it is, such as the role
@@ -30,9 +39,18 @@ type Control<Tag extends "input" | "select" | "textarea"> = Omit<
 >;
 
 // The ids and state the control needs, and the parts around it.
-function useField({ label, hideLabel = false, help, error }: FieldText & HiddenLabel) {
+function useField({
+  label,
+  optional = false,
+  hideLabel = false,
+  help,
+  error,
+  describedBy,
+}: FieldText & HiddenLabel) {
   const id = useId();
-  const described = [help && `${id}-help`, error && `${id}-error`].filter(Boolean).join(" ");
+  const described = [help && `${id}-help`, describedBy, error && `${id}-error`]
+    .filter(Boolean)
+    .join(" ");
   return {
     control: {
       id,
@@ -48,6 +66,14 @@ function useField({ label, hideLabel = false, help, error }: FieldText & HiddenL
           className={hideLabel ? "visually-hidden" : "form-field__label"}
         >
           {label}
+          {/* The space is the label's own, outside the span, so every way of
+              reading the name keeps it: "Client (optional)". */}
+          {optional && (
+            <>
+              {" "}
+              <span className="form-field__optional">(optional)</span>
+            </>
+          )}
         </label>
         {control}
         {help && (
@@ -66,8 +92,15 @@ function useField({ label, hideLabel = false, help, error }: FieldText & HiddenL
   };
 }
 
-export function TextField({ label, help, error, ...rest }: FieldText & Control<"input">) {
-  const { control, wrap } = useField({ label, help, error });
+export function TextField({
+  label,
+  optional,
+  help,
+  error,
+  describedBy,
+  ...rest
+}: FieldText & Control<"input">) {
+  const { control, wrap } = useField({ label, optional, help, error, describedBy });
   return wrap(<input {...rest} {...control} />);
 }
 

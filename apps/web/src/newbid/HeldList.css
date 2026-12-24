@@ -1,0 +1,38 @@
+/* The files New bid holds (newbid/HeldList.tsx; DESIGN.md, "File lines").
+   Home's file lines with a third column for "Remove" (home/UploadList.css). */
+
+.held-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.held-list__file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0 var(--space-3);
+  border-bottom: 1px solid var(--rule-2);
+  font-size: var(--text-data);
+}
+
+.held-list__name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--ink);
+}
+
+.held-list__size {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Under the name, the size and the button, across the line. */
+.held-list__why {
+  grid-column: 1 / -1;
+  padding-bottom: var(--space-2);
+  color: var(--ink-2);
+}

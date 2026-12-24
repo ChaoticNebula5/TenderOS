@@ -70,14 +70,14 @@ export const approve = (review: Locator) => review.getByRole("button", { name: "
 export async function startBid(page: Page): Promise<{ name: string; tenderId: string }> {
   const name = `Kaveri Metro signalling ${Date.now()}`;
   await page.goto("/tenders/new");
-  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByLabel("Bid name").fill(name);
   await page.getByRole("button", { name: "Create bid" }).click();
-  await page.getByRole("link", { name }).click();
+  // New bid opens the bid's own page.
   await expect(page).toHaveURL(/\/tenders\/[0-9a-f-]{36}$/);
   const tenderId = page.url().split("/tenders/")[1];
 
-  // Home has a file input and a table of its own, and the URL changes
-  // before Home leaves the page: wait for the bid page before using them.
+  // New bid has a file input of its own, and the URL changes before New
+  // bid leaves the page: wait for the bid page before using its input.
   await expect(page.getByRole("heading", { name: "Upload and processing status" })).toBeVisible();
   const rows = page.locator("table").first().locator("tbody tr");
   for (const [i, file] of DOCUMENTS.entries()) {

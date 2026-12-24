@@ -579,12 +579,9 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
   // ------------------------------------------------------------------
   const tenderName = `E2E Tender ${uniqueSuffix()}`;
   await page.goto("/tenders/new");
-  // getByLabel matches on accessible name by substring unless exact -
-  // "Name" alone also matches "Client name" without this.
-  await page.getByLabel("Name", { exact: true }).fill(tenderName);
+  await page.getByLabel("Bid name").fill(tenderName);
   await page.getByRole("button", { name: "Create bid" }).click();
-  await expect(page).toHaveURL("/");
-  await page.getByRole("link", { name: tenderName }).click();
+  // New bid opens the bid's own page.
   await expect(page).toHaveURL(/\/tenders\/[0-9a-f-]{36}$/);
   const tenderId = page.url().split("/tenders/")[1];
 
@@ -602,8 +599,8 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
     "pricing_schedule_1.xlsx",
     "pricing_schedule_2.xlsx",
   ];
-  // Home has a file input of its own now, and the URL changes before
-  // Home leaves the page: wait for the bid page before taking its input.
+  // New bid has a file input of its own, and the URL changes before New
+  // bid leaves the page: wait for the bid page before taking its input.
   await expect(page.getByRole("heading", { name: "Upload and processing status" })).toBeVisible();
   const fileInput = page.locator('input[type="file"]').first();
   let expectedDocCount = 0;

@@ -265,10 +265,23 @@ async function startFromTheTop(page: Page): Promise<void> {
   });
 }
 
-type Stop = { name: string; ring: string | null; covered: string | null; repeated: boolean };
+type Stop = {
+  name: string;
+  ring: string | null;
+  covered: string | null;
+  repeated: boolean;
+  // This press moved inside a date or a time field, and focus stayed on it.
+  inParts: boolean;
+};
 
-// Presses Tab once. Null when focus has left the page's controls.
-async function nextStop(page: Page): Promise<Stop | null> {
+// A date or a time field is one control that Tab goes through part by part:
+// the day, the month, the year. It has at most this many parts, so more
+// presses than that in one field is a trap after all.
+const MOST_PARTS = 6;
+
+// Presses Tab once. Null when focus has left the page's controls. `before` is
+// the name of the stop before this one.
+async function nextStop(page: Page, before: string): Promise<Stop | null> {
   await page.keyboard.press("Tab");
   // A finish bar scrolls the rest of a control into view a frame later.
   await settle(page);
@@ -276,9 +289,15 @@ async function nextStop(page: Page): Promise<Stop | null> {
     const el = document.activeElement;
     if (!(el instanceof HTMLElement) || el === document.body) return null;
 
-    const visited = ((window as unknown as { __visited?: Set<Element> }).__visited ??= new Set());
+    const walk = window as unknown as { __visited?: Set<Element>; __last?: Element };
+    const visited = (walk.__visited ??= new Set());
     const repeated = visited.has(el);
     visited.add(el);
+    const inParts =
+      el instanceof HTMLInputElement &&
+      ["date", "time", "datetime-local", "month", "week"].includes(el.type) &&
+      walk.__last === el;
+    walk.__last = el;
 
     // What is wrong with the focus ring, or null.
     const ringProblem = (): string | null => {
@@ -357,9 +376,13 @@ async function nextStop(page: Page): Promise<Stop | null> {
       }
       return null;
     };
-    return { ring: ringProblem(), covered: coveredBy(), repeated };
+    return { ring: ringProblem(), covered: coveredBy(), repeated, inParts };
   });
   if (seen === null) return null;
+  // The last part of a date or a time field is its calendar or clock button.
+  // The field is still the focused element then, and does not match :focus,
+  // so its name is the one it had a press ago.
+  if (seen.inParts) return { name: before, ...seen };
   return { name: stopName(await page.locator(":focus").ariaSnapshot()), ...seen };
 }
 
@@ -373,11 +396,30 @@ export async function keyboardFindings(
   const expected = skipLink === null ? [...stops] : [`link "${skipLink}"`, ...stops];
 
   await startFromTheTop(page);
-  await page.evaluate(() => delete (window as unknown as { __visited?: unknown }).__visited);
+  await page.evaluate(() => {
+    const walk = window as unknown as { __visited?: unknown; __last?: unknown };
+    delete walk.__visited;
+    delete walk.__last;
+  });
   const path: string[] = [];
+  // Presses in a row that stayed inside one date or time field.
+  let parts = 0;
+  let before = "";
   for (;;) {
-    const stop = await nextStop(page);
+    const stop = await nextStop(page, before);
     if (stop === null) break;
+    before = stop.name;
+    if (stop.inParts) {
+      parts += 1;
+      if (parts <= MOST_PARTS) {
+        // One stop, already in the path, however many parts it has. The
+        // field needs its ring on each of them.
+        if (stop.ring !== null) add("focus-ring", stop.name, stop.ring);
+        continue;
+      }
+    } else {
+      parts = 0;
+    }
     if (stop.repeated) {
       // An open modal dialog goes round from its last control to its first.
       if (stop.name !== path[0]) {

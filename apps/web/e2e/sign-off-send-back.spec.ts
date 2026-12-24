@@ -186,10 +186,9 @@ test("sign-off send-back (PR 60): sent back to Requirements, the cascade reopens
   // A bid with tender A's documents, as the golden path uploads them.
   const tenderName = `E2E Sign-off Send-back ${uniqueSuffix()}`;
   await page.goto("/tenders/new");
-  await page.getByLabel("Name", { exact: true }).fill(tenderName);
+  await page.getByLabel("Bid name").fill(tenderName);
   await page.getByRole("button", { name: "Create bid" }).click();
-  await expect(page).toHaveURL("/");
-  await page.getByRole("link", { name: tenderName }).click();
+  // New bid opens the bid's own page.
   await expect(page).toHaveURL(/\/tenders\/[0-9a-f-]{36}$/);
   const tenderId = page.url().split("/tenders/")[1];
 
@@ -200,8 +199,8 @@ test("sign-off send-back (PR 60): sent back to Requirements, the cascade reopens
     "pricing_schedule_1.xlsx",
     "pricing_schedule_2.xlsx",
   ];
-  // Home has a file input of its own now, and the URL changes before
-  // Home leaves the page: wait for the bid page before taking its input.
+  // New bid has a file input of its own, and the URL changes before New
+  // bid leaves the page: wait for the bid page before taking its input.
   await expect(page.getByRole("heading", { name: "Upload and processing status" })).toBeVisible();
   const fileInput = page.locator('input[type="file"]').first();
   for (const [i, filename] of tenderDocs.entries()) {
