@@ -488,9 +488,12 @@ test.describe("by keyboard alone", () => {
     await keyTo(page, 'textbox "Bid name"');
     await page.keyboard.type(name);
     await keyTo(page, 'textbox "Due date (optional)"');
-    await page.keyboard.type("31122030");
+    // The day and the month are equal, because a date field takes them in the
+    // order of the computer's settings, which differs between a laptop in
+    // India and CI.
+    await page.keyboard.type("12122030");
     await expect(page.getByLabel("Due date")).toHaveAccessibleDescription(
-      /days from now Tuesday, 31 Dec 2030, time not set$/,
+      /days from now Thursday, 12 Dec 2030, time not set$/,
     );
     await keyTo(page, 'textbox "Estimated value in rupees (optional)"');
     await page.keyboard.type("50 lakh");
@@ -498,7 +501,7 @@ test.describe("by keyboard alone", () => {
       "₹50,00,000 fifty lakh rupees",
     );
     // Leaving the date said it once, in words.
-    await expect(said(page)).toContainText("Tuesday, 31 Dec 2030, time not set.");
+    await expect(said(page)).toContainText("Thursday, 12 Dec 2030, time not set.");
 
     await keyTo(page, 'button "browse"');
     await chooseByKey(page, from(RFP, AMENDMENT));
