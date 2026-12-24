@@ -16,7 +16,11 @@
   border-top: 1px solid var(--rule-2);
 }
 
-.bid-row__link {
+/* The row's link, and the box New bid's preview draws the same parts in
+   (newbid/BidPreview.tsx): one rule, so the two are laid out alike. Only the
+   link answers to the pointer. */
+.bid-row__link,
+.bid-row__box {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -43,6 +47,12 @@
 .bid-row__name {
   font-size: 1rem;
   font-weight: 600;
+}
+
+/* Where a name will go, in the preview of a bid that has none yet. */
+.bid-row__name--none {
+  color: var(--ink-3);
+  font-weight: 400;
 }
 
 .bid-row__meta {
@@ -128,7 +138,8 @@
 }
 
 @media (max-width: 760px) {
-  .bid-row__link {
+  .bid-row__link,
+  .bid-row__box {
     padding-inline: 0;
   }
 }

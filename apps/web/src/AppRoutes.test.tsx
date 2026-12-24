@@ -144,7 +144,7 @@ describe("AppRoutes: how wide each page is", () => {
     // An organisation with no bid, seen by a member with no action: First time.
     ["/", "Welcome, Pat.", "frame frame--home"],
     ["/bids", "Bids", "frame"],
-    ["/tenders/new", "Create bid", "frame"],
+    ["/tenders/new", "New bid", "frame"],
     ["/tenders/t1/compliance", "Compliance matrix", "page page--bid"],
   ])("%s", async (path, heading, className) => {
     const user = userEvent.setup();

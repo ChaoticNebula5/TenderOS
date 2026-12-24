@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import {
   ApiError,
@@ -32,10 +32,17 @@ import { humanize } from "../format/humanize";
 import { useBoundedPoll } from "../hooks/useBoundedPoll";
 import { useEventStream } from "../hooks/useEventStream";
 import { useListReads } from "../hooks/useListReads";
+import { useAnnounce } from "../shell/announce";
 import { useReportRunStatus } from "../shell/runStatus";
 import { isActiveRunStatus } from "../status/runStatuses";
 import { describeStatus } from "../status/statusMap";
+import { useUploads } from "../uploads/uploadsContext";
+import type { UploadFile } from "../uploads/uploadStore";
+import { arrivingSoon, isFinished, startHeld, startWithout } from "../uploads/uploadWords";
 import "./UploadAndProcessingStatus.css";
+
+// A bid with no files of this tab's: one list, so nothing reads as changed.
+const NO_FILES: readonly UploadFile[] = [];
 
 // Plan item 78: a document in one of these is still being parsed, so the
 // page keeps reading the list (useBoundedPoll) until none is. "parsed" and
@@ -236,6 +243,37 @@ export function UploadAndProcessingStatus() {
     documents.map((doc) => `${doc.id}:${doc.parse_status}`).join(","),
   );
 
+  // This tab's files to this bid, sent by the shell's upload store (New bid
+  // gives it the files and opens this page while they go; Home's card sends
+  // through it too). Files sent from another tab or by another person are
+  // not known here (KNOWN_LIMITATIONS.md).
+  const uploads = useUploads();
+  const announce = useAnnounce();
+  const tabFiles = uploads?.batches.find((batch) => batch.tenderId === tenderId)?.files ?? NO_FILES;
+  // Waiting, being sent, being checked, or being settled after a lost answer.
+  const arriving = tabFiles.filter((file) => !isFinished(file));
+  const notAdded = tabFiles.filter((file) => file.at.step === "failed");
+
+  // The list is read again as each of those files ends, so a file that has
+  // arrived shows without a reload. A file has ended when it is no longer
+  // among those arriving: finished, or gone with its batch, which the store
+  // drops in the same step as its last file arrives.
+  const startHeldId = useId();
+  const startWithoutId = useId();
+  const arrivingIds = arriving.map((file) => file.id).join(",");
+  const lastArriving = useRef({ tenderId, ids: "" });
+  const rereadRef = useRef(rereadDocuments);
+  rereadRef.current = rereadDocuments;
+  useEffect(() => {
+    const before = lastArriving.current;
+    lastArriving.current = { tenderId, ids: arrivingIds };
+    // Another bid's files ending are not this bid's.
+    if (!tenderId || before.tenderId !== tenderId) return;
+    const still = new Set(arrivingIds.split(","));
+    const ended = before.ids !== "" && before.ids.split(",").some((id) => !still.has(id));
+    if (ended) void rereadRef.current(tenderId, true);
+  }, [tenderId, arrivingIds]);
+
   async function handleUpload(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file || !tenderId) return;
@@ -270,6 +308,13 @@ export function UploadAndProcessingStatus() {
 
   async function handleStartProcessing() {
     if (!tenderId) return;
+    // Held while this tab's files are still arriving: a run started now would
+    // read the bid without them. The button stays enabled, and a press says
+    // why (DESIGN.md, decision 29); the same words are beside it.
+    if (arriving.length > 0) {
+      announce(startHeld(arriving.length));
+      return;
+    }
     setError(null);
     setStartingRun(true);
     try {
@@ -433,7 +478,11 @@ export function UploadAndProcessingStatus() {
         <Field label="Upload a document">
           <input type="file" onChange={handleUpload} disabled={uploading} />
         </Field>
-        {documentsLoaded && documents.length === 0 && (
+        {/* Not "No documents uploaded yet" while this tab's files are coming. */}
+        {documentsLoaded && documents.length === 0 && arriving.length > 0 && (
+          <p className="documents__arriving">{arrivingSoon(arriving.length)}</p>
+        )}
+        {documentsLoaded && documents.length === 0 && arriving.length === 0 && (
           <EmptyState title="No documents uploaded yet">
             Upload the tender&apos;s documents above. Processing can start once every document is
             parsed.
@@ -529,9 +578,28 @@ export function UploadAndProcessingStatus() {
               onClick={handleStartProcessing}
               busy={startingRun}
               busyLabel="Starting..."
+              aria-describedby={
+                [arriving.length > 0 && startHeldId, notAdded.length > 0 && startWithoutId]
+                  .filter(Boolean)
+                  .join(" ") || undefined
+              }
             >
               Start processing
             </Button>
+            {(arriving.length > 0 || notAdded.length > 0) && (
+              <div className="processing__reasons">
+                {arriving.length > 0 && (
+                  <p id={startHeldId} className="processing__held">
+                    {startHeld(arriving.length)}
+                  </p>
+                )}
+                {notAdded.length > 0 && (
+                  <p id={startWithoutId} className="processing__held">
+                    {startWithout(notAdded.map((file) => file.name))}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
         ) : (
           <>

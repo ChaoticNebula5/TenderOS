@@ -37,20 +37,33 @@ export const draggedCount = (n: number) => plural(n, "file", "files");
 
 // ------------------------------------------------------------ why a file was not added
 
-// Checked in the browser, before anything is sent.
-export const NOT_SENT_TYPE =
-  "TenderOS takes PDF, Word (.docx) and Excel (.xlsx) files. This one was not sent.";
-export const NOT_SENT_EMPTY = "This file is empty. It was not sent.";
-export function notSentSize(bytes: number): string {
+// Checked in the browser, before anything is sent (checkFile.ts). Each reason
+// is said two ways: "was not sent" for a file given to a bid that exists, and
+// "will not be sent" for one New bid holds until its bid is created.
+const WAS_NOT_SENT = "was not sent";
+const WILL_NOT_BE_SENT = "will not be sent";
+
+const typeWords = (how: string) =>
+  `TenderOS takes PDF, Word (.docx) and Excel (.xlsx) files. This one ${how}.`;
+const emptyWords = (how: string) => `This file is empty. It ${how}.`;
+function sizeWords(bytes: number, how: string): string {
   const size = formatFileSize(bytes);
   // A size that rounds to the limit would say the file is the limit, and too
   // large for it. It is just over: the file, or the file with the form it is
   // sent in.
   if (size === `${UPLOAD_LIMIT_MB} MB`) {
-    return `This file is just over the ${UPLOAD_LIMIT_MB} MB TenderOS takes. It was not sent.`;
+    return `This file is just over the ${UPLOAD_LIMIT_MB} MB TenderOS takes. It ${how}.`;
   }
-  return `This file is ${size}, and TenderOS takes up to ${UPLOAD_LIMIT_MB} MB. It was not sent.`;
+  return `This file is ${size}, and TenderOS takes up to ${UPLOAD_LIMIT_MB} MB. It ${how}.`;
 }
+
+export const NOT_SENT_TYPE = typeWords(WAS_NOT_SENT);
+export const NOT_SENT_EMPTY = emptyWords(WAS_NOT_SENT);
+export const notSentSize = (bytes: number) => sizeWords(bytes, WAS_NOT_SENT);
+
+export const WILL_NOT_SEND_TYPE = typeWords(WILL_NOT_BE_SENT);
+export const WILL_NOT_SEND_EMPTY = emptyWords(WILL_NOT_BE_SENT);
+export const willNotSendSize = (bytes: number) => sizeWords(bytes, WILL_NOT_BE_SENT);
 
 // The api's answer, by status. A 401 reaches here only when the sign-in could
 // not be renewed and the session goes on (the refresh got no answer): when the
@@ -211,6 +224,37 @@ export function saidAtEnd(file: UploadFile, bid: string): string | null {
     default:
       return null;
   }
+}
+
+// ------------------------------------------------------------ the bid's own page
+
+// On the bid's documents page, for this tab's files to that bid. The line
+// under the header shows each file's progress, and why one was not added;
+// these say what it means for the page's list and for starting a run.
+
+// Where the list will be, while nothing has arrived and files are coming.
+export function arrivingSoon(count: number): string {
+  const coming =
+    count === 1
+      ? "1 file is on its way, and shows"
+      : `${count} files are on their way, and each shows`;
+  return `No documents have arrived yet. ${coming} here once it is added.`;
+}
+
+// Beside "Start processing" while files are waiting or being sent: a run
+// started now would read the bid without them.
+export function startHeld(count: number): string {
+  return count === 1
+    ? "1 file is still being sent to this bid. Processing can start once it has arrived."
+    : `${count} files are still being sent to this bid. Processing can start once they have arrived.`;
+}
+
+// Beside it for files that were not added. They do not hold the run: it may
+// be that the bid does not need them.
+export function startWithout(names: readonly string[]): string {
+  return names.length === 1
+    ? `${names[0]} was not added to this bid. A run started now will not read it.`
+    : `${listOf(names)} were not added to this bid. A run started now will not read them.`;
 }
 
 // ------------------------------------------------------------ after the session ended

@@ -100,8 +100,11 @@ test("a Devanagari and a Tamil name fetch and draw with their Noto faces", async
   // A bid named in Tamil, with Latin digits after it.
   const bidName = `${TAMIL_BID_NAME} ${suffix}`;
   await page.goto("/tenders/new");
-  await page.getByLabel("Name", { exact: true }).fill(bidName);
+  await page.getByLabel("Bid name").fill(bidName);
   await page.getByRole("button", { name: "Create bid" }).click();
+  // New bid opens the bid's own page: back to Home for its row.
+  await expect(page).toHaveURL(/\/tenders\/[0-9a-f-]{36}$/);
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Home" }).click();
   await expect(page).toHaveURL("/");
 
   // Home shows both: the name in the account menu, the bid as a row's link.

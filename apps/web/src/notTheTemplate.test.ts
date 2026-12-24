@@ -29,6 +29,11 @@ const ALLOWED = {
     // A bid's days left, as the design draws them: the one figure a person reads
     // down the list for.
     "web/src/home/BidRow.css .bid-row__days",
+    // New bid. The bid's name is its title on every page after, so the field it is
+    // typed in is set as one. And the days left and the amount read back under their
+    // fields, as the row's days left are set: figures there to catch a slip.
+    "web/src/routes/NewBid.css .new-bid__name .form-field .form-field__control",
+    "web/src/routes/NewBid.css .new-bid__figure",
     "landing/src/styles/chapters.css h1",
     "landing/src/styles/chapters.css h2",
     "landing/src/styles/chrome.css .mark",

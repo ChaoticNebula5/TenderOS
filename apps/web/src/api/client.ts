@@ -1138,8 +1138,19 @@ export function listTenders(
   return apiFetch<BidListItemResponse[]>(`/organizations/${orgId}/tenders?state=${state}`);
 }
 
-export function createTender(orgId: string, body: TenderCreateRequest): Promise<TenderResponse> {
-  return apiFetch<TenderResponse>(`/organizations/${orgId}/tenders`, { method: "POST", body });
+// The key makes a second try safe: the api answers the same key and the same
+// body with the first bid, so a try whose answer was lost does not make two
+// (newbid/attemptKeys.ts says which key a try carries).
+export function createTender(
+  orgId: string,
+  body: TenderCreateRequest,
+  idempotencyKey: string,
+): Promise<TenderResponse> {
+  return apiFetch<TenderResponse>(`/organizations/${orgId}/tenders`, {
+    method: "POST",
+    body,
+    idempotencyKey,
+  });
 }
 
 // PR 51: the bid list's item for this one bid.

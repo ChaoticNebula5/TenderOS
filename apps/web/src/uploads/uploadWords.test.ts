@@ -9,6 +9,7 @@ import {
   FORMATS,
   NOT_SENT_EMPTY,
   NOT_SENT_TYPE,
+  arrivingSoon,
   batchShare,
   cardTitle,
   doneSentence,
@@ -22,6 +23,8 @@ import {
   notSentSize,
   percentOf,
   saidAtEnd,
+  startHeld,
+  startWithout,
 } from "./uploadWords";
 
 const MIB = 1024 * 1024;
@@ -310,6 +313,38 @@ describe("why the api did not add a file", () => {
     [503, "TenderOS had a problem taking this file. It was not added."],
   ])("for %i: %s", (status, words) => {
     expect(notAddedFor(status)).toBe(words);
+  });
+});
+
+describe("the bid's own page, for this tab's files to it", () => {
+  it("says files are on their way where the list will be", () => {
+    expect(arrivingSoon(1)).toBe(
+      "No documents have arrived yet. 1 file is on its way, and shows here once it is added.",
+    );
+    expect(arrivingSoon(3)).toBe(
+      "No documents have arrived yet. 3 files are on their way, and each shows here once it is added.",
+    );
+  });
+
+  it("says why a run cannot start yet, and when it can", () => {
+    expect(startHeld(1)).toBe(
+      "1 file is still being sent to this bid. Processing can start once it has arrived.",
+    );
+    expect(startHeld(4)).toBe(
+      "4 files are still being sent to this bid. Processing can start once they have arrived.",
+    );
+  });
+
+  it("names the files that were not added, and what a run started now will miss", () => {
+    expect(startWithout(["a.pdf"])).toBe(
+      "a.pdf was not added to this bid. A run started now will not read it.",
+    );
+    expect(startWithout(["a.pdf", "b.docx"])).toBe(
+      "a.pdf and b.docx were not added to this bid. A run started now will not read them.",
+    );
+    expect(startWithout(["a.pdf", "b.docx", "c.xlsx"])).toBe(
+      "a.pdf, b.docx and c.xlsx were not added to this bid. A run started now will not read them.",
+    );
   });
 });
 

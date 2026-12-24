@@ -105,6 +105,28 @@ export function formatDue(
   return `${istDayText(date, view.now ?? new Date())}, time not set`;
 }
 
+// Fixed, like MONTHS, and for the same reason: not Intl's names.
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/**
+ * A due date in full, as New bid reads it back under the date typed:
+ * "Thursday, 31 Dec 2026, 15:00 IST", or "Thursday, 31 Dec 2026, time not
+ * set". The weekday is there because a date typed a day out is caught by its
+ * weekday sooner than by its number. Always the year and always "IST",
+ * whoever is looking: this line is checked against the tender notice, not
+ * read down a list.
+ */
+export function formatDueInFull(
+  dueAt: string | null | undefined,
+  timeSet: boolean | undefined,
+): string {
+  const date = parsed(dueAt);
+  if (date === null) return PLACEHOLDER;
+  const ist = inIst(date);
+  const day = `${WEEKDAYS[ist.getUTCDay()]}, ${ist.getUTCDate()} ${MONTHS[ist.getUTCMonth()]} ${ist.getUTCFullYear()}`;
+  return timeSet === true ? `${day}, ${istTimeText(date)} IST` : `${day}, time not set`;
+}
+
 function istDayNumber(date: Date): number {
   return Math.floor(inIst(date).getTime() / DAY_MS);
 }

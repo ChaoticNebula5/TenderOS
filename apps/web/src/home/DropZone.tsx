@@ -7,9 +7,10 @@ import { useUploads } from "../uploads/uploadsContext";
 import { CHOOSE, DROP_HERE, FORMATS, draggedCount, dropTo } from "../uploads/uploadWords";
 import "./DropZone.css";
 
-// Where the tender documents are dropped on Home's card (DESIGN.md, "Drop
-// zone"): a dashed box on --sunk with the upload icon, "Drop the tender
-// documents here", and under it "or browse" with the types and the limit.
+// Where the tender documents are dropped, on Home's card and on New bid
+// (DESIGN.md, "Drop zone"): a dashed box on --sunk with the upload icon, "Drop
+// the tender documents here", and under it "or browse" with the types and the
+// limit.
 //
 // - While files are dragged anywhere over the window, every zone on the page
 //   shows its drop state at once: a solid ink line, the amber-soft ground, and
@@ -27,11 +28,15 @@ import "./DropZone.css";
 interface DropZoneProps {
   bidName: string;
   onFiles: (files: File[]) => void;
+  // One more sentence under the types, for a page where a drop does something
+  // other than send the files at once: New bid holds them until its bid is
+  // created, and says so here. Not shown while files are dragged.
+  note?: string;
 }
 
 const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes("Files");
 
-export function DropZone({ bidName, onFiles }: DropZoneProps) {
+export function DropZone({ bidName, onFiles, note }: DropZoneProps) {
   const drag = useUploads()?.drag ?? null;
   const input = useRef<HTMLInputElement>(null);
   const choose = () => input.current?.click();
@@ -74,6 +79,7 @@ export function DropZone({ bidName, onFiles }: DropZoneProps) {
             </Button>
           </div>
           <p className="drop-zone__second drop-zone__by-touch">{FORMATS}</p>
+          {note !== undefined && <p className="drop-zone__second">{note}</p>}
         </>
       )}
       <input

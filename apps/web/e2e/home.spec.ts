@@ -84,8 +84,14 @@ test("a new organisation is set up from First time, and its first bid comes to H
 
   await test.step("the first bid: a card to add its documents, and a row not started", async () => {
     await page.getByRole("link", { name: "New bid" }).click();
-    await page.getByLabel("Name", { exact: true }).fill(name);
+    await page.getByLabel("Bid name").fill(name);
     await page.getByRole("button", { name: "Create bid" }).click();
+    // New bid opens the bid's own page: back to Home.
+    await expect(page).toHaveURL(/\/tenders\/[0-9a-f-]{36}$/);
+    await page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "Home" })
+      .click();
     await expect(page).toHaveURL("/");
     // The browser's own clock here, so any time of day.
     await expect(h1(page)).toHaveText(

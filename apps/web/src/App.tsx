@@ -4,11 +4,11 @@ import { RequireAuth } from "./auth/RequireAuth";
 import { Bids } from "./routes/Bids";
 import { ComplianceMatrix } from "./routes/ComplianceMatrix";
 import { CommercialFindings } from "./routes/CommercialFindings";
-import { CreateBid } from "./routes/CreateBid";
 import { EmployeeProfile } from "./routes/EmployeeProfile";
 import { GraphExplorer } from "./routes/GraphExplorer";
 import { Home } from "./routes/Home";
 import { KnowledgeSelections } from "./routes/KnowledgeSelections";
+import { NewBid } from "./routes/NewBid";
 import { Organisation } from "./routes/Organisation";
 import { ProposalWorkspace } from "./routes/ProposalWorkspace";
 import { Readiness } from "./routes/Readiness";
@@ -56,7 +56,7 @@ export function AppRoutes() {
           </Route>
           <Route element={<PageContent />}>
             <Route path="/bids" element={<Bids />} />
-            <Route path="/tenders/new" element={<CreateBid />} />
+            <Route path="/tenders/new" element={<NewBid />} />
             <Route path="/organisation" element={<Organisation />} />
             <Route path="/talent" element={<TalentLibrary />} />
             <Route path="/talent/import" element={<TalentImportReview />} />

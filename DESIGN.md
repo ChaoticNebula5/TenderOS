@@ -466,6 +466,17 @@ face. "Deadline passed" and "No deadline set" are not figures, so they are set
 as the date line is: Archivo, the label step, `--ink-3`. Newsreader's figures
 are tabular already.
 
+And for **what New bid reads back** (decision 33). The bid's name as it is
+typed (`.new-bid__name`), at 26px and 400: it is the bid's title being
+written, and the one field whose own text is in the serif. And under the due
+date and the value, the figure that was understood (`.new-bid__figure`): "12
+days from now", "₹38,40,00,000", at the section step and 400. A slip in a
+date or an amount costs a bid, so what was understood is what a person sees
+before the button. These figures are in `--ink`: a date two days off, or one
+due today, is read back as plainly as any other. One alone is in `--alarm`,
+"Already passed" (`.new-bid__figure--passed`): a date just typed that is
+behind today is more often a slip than meant.
+
 **A heading can also be a label,** and a label stays in Archivo. A title names a
 part of the page, or the thing that is shown. A label names the list or the panel
 under it, inside something that has a title already: "Cited" in the claim trace,
@@ -809,6 +820,19 @@ padding, Archivo 14px, 44px high or more. The label is above in Archivo 600
 below and are the control's description. An error is in `--alarm` with its
 icon, turns the line alarm and sets `aria-invalid`. When Tab arrives at a
 text area, all of it comes into view.
+
+**A field that may be left empty says so** (`optional`): "(optional)" follows
+the label at 400, inside it, so it is part of the name: "Client (optional)".
+A field with no mark is needed.
+
+**A read-back** is a line of the page's own under a field, which says what
+was understood of it. The page gives its id (`describedBy`), and it joins the
+field's description after the help and before the error.
+
+**A date and a time field are the browser's own.** In Chromium each has one
+more Tab stop inside it, after its last part: the calendar or the clock
+button. The field keeps the focus ring for as long as focus is anywhere in
+it, and the browser marks the button itself.
 
 **The fill says whether it can be typed in.** A working field is `--surface` on
 the page and in a card, so in a card its line alone marks it. A disabled one is
@@ -1154,7 +1178,7 @@ there is nothing to do.
 
 **Built** (`home/DropZone.tsx`): where the tender documents go on Home's
 "Add the tender documents" card, under its title and its "bid · client ·
-Created" line. Only a person who may add documents has the card.
+Created" line, and on New bid. Only a person who may add documents has it.
 
 - **Waiting:** a 1.5px dashed `--drop-line` box on `--sunk`, 10px radius,
   centred. The upload icon in `--ink-2`, "Drop the tender documents here" at
@@ -1181,6 +1205,9 @@ Created" line. Only a person who may add documents has the card.
 - **The box shows** while nothing is on its way, and again when nothing was
   added. While files go, the card shows only their lines, so it does not
   change shape under the pointer.
+- **A note of the page's own** (`note`) is one more line under the types, at
+  the same step, for what this page does with the files. New bid's is "They
+  are sent once the bid is created." It is not shown while files are dragged.
 
 ### File lines
 
@@ -1214,6 +1241,21 @@ added". A file already there says so on its own line.
 - **The card keeps this** until the bid moves on: Home holds it while the
   bid's files are on their way or being read, then the bid's own card (Start
   the run, A file could not be read) takes its place.
+
+**Held files** (built, `newbid/HeldList.tsx`): on New bid nothing is sent
+until the bid exists, so a file's line has no progress. One line a file, as
+above: the name, cut with an ellipsis, its size in tabular figures and
+`--ink-2`, and the text button "Remove", described by the file's name.
+
+- **A file that will not go** has the alarm pill "Will not be sent" before
+  its name and why under it in `--ink-2`, in the future tense, since nothing
+  has been tried: "TenderOS takes PDF, Word (.docx) and Excel (.xlsx) files.
+  This one will not be sent." It is the check Home makes
+  (`uploads/checkFile.ts`), and the upload store makes it again when it is
+  given the files.
+- **The same file added twice is held once,** and the status region says so.
+- **Removing a line** moves focus to the line that takes its place, or to
+  the drop zone when none is left.
 
 ### Upload line
 
@@ -1472,6 +1514,86 @@ Closed is latest first (`home/bidOrder.ts`), so the bid closed last is at the
 top. Undated bids are last in each, and the line under the title names the
 order.
 
+**New bid** (built, `routes/NewBid.tsx`, the parts in `newbid/`, at
+`/tenders/new`): the bid's details on the left and its tender documents on
+the right, then the bid as Home will show it across the full width, then the
+buttons. From 760px down it is one column in that order. The browser tab says
+"New bid". The most important things look it: the name, the days left and
+the value (The serif).
+
+- **The name is the bid's title, so its field is set as one:** Newsreader at
+  26px, in a box 64px high. It is the only field that is needed. Client,
+  tender number, due date, time and estimated value say "(optional)".
+- **What was understood is read back under the field,** large enough to
+  catch a slip: the days left with the date in full ("12 days from now",
+  "Thursday, 31 Dec 2026, 15:00 IST"), and the amount in figures and in
+  words ("₹38,40,00,000", "thirty-eight crore forty lakh rupees"). The
+  figure is in the serif at the section step and the rest follows it at the
+  body step. It is the field's description, and it is said once in the status
+  region when the field is left. A date with no time reads "time not set".
+  "Due today" and a near date are in ink. A date already passed reads
+  "Already passed" in `--alarm`, with the date and "The bid can still be
+  created." beside it as any other; it does not stop the form, and its field
+  is not marked wrong.
+- **The value is typed as people say it:** "38.4 crore", "50 lakh" or
+  "3,84,00,000". And as a tender notice writes it: ₹, Rs or INR in front, a
+  full stop after the unit ("Cr.", "Lac.") and "/-" at the end. It is
+  handled as text and never as a floating-point number
+  (`newbid/bidValue.ts`). A crore goes to 7 decimal places and a lakh to 5,
+  which is a paisa. Refused, each in its own sentence beside the field:
+  commas that are not where an amount has them, anything finer than a paisa,
+  more than 14 digits of rupees, and what is not an amount. It is sent with
+  two decimals.
+- **An amount is not refused while it is typed:** "3,84,0" is on its way to
+  "3,84,00,000". Under the field is what was understood, whenever the text
+  can be read. When it cannot, the line is kept, empty and as high as a
+  figure's, so nothing under it moves; it is hidden from a screen reader and
+  describes nothing. The refusal appears when the field is left or the form
+  is sent, as the field's error. One that is showing stays as it is until
+  the amount can be read or the field is left again.
+- **A date or a value that cannot be read stops the form,** as a missing
+  name does, and says so beside its field: a time with no date, a date half
+  typed, a refused amount. Nothing is sent as something else or left out
+  without a word. While a time is first typed in, the date it needs is asked
+  for in ink under it; once the two are left, or the form is sent, it is the
+  field's error. "Create bid" is always enabled (decision 29): a press shows
+  every error and puts focus in the first field that has one.
+- **The tender documents** are held in the tab, checked as they are added
+  (File lines, held files) and sent once the bid exists. Only a role that
+  may add documents has this part. The button counts what will go: "Create
+  bid", or "Create bid and send 3 documents".
+- **"How it will look on Home"** is the bid's row, drawn by the row's own
+  parts (`BidRowParts` in `home/BidRow.tsx`), so the two cannot drift apart;
+  a test holds them equal. It is not a link and has no Tab stop. Until a name
+  is typed, its place says "Bid name" in `--ink-3`.
+- **Creating:** the bid is created, the files held at that moment are given
+  to the upload store, and the bid's page opens in place of this one, so
+  Back does not return to an empty form. Nothing is sent before the bid
+  exists. While it is being created the six fields are read-only, so what
+  they show is what was sent: read-only and not disabled, which keeps focus
+  and the Tab order. Files can still be added and removed, and what goes is
+  what is held when the bid exists.
+- **Each try carries a key** (`newbid/attemptKeys.ts`, the api's
+  `Idempotency-Key`): the same key while the details are the same, so a try
+  whose answer was lost and a second press make one bid, and a new key once
+  anything typed has changed.
+- **When creating fails,** a notice above the buttons says what happened,
+  what became of the person's work and what to do next: "TenderOS did not
+  answer, so it is not known whether the bid was created. What you typed and
+  the files you added are still here. Try again: the same details will not
+  make a second bid." Nothing is cleared.
+- **A role that may not create a bid** sees who can, from the server's table
+  of roles, and no form: "Your role in Konark Infra Systems cannot start a
+  bid. Only a bid manager or an admin can start a bid. Ask one of them to
+  start it. Once it is created, it is on Home for you too."
+- **The bid's own page** (`/tenders/:id`, not yet rebuilt) reads its
+  documents again as each of this tab's files ends. While any is waiting or
+  being sent, "Start processing" starts nothing and says why beside it, and
+  a press says it in the status region (decision 29). A file that was not
+  added does not hold it, and is listed by name beside the button. This
+  covers the files this tab is sending and nobody else's
+  (KNOWN_LIMITATIONS.md).
+
 Today's screens keep their patterns until rebuilt:
 
 - **Register tables** (requirements, compliance, findings, talent): status
@@ -1659,6 +1781,11 @@ or a dot inside a sentence. A person reads for those.
   - Below one lakh, always the full figure: `₹19,800`.
   - It takes the API's decimal string and never a number, so no paise is
     lost at the largest amounts.
+  - **Amounts in words,** in full, where an amount is read back as it is
+    typed: `rupeesInWords` in `apps/web/src/format/inrWords.ts`. "thirty-eight
+    crore forty lakh rupees", "one rupee and fifty paise", "zero rupees". In
+    lower case, with crore, lakh and thousand as people count them, by
+    whole-number arithmetic on the decimal string, up to the api's 14 digits.
   - An amount in another currency is never labelled with the rupee sign.
     Money written inside backend prose stays as the backend wrote it
     (decision 8).
@@ -1670,6 +1797,9 @@ or a dot inside a sentence. A person reads for those.
     `18 Dec, 15:00 IST`.
   - `formatDue`, a bid's due date: as above, or `18 Dec, time not set` when
     the bid was given a date alone.
+  - `formatDueInFull`, a due date read back as it is typed: `Thursday, 31 Dec
+    2026, 15:00 IST`, always with the weekday, the year and IST, or
+    `Thursday, 31 Dec 2026, time not set`.
   - `formatDaysLeft`, beside a due date: `18 days`, `1 day`, `due today`,
     `deadline passed`, counted in IST calendar days. On the day itself it
     turns to `deadline passed` when the due time comes, or when the day ends
@@ -1860,6 +1990,21 @@ in force are restated here with their numbers, because code cites them.
     land, and text under 12px. The cost is 18,812 bytes for the signature's
     face, fetched only when a person starts on the form or sends it, 86,608
     for the ₹ on a wide window, and 1.9 seconds that a key or a click ends.
+33. **New bid reads a date and an amount back in the title face, in ink but
+    for a date already passed.**
+    The serif is for titles and for one figure, a bid's days left in its row
+    (The serif). On New bid the days left and the amount are that kind of
+    figure: what a person checks before the button, because a slip in either
+    costs the bid. So they take the section step in Newsreader, and the
+    name's field takes the serif as the title it is. A date two days off, or
+    one due today, is read back in ink and not in alarm: the page is
+    repeating what was typed, not giving the bid's state. "Already passed"
+    alone is in `--alarm`. On Home a passed deadline is quiet, because the
+    bid may have gone in elsewhere; here it is a date just typed, and one
+    behind today is more often last year's or the wrong month than meant.
+    It still does not stop the form and its field is not marked wrong: a bid
+    can be recorded after its deadline. The cost is two more rules that may
+    use the serif, each listed in `notTheTemplate.test.ts`.
 
 ## History
 

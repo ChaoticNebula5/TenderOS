@@ -452,6 +452,56 @@ test("keyboard: a part of the page Tab cannot leave", async ({ page }) => {
   expect(findings.map((f) => f.rule)).toEqual(["focus-trapped", "tab-order", "not-reached"]);
 });
 
+// Tab goes through a date field part by part, and last to its calendar
+// button. The field stays the focused element for each press.
+const DATE_AND_TIME = `<main><button>Before</button>
+  <label>Due date <input type="date"></label>
+  <label>Time <input type="time"></label>
+  <button>After</button></main>`;
+const DATE_AND_TIME_STOPS = [
+  'button "Before"',
+  'textbox "Due date"',
+  'textbox "Time"',
+  'button "After"',
+];
+
+test("keyboard: a date and a time field are one stop each, whatever their parts", async ({
+  page,
+}) => {
+  await openFixture(page, {
+    body: DATE_AND_TIME,
+    // As the app's fields do (FormFields.css).
+    css: "input:focus-within { outline: 2px solid var(--amber); outline-offset: 2px; }",
+  });
+
+  expect(await tabThrough(page, DATE_AND_TIME_STOPS)).toEqual([]);
+});
+
+test("keyboard: a date field that drops its ring on its calendar button", async ({ page }) => {
+  await openFixture(page, { body: DATE_AND_TIME });
+
+  expect(brief(await tabThrough(page, DATE_AND_TIME_STOPS))).toEqual([
+    'focus-ring at textbox "Due date"',
+    'focus-ring at textbox "Time"',
+  ]);
+});
+
+test("keyboard: a date field Tab cannot leave is still a trap", async ({ page }) => {
+  await openFixture(page, {
+    body: `<main><button>Before</button><label>Due date <input type="date" id="due"></label>
+      <button class="after">After</button></main>`,
+    js: `document.getElementById("due").onkeydown = (event) => {
+      if (event.key === "Tab") event.preventDefault();
+    };`,
+  });
+
+  const findings = await tabThrough(page, ['button "Before"', 'textbox "Due date"']);
+  expect(brief(findings)).toEqual([
+    'focus-trapped at textbox "Due date"',
+    "not-reached at button.after",
+  ]);
+});
+
 test("keyboard: a skip link that is not first, and one that leads nowhere", async ({ page }) => {
   const skipLink = "Skip to content";
   await openFixture(page, {

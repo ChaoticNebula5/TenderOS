@@ -1,7 +1,14 @@
 import type { Page } from "@playwright/test";
 
 import type { ScreenException } from "./findings.js";
-import { CANVAS_BIDS, CLOSED_BIDS, DEADLINE_BIDS, LONG_NAME_BIDS, showBids } from "./madeUpBids.js";
+import {
+  CANVAS_BIDS,
+  CANVAS_DAY,
+  CLOSED_BIDS,
+  DEADLINE_BIDS,
+  LONG_NAME_BIDS,
+  showBids,
+} from "./madeUpBids.js";
 import type { MadeUpBid } from "./madeUpBids.js";
 import { LONG_NAMES, showMembers, WITH_ANOTHER_ADMIN } from "./madeUpMembers.js";
 import {
@@ -366,6 +373,102 @@ async function fillWithLongNames(page: Page): Promise<void> {
   await page.getByLabel("Work email").fill(LONG_NAMES[1].email!);
 }
 
+// New bid. Its fields in reading order: the details on the left, then the
+// documents, then the buttons. The bid as Home will show it lies between the
+// two and is no Tab stop. A date and a time field are one stop each.
+type NewBidField = "name" | "date" | "time" | "value";
+function newBidStops({
+  wrong = [],
+  files = 0,
+  zone = true,
+  button = 'button "Create bid"',
+}: {
+  // The fields that say what is wrong with them.
+  wrong?: NewBidField[];
+  // Held files: each has a Remove button.
+  files?: number;
+  // The drop zone has a button, which it has not while files are held over it.
+  zone?: boolean;
+  button?: string;
+} = {}): string[] {
+  const invalid = (field: NewBidField) => (wrong.includes(field) ? " [invalid]" : "");
+  return [
+    ...HEADER,
+    ACCOUNT,
+    `textbox "Bid name"${invalid("name")}`,
+    'textbox "Client (optional)"',
+    'textbox "Tender number (optional)"',
+    `textbox "Due date (optional)"${invalid("date")}`,
+    `textbox "Time, IST (optional)"${invalid("time")}`,
+    `textbox "Estimated value in rupees (optional)"${invalid("value")}`,
+    ...Array.from({ length: files }, () => 'button "Remove"'),
+    ...(zone ? ['button "browse"'] : []),
+    button,
+    'link "Cancel"',
+  ];
+}
+
+const newBidState = (id: string, reach: ScreenState["reach"], stops: string[]): ScreenState => ({
+  id,
+  checkedBy: HARNESS_SPEC,
+  reach,
+  stops,
+});
+
+type NewBidTyped = {
+  name?: string;
+  client?: string;
+  number?: string;
+  // Days from the canvas's afternoon, and an IST time or "" for none.
+  due?: [number, string];
+  value?: string;
+  files?: { name: string; mimeType: string; buffer: Buffer }[];
+};
+
+// Fills New bid on the canvas's afternoon (madeUpBids.ts), so the days left
+// read the same on any day the harness runs.
+async function fillNewBid(page: Page, typed: NewBidTyped): Promise<void> {
+  await page.clock.setFixedTime(CANVAS_DAY);
+  if (typed.name !== undefined) await page.getByLabel("Bid name").fill(typed.name);
+  if (typed.client !== undefined) await page.getByLabel("Client").fill(typed.client);
+  if (typed.number !== undefined) await page.getByLabel("Tender number").fill(typed.number);
+  if (typed.due !== undefined) {
+    const day = new Date(CANVAS_DAY.getTime() + (330 + typed.due[0] * 24 * 60) * 60_000);
+    await page.getByLabel("Due date").fill(day.toISOString().slice(0, 10));
+    await page.getByLabel("Time, IST").fill(typed.due[1]);
+  }
+  if (typed.value !== undefined) {
+    await page.getByLabel("Estimated value in rupees").fill(typed.value);
+  }
+  if (typed.files !== undefined) {
+    await page.locator('.new-bid__docs input[type="file"]').setInputFiles(typed.files);
+    await page
+      .locator(".held-list")
+      .getByRole("listitem")
+      .nth(typed.files.length - 1)
+      .waitFor();
+  }
+  // Leaves the last field, as a person does before reading the page.
+  await page.getByRole("heading", { name: "New bid" }).click();
+}
+
+const PORT_BID: NewBidTyped = {
+  name: "Port operations platform",
+  client: "Coastal Ports Authority",
+  number: "CPA/IT/2026/114",
+  due: [12, "15:00"],
+  value: "38.4 crore",
+};
+const THREE_DOCUMENTS = [
+  smallPdf("RFP volume 1, technical.pdf", 8 * 1024 * 1024),
+  smallPdf("BOQ schedule.pdf", 310 * 1024),
+  smallPdf("Annexure C, formats.pdf"),
+];
+const SEND_THREE = 'button "Create bid and send 3 documents"';
+
+// Creating a bid, answered here and never by the api.
+const CREATE = (url: URL) => /\/api\/organizations\/[^/]+\/tenders$/.test(url.pathname);
+
 export const SCREENS: Screen[] = [
   {
     // What the letter beside the form does, and what a person does with both, is
@@ -674,6 +777,151 @@ export const SCREENS: Screen[] = [
           await page.getByRole("button", { name: "Try again" }).waitFor();
         },
         ['button "Try again"'],
+      ),
+    ],
+    exceptions: [],
+  },
+  // What creating does, against the real api, is in new-bid.spec.ts. Here
+  // nothing is created: a state is the form as a person has it before the
+  // press, or the api's answer made up.
+  {
+    id: "new-bid",
+    name: "New bid",
+    path: "/tenders/new",
+    heading: "New bid",
+    skipLink: SKIP_LINK,
+    signedInAs: "one organisation",
+    states: [
+      newBidState("empty", undefined, newBidStops()),
+      // Every field read back, and the bid as Home will show it.
+      newBidState(
+        "filled",
+        (page) => fillNewBid(page, { ...PORT_BID, files: THREE_DOCUMENTS }),
+        newBidStops({ files: 3, button: SEND_THREE }),
+      ),
+      // A deadline two days gone is said, and does not stop the form.
+      newBidState(
+        "date-passed",
+        async (page) => {
+          await fillNewBid(page, { ...PORT_BID, due: [-2, "15:00"] });
+          await page.getByText("Already passed").waitFor();
+        },
+        newBidStops(),
+      ),
+      // An amount part way to "3,84,00,000": not refused while it is typed,
+      // and the line under it kept, empty and out of a screen reader's way.
+      // The accessibility and width checks see it so, focus still in the
+      // field. The Tab walk then leaves the field, which is when the amount
+      // is refused: so the walk finds its stop marked wrong.
+      newBidState(
+        "value-part-typed",
+        async (page) => {
+          await page.getByLabel("Estimated value in rupees").pressSequentially("3,84,0");
+          await page.locator('.new-bid__said[aria-hidden="true"]').waitFor({ state: "attached" });
+          await page.locator(".form-field__error").waitFor({ state: "detached" });
+        },
+        newBidStops({ wrong: ["value"] }),
+      ),
+      // Create bid pressed with no name, a time with no date and an amount
+      // with its comma in the wrong place: each field says so.
+      newBidState(
+        "fields-wrong",
+        async (page) => {
+          await page.getByLabel("Time, IST").fill("15:00");
+          await page.getByLabel("Estimated value in rupees").fill("38,4 crore");
+          await page.getByRole("button", { name: "Create bid" }).click();
+          await page.getByText("Give the bid a name.").waitFor();
+        },
+        newBidStops({ wrong: ["name", "date", "value"] }),
+      ),
+      // One file that will go and two that will not: the button counts one.
+      newBidState(
+        "files-refused",
+        (page) =>
+          fillNewBid(page, {
+            ...PORT_BID,
+            files: [
+              THREE_DOCUMENTS[0],
+              { name: "notes from the call.txt", mimeType: "text/plain", buffer: Buffer.from("x") },
+              { name: "Annexure C.pdf", mimeType: "application/pdf", buffer: Buffer.alloc(0) },
+            ],
+          }),
+        newBidStops({ files: 3, button: 'button "Create bid and send 1 document"' }),
+      ),
+      // Files held over the window: the zone's drop state, which has no button.
+      newBidState(
+        "dragging",
+        async (page) => {
+          await dragFilesOver(page, 2);
+          await page.getByText("Drop to add them to ").waitFor();
+        },
+        newBidStops({ zone: false }),
+      ),
+      // The create is never answered: the button is busy, and still a Tab stop.
+      newBidState(
+        "creating",
+        async (page) => {
+          await page.route(CREATE, (route) =>
+            route.request().method() === "POST" ? undefined : route.fallback(),
+          );
+          await fillNewBid(page, { ...PORT_BID, files: THREE_DOCUMENTS });
+          await page.getByRole("button", { name: "Create bid and send 3 documents" }).click();
+          await page.getByRole("button", { name: "Creating..." }).waitFor();
+        },
+        newBidStops({ files: 3, button: 'button "Creating..." [disabled]' }),
+      ),
+      // The api could not take it: said under the form, with all of it kept.
+      newBidState(
+        "not-created",
+        async (page) => {
+          await page.route(CREATE, (route) =>
+            route.request().method() === "POST"
+              ? route.fulfill({
+                  status: 503,
+                  json: { error: { code: "SERVICE_UNAVAILABLE", message: "x" } },
+                })
+              : route.fallback(),
+          );
+          await fillNewBid(page, { ...PORT_BID, files: THREE_DOCUMENTS });
+          await page.getByRole("button", { name: "Create bid and send 3 documents" }).click();
+          await page.getByRole("alert").waitFor();
+        },
+        newBidStops({ files: 3, button: SEND_THREE }),
+      ),
+      newBidState(
+        "long-names",
+        (page) =>
+          fillNewBid(page, {
+            name: LONG_NAME_BIDS[0].name,
+            client: LONG_NAME_BIDS[0].client,
+            number: "KMRCL/S&T/PH-2/OT/2026-27/0047/Corrigendum-3",
+            due: [5, "15:00"],
+            value: "1234.5678901 crore",
+            files: [
+              smallPdf(
+                "KMRCL-Phase-2-Signalling-Telecom-PIS-Request-for-Proposal-Volume-1-Technical-Specifications-Corrigendum-3.pdf",
+              ),
+              smallPdf("Bill of quantities and price schedule, all packages (revised).pdf"),
+            ],
+          }),
+        newBidStops({ files: 2, button: 'button "Create bid and send 2 documents"' }),
+      ),
+      // A role that may not create a bid: who can, and no form.
+      newBidState(
+        "may-not-create",
+        async (page) => {
+          await showBids(page, { open: [], role: "approver" });
+          await page.getByText("cannot start a bid").waitFor();
+        },
+        [...HEADER, ACCOUNT, 'link "Back to Home"'],
+      ),
+      newBidState(
+        "in-none",
+        async (page) => {
+          await showBids(page, { inNone: true });
+          await page.getByText("You are not in an organisation").waitFor();
+        },
+        [...HEADER, ACCOUNT, 'link "Back to Home"'],
       ),
     ],
     exceptions: [],

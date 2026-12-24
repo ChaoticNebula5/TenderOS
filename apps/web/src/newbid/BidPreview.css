@@ -1,0 +1,15 @@
+/* New bid's preview (newbid/BidPreview.tsx). The row inside is Home's own
+   (home/BidRow.css, .bid-row__box); this file only places it: its label, and
+   the hairlines a list of rows has above and below (.bid-list). */
+
+.bid-preview__label {
+  margin: 0 0 var(--space-2);
+  color: var(--ink-2);
+  font-size: var(--text-data);
+  font-weight: 600;
+}
+
+.bid-preview__row {
+  border-top: 1px solid var(--rule-2);
+  border-bottom: 1px solid var(--rule-2);
+}
