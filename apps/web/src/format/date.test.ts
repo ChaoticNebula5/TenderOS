@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   daysLeft,
+  formatClock,
   formatDate,
   formatDay,
   formatDayOf,
@@ -8,6 +9,7 @@ import {
   formatDue,
   formatDueInFull,
   formatLetterDate,
+  formatWhen,
 } from "./date";
 
 // Fake dates. Every case passes `now`, and the zone where it matters, so no
@@ -18,6 +20,15 @@ const INDIA = { now: NOW, viewerZone: "Asia/Kolkata" };
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
+});
+
+describe("the unit tests' own time zone", () => {
+  // vite.config.ts sets it. Without it a laptop in India and CI, which is on
+  // UTC, would test two different sets of words.
+  it("is UTC on every machine", () => {
+    expect(new Intl.DateTimeFormat().resolvedOptions().timeZone).toBe("UTC");
+    expect(new Date("2026-07-01T00:00:00Z").getTimezoneOffset()).toBe(0);
+  });
 });
 
 describe("formatDate", () => {
@@ -236,6 +247,94 @@ describe("formatDayOf", () => {
   it("adds the year when it is not this year in India, and is - with nothing", () => {
     expect(formatDayOf("2025-12-09T06:00:00Z", INDIA)).toBe("9 Dec 2025");
     expect(formatDayOf(null, INDIA)).toBe("-");
+  });
+});
+
+describe("formatClock", () => {
+  it("is the time in India alone, on a 24-hour clock", () => {
+    expect(formatClock("2026-11-30T09:03:00Z", INDIA)).toBe("14:33");
+    expect(formatClock("2026-11-30T14:33:00+05:30", INDIA)).toBe("14:33");
+    expect(formatClock(new Date("2026-11-30T09:03:00Z"), INDIA)).toBe("14:33");
+    // 18:30 UTC is midnight in India.
+    expect(formatClock("2026-11-30T18:30:00Z", INDIA)).toBe("00:00");
+    expect(formatClock("2026-11-30T03:35:00Z", INDIA)).toBe("09:05");
+  });
+
+  it.each(["America/New_York", "UTC", "Asia/Singapore"])(
+    "%s: the same time, marked IST",
+    (zone) => {
+      expect(formatClock("2026-11-30T09:03:00Z", { now: NOW, viewerZone: zone })).toBe("14:33 IST");
+    },
+  );
+
+  it.each(["Asia/Kolkata", "Asia/Calcutta"])("%s is India: no mark", (zone) => {
+    expect(formatClock("2026-11-30T09:03:00Z", { now: NOW, viewerZone: zone })).toBe("14:33");
+  });
+
+  it.each([null, undefined, "", "not a date"])("%s -> -", (value) => {
+    expect(formatClock(value, INDIA)).toBe("-");
+    expect(formatClock(value, { now: NOW, viewerZone: "UTC" })).toBe("-");
+  });
+});
+
+describe("formatWhen", () => {
+  // 24 Dec 2026, 14:00 IST.
+  const TODAY = { now: new Date("2026-12-24T08:30:00Z"), viewerZone: "Asia/Kolkata" };
+  const ABROAD = { now: TODAY.now, viewerZone: "Europe/London" };
+
+  it("is the time on the same day in India", () => {
+    expect(formatWhen("2026-12-24T04:42:00Z", "since", TODAY)).toBe("10:12 today");
+    expect(formatWhen("2026-12-24T04:42:00Z", "at", TODAY)).toBe("at 10:12 today");
+    expect(formatWhen(new Date("2026-12-24T04:42:00Z"), "at", TODAY)).toBe("at 10:12 today");
+    // Later the same day is today too.
+    expect(formatWhen("2026-12-24T15:00:00Z", "since", TODAY)).toBe("20:30 today");
+  });
+
+  it("is the day alone on any other day", () => {
+    expect(formatWhen("2026-12-19T04:42:00Z", "since", TODAY)).toBe("19 Dec");
+    expect(formatWhen("2026-12-19T04:42:00Z", "at", TODAY)).toBe("on 19 Dec");
+    expect(formatWhen("2026-12-23T04:42:00Z", "at", TODAY)).toBe("on 23 Dec");
+    expect(formatWhen("2026-12-25T04:42:00Z", "since", TODAY)).toBe("25 Dec");
+  });
+
+  it("has the year when the day is not in this year", () => {
+    expect(formatWhen("2025-12-19T04:42:00Z", "since", TODAY)).toBe("19 Dec 2025");
+    expect(formatWhen("2025-12-19T04:42:00Z", "at", TODAY)).toBe("on 19 Dec 2025");
+    expect(formatWhen("2027-01-08T09:30:00Z", "at", TODAY)).toBe("on 8 Jan 2027");
+  });
+
+  // Midnight in India is 18:30 UTC.
+  it("takes today from the calendar in India, not in UTC", () => {
+    const justAfter = { now: new Date("2026-12-24T19:00:00Z"), viewerZone: "Asia/Kolkata" };
+    // 23:59 on the 24th in India: the same UTC date as now, and yesterday.
+    expect(formatWhen("2026-12-24T18:29:00Z", "since", justAfter)).toBe("24 Dec");
+    expect(formatWhen("2026-12-24T18:30:00Z", "since", justAfter)).toBe("00:00 today");
+
+    const lateEvening = { now: new Date("2026-12-24T17:00:00Z"), viewerZone: "Asia/Kolkata" };
+    // 00:30 on the 24th in India: the 23rd in UTC, and today.
+    expect(formatWhen("2026-12-23T19:00:00Z", "at", lateEvening)).toBe("at 00:30 today");
+    expect(formatWhen("2026-12-23T18:29:00Z", "at", lateEvening)).toBe("on 23 Dec");
+  });
+
+  it("takes this year from the calendar in India too", () => {
+    // 1 Jan 2027, 00:00 in India.
+    const newYear = { now: new Date("2026-12-31T18:30:00Z"), viewerZone: "Asia/Kolkata" };
+    expect(formatWhen("2026-12-31T06:00:00Z", "since", newYear)).toBe("31 Dec 2026");
+    expect(formatWhen("2026-12-31T06:00:00Z", "at", newYear)).toBe("on 31 Dec 2026");
+  });
+
+  it("marks the time IST for a viewer outside India, and leaves a day as it is", () => {
+    expect(formatWhen("2026-12-24T04:42:00Z", "since", ABROAD)).toBe("10:12 IST today");
+    expect(formatWhen("2026-12-24T04:42:00Z", "at", ABROAD)).toBe("at 10:12 IST today");
+    expect(formatWhen("2026-12-19T04:42:00Z", "since", ABROAD)).toBe("19 Dec");
+    expect(formatWhen("2026-12-19T04:42:00Z", "at", ABROAD)).toBe("on 19 Dec");
+    expect(formatWhen("2025-12-19T04:42:00Z", "at", ABROAD)).toBe("on 19 Dec 2025");
+  });
+
+  it.each([null, undefined, "", "not a date"])("%s -> -", (value) => {
+    expect(formatWhen(value, "since", TODAY)).toBe("-");
+    expect(formatWhen(value, "at", TODAY)).toBe("-");
+    expect(formatWhen(value, "at", ABROAD)).toBe("-");
   });
 });
 

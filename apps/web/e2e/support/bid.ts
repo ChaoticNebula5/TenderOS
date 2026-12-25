@@ -67,18 +67,23 @@ export const panel = (page: Page, heading: string): Locator =>
   page.getByRole("heading", { name: heading }).locator("xpath=following-sibling::section[1]");
 export const approve = (review: Locator) => review.getByRole("button", { name: "Approve" });
 
-export async function startBid(page: Page): Promise<{ name: string; tenderId: string }> {
+// A new bid with its five documents read, ready for its run. Ends on the
+// documents page.
+export async function readyBid(page: Page): Promise<{ name: string; tenderId: string }> {
   const name = `Kaveri Metro signalling ${Date.now()}`;
   await page.goto("/tenders/new");
   await page.getByLabel("Bid name").fill(name);
   await page.getByRole("button", { name: "Create bid" }).click();
   // New bid opens the bid's own page.
   await expect(page).toHaveURL(/\/tenders\/[0-9a-f-]{36}$/);
+  // The id is read before the move below: after it the address has more
+  // behind it.
   const tenderId = page.url().split("/tenders/")[1];
+  await page.goto(`/tenders/${tenderId}/documents`);
 
-  // New bid has a file input of its own, and the URL changes before New
-  // bid leaves the page: wait for the bid page before using its input.
-  await expect(page.getByRole("heading", { name: "Upload and processing status" })).toBeVisible();
+  // New bid and the Bid page have file inputs of their own: wait for the
+  // documents page before using its input.
+  await expect(page.getByRole("heading", { name: "Documents" })).toBeVisible();
   const rows = page.locator("table").first().locator("tbody tr");
   for (const [i, file] of DOCUMENTS.entries()) {
     await page.locator('input[type="file"]').first().setInputFiles(path.join(SYNTHETIC_DIR, file));
@@ -94,11 +99,17 @@ export async function startBid(page: Page): Promise<{ name: string; tenderId: st
       { timeout: 300_000, intervals: [2_000], message: "every document parsed" },
     )
     .toEqual(DOCUMENTS.map(() => "parsed"));
+  return { name, tenderId };
+}
 
+export async function startBid(page: Page): Promise<{ name: string; tenderId: string }> {
+  const { name, tenderId } = await readyBid(page);
   const started = page.waitForResponse(
     (r) => r.request().method() === "POST" && r.url().endsWith("/workflow-runs"),
   );
-  await page.getByRole("button", { name: "Start processing" }).click();
+  // The run is started on the bid's own page.
+  await page.goto(`/tenders/${tenderId}`);
+  await page.getByRole("button", { name: "Start the run" }).click();
   expect((await started).ok()).toBe(true);
   return { name, tenderId };
 }

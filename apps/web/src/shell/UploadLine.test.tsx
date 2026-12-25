@@ -16,6 +16,7 @@ function uploadsOf(batches: Batch[], onCard: string[] = []): Uploads {
     batches,
     onCard: new Set(onCard),
     add: vi.fn(),
+    replace: vi.fn(),
     retry: vi.fn(),
     dismiss: vi.fn(),
     show: vi.fn(() => () => {}),

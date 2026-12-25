@@ -75,6 +75,10 @@ class ComplianceReviewSummary(BaseModel):
     # are db/models/compliance.py COMPLIANCE_ENTRY_STATUSES), for Home's
     # tally. Null for a review that opened before PR 51.
     status_counts: dict[str, int] | None = None
+    # The entries that are not met and not approved: what still needs a
+    # person. Approving an entry lowers it, which no status count does. Null
+    # for a review whose snapshot was stored before this count existed.
+    needs_judgement_count: int | None = None
 
 
 class ResourceSelectionSummary(BaseModel):

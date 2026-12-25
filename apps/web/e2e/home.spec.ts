@@ -147,7 +147,7 @@ test("a new organisation is set up from First time, and its first bid comes to H
     const started = page.waitForResponse(
       (r) => r.request().method() === "POST" && r.url().endsWith("/workflow-runs"),
     );
-    await page.getByRole("button", { name: "Start processing" }).click();
+    await page.getByRole("button", { name: "Start the run" }).click();
     expect((await started).ok()).toBe(true);
 
     await page

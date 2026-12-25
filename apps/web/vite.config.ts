@@ -1,3 +1,10 @@
+process.env.TZ = "UTC";
+// The line above makes the unit tests run in UTC on every machine, as they do
+// in CI. The app words a time differently for a viewer in India ("10:00
+// today") and outside it ("10:00 IST today"), so on a laptop set to India a
+// test could pass that CI then fails. It is first so that it holds before
+// anything reads the clock; Vitest's workers take it from this process.
+// src/format/date.test.ts checks that they did.
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { configDefaults } from "vitest/config";

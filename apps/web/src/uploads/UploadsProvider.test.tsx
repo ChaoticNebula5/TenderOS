@@ -113,6 +113,21 @@ describe("the tab's uploads", () => {
     expect(tryToLeave()).toBe(true);
   });
 
+  it("asks while a replacement is on its way, as for any other file, and not after", async () => {
+    render(tree("u-asha"));
+    act(() =>
+      seen!.replace(PORT, { id: "d1", filename: "Annexure B.pdf" }, pdf("Annexure B v2.pdf")),
+    );
+    await vi.waitFor(() => expect(xhr.sent).toHaveLength(1));
+    expect(new URL(xhr.last().url).pathname).toBe("/documents/d1/replacement");
+    expect(tryToLeave()).toBe(true);
+
+    await act(async () => {
+      xhr.last().answer(202, { id: "d2", filename: "Annexure B v2.pdf" });
+    });
+    await vi.waitFor(() => expect(tryToLeave()).toBe(false));
+  });
+
   it("stops every file when the shell goes, and leaves their names for the login page", async () => {
     const view = render(tree("u-asha"));
     act(() => seen!.add(PORT, [pdf("volume 1.pdf"), pdf("volume 2.pdf")]));

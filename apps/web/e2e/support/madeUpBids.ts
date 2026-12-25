@@ -36,7 +36,7 @@ export type MadeUpBid = {
   outcome?: { kind: string; by?: string; daysAgo?: number; code?: string };
 };
 
-const LABELS = { 1: "The tender", 2: "Our response", 3: "Signed off" } as const;
+const LABELS = { 1: "The tender", 2: "Our response", 3: "Submission" } as const;
 
 // The canvas's five open bids, closest deadline first.
 export const CANVAS_BIDS: MadeUpBid[] = [
@@ -175,13 +175,15 @@ export const LONG_NAME_BIDS: MadeUpBid[] = [
 ];
 
 // An IST wall-clock time some days from `today`, with its offset.
-function istAt(today: Date, days: number, time: string): string {
+export function istAt(today: Date, days: number, time: string): string {
   const ist = new Date(today.getTime() + 330 * 60_000);
   ist.setUTCDate(ist.getUTCDate() + days);
   return `${ist.toISOString().slice(0, 10)}T${time}:00+05:30`;
 }
 
-function item(bid: MadeUpBid, i: number, me: { id: string }, today: Date) {
+// The list's item for one made-up bid. The Bid page's read of one bid answers
+// with the same item (madeUpBid.ts builds on this one).
+export function bidItem(bid: MadeUpBid, i: number, me: { id: string }, today: Date) {
   const id = `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`;
   const due = bid.due === null ? null : istAt(today, bid.due[0], bid.due[1]);
   const phase = bid.phase ?? 1;
@@ -298,7 +300,7 @@ export async function showBids(
       if (answers === "fails") return route.fulfill({ status: 500, json: {} });
       const state = new URL(route.request().url()).searchParams.get("state") ?? "open";
       const chosen = state === "closed" ? closed : state === "all" ? [...open, ...closed] : open;
-      await route.fulfill({ json: chosen.map((bid, i) => item(bid, i, me, today)) });
+      await route.fulfill({ json: chosen.map((bid, i) => bidItem(bid, i, me, today)) });
     },
   );
   if (members !== undefined) {

@@ -18,6 +18,7 @@ function renderZone(drag: FileDrag | null = null, onFiles = vi.fn()) {
     batches: [],
     onCard: new Set(),
     add: vi.fn(),
+    replace: vi.fn(),
     retry: vi.fn(),
     dismiss: vi.fn(),
     show: vi.fn(() => () => {}),
@@ -92,6 +93,7 @@ describe("the drop zone, with a note of the page's own", () => {
       batches: [],
       onCard: new Set(),
       add: vi.fn(),
+      replace: vi.fn(),
       retry: vi.fn(),
       dismiss: vi.fn(),
       show: vi.fn(() => () => {}),
@@ -157,5 +159,71 @@ describe("the drop zone, while files are dragged", () => {
     expect(fireEvent.dragOver(zone, { dataTransfer })).toBe(true);
     expect(fireEvent.drop(zone, { dataTransfer })).toBe(true);
     expect(onFiles).not.toHaveBeenCalled();
+  });
+});
+
+// The Bid page has its own button for the file chooser, and gives the zone
+// its first line.
+describe("the drop zone, beside a page's own button", () => {
+  const BESIDE = "Or drop them here";
+  const zoneBeside = (drag: FileDrag | null = null, onFiles = vi.fn()) => {
+    const uploads: Uploads = {
+      batches: [],
+      onCard: new Set(),
+      add: vi.fn(),
+      replace: vi.fn(),
+      retry: vi.fn(),
+      dismiss: vi.fn(),
+      show: vi.fn(() => () => {}),
+      drag,
+    };
+    const view = render(
+      <UploadsContext.Provider value={uploads}>
+        <DropZone bidName="Port Trust" onFiles={onFiles} beside={BESIDE} />
+      </UploadsContext.Provider>,
+    );
+    return { zone: view.container.querySelector(".drop-zone")!, onFiles };
+  };
+
+  it("says the page's words first, then the types and the limit, and nothing else", () => {
+    const { zone } = zoneBeside();
+    expect(zone.querySelector(".drop-zone__first")?.textContent).toBe(BESIDE);
+    const lines = [...zone.querySelectorAll(".drop-zone__second")];
+    expect(lines).toHaveLength(1);
+    // Read exactly, for the three non-breaking spaces.
+    expect(lines[0].textContent).toBe(
+      "PDF, Word\u00a0(.docx) or Excel\u00a0(.xlsx), up to 50\u00a0MB each.",
+    );
+    expect(zone.textContent).toBe(
+      `${BESIDE}PDF, Word\u00a0(.docx) or Excel\u00a0(.xlsx), up to 50\u00a0MB each.`,
+    );
+    expect(zone).not.toHaveTextContent("Drop the tender documents here");
+    expect(zone).not.toHaveClass("drop-zone--over");
+  });
+
+  it("has no browse and no button of its own, so the page keeps one way to choose", () => {
+    const { zone } = zoneBeside();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("button", { name: "browse" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Choose the tender documents" })).toBeNull();
+    expect(zone).not.toHaveTextContent("browse");
+    expect(zone).not.toHaveTextContent("Choose the tender documents");
+  });
+
+  it("still takes the files dropped on it, and keeps the browser from opening them", () => {
+    const { zone, onFiles } = zoneBeside();
+    const dataTransfer = { types: ["Files"], files: [pdf], dropEffect: "" };
+    expect(fireEvent.dragOver(zone, { dataTransfer })).toBe(false);
+    expect(dataTransfer.dropEffect).toBe("copy");
+    expect(fireEvent.drop(zone, { dataTransfer })).toBe(false);
+    expect(onFiles).toHaveBeenCalledTimes(1);
+    expect(onFiles).toHaveBeenCalledWith([pdf]);
+  });
+
+  it("says where a drop goes while files are dragged, as every zone does", () => {
+    const { zone } = zoneBeside({ count: 2 });
+    expect(zone).toHaveClass("drop-zone--over");
+    expect(zone.textContent).toBe("Drop to add them to Port Trust2 files");
+    expect(zone).not.toHaveTextContent(BESIDE);
   });
 });

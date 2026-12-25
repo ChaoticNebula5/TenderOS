@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, NavLink, useLocation, useParams } from "react-router-dom";
 import { getTender, listGates, listWorkflowRuns } from "../api/client";
 import type { GateType } from "../api/client";
-import { useAuth } from "../auth/useAuth";
+import { useBidOrganisation } from "../bid/useBidOrganisation";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { GATE_SCREENS, gateScreenPath } from "../gates/gateScreens";
 import { describeStatus } from "../status/statusMap";
@@ -10,10 +10,12 @@ import { PageContent } from "./AppShell";
 import { RunStatusContext } from "./runStatus";
 import "./TenderLayout.css";
 
-// The workflow nav for every /tenders/:tenderId screen (DESIGN.md Layout,
-// "Workflow nav", decision 7): a horizontal tab strip in pipeline order,
-// Graph as a utility at the end, scrolling on its own at 390px. Plain
-// links; NavLink sets aria-current="page" on the current step itself.
+// The workflow nav for the bid pages not yet rebuilt, /tenders/:tenderId/...
+// (DESIGN.md Layout, "Workflow nav", decision 7): a horizontal tab strip in
+// pipeline order, Graph as a utility at the end, scrolling on its own at
+// 390px. Plain links; NavLink sets aria-current="page" on the current step
+// itself. The Bid page itself (/tenders/:tenderId, routes/Bid.tsx) is not
+// under this layout and has no strip; the strip's first link goes back to it.
 //
 // Run status badge (batch 3): the tender bar shows the latest run's status,
 // as the current screen reports it through useReportRunStatus
@@ -34,16 +36,19 @@ import "./TenderLayout.css";
 //   what, and screens showed no status at all between reports.
 // A screen's reported status (useReportRunStatus) still wins while it is
 // mounted: it comes from that screen's own fresher read. The bar opens no
-// event stream of its own: full-flow.spec.ts counts the Documents page's
-// stream requests (:994-1020), so it re-reads on navigation instead.
+// event stream of its own: the run's one stream is the Bid page's, and the
+// end-to-end run counts its requests. The bar re-reads on navigation instead.
 //
 // Links sit directly in <nav>, no <ul>/<li>. The bar renders before the
 // screen's own <main> (inside <PageContent /> below), so the spec's `main li` and
 // `main ul li` (step 14, knowledge selections) never reach it; keeping it
 // free of lists is still the simpler rule.
 
+// The first link goes back to the bid's own page, which has no strip: each
+// step of its start-to-finish line links to that step's page.
 const STEPS = [
-  { path: "", label: "Documents" },
+  { path: "", label: "The bid" },
+  { path: "documents", label: "Documents" },
   { path: "requirements", label: "Requirements" },
   { path: "compliance", label: "Compliance" },
   { path: "team", label: "Team" },
@@ -86,7 +91,9 @@ export function TenderLayout() {
   const [tenderName, setTenderName] = useState<string | null>(null);
   const [tenderOrganizationId, setTenderOrganizationId] = useState<string | null>(null);
   const [latestRun, setLatestRun] = useState<LatestRun | null>(null);
-  const { selectOrganization } = useAuth();
+  // PR 48 (decision 0144): a bid's URL shows the bid's organisation
+  // (bid/useBidOrganisation.ts, shared with the Bid page).
+  useBidOrganisation(tenderOrganizationId);
 
   useEffect(() => {
     setTenderName(null);
@@ -107,15 +114,6 @@ export function TenderLayout() {
       cancelled = true;
     };
   }, [tenderId]);
-
-  // PR 48 (decision 0144): a bid's URL shows the bid's organisation. A
-  // colleague's link to a bid in the person's other organisation switches to
-  // it and remembers it, so the Bids list behind it is that organisation's.
-  // selectOrganization ignores an organisation the person does not belong
-  // to; the bid's own read has already answered 403 for them then.
-  useEffect(() => {
-    if (tenderOrganizationId !== null) selectOrganization(tenderOrganizationId);
-  }, [tenderOrganizationId, selectOrganization]);
 
   // Re-read on every step change, and when a screen reports a different
   // status (a decision just moved the run on).
@@ -152,8 +150,8 @@ export function TenderLayout() {
             <NavLink
               key={step.label}
               to={step.path ? `${base}/${step.path}` : base}
-              // Documents is the tender's index route; without `end` it would
-              // also count as current on every other step.
+              // The bid's own page is every other step's parent path; without
+              // `end` it would count as current on each of them.
               end={step.path === ""}
               className="workflow-nav__link"
             >

@@ -83,6 +83,37 @@ export function formatDayOf(
   return date === null ? PLACEHOLDER : istDayText(date, now);
 }
 
+/** An instant's IST time alone: "14:33", or "14:33 IST" for a viewer elsewhere. */
+export function formatClock(
+  value: string | Date | null | undefined,
+  { viewerZone = browserZone() }: DateView = {},
+): string {
+  const date = parsed(value);
+  if (date === null) return PLACEHOLDER;
+  return `${istTimeText(date)}${IST_NAMES.has(viewerZone) ? "" : " IST"}`;
+}
+
+/**
+ * An instant as a sentence says it: the time when it is today in IST, the day
+ * when it is not. After "since": "10:12 today", "19 Dec". As "at": "at 10:12
+ * today", "on 19 Dec". The day has its year when that is not this year.
+ */
+export function formatWhen(
+  value: string | Date | null | undefined,
+  as: "since" | "at",
+  view: DateView = {},
+): string {
+  const date = parsed(value);
+  if (date === null) return PLACEHOLDER;
+  const now = view.now ?? new Date();
+  if (istDayNumber(date) === istDayNumber(now)) {
+    const time = `${formatClock(date, view)} today`;
+    return as === "at" ? `at ${time}` : time;
+  }
+  const day = istDayText(date, now);
+  return as === "at" ? `on ${day}` : day;
+}
+
 /** Today's date in IST as a letter carries it, always with its year: "22 Dec 2026". */
 export function formatLetterDate(now: Date = new Date()): string {
   const ist = inIst(now);

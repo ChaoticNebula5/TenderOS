@@ -105,8 +105,8 @@ function wordsOf(
       return {
         when: created,
         title: failed === 1 ? "A file could not be read" : "Files could not be read",
-        text: `${which} could not be read, so the run cannot start yet. Open the bid's documents to try again.`,
-        action: { words: "Open the documents", to: bidPage },
+        text: `${which} could not be read, so the run cannot start yet. The bid's page says which, and what to do about it.`,
+        action: { words: "Open the bid", to: bidPage },
       };
     }
     case "start_run":

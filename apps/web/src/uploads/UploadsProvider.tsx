@@ -62,6 +62,7 @@ export function UploadsProvider({ children }: { children: ReactNode }) {
       batches,
       onCard,
       add: store.add,
+      replace: store.replace,
       retry: store.retry,
       dismiss: store.dismiss,
       show: store.show,

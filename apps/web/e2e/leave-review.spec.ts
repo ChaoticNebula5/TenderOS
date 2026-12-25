@@ -106,9 +106,11 @@ test("a person always learns how their decision on a review ended", async ({ pag
     await approve(review).click();
     await goHome(page);
 
+    // The Bid page has no tab strip: the step in its start-to-finish line is
+    // the way to the review, and still a move inside the app.
     await page.getByRole("link", { name }).click();
     await page
-      .getByRole("navigation", { name: "Tender workflow" })
+      .getByRole("region", { name: "The bid, start to finish" })
       .getByRole("link", { name: "Compliance" })
       .click();
     await expect(approve(review)).toHaveAttribute("aria-busy", "true");

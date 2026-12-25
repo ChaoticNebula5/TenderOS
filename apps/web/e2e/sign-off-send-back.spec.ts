@@ -190,7 +190,9 @@ test("sign-off send-back (PR 60): sent back to Requirements, the cascade reopens
   await page.getByRole("button", { name: "Create bid" }).click();
   // New bid opens the bid's own page.
   await expect(page).toHaveURL(/\/tenders\/[0-9a-f-]{36}$/);
+  // The id is read before this move: after it the address has more behind it.
   const tenderId = page.url().split("/tenders/")[1];
+  await page.goto(`/tenders/${tenderId}/documents`);
 
   const tenderDocs = [
     "rfp.pdf",
@@ -199,9 +201,9 @@ test("sign-off send-back (PR 60): sent back to Requirements, the cascade reopens
     "pricing_schedule_1.xlsx",
     "pricing_schedule_2.xlsx",
   ];
-  // New bid has a file input of its own, and the URL changes before New
-  // bid leaves the page: wait for the bid page before taking its input.
-  await expect(page.getByRole("heading", { name: "Upload and processing status" })).toBeVisible();
+  // New bid and the Bid page have file inputs of their own: wait for the
+  // documents page before taking its input.
+  await expect(page.getByRole("heading", { name: "Documents" })).toBeVisible();
   const fileInput = page.locator('input[type="file"]').first();
   for (const [i, filename] of tenderDocs.entries()) {
     await fileInput.setInputFiles(path.resolve(SYNTHETIC_DIR, filename));
@@ -232,7 +234,8 @@ test("sign-off send-back (PR 60): sent back to Requirements, the cascade reopens
       new URL(resp.url()).pathname.endsWith(`/tenders/${tenderId}/workflow-runs`),
     { timeout: 30_000 },
   );
-  await page.getByRole("button", { name: "Start processing" }).click();
+  await page.goto(`/tenders/${tenderId}`);
+  await page.getByRole("button", { name: "Start the run" }).click();
   const runResponse = await runCreated;
   expect(runResponse.ok(), `POST workflow-runs answered ${runResponse.status()}`).toBe(true);
 

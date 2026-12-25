@@ -9,16 +9,20 @@ import type { GateType } from "../api/client";
 //   two marker lines below and fails CI when they differ from the backend's
 //   GATE_TYPES, or from the gate types the graph's nodes open;
 // - gateScreens.test.tsx renders each entry's route with a pending gate of
-//   that type and fails when its heading and panel are missing.
+//   that type and fails when its heading and panel are missing, or, for the
+//   spend cap, when the Bid page does not offer its decision.
 //
-// `path` is relative to /tenders/:tenderId ("" is the Documents page).
-// `heading` is the <h2> the screen renders right before the panel's
-// <section>, the shape full-flow.spec.ts's gatePanel() finds (the five
-// headings it uses are kept as they were). `label` names the gate in a
-// sentence ("Waiting for review at Compliance review", plan item 74).
+// `path` is relative to /tenders/:tenderId. "" is the Bid page itself: the
+// spend cap is decided there, beside what the run has spent, and has no
+// heading or panel of its own.
+// `heading` is the <h2> a review's own screen renders right before the
+// panel's <section>, the shape the end-to-end run's gatePanel() finds.
+// `label` names the gate in a sentence ("Waiting for review at Compliance
+// review", plan item 74).
 export interface GateScreen {
   path: string;
-  heading: string;
+  // Absent for a review decided on the Bid page.
+  heading?: string;
   label: string;
 }
 
@@ -29,7 +33,7 @@ export const GATE_SCREENS: Readonly<Record<GateType, GateScreen>> = {
     heading: "Requirement review gate",
     label: "Requirement review",
   },
-  cost_budget: { path: "", heading: "Cost budget gate", label: "Cost budget" },
+  cost_budget: { path: "", label: "Cost budget" },
   compliance_review: {
     path: "compliance",
     heading: "Compliance review gate",

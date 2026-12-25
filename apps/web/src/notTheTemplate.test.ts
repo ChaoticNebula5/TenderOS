@@ -29,6 +29,11 @@ const ALLOWED = {
     // A bid's days left, as the design draws them: the one figure a person reads
     // down the list for.
     "web/src/home/BidRow.css .bid-row__days",
+    // The same figure at the top of the Bid page. And the sign-off's record there is
+    // a document: its title and the approver's own words.
+    "web/src/routes/Bid.css .bid-head__days",
+    "web/src/routes/Bid.css .bid-record__title",
+    "web/src/routes/Bid.css .bid-record__quote",
     // New bid. The bid's name is its title on every page after, so the field it is
     // typed in is set as one. And the days left and the amount read back under their
     // fields, as the row's days left are set: figures there to catch a slip.
@@ -60,7 +65,6 @@ const ALLOWED = {
       "web/src/routes/GraphExplorer.tsx: graph contradiction",
       "web/src/routes/GraphExplorer.tsx: Neighbors",
       "web/src/routes/ProposalWorkspace.tsx: Claims",
-      "web/src/routes/UploadAndProcessingStatus.tsx: Cost budget gate",
     ],
     "web/src/components/ui/Queue.css .queue__heading": [
       "web/src/components/ui/Queue.tsx: {heading}",
@@ -68,6 +72,9 @@ const ALLOWED = {
   },
   // The words marked in a heading, one set to a heading, each in the band of a cited line.
   emphasis: [
+    // The Bid page's large line: what needs this person on this bid, and only when
+    // the move is theirs.
+    "web/src/bid/WhatHappensNow.tsx mark.bid-now__marked",
     // What needs this person: an action needed is what Home is for, so its title
     // carries the screen's one emphasis. Only while something does.
     "web/src/routes/Home.tsx mark.home__marked",

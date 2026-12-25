@@ -37,10 +37,15 @@ function renderShellAt(path: string) {
               <Route path="/bids" element={<main>bids screen</main>} />
               <Route path="/talent" element={<main>talent screen</main>} />
               <Route path="/talent/import" element={<main>import screen</main>} />
+              {/* The Bid page: in the frame, with no strip (App.tsx). */}
+              <Route path="/tenders/:tenderId" element={<main>bid screen</main>} />
             </Route>
-            <Route path="/tenders/:tenderId" element={<TenderLayout />}>
-              <Route index element={<main>documents screen</main>} />
-              <Route path="requirements" element={<main>requirements screen</main>} />
+            <Route element={<TenderLayout />}>
+              <Route path="/tenders/:tenderId/documents" element={<main>documents screen</main>} />
+              <Route
+                path="/tenders/:tenderId/requirements"
+                element={<main>requirements screen</main>}
+              />
             </Route>
           </Route>
         </Routes>
@@ -121,25 +126,44 @@ describe("AppShell", () => {
     expect(screen.getByRole("link", { name: "TenderOS" })).toHaveAttribute("href", "/");
   });
 
-  it("marks only Documents current on the tender index, only Requirements on requirements", () => {
-    renderShellAt("/tenders/t1");
-    expect(screen.getByRole("link", { name: "Documents" })).toHaveAttribute("aria-current", "page");
+  it("marks only Documents current on the documents page, only Requirements on requirements", () => {
+    const current = () =>
+      within(screen.getByRole("navigation", { name: "Tender workflow" }))
+        .getAllByRole("link")
+        .filter((link) => link.getAttribute("aria-current") === "page")
+        .map((link) => link.textContent);
+
+    renderShellAt("/tenders/t1/documents");
+    expect(current()).toEqual(["Documents"]);
     cleanup();
 
     renderShellAt("/tenders/t1/requirements");
-    expect(screen.getByRole("link", { name: "Requirements" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    expect(screen.getByRole("link", { name: "Documents" })).not.toHaveAttribute("aria-current");
+    expect(current()).toEqual(["Requirements"]);
   });
 
-  it("shows the workflow nav on tender screens only", () => {
+  it("starts the strip with a link back to the bid's own page, never marked current", () => {
+    renderShellAt("/tenders/t1/documents");
+    const links = within(screen.getByRole("navigation", { name: "Tender workflow" })).getAllByRole(
+      "link",
+    );
+    expect(links[0]).toHaveTextContent("The bid");
+    expect(links[0]).toHaveAttribute("href", "/tenders/t1");
+    expect(links[0]).not.toHaveAttribute("aria-current");
+    expect(links[1]).toHaveAttribute("href", "/tenders/t1/documents");
+  });
+
+  it("has no strip on the bid's own page", () => {
+    renderShellAt("/tenders/t1");
+    expect(screen.queryByRole("navigation", { name: "Tender workflow" })).toBeNull();
+    expect(screen.getByText("bid screen")).toBeInTheDocument();
+  });
+
+  it("shows the workflow nav on the bid pages under it only", () => {
     renderShellAt("/");
     expect(screen.queryByRole("navigation", { name: "Tender workflow" })).toBeNull();
     cleanup();
 
-    renderShellAt("/tenders/t1");
+    renderShellAt("/tenders/t1/documents");
     expect(screen.getByRole("navigation", { name: "Tender workflow" })).toBeInTheDocument();
   });
 

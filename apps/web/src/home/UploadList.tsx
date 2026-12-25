@@ -3,7 +3,7 @@ import { Button } from "../components/ui/Button";
 import { Pill } from "../components/ui/Pill";
 import { UploadBar } from "../uploads/UploadBar";
 import type { UploadFile } from "../uploads/uploadStore";
-import { fileStatus, percentOf } from "../uploads/uploadWords";
+import { failedPill, fileStatus, percentOf } from "../uploads/uploadWords";
 import "./UploadList.css";
 
 // A bid's files on Home's card, one line each (DESIGN.md, "File lines"):
@@ -41,7 +41,7 @@ function FileLine({ file, onRetry }: { file: UploadFile; onRetry: (id: string) =
     return (
       <li className="upload-list__file upload-list__file--failed">
         <span className="upload-list__name">
-          <Pill tone="alarm">Not added</Pill> {file.name}
+          <Pill tone="alarm">{failedPill(file)}</Pill> {file.name}
         </span>
         {at.again && (
           <Button variant="secondary" aria-describedby={why} onClick={() => onRetry(file.id)}>

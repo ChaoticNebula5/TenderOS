@@ -48,6 +48,7 @@ function uploadsWith(add: Uploads["add"] = vi.fn()): Uploads {
     batches: [],
     onCard: new Set(),
     add,
+    replace: vi.fn(),
     retry: vi.fn(),
     dismiss: vi.fn(),
     show: vi.fn(() => () => {}),

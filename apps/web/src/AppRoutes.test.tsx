@@ -3,12 +3,14 @@ import type { ReactNode } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as apiClient from "./api/client";
 import type { MeResponse } from "./api/client";
 import { AppRoutes } from "./App";
 import { AuthContext } from "./auth/authContextValue";
 import { person } from "./auth/testPeople";
+import { bid } from "./home/testBids";
 
 // Restyle batch 2 moved RequireAuth from one wrapper per route to a single
 // layout route around the app shell (App.tsx). destinationPreservation.test
@@ -20,7 +22,8 @@ import { person } from "./auth/testPeople";
 //
 // The compliance screen's two load calls are stubbed (it is the deep-link
 // target), the bid list's, and the role table Home reads for a member with no
-// first step to take; nothing else here reaches the network.
+// first step to take; nothing else here reaches the network. The bid's own
+// read and its documents are stubbed for the two pages at a bid's address.
 vi.mock("./api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./api/client")>();
   return {
@@ -29,7 +32,13 @@ vi.mock("./api/client", async (importOriginal) => {
     listWorkflowRuns: vi.fn().mockResolvedValue([]),
     listTenders: vi.fn().mockResolvedValue([]),
     listRolePermissions: vi.fn().mockResolvedValue([]),
+    getTender: vi.fn(),
+    listDocuments: vi.fn().mockResolvedValue([]),
   };
+});
+
+beforeEach(() => {
+  vi.mocked(apiClient.getTender).mockResolvedValue(bid({ id: "t1", name: "Harbour lighting" }));
 });
 
 afterEach(() => {
@@ -137,6 +146,49 @@ describe("AppRoutes: signing in and signing up", () => {
   });
 });
 
+// A bid's address is the Bid page, and nothing else matches it: the layout of
+// the bid pages under it has no path of its own (App.tsx).
+describe("AppRoutes: a bid's address", () => {
+  async function open(path: string) {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={[path]}>
+        <AuthHarness>
+          <AppRoutes />
+        </AuthHarness>
+      </MemoryRouter>,
+    );
+    await user.click(screen.getByText("simulate sign-in"));
+  }
+
+  it("opens the Bid page, with no workflow nav around it", async () => {
+    await open("/tenders/t1");
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Harbour lighting" }),
+    ).toBeInTheDocument();
+    // The Bid page's own line, and not the documents page.
+    expect(
+      screen.getByRole("heading", { level: 2, name: "This bid is waiting for its documents." }),
+    ).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Documents" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Tender workflow" })).toBeNull();
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+  });
+
+  it("keeps the documents page one step under it, inside the workflow nav", async () => {
+    await open("/tenders/t1/documents");
+    expect(await screen.findByRole("heading", { level: 1, name: "Documents" })).toBeInTheDocument();
+    const workflow = screen.getByRole("navigation", { name: "Tender workflow" });
+    expect(workflow.querySelector('[aria-current="page"]')).toHaveTextContent("Documents");
+    // The first link goes back to the bid, and is never the current page.
+    const links = [...workflow.querySelectorAll("a")];
+    expect(links[0]).toHaveTextContent("The bid");
+    expect(links[0]).toHaveAttribute("href", "/tenders/t1");
+    expect(links[0]).not.toHaveAttribute("aria-current");
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+  });
+});
+
 // The class is what sets the width and the space above the title
 // (styles/layout.css).
 describe("AppRoutes: how wide each page is", () => {
@@ -145,6 +197,9 @@ describe("AppRoutes: how wide each page is", () => {
     ["/", "Welcome, Pat.", "frame frame--home"],
     ["/bids", "Bids", "frame"],
     ["/tenders/new", "New bid", "frame"],
+    // The Bid page is in the frame; the bid pages under it keep the old width.
+    ["/tenders/t1", "Harbour lighting", "frame"],
+    ["/tenders/t1/documents", "Documents", "page page--bid"],
     ["/tenders/t1/compliance", "Compliance matrix", "page page--bid"],
   ])("%s", async (path, heading, className) => {
     const user = userEvent.setup();

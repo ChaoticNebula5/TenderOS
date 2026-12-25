@@ -8,8 +8,8 @@ import "./BidRow.css";
 
 // One bid in a list, on Home and on Bids: its name, client and value; how far
 // it has come; who holds it; and its deadline. The whole row is one link to
-// the bid, so it has no other control in it. Until the bid's own page is
-// rebuilt, the link opens today's documents page at /tenders/:id.
+// the bid, so it has no other control in it. The link opens the Bid page
+// (routes/Bid.tsx) at /tenders/:id.
 //
 // The link's name is everything in the row, the bid's name first, so a spec
 // that finds a bid by `getByRole("link", { name })` still finds this row.

@@ -1,6 +1,8 @@
 import type { Page } from "@playwright/test";
 
 import type { ScreenException } from "./findings.js";
+import { BID_PAGES, BID_PATH, showBid } from "./madeUpBid.js";
+import type { MadeUpBidPage } from "./madeUpBid.js";
 import {
   CANVAS_BIDS,
   CANVAS_DAY,
@@ -148,7 +150,7 @@ const FIRST_STEPS = ['link "Add company documents"', 'link "Add people"', 'link 
 // bid, its client and value, its phase, who holds it, and its deadline.
 const ROW_NAMES: Record<string, string> = {
   "Port operations platform":
-    "Coastal Ports Authority · ₹38.4 crore 3 of 3 · Signed off Approved Signed off by Meera Iyer on 29 Nov 12 days 12 Dec, 15:00",
+    "Coastal Ports Authority · ₹38.4 crore 3 of 3 · Submission Approved Signed off by Meera Iyer on 29 Nov 12 days 12 Dec, 15:00",
   "Signalling and telecom works, Phase 2":
     "Kaveri Metro Rail Corporation · ₹96 crore 2 of 3 · Our response Needs you Confirm compliance 18 days 18 Dec, 15:00",
   "Canal automation and SCADA":
@@ -162,7 +164,7 @@ const ROW_NAMES: Record<string, string> = {
   "Depot energy audit":
     "City Transport · value not set Not started Needs you Add the tender documents Due today 30 Nov, 23:30",
   "Harbour crane telemetry":
-    "Coastal Ports Authority · ₹85 lakh 3 of 3 · Signed off Approved Signed off by Meera Iyer on 30 Nov 1 day 1 Dec, 11:00",
+    "Coastal Ports Authority · ₹85 lakh 3 of 3 · Submission Approved Signed off by Meera Iyer on 30 Nov 1 day 1 Dec, 11:00",
   "School meals logistics":
     "Education Department · value not set Not started Needs you Start the run 3 days 3 Dec, 17:00",
   "Museum ticketing":
@@ -466,6 +468,52 @@ const THREE_DOCUMENTS = [
 ];
 const SEND_THREE = 'button "Create bid and send 3 documents"';
 
+// The Bid page. A step of the start-to-finish line is a link once its page
+// has something to show; the two links under it are always there.
+const steps = (...names: string[]) => names.map((name) => `link "${name}"`);
+// From the first compliance review on, the team is proposed and pricing is
+// checked, so both are links though their own reviews have not opened.
+const CHECKED_STEPS = ["Documents", "Requirements", "Compliance", "Team", "Pricing"];
+// The tender's own sentence, on its paper: the button that opens its page.
+const SENTENCE_PAGE = 'button "Open p. 67 in the document"';
+const EVERY_STEP = [
+  "Documents",
+  "Requirements",
+  "Compliance",
+  "Team",
+  "Pricing",
+  "Proposal",
+  "Final check",
+  "Sign-off",
+];
+// For a role that does not see pricing, its step is never a link.
+const NOT_PRICING = EVERY_STEP.filter((name) => name !== "Pricing");
+const bidLinks = (complianceChecked: boolean) => [
+  'link "Knowledge for this bid Your whole library. Leave out anything this bid should not use."',
+  complianceChecked
+    ? 'link "How it links up Each answer, its proof and the page it rests on, as a map."'
+    : 'link "How it links up A map of each answer and its proof. It fills in once compliance is checked."',
+];
+
+const bidState = (id: string, reach: ScreenState["reach"], page: string[]): ScreenState => ({
+  id,
+  checkedBy: HARNESS_SPEC,
+  reach,
+  stops: [...HEADER, ACCOUNT, ...page],
+});
+
+// The made-up bid, read in full: its name at the top, and no part still
+// waiting for its read.
+async function bidWith(
+  page: Page,
+  made: MadeUpBidPage,
+  options?: Parameters<typeof showBid>[2],
+): Promise<void> {
+  await showBid(page, made, options);
+  await page.getByRole("heading", { level: 1, name: made.bid.name }).waitFor();
+  await page.waitForFunction(() => document.querySelector('[aria-busy="true"]') === null);
+}
+
 // Creating a bid, answered here and never by the api.
 const CREATE = (url: URL) => /\/api\/organizations\/[^/]+\/tenders$/.test(url.pathname);
 
@@ -630,7 +678,7 @@ export const SCREENS: Screen[] = [
       ),
       // The documents card's drop zone, waiting.
       homeState("canvas", (page) => homeWith(page, { open: CANVAS_BIDS }), [
-        'link "Review the 4"',
+        'link "Review the four"',
         'button "browse"',
         'link "New bid"',
         ...CANVAS_BIDS.map(row),
@@ -643,7 +691,7 @@ export const SCREENS: Screen[] = [
           await dragFilesOver(page, 2);
           await page.getByText("Drop to add them to ").waitFor();
         },
-        ['link "Review the 4"', 'link "New bid"', ...CANVAS_BIDS.map(row)],
+        ['link "Review the four"', 'link "New bid"', ...CANVAS_BIDS.map(row)],
       ),
       // Two files, the first part sent at a slow upload speed: the card's file
       // lines, with no Tab stop. The line under the header leaves the bid to
@@ -663,7 +711,7 @@ export const SCREENS: Screen[] = [
             .getByText(/^[1-9]\d?% of 8 MB$/)
             .waitFor({ timeout: 30_000 });
         },
-        ['link "Review the 4"', 'link "New bid"', ...CANVAS_BIDS.map(row)],
+        ['link "Review the four"', 'link "New bid"', ...CANVAS_BIDS.map(row)],
       ),
       // A file the api could take if sent again: a 503, and the bid's
       // documents do not have it. On the card, with Try again and the box
@@ -677,7 +725,7 @@ export const SCREENS: Screen[] = [
           await page.getByRole("heading", { name: "No documents added" }).waitFor();
         },
         [
-          'link "Review the 4"',
+          'link "Review the four"',
           'button "Try again"',
           'button "browse"',
           'link "New bid"',
@@ -688,7 +736,7 @@ export const SCREENS: Screen[] = [
         'button "browse"',
         'button "browse"',
         'link "Open the bid"',
-        'link "Open the documents"',
+        'link "Open the bid"',
         'link "New bid"',
         ...DEADLINE_BIDS.map(row),
       ]),
@@ -922,6 +970,387 @@ export const SCREENS: Screen[] = [
           await page.getByText("You are not in an organisation").waitFor();
         },
         [...HEADER, ACCOUNT, 'link "Back to Home"'],
+      ),
+    ],
+    exceptions: [],
+  },
+  // The page every bid opens on. The api knows no bid by the made-up id, so
+  // the screen opens on "This bid is not here": its heading here, and its
+  // first state. Every other state answers the page's reads in the browser
+  // (madeUpBid.ts) and opens it again. What the page does against the real
+  // api is in bid-page.spec.ts and golden-path.spec.ts.
+  {
+    id: "bid",
+    name: "Bid page",
+    path: BID_PATH,
+    heading: "This bid is not here",
+    skipLink: SKIP_LINK,
+    signedInAs: "one organisation",
+    states: [
+      bidState("not-found", undefined, ['link "See your bids"']),
+      // A compliance review that is this person's, with the tender's sentence
+      // for the answer to start with.
+      bidState(
+        "yours",
+        async (page) => {
+          await bidWith(page, BID_PAGES.yours);
+          await page.getByText("It can stop the sign-off.").waitFor();
+          await page.getByText("The Bidder shall name every subcontractor").waitFor();
+        },
+        ['link "Review the four"', SENTENCE_PAGE, ...steps(...CHECKED_STEPS), ...bidLinks(true)],
+      ),
+      // The same, with a change to the bid's knowledge that was not applied.
+      bidState(
+        "check-failed",
+        async (page) => {
+          await bidWith(page, { ...BID_PAGES.yours, check: "failed" });
+          await page.getByText("It blocks the sign-off.").waitFor();
+          await page.getByText("The Bidder shall name every subcontractor").waitFor();
+        },
+        [
+          'link "Knowledge for this bid"',
+          'link "Review the four"',
+          SENTENCE_PAGE,
+          ...steps(...CHECKED_STEPS),
+          ...bidLinks(true),
+        ],
+      ),
+      // The other reviews that are this person's, each with what it starts
+      // with: a requirement that failed its check, a critical finding, and the
+      // first of three things that block the sign-off.
+      bidState(
+        "requirements-yours",
+        async (page) => {
+          await bidWith(page, BID_PAGES.requirementsYours);
+          await page.getByText("TenderOS could not match it to its page.").waitFor();
+          await page.getByText("The Bidder shall keep its bid valid").waitFor();
+        },
+        [
+          'link "Review the requirements"',
+          'button "Open p. 41 in the document"',
+          ...steps("Documents", "Requirements"),
+          ...bidLinks(false),
+        ],
+      ),
+      bidState(
+        "pricing-yours",
+        async (page) => {
+          await bidWith(page, BID_PAGES.pricingYours);
+          await page.getByText("'Telecom works, lot 3' is priced in").waitFor();
+        },
+        ['link "Review pricing"', ...steps(...CHECKED_STEPS), ...bidLinks(true)],
+      ),
+      bidState(
+        "sign-off-yours",
+        async (page) => {
+          await bidWith(page, BID_PAGES.signOffYours);
+          await page.getByText("REQ-014 is mandatory and no evidence was found").waitFor();
+        },
+        [
+          'link "Open the sign-off"',
+          'link "Read the proposal"',
+          'link "And two more on the sign-off page"',
+          ...steps(...EVERY_STEP),
+          ...bidLinks(true),
+        ],
+      ),
+      // The reviews cannot be read while the rest loads: the line says so, and
+      // goes by the run's own step.
+      bidState(
+        "part-failed",
+        async (page) => {
+          await bidWith(page, BID_PAGES.yours, { reads: "reviews fail" });
+          await page.getByText("The reviews could not be read just now.").waitFor();
+          await page.getByText("The Bidder shall name every subcontractor").waitFor();
+        },
+        [
+          'link "Review the four"',
+          SENTENCE_PAGE,
+          ...steps(...CHECKED_STEPS),
+          'button "Check again"',
+          ...bidLinks(true),
+        ],
+      ),
+      // The sign-off is with two people, and this person is neither: a bid
+      // manager, who sees pricing and cannot sign off.
+      bidState(
+        "theirs",
+        async (page) => {
+          await bidWith(page, BID_PAGES.theirs, { role: "bid_manager" });
+          await page.getByRole("heading", { name: "has the next move" }).waitFor();
+        },
+        [
+          'link "Read the proposal"',
+          'link "See the final check"',
+          ...steps(...EVERY_STEP),
+          ...bidLinks(true),
+        ],
+      ),
+      // Pricing is with four people, for a role that does not see pricing; a
+      // long name, no value and no deadline.
+      bidState(
+        "theirs-many-private",
+        async (page) => {
+          await bidWith(page, BID_PAGES.limited, { role: "proposal_writer" });
+          await page.getByRole("heading", { name: "Pricing is waiting for a decision." }).waitFor();
+        },
+        [
+          'link "See the answers"',
+          'link "See the team"',
+          ...steps("Documents", "Requirements", "Compliance", "Team"),
+          ...bidLinks(true),
+        ],
+      ),
+      bidState(
+        "empty",
+        async (page) => {
+          await bidWith(page, BID_PAGES.empty);
+          await page.getByText("Or drop them here").waitFor();
+        },
+        ['button "Choose the documents"', ...steps("Documents"), ...bidLinks(false)],
+      ),
+      bidState(
+        "empty-cannot-add",
+        async (page) => {
+          await bidWith(page, BID_PAGES.empty, { role: "approver" });
+          await page
+            .getByRole("heading", { name: "This bid is waiting for its documents." })
+            .waitFor();
+        },
+        [...steps("Documents"), ...bidLinks(false)],
+      ),
+      // Three files from this tab: the first in, the second part sent at a
+      // slow upload speed, the third waiting.
+      bidState(
+        "sending",
+        async (page) => {
+          await bidWith(page, BID_PAGES.empty, { sends: "first arrives" });
+          await slowUploads(page, 64 * 1024);
+          await page
+            .locator('main > input[type="file"]')
+            .first()
+            .setInputFiles([
+              smallPdf("KMRC_RFP.pdf"),
+              smallPdf("Annexure_A_eligibility.pdf", 19_084_083),
+              {
+                name: "RateSchedule_2026.xlsx",
+                mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                buffer: Buffer.from("PK"),
+              },
+            ]);
+          await page.getByRole("heading", { name: "Adding 3 documents" }).waitFor();
+          await page.getByText(/^[1-9]\d?% of 18\.2 MB$/).waitFor({ timeout: 30_000 });
+        },
+        ['button "Start the run"', ...steps("Documents"), ...bidLinks(false)],
+      ),
+      bidState(
+        "files-being-read",
+        async (page) => {
+          await bidWith(page, BID_PAGES.reading);
+          await page.getByText("Two of three read so far.").waitFor();
+        },
+        [
+          'button "Start the run"',
+          'button "Add another document"',
+          ...steps("Documents"),
+          ...bidLinks(false),
+        ],
+      ),
+      bidState(
+        "file-not-read",
+        async (page) => {
+          await bidWith(page, BID_PAGES.badFile);
+          // The panel's own words for the file; the large line has them too,
+          // inside a longer sentence.
+          await page.getByText("Could not be read", { exact: true }).waitFor();
+        },
+        [
+          'button "Replace the file"',
+          'button "Remove it"',
+          ...steps("Documents"),
+          ...bidLinks(false),
+        ],
+      ),
+      bidState(
+        "ready",
+        async (page) => {
+          await bidWith(page, BID_PAGES.ready);
+          await page.getByRole("heading", { name: "Ready when you are" }).waitFor();
+        },
+        [
+          'button "Start the run"',
+          'button "Add another document"',
+          ...steps("Documents"),
+          ...bidLinks(false),
+        ],
+      ),
+      bidState(
+        "ready-cannot-start",
+        async (page) => {
+          await bidWith(page, BID_PAGES.ready, { role: "solution_architect" });
+          await page.getByText("A bid manager or an admin starts the run.").waitFor();
+        },
+        ['button "Add another document"', ...steps("Documents"), ...bidLinks(false)],
+      ),
+      bidState(
+        "deadline-passed",
+        async (page) => {
+          await bidWith(page, BID_PAGES.deadlinePassed);
+          await page.getByText("Deadline passed").waitFor();
+        },
+        [
+          'button "Start the run"',
+          'button "Add another document"',
+          ...steps("Documents"),
+          ...bidLinks(false),
+        ],
+      ),
+      bidState(
+        "working",
+        async (page) => {
+          await bidWith(page, BID_PAGES.working);
+          await page.getByRole("progressbar", { name: "Parts of the tender read" }).waitFor();
+        },
+        ['button "Cancel this run"', ...steps("Documents", "Requirements"), ...bidLinks(false)],
+      ),
+      bidState(
+        "slow",
+        async (page) => {
+          await bidWith(page, BID_PAGES.slow);
+          await page
+            .getByRole("heading", { name: "TenderOS is waiting on the AI provider." })
+            .waitFor();
+        },
+        ['button "Cancel this run"', ...steps("Documents", "Requirements"), ...bidLinks(false)],
+      ),
+      bidState(
+        "spend-cap-mine",
+        async (page) => {
+          await bidWith(page, BID_PAGES.spendMine);
+          await page.getByRole("button", { name: "Approve and carry on" }).waitFor();
+        },
+        [
+          'button "Approve and carry on"',
+          'button "Stop the bid"',
+          ...steps("Documents", "Requirements", "Compliance"),
+          ...bidLinks(false),
+        ],
+      ),
+      bidState(
+        "spend-cap-theirs",
+        async (page) => {
+          await bidWith(page, BID_PAGES.spendTheirs, { role: "proposal_writer" });
+          await page.getByRole("heading", { name: "has the next move" }).waitFor();
+        },
+        [...steps("Documents", "Requirements", "Compliance"), ...bidLinks(false)],
+      ),
+      bidState(
+        "failed",
+        async (page) => {
+          await bidWith(page, BID_PAGES.failed);
+          await page.getByText("Run failed").waitFor();
+        },
+        [
+          'button "Start a new run"',
+          'link "Check the documents"',
+          ...steps("Documents", "Requirements"),
+          ...bidLinks(false),
+        ],
+      ),
+      bidState(
+        "cancelled",
+        async (page) => {
+          await bidWith(page, BID_PAGES.cancelled);
+          await page.getByRole("heading", { name: "This run was cancelled." }).waitFor();
+        },
+        [
+          'button "Start a new run"',
+          'link "Check the documents"',
+          // Cancelled while compliance was being checked: no step is now, and
+          // compliance has nothing to show yet.
+          ...steps("Documents", "Requirements"),
+          ...bidLinks(false),
+        ],
+      ),
+      bidState(
+        "stopped",
+        async (page) => {
+          await bidWith(page, BID_PAGES.stopped);
+          await page
+            .getByRole("heading", { name: "Vikram Menon stopped this bid at the pricing review." })
+            .waitFor();
+        },
+        [
+          'button "Start a new run"',
+          ...steps("Documents", "Requirements", "Compliance", "Team", "Pricing"),
+          ...bidLinks(true),
+        ],
+      ),
+      bidState(
+        "sent-back",
+        async (page) => {
+          await bidWith(page, BID_PAGES.sentBack);
+          await page
+            .getByRole("heading", {
+              name: "Vikram Menon asked for changes at the compliance review.",
+            })
+            .waitFor();
+        },
+        ['button "Start a new run"', ...steps(...CHECKED_STEPS), ...bidLinks(true)],
+      ),
+      // The sign-off sent back to compliance, which TenderOS is doing again.
+      bidState(
+        "sign-off-redo",
+        async (page) => {
+          await bidWith(page, BID_PAGES.redo);
+          await page.getByText("sent this bid back from the sign-off").waitFor();
+        },
+        ['button "Cancel this run"', ...steps(...EVERY_STEP), ...bidLinks(true)],
+      ),
+      bidState(
+        "signed-off",
+        async (page) => {
+          await bidWith(page, BID_PAGES.signedOff);
+          await page.getByText("Approved for submission").waitFor();
+        },
+        [
+          'link "Open the pack"',
+          'link "Read the proposal"',
+          ...steps(...EVERY_STEP),
+          ...bidLinks(true),
+        ],
+      ),
+      bidState(
+        "signed-off-others",
+        async (page) => {
+          await bidWith(page, BID_PAGES.signedOff, { role: "proposal_writer" });
+          await page.getByRole("heading", { name: "This bid is signed off." }).waitFor();
+        },
+        ['link "Read the proposal"', ...steps(...NOT_PRICING), ...bidLinks(true)],
+      ),
+      bidState(
+        "closed",
+        async (page) => {
+          await bidWith(page, BID_PAGES.closed);
+          await page.getByRole("heading", { name: "This bid is marked submitted." }).waitFor();
+        },
+        ['link "Read the proposal"', ...steps(...EVERY_STEP), ...bidLinks(true)],
+      ),
+      bidState(
+        "loading",
+        async (page) => {
+          await showBid(page, BID_PAGES.yours, { reads: "never" });
+          await page.locator('main[aria-busy="true"]').waitFor();
+        },
+        [],
+      ),
+      bidState(
+        "not-opened",
+        async (page) => {
+          await showBid(page, BID_PAGES.yours, { reads: "fails" });
+          await page.getByRole("heading", { name: "This bid could not be opened" }).waitFor();
+        },
+        ['button "Check again"'],
       ),
     ],
     exceptions: [],

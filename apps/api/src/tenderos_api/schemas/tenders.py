@@ -146,7 +146,7 @@ class TenderResponse(BaseModel):
 
 class BidPhase(BaseModel):
     number: Literal[1, 2, 3]
-    label: Literal["The tender", "Our response", "Signed off"]
+    label: Literal["The tender", "Our response", "Submission"]
 
 
 class ExtractionProgress(BaseModel):

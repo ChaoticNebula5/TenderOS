@@ -26,45 +26,89 @@ function cancelled(id: string): WorkflowRunResponse {
   };
 }
 
+const read = () => vi.fn().mockResolvedValue(undefined);
+// A press puts focus on the button; fireEvent.click alone does not.
+function open() {
+  const button = screen.getByRole("button", { name: "Cancel this run" });
+  button.focus();
+  fireEvent.click(button);
+}
+const question = () => screen.queryByRole("group", { name: "Cancel this run?" });
+
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
 });
 
-describe("CancelRunControl: one question per run", () => {
-  it("cancels the run the question was opened for", async () => {
+describe("CancelRunControl", () => {
+  it("says when the run started, beside the button", () => {
+    render(
+      <CancelRunControl runId="run-A" started="Started at 14:19 today." onCancelled={read()} />,
+    );
+    expect(screen.getByText("Started at 14:19 today.")).toBeInTheDocument();
+  });
+
+  it("asks before it cancels, and cancels nothing on the safe answer", () => {
+    render(<CancelRunControl runId="run-A" started={null} onCancelled={read()} />);
+    open();
+    expect(question()).toBeInTheDocument();
+    // The safe button has focus, and takes the question away.
+    const keep = screen.getByRole("button", { name: "Keep it running" });
+    expect(keep).toHaveFocus();
+    fireEvent.click(keep);
+    expect(question()).not.toBeInTheDocument();
+    expect(cancelWorkflowRun).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Cancel this run" })).toHaveFocus();
+  });
+
+  it("cancels the run the question was opened for, then has the page read again", async () => {
     cancelWorkflowRun.mockResolvedValue(cancelled("run-A"));
-    const onCancelled = vi.fn();
-    render(<CancelRunControl runId="run-A" onCancelled={onCancelled} />);
+    const onCancelled = read();
+    render(<CancelRunControl runId="run-A" started={null} onCancelled={onCancelled} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Cancel run" }));
-    fireEvent.click(screen.getByRole("button", { name: "Yes, cancel the run" }));
+    open();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel the run" }));
 
-    await waitFor(() => expect(onCancelled).toHaveBeenCalledWith(cancelled("run-A")));
+    await waitFor(() => expect(onCancelled).toHaveBeenCalledTimes(1));
     expect(cancelWorkflowRun).toHaveBeenCalledTimes(1);
     expect(cancelWorkflowRun).toHaveBeenCalledWith("run-A");
+    // The read could not show the run as cancelled here, so the question closes.
+    await waitFor(() => expect(question()).not.toBeInTheDocument());
+  });
+
+  it("says why when the api refuses, and keeps the question open", async () => {
+    cancelWorkflowRun.mockRejectedValue(new apiClient.ApiError(403, null));
+    const onCancelled = read();
+    render(<CancelRunControl runId="run-A" started={null} onCancelled={onCancelled} />);
+
+    open();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel the run" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your role cannot cancel runs.");
+    expect(question()).toBeInTheDocument();
+    expect(onCancelled).not.toHaveBeenCalled();
   });
 
   it("closes a question opened for run A when the followed run changes straight to run B", async () => {
-    // No screen changes the followed run from one run straight to another
-    // today (each path goes through "no run"); nothing enforces that. If one
-    // ever does, a question opened for run A must not still be open on run
-    // B, where Yes would cancel a run the user was never asked about.
+    // A question opened for run A must not still be open on run B, where its
+    // yes would cancel a run the person was never asked about.
     cancelWorkflowRun.mockResolvedValue(cancelled("run-B"));
-    const onCancelled = vi.fn();
-    const { rerender } = render(<CancelRunControl runId="run-A" onCancelled={onCancelled} />);
+    const onCancelled = read();
+    const { rerender } = render(
+      <CancelRunControl runId="run-A" started={null} onCancelled={onCancelled} />,
+    );
 
-    fireEvent.click(screen.getByRole("button", { name: "Cancel run" }));
-    expect(screen.getByRole("group", { name: "Cancel this run?" })).toBeInTheDocument();
+    open();
+    expect(question()).toBeInTheDocument();
 
-    rerender(<CancelRunControl runId="run-B" onCancelled={onCancelled} />);
+    rerender(<CancelRunControl runId="run-B" started={null} onCancelled={onCancelled} />);
 
-    expect(screen.queryByRole("group", { name: "Cancel this run?" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Cancel run" })).toBeInTheDocument();
+    expect(question()).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel this run" })).toBeInTheDocument();
 
-    // Asked again, now about run B: Yes cancels run B, and never run A.
-    fireEvent.click(screen.getByRole("button", { name: "Cancel run" }));
-    fireEvent.click(screen.getByRole("button", { name: "Yes, cancel the run" }));
+    // Asked again, now about run B: yes cancels run B, and never run A.
+    open();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel the run" }));
     await waitFor(() => expect(onCancelled).toHaveBeenCalledTimes(1));
     expect(cancelWorkflowRun).toHaveBeenCalledTimes(1);
     expect(cancelWorkflowRun).toHaveBeenCalledWith("run-B");

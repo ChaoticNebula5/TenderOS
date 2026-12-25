@@ -23,6 +23,12 @@ import type { Actions, BidState } from "./bidState";
 
 const NUMBER_WORDS = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
 
+// A count inside a sentence: one to nine in words, then figures. Nought is a
+// figure too; a sentence about none is better written without a number.
+export function countWord(count: number): string {
+  return count >= 1 && count < NUMBER_WORDS.length ? NUMBER_WORDS[count] : String(count);
+}
+
 export interface HomeTitle {
   // "Good afternoon, Asha."
   greeting: string;
@@ -38,7 +44,7 @@ export interface HomeTitle {
 export function homeTitle(count: number, name: string | null, now = new Date()): HomeTitle {
   const hello = greeting(name, now);
   if (count === 0) return { greeting: hello, marked: null, rest: "Nothing needs you today." };
-  const number = count < NUMBER_WORDS.length ? capital(NUMBER_WORDS[count]) : String(count);
+  const number = capital(countWord(count));
   const marked = count === 1 ? `${number} thing needs you` : `${number} things need you`;
   return { greeting: hello, marked, rest: " today." };
 }
@@ -68,7 +74,7 @@ const REVIEW_TITLE: Readonly<Record<GateType, string>> = {
 };
 
 // What a person who may decide it can do, after "can".
-const REVIEW_ACT: Readonly<Record<GateType, string>> = {
+export const REVIEW_ACT: Readonly<Record<GateType, string>> = {
   requirement_review: "confirm the requirements",
   cost_budget: "decide on more AI spend",
   compliance_review: "confirm compliance",
@@ -79,7 +85,7 @@ const REVIEW_ACT: Readonly<Record<GateType, string>> = {
 };
 
 // The review as a place in the bid: "at the compliance review".
-const REVIEW_PLACE: Readonly<Record<GateType, string>> = {
+export const REVIEW_PLACE: Readonly<Record<GateType, string>> = {
   requirement_review: "the requirements review",
   cost_budget: "the AI spend review",
   compliance_review: "the compliance review",
@@ -108,7 +114,8 @@ export function waitingOn(gate: BidOpenGate, myId: string | null): string {
   return `Waiting on ${nameDeciders(gate.deciders, myId)} to ${REVIEW_ACT[gate.gate_type]}.`;
 }
 
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+export const plural = (count: number, one: string, many: string) =>
+  `${count} ${count === 1 ? one : many}`;
 
 // The compliance answers in the status map's words and colours, in its order.
 const COMPLIANCE_PARTS: readonly [string, string, TallyPart["tone"]][] = [
@@ -125,7 +132,12 @@ const COMPLIANCE_PARTS: readonly [string, string, TallyPart["tone"]][] = [
 export function complianceTally(gate: BidOpenGate): TallyPart[] | null {
   if (gate.gate_type !== "compliance_review") return null;
   const counts = gate.summary.status_counts;
-  if (!counts) return null;
+  return counts ? tallyOf(counts) : null;
+}
+
+// The same parts from any count by status: the Bid page's tally has the
+// counts as they are now, not the card's snapshot.
+export function tallyOf(counts: Readonly<Record<string, number>>): TallyPart[] {
   return COMPLIANCE_PARTS.filter(([key]) => (counts[key] ?? 0) > 0).map(([key, label, tone]) => ({
     label,
     count: counts[key] ?? 0,
@@ -184,11 +196,16 @@ export function reviewSentence(gate: BidOpenGate): string {
   }
 }
 
-// "Review the 4" on a compliance review with a count, else "Open the review".
+// "Review the four" on a compliance review with a count, else "Open the
+// review". The Bid page's button says the same with its own, live count.
 export function reviewButton(gate: BidOpenGate): string {
   const left = complianceToReview(gate);
-  return left !== null && left > 0 ? `Review the ${left}` : "Open the review";
+  return left !== null && left > 0 ? reviewThe(left) : "Open the review";
 }
+
+// "Review the four"; with one left, "Review the answer".
+export const reviewThe = (left: number) =>
+  left === 1 ? "Review the answer" : `Review the ${countWord(left)}`;
 
 // What TenderOS is doing, by the run's step.
 const STEP_WORDS: Readonly<Partial<Record<RunStep, string>>> = {
@@ -202,7 +219,7 @@ const STEP_WORDS: Readonly<Partial<Record<RunStep, string>>> = {
 };
 
 // The same, inside a sentence: "timed out while taking the requirements".
-const STEP_DOING: Readonly<Partial<Record<RunStep, string>>> = {
+export const STEP_DOING: Readonly<Partial<Record<RunStep, string>>> = {
   planning: "planning the work",
   extracting_requirements: "taking the requirements",
   running_specialists: "checking compliance, the team and pricing",
@@ -247,7 +264,7 @@ function failedHow(reason: RunFailureReason | null, step: RunStep | null): strin
   }
 }
 
-const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
+export const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 
 // The row's line for a failed run: "Timed out while taking the requirements".
 export function failedWords(bid: BidListItemResponse): string {

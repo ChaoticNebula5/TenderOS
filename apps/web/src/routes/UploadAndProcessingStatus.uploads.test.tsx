@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -6,30 +6,26 @@ import * as apiClient from "../api/client";
 import { ApiError } from "../api/client";
 import type { DocumentResponse } from "../api/client";
 import { StandInAuthProvider } from "../auth/StandInAuthProvider";
-import { AnnounceContext } from "../shell/announce";
 import { UploadsContext } from "../uploads/uploadsContext";
 import type { Uploads } from "../uploads/uploadsContext";
 import type { Batch, FileStep, UploadFile } from "../uploads/uploadStore";
 import { UploadAndProcessingStatus } from "./UploadAndProcessingStatus";
 
-// The bid's page while this tab's files are on their way to it, as they are
-// when New bid has just opened it: the list is read again as each file ends,
-// and "Start processing" is held until none is still arriving. The store is
-// stood in for by the batches a test gives; every file and bid is made up.
+// The bid's documents page while this tab's files are on their way to the
+// bid: the list is read again as each file ends, and until one has arrived
+// the page says they are coming. The held start that was tested here is on
+// the Bid page now, with the button (Bid.test.tsx). The store is stood in for
+// by the batches a test gives; every file and bid is made up.
 
 vi.mock("../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof apiClient>();
   return {
     ...actual,
-    listWorkflowRuns: vi.fn(),
     listDocuments: vi.fn(),
-    createWorkflowRun: vi.fn(),
   };
 });
 
-const listWorkflowRuns = vi.mocked(apiClient.listWorkflowRuns);
 const listDocuments = vi.mocked(apiClient.listDocuments);
-const createWorkflowRun = vi.mocked(apiClient.createWorkflowRun);
 
 const file = (name: string, at: FileStep): UploadFile => ({
   id: `upload-${name}`,
@@ -56,41 +52,36 @@ const ADDED: FileStep = { step: "added" };
 const sending = (sent: number): FileStep => ({ step: "sending", sent, total: 100 });
 const failed = (reason: string): FileStep => ({ step: "failed", reason, again: true });
 
-const announce = vi.fn();
-
 function page(batches: Batch[], tenderId = "tender-1") {
   const uploads: Uploads = {
     batches,
     onCard: new Set(),
     add: vi.fn(),
+    replace: vi.fn(),
     retry: vi.fn(),
     dismiss: vi.fn(),
     show: vi.fn(() => () => {}),
     drag: null,
   };
   return (
-    <MemoryRouter initialEntries={[`/tenders/${tenderId}`]}>
+    <MemoryRouter initialEntries={[`/tenders/${tenderId}/documents`]}>
       <StandInAuthProvider>
-        <AnnounceContext.Provider value={announce}>
-          <UploadsContext.Provider value={uploads}>
-            <Routes>
-              <Route path="/tenders/:tenderId" element={<UploadAndProcessingStatus />} />
-            </Routes>
-          </UploadsContext.Provider>
-        </AnnounceContext.Provider>
+        <UploadsContext.Provider value={uploads}>
+          <Routes>
+            <Route path="/tenders/:tenderId/documents" element={<UploadAndProcessingStatus />} />
+          </Routes>
+        </UploadsContext.Provider>
       </StandInAuthProvider>
     </MemoryRouter>
   );
 }
 
-const start = () => screen.getByRole("button", { name: "Start processing" });
 const filenames = () =>
   [...document.querySelectorAll("table tbody tr td:first-child")].map((cell) => cell.textContent);
 // The first read has answered.
 const opened = () => waitFor(() => expect(listDocuments).toHaveBeenCalledTimes(1));
 
 beforeEach(() => {
-  listWorkflowRuns.mockResolvedValue([]);
   listDocuments.mockResolvedValue([]);
 });
 
@@ -205,98 +196,5 @@ describe("the bid's page while nothing has arrived yet", () => {
   it("still says there are no documents on a bid no file is coming to", async () => {
     render(page([batch("tender-2", [file("rfp.pdf", sending(10))])]));
     expect(await screen.findByText("No documents uploaded yet")).toBeInTheDocument();
-  });
-});
-
-describe("Start processing while this tab's files are still arriving", () => {
-  const HELD_FOR_TWO =
-    "2 files are still being sent to this bid. Processing can start once they have arrived.";
-
-  it.each<[string, FileStep]>([
-    ["waiting for its turn", WAITING],
-    ["being sent", sending(40)],
-    ["being checked by the api", { step: "checking" }],
-    ["waiting on a busy api", { step: "busy", seconds: 5 }],
-    ["being looked for after no answer", { step: "settling" }],
-  ])("is held by a file %s: a press starts nothing and says why", async (_what, step) => {
-    render(page([batch("tender-1", [file("rfp.pdf", step)])]));
-    await opened();
-    const reason =
-      "1 file is still being sent to this bid. Processing can start once it has arrived.";
-    expect(screen.getByText(reason)).toBeInTheDocument();
-    // Enabled, so it keeps its place in the Tab order and can say why.
-    expect(start()).toBeEnabled();
-    expect(start()).not.toHaveAttribute("aria-disabled");
-    expect(start()).toHaveAccessibleDescription(reason);
-
-    fireEvent.click(start());
-    expect(createWorkflowRun).not.toHaveBeenCalled();
-    expect(announce).toHaveBeenCalledExactlyOnceWith(reason);
-  });
-
-  it("counts the files still arriving, and lets go once none is", async () => {
-    createWorkflowRun.mockRejectedValue(new ApiError(409, {}));
-    const view = render(
-      page([batch("tender-1", [file("rfp.pdf", sending(40)), file("scope.docx", WAITING)])]),
-    );
-    await opened();
-    expect(start()).toHaveAccessibleDescription(HELD_FOR_TWO);
-    fireEvent.click(start());
-    expect(createWorkflowRun).not.toHaveBeenCalled();
-
-    view.rerender(page([]));
-    await waitFor(() => expect(start()).not.toHaveAccessibleDescription());
-    expect(screen.queryByText(/still being sent/)).toBeNull();
-    fireEvent.click(start());
-    await waitFor(() => expect(createWorkflowRun).toHaveBeenCalledTimes(1));
-    expect(createWorkflowRun.mock.calls[0][0]).toBe("tender-1");
-  });
-
-  it("is not held by a file that was not added, and names it beside the button", async () => {
-    createWorkflowRun.mockRejectedValue(new ApiError(409, {}));
-    render(
-      page([
-        batch("tender-1", [
-          file("rfp.pdf", ADDED),
-          file("scope.docx", failed("The connection dropped while the file was being sent.")),
-        ]),
-      ]),
-    );
-    await opened();
-    const without = "scope.docx was not added to this bid. A run started now will not read it.";
-    expect(screen.getByText(without)).toBeInTheDocument();
-    expect(start()).toHaveAccessibleDescription(without);
-    expect(screen.queryByText(/still being sent/)).toBeNull();
-
-    fireEvent.click(start());
-    await waitFor(() => expect(createWorkflowRun).toHaveBeenCalledTimes(1));
-    expect(announce).not.toHaveBeenCalled();
-  });
-
-  it("says both when one file is arriving and another was not added, and is held", async () => {
-    render(
-      page([
-        batch("tender-1", [
-          file("rfp.pdf", failed("The connection dropped.")),
-          file("boq.xlsx", failed("The connection dropped.")),
-          file("scope.docx", sending(40)),
-        ]),
-      ]),
-    );
-    await opened();
-    expect(start()).toHaveAccessibleDescription(
-      "1 file is still being sent to this bid. Processing can start once it has arrived. rfp.pdf and boq.xlsx were not added to this bid. A run started now will not read them.",
-    );
-    fireEvent.click(start());
-    expect(createWorkflowRun).not.toHaveBeenCalled();
-  });
-
-  it("is not held by another bid's files", async () => {
-    createWorkflowRun.mockRejectedValue(new ApiError(409, {}));
-    render(page([batch("tender-2", [file("rfp.pdf", sending(40))])]));
-    await opened();
-    expect(start()).not.toHaveAccessibleDescription();
-    fireEvent.click(start());
-    await waitFor(() => expect(createWorkflowRun).toHaveBeenCalledTimes(1));
   });
 });
