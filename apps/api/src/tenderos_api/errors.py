@@ -1,7 +1,8 @@
 from collections.abc import Mapping
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, status
 from fastapi.exception_handlers import http_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import ClientDisconnect
@@ -63,6 +64,17 @@ class OrgAccessDeniedError(APIError):
         super().__init__(403, "ORG_ACCESS_DENIED", "Not a member of this organization.")
 
 
+class RoleNotPermittedError(APIError):
+    # The caller is a member, and their role may not do or read this. Until
+    # this had its own code, both refusals were ORG_ACCESS_DENIED, so a
+    # member was told they were not one, and no client could tell a bid that
+    # is not theirs from an action that is not their role's.
+    def __init__(self) -> None:
+        super().__init__(
+            403, "ROLE_NOT_PERMITTED", "Your role in this organization does not allow this."
+        )
+
+
 # PR 54 (decision 0150): the sentence for each answer to "who can open this
 # file", keyed by core.document_kinds.RestrictedTo.
 _DOCUMENT_RESTRICTED_MESSAGES: dict[str, str] = {
@@ -74,10 +86,10 @@ _DOCUMENT_RESTRICTED_MESSAGES: dict[str, str] = {
 
 class DocumentRestrictedError(APIError):
     # A member of the organization asked for a file their role may not
-    # open (routes/document_files.py). Not ORG_ACCESS_DENIED: the caller is
-    # a member and already reads the document's record (its name, type and
-    # size are every member's), so saying who can open the file tells them
-    # nothing new, and the screen can show it on the lock.
+    # open (routes/document_files.py). Not ROLE_NOT_PERMITTED: they already
+    # read the document's record (its name, type and size are every
+    # member's), so saying who can open the file tells them nothing new, and
+    # the screen can show it on the lock.
     # details.restricted_to is the same word a withheld citation carries
     # (PR 53): "pricing", "personal_details" or "nobody".
     def __init__(self, restricted_to: str) -> None:
@@ -878,6 +890,27 @@ async def _http_exception_handler(request: Request, exc: StarletteHTTPException)
     return await http_exception_handler(request, exc)
 
 
+async def _validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """A request that breaks its schema: FastAPI's own 422 shape, one
+    {type, loc, msg} per error, without what was sent.
+
+    FastAPI's handler also answers "input", the value it was given, and for
+    a field that is missing that is the whole body: a sign-in without its
+    email came back with the password in it. "ctx" goes too, because it can
+    hold the same (a union's tag is the value sent, and a rule's own error
+    can quote it). No screen reads either."""
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={
+            "detail": [
+                {"type": error["type"], "loc": list(error["loc"]), "msg": error["msg"]}
+                for error in exc.errors()
+            ]
+        },
+    )
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(APIError, _api_error_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(RequestValidationError, _validation_error_handler)  # type: ignore[arg-type]
     app.add_exception_handler(StarletteHTTPException, _http_exception_handler)  # type: ignore[arg-type]

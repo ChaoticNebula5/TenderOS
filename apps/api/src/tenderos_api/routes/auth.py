@@ -44,10 +44,10 @@ _WEB_CLIENT_ONLY = [Depends(require_web_client)]
     "/register", response_model=RegisterResponse, status_code=201, dependencies=_WEB_CLIENT_ONLY
 )
 async def register(body: RegisterRequest, response: Response) -> RegisterResponse:
-    # Here and not in the request schema: a schema's 422 repeats the value it
-    # refused, and this one is a password. Not in auth_service either: sign-up
-    # is the only public way to make an account, and tests and scripts make
-    # theirs through the service.
+    # Here and not in the request schema, so a refused password has its own
+    # code and sentence. Not in auth_service either: sign-up is the only
+    # public way to make an account, and tests and scripts make theirs through
+    # the service.
     try:
         check_new_password(body.password)
     except InvalidNewPasswordError as exc:

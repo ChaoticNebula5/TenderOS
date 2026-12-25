@@ -380,10 +380,10 @@ async def test_oversized_upload_is_rejected_before_being_fully_read(monkeypatch)
             client, "docs-api-oversized@example.com", "Docs API Oversized Org"
         )
 
-        oversized = b"a,b,c\r\n" * 200_000  # well over 1 MB
+        oversized = b"%PDF-1.7\r\n" * 200_000  # well over 1 MB
         resp = await client.post(
             f"/tenders/{tender_id}/documents",
-            files={"file": ("big.csv", oversized, "text/csv")},
+            files={"file": ("big.pdf", oversized, "application/pdf")},
             headers={"Authorization": f"Bearer {token}"},
         )
         assert resp.status_code == 413, resp.text

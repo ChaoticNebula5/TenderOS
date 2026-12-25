@@ -14,7 +14,12 @@ from tenderos_api.dependencies import (
 from tenderos_api.errors import ImportItemDecisionError
 from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
 from tenderos_api.redaction import hide_employee_personal_details, hide_resume_sources
-from tenderos_api.routes.documents import _read_and_validate_upload, validated_content_type
+from tenderos_api.routes.documents import (
+    EMPLOYEE_MASTER_TYPES,
+    UPLOAD_TYPES,
+    _read_and_validate_upload,
+    validated_content_type,
+)
 from tenderos_api.schemas.knowledge import (
     ApproveImportItemRequest,
     CertificateHolderResponse,
@@ -73,7 +78,10 @@ async def upload_employee_master(
     request (line 538) - re-poll GET .../import-batches/{id} for progress.
     """
     filename = file.filename or "employee_master.xlsx"
-    content = await _read_and_validate_upload(file, filename, file.content_type)
+    # The one route that takes a .csv: only this import can read one.
+    content = await _read_and_validate_upload(
+        file, filename, file.content_type, EMPLOYEE_MASTER_TYPES
+    )
 
     document, _is_new = await document_service.create_document(
         organization_id=org_id,
@@ -127,7 +135,7 @@ async def upload_certifications(
     current_user: User = Depends(require_permission(_MANAGE)),
 ) -> ImportBatchResponse:
     filename = file.filename or "certifications.xlsx"
-    content = await _read_and_validate_upload(file, filename, file.content_type)
+    content = await _read_and_validate_upload(file, filename, file.content_type, UPLOAD_TYPES)
 
     document, _is_new = await document_service.create_document(
         organization_id=org_id,
@@ -182,7 +190,7 @@ async def upload_resumes(
     documents: list[tuple[UUID, str]] = []
     for file in files:
         filename = file.filename or "resume.docx"
-        content = await _read_and_validate_upload(file, filename, file.content_type)
+        content = await _read_and_validate_upload(file, filename, file.content_type, UPLOAD_TYPES)
         document, _is_new = await document_service.create_document(
             organization_id=org_id,
             actor_user_id=current_user.id,
@@ -222,7 +230,7 @@ async def upload_knowledge_document(
     GET /organizations/{org_id}/knowledge once the batch has finished.
     """
     filename = file.filename or "document.docx"
-    content = await _read_and_validate_upload(file, filename, file.content_type)
+    content = await _read_and_validate_upload(file, filename, file.content_type, UPLOAD_TYPES)
 
     document, _is_new = await document_service.create_document(
         organization_id=org_id,
@@ -643,7 +651,7 @@ async def replace_employee_resume(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
 
     filename = file.filename or "resume.docx"
-    content = await _read_and_validate_upload(file, filename, file.content_type)
+    content = await _read_and_validate_upload(file, filename, file.content_type, UPLOAD_TYPES)
 
     updated = await knowledge_service.replace_employee_resume(
         knowledge_item_id,

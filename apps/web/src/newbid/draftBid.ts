@@ -1,4 +1,6 @@
 import type { BidListItemResponse, TenderCreateRequest } from "../api/client";
+import { clientProblem, nameProblem } from "./bidName";
+import type { NameProblem } from "./bidName";
 import { readBidValue } from "./bidValue";
 import type { BidValue } from "./bidValue";
 
@@ -76,14 +78,15 @@ export function readDue(date: string, time: string): Due {
 }
 
 export interface FormRead {
-  // Trimmed. Empty stops the form: the api would take a blank name
-  // (KNOWN_LIMITATIONS.md), so the page refuses one itself.
+  // Trimmed, and never cut: one that is too long stops the form as it stands.
   name: string;
+  nameProblem: NameProblem | null;
   client: string | null;
+  clientProblem: NameProblem | null;
   tenderNumber: string | null;
   due: Due;
   value: BidValue;
-  // What is sent, or null while the name, the date or the value stops it.
+  // What is sent, or null while a name, the date or the value stops it.
   body: TenderCreateRequest | null;
 }
 
@@ -98,8 +101,13 @@ export function readForm(form: BidForm): FormRead {
 
   const dueStands = due.kind === "none" || due.kind === "read";
   const valueStands = value.kind === "none" || value.kind === "read";
+  const wrong = {
+    nameProblem: nameProblem(name),
+    clientProblem: client === null ? null : clientProblem(client),
+  };
+  const namesStand = wrong.nameProblem === null && wrong.clientProblem === null;
   const body: TenderCreateRequest | null =
-    name !== "" && dueStands && valueStands
+    namesStand && dueStands && valueStands
       ? {
           name,
           client_name: client,
@@ -109,7 +117,7 @@ export function readForm(form: BidForm): FormRead {
         }
       : null;
 
-  return { name, client, tenderNumber, due, value, body };
+  return { name, client, ...wrong, tenderNumber, due, value, body };
 }
 
 // The bid as Home's list would serve it the moment it is created: open, no

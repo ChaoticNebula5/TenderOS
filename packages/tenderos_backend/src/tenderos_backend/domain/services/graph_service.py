@@ -363,11 +363,16 @@ async def get_graph_trace(tender_id: uuid.UUID, node_label: str, node_id: str) -
 
     async def read(session: Neo4jSession) -> dict[str, Any]:
         await check_freshness(tender_id, session)
+        # OPTIONAL MATCH keeps the row of a node with no neighbours, with r
+        # and neighbor null, and a map of nulls is still a map: collected as
+        # it stood, it answered one neighbour that is not there. collect()
+        # skips a null, so the CASE leaves the list empty.
         result = await session.run(
             match_clause + " "
             "OPTIONAL MATCH (n)-[r]-(neighbor) "
-            "RETURN n, labels(n) AS node_labels, collect({relationship: type(r), "
-            "neighbor: neighbor, neighbor_labels: labels(neighbor)}) AS neighbors",
+            "RETURN n, labels(n) AS node_labels, collect(CASE WHEN r IS NOT NULL THEN "
+            "{relationship: type(r), neighbor: neighbor, neighbor_labels: labels(neighbor)} "
+            "END) AS neighbors",
             nodeId=node_id,
             tenderId=tid,
         )

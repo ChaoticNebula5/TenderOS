@@ -98,7 +98,7 @@ export function fakeServer(me: FakePerson, others: FakePerson[], atFirst: FakeOr
       return answer(200, byName);
     }
 
-    if (mine !== "admin") return refusal(403, "ORG_ACCESS_DENIED");
+    if (mine !== "admin") return refusal(403, "ROLE_NOT_PERMITTED");
     if (method === "POST") {
       const found = [...people.values()].find((one) => one.email === body.email);
       if (!found) return refusal(404, "USER_NOT_FOUND");

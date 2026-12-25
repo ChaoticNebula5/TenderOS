@@ -171,6 +171,10 @@ class GateDecider(BaseModel):
 # gate's first opening, and on a body stored before PR 59. allowed_decisions
 # is computed on each read: the cost gate never offers request_changes, and
 # a review whose run is at its send-back limit no longer does.
+# note_restricted_to: "pricing" when the decision has a note and the caller
+# may not read it (redaction.hide_pricing_note; decision_payload.notes is then
+# null), as a citation's text_restricted_to. Null when there was no note, and
+# when the note is served.
 class _GateResponseBase(BaseModel):
     gate_id: UUID
     workflow_run_id: UUID
@@ -178,6 +182,7 @@ class _GateResponseBase(BaseModel):
     targets: list[GateTargetRef]
     allowed_decisions: list[str]
     decision_payload: dict | None
+    note_restricted_to: Literal["pricing"] | None = None
     decided_by: UUID | None
     decided_by_name: str | None = None
     decided_by_role: Role | None = None

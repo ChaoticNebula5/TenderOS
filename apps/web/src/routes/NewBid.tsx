@@ -21,10 +21,11 @@ import type { HeldFile } from "../newbid/heldFiles";
 import { HeldList } from "../newbid/HeldList";
 import {
   ALREADY_HELD,
+  CLIENT_REFUSED,
   CREATING,
   DATE_UNFINISHED,
   HELD_TITLE,
-  NAME_MISSING,
+  NAME_REFUSED,
   NO_ORGANISATION,
   SENT_ONCE_CREATED,
   TIME_NEEDS_A_DATE,
@@ -56,8 +57,9 @@ import "./NewBid.css";
 //   slip: the days left with the date in full, the amount in figures and in
 //   words.
 // - Only the name is needed. A date or a value that cannot be read stops the
-//   form too, beside its field: it is never sent as something else, and never
-//   left out without a word. An amount is not refused while it is being
+//   form too, beside its field, and so does a name or a client the api would
+//   refuse: none is ever sent as something else, cut short, or left out
+//   without a word. An amount is not refused while it is being
 //   typed, only once its field is left or the form is sent.
 // - Files are held in the tab, checked as they are added, and sent once the
 //   bid exists: the bid is created, the files held at that moment are given
@@ -125,7 +127,8 @@ function MayNotCreate({ here }: { here: MeMembership }) {
 // is sent. The value is not here: its refusal is held as the sentence itself
 // (valueRefused, below).
 interface Shown {
-  name: boolean;
+  // The bid's name and the client's, both only once the form is sent.
+  names: boolean;
   due: boolean;
 }
 
@@ -145,7 +148,7 @@ function NewBidForm({ me, here }: { me: MeResponse; here: MeMembership }) {
 
   const [typed, setTyped] = useState<BidForm>(EMPTY_FORM);
   const [held, setHeld] = useState<readonly HeldFile[]>([]);
-  const [shown, setShown] = useState<Shown>({ name: false, due: false });
+  const [shown, setShown] = useState<Shown>({ names: false, due: false });
   const [half, setHalf] = useState<HalfTyped>({ date: false, time: false });
   // The refusal the value's field is showing. It is not worked out again at
   // every key: "3,84,0" is on its way to "3,84,00,000", and a sentence that
@@ -215,7 +218,8 @@ function NewBidForm({ me, here }: { me: MeResponse; here: MeMembership }) {
           : null;
     return { date, time: at.time ? TIME_UNFINISHED : null };
   }
-  const nameWrong = shown.name && read.name === "" ? NAME_MISSING : null;
+  const nameWrong = shown.names && read.nameProblem ? NAME_REFUSED[read.nameProblem] : null;
+  const clientWrong = shown.names && read.clientProblem ? CLIENT_REFUSED[read.clientProblem] : null;
   const dueWrong = shown.due ? dueProblems(half) : { date: null, time: null };
   const valueWrong = valueRefused;
 
@@ -291,7 +295,7 @@ function NewBidForm({ me, here }: { me: MeResponse; here: MeMembership }) {
       // Every field says what is wrong with it, and focus goes to the first.
       flushSync(() => {
         setHalf(at);
-        setShown({ name: true, due: true });
+        setShown({ names: true, due: true });
         setValueRefused(read.value.kind === "refused" ? read.value.reason : null);
       });
       form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
@@ -363,6 +367,7 @@ function NewBidForm({ me, here }: { me: MeResponse; here: MeMembership }) {
                 value={typed.client}
                 onChange={set("client")}
                 readOnly={creating}
+                error={clientWrong}
               />
               <TextField
                 label="Tender number"

@@ -916,6 +916,22 @@ describe("plan items 71 and 72: what a decided gate recorded", () => {
     expect(container.querySelector("strong")).toBeNull();
   });
 
+  it("says a note the api left out is private, in its place", () => {
+    const gate: FinalReadinessGateResponse = {
+      ...finalReadinessGate({ ready: true }),
+      status: "changes_requested",
+      decision_payload: { decision: "request_changes", notes: null, send_back_to: "pricing" },
+      note_restricted_to: "pricing",
+      decided_at: "2026-01-02T00:00:00Z",
+    };
+    const { container } = render(<GateDecisionPanel gate={gate} onDecided={vi.fn()} />);
+
+    expect(screen.getByText("Sent back to Pricing")).toBeInTheDocument();
+    expect(container.querySelector(".gate-panel__notes")!.textContent).toBe(
+      "The reason is private to the people who decide pricing.",
+    );
+  });
+
   it("shows no notes line when the decision had none", () => {
     const gate: ComplianceReviewGateResponse = {
       ...complianceReviewGate(),
@@ -1127,6 +1143,28 @@ describe("send-back", () => {
     expect(await screen.findByText("Sent back by Asha Rao with this note:")).toBeInTheDocument();
     expect(screen.getByText("Check the ISO expiry dates.", { exact: false })).toBeInTheDocument();
     expect(getGate).toHaveBeenCalledWith("g-1");
+  });
+
+  it("says who sent it back, and that the note is private, when the api left it out", async () => {
+    getGate.mockResolvedValue({
+      ...finalReadinessGate({ ready: true }),
+      gate_id: "g-1",
+      status: "changes_requested",
+      decided_by_name: "Asha Rao",
+      decision_payload: { decision: "request_changes", notes: null, send_back_to: "pricing" },
+      note_restricted_to: "pricing",
+    });
+    const { container } = render(
+      <GateDecisionPanel
+        gate={{ ...complianceReviewGate(), send_back_number: 1, reopened_from_gate_id: "g-1" }}
+        onDecided={vi.fn()}
+      />,
+    );
+
+    await screen.findByText("The sign-off was sent back to Pricing by Asha Rao.");
+    expect(container.querySelector(".gate-panel__notes")!.textContent).toBe(
+      "The sign-off was sent back to Pricing by Asha Rao. The reason is private to the people who decide pricing.",
+    );
   });
 
   it("keeps the sent-back line alone when the sent-back gate cannot be read", async () => {

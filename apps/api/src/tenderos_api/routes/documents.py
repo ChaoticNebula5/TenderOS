@@ -60,12 +60,18 @@ _ALLOWED_TYPES: dict[str, set[str]] = {
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     },
     # G6: an employee-master import takes CSV as well as XLSX, against a
-    # documented template. Added here rather than only for that one route, since
-    # _validate_upload is shared - a CSV uploaded where CSV isn't a valid
-    # import type still fails loudly at the parser, the same posture this
-    # function already takes for any other type/content mismatch.
+    # documented template. The table says what each type is; which types a
+    # route takes is the route's own (UPLOAD_TYPES and EMPLOYEE_MASTER_TYPES,
+    # below).
     ".csv": {"text/csv"},
 }
+
+# The types a route takes, named in each route's call to
+# _read_and_validate_upload and listed in this order when a file is refused.
+# Nothing but the employee master's import reads a .csv: anywhere else it
+# would be stored, fail to parse, and hold up the bid's run.
+UPLOAD_TYPES = (".pdf", ".docx", ".xlsx")
+EMPLOYEE_MASTER_TYPES = (*UPLOAD_TYPES, ".csv")
 
 # B15: real content sniffing, not just extension/Content-Type (both
 # client-controlled, neither a security boundary on its own - see the
@@ -121,7 +127,9 @@ _MAX_ZIP_DECOMPRESSED_BYTES = 4 * 1024 * 1024 * 1024  # 4 GiB
 _READ_CHUNK_BYTES = 1024 * 1024  # 1 MiB
 
 
-def _validate_extension_and_content_type(filename: str, content_type: str | None) -> str:
+def _validate_extension_and_content_type(
+    filename: str, content_type: str | None, allowed: tuple[str, ...]
+) -> str:
     """Cheap, no-I/O checks - filename and header only. Returns the matched
     extension so the caller doesn't re-derive it. Neither check is a real
     security boundary on its own (both are attacker-controlled), which is
@@ -130,12 +138,12 @@ def _validate_extension_and_content_type(filename: str, content_type: str | None
     real read on the upload.
     """
     extension = filename[filename.rfind(".") :].lower() if "." in filename else ""
-    allowed_content_types = _ALLOWED_TYPES.get(extension)
-    if allowed_content_types is None:
+    if extension not in allowed:
         raise HTTPException(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail=f"Unsupported file type {extension!r}. Allowed: .pdf, .docx, .xlsx",
+            detail=f"Unsupported file type {extension!r}. Allowed: {', '.join(allowed)}",
         )
+    allowed_content_types = _ALLOWED_TYPES[extension]
     # Only a positively WRONG type is rejected. A missing type, or the
     # generic binary fallback, means "this client did not assert anything" -
     # curl without /etc/mime.types, plain httpx/requests calls, and some
@@ -239,15 +247,18 @@ def _sniff_and_check_archive(extension: str, content: bytes) -> None:
 
 
 async def _read_and_validate_upload(
-    file: UploadFile, filename: str, content_type: str | None
+    file: UploadFile, filename: str, content_type: str | None, allowed: tuple[str, ...]
 ) -> bytes:
     """Replaces the old read-then-validate call-site pattern
     (`content = await file.read(); _validate_upload(filename, content_type,
-    len(content))`) at all 6 upload routes (documents.py, knowledge.py) with
+    len(content))`) at all 7 upload routes (documents.py, knowledge.py) with
     one function that reads bounded and sniffs real content, returning the
     validated bytes so no caller re-reads.
+
+    `allowed` is the types this route takes, and has no default: a new
+    upload route has to say.
     """
-    extension = _validate_extension_and_content_type(filename, content_type)
+    extension = _validate_extension_and_content_type(filename, content_type, allowed)
     max_bytes = settings.max_upload_size_mb * 1024 * 1024
     content = await _read_bounded(file, max_bytes)
     if len(content) == 0:
@@ -337,7 +348,7 @@ async def upload_document(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found")
 
     filename = file.filename or "upload"
-    content = await _read_and_validate_upload(file, filename, file.content_type)
+    content = await _read_and_validate_upload(file, filename, file.content_type, UPLOAD_TYPES)
 
     chosen_kind = kind or None
     try:
@@ -514,7 +525,7 @@ async def replace_document(
     SUBMISSION_PACK_BUILDING (PR 61); 413; 415; 422 DOCUMENT_KIND_INVALID.
     """
     filename = file.filename or "upload"
-    content = await _read_and_validate_upload(file, filename, file.content_type)
+    content = await _read_and_validate_upload(file, filename, file.content_type, UPLOAD_TYPES)
     try:
         replaced = await document_service.replace_document(
             document_id,

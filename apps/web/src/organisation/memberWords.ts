@@ -5,8 +5,8 @@ import { memberWithEmail } from "./settleMemberChange";
 import type { Ending, MemberChange, RowChange } from "./settleMemberChange";
 
 // Every sentence the Organisation page says about a change, in one place. The
-// api's own messages are never shown: its 403 tells a member whose role is wrong
-// that they are not a member.
+// api's own messages are never shown: they are for any client, and these name
+// the people and the organisation.
 
 // What a person reads when the same try may work a moment later.
 const WAIT = "Too many tries. Wait a minute, then try again.";

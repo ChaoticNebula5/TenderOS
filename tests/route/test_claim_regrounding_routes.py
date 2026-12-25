@@ -4,9 +4,9 @@ grounded again, and the blocker the waiver cannot pass.
 - POST /tenders/{id}/claim-regrounding is the bid manager's and the admin's
   only, written out here by hand (never read from rbac.py): 202 with the
   operation, the same operation for a second request while it is active,
-  one history row; 403 ORG_ACCESS_DENIED for every other role and for
-  another organisation's member, with nothing written; 404 for no such
-  bid. Every member may follow the operation.
+  one history row; 403 ROLE_NOT_PERMITTED for every other role and
+  ORG_ACCESS_DENIED for another organisation's member, with nothing
+  written; 404 for no such bid. Every member may follow the operation.
 - The sign-off's approval answers 409 CLAIMS_REGROUNDING while a
   claim_regrounding operation is queued or running, before any readiness
   report is stored. A rejection is not held.
@@ -145,7 +145,7 @@ async def test_only_the_bid_manager_and_the_admin_may_check_again(
     for role in sorted(set(ROLES) - ASKERS):
         response = _ask(client, world, role)
         assert response.status_code == 403, (role, response.text)
-        assert response.json()["error"]["code"] == "ORG_ACCESS_DENIED", role
+        assert response.json()["error"]["code"] == "ROLE_NOT_PERMITTED", role
     assert await _operations(world.tender_id) == []
     assert await _request_rows(world.tender_id) == []
 

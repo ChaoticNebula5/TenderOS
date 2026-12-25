@@ -109,8 +109,14 @@ class DeciderNotPermittedError(Exception):
     """PR 49 (decision 0145, Q1): read in the decision's own transaction,
     the caller is no longer a member of the gate's organization, or their
     role no longer holds the gate type's action (a demotion or removal that
-    landed after the route's permission check). Nothing was written; the
-    route answers 403 ORG_ACCESS_DENIED, like the check it repeats."""
+    landed after the route's permission check). Nothing was written. is_member
+    says which of the two it was, so the route answers as the check it
+    repeats does: 403 ROLE_NOT_PERMITTED to a member, 403 ORG_ACCESS_DENIED
+    to a person who is not one."""
+
+    def __init__(self, *, is_member: bool) -> None:
+        super().__init__(is_member)
+        self.is_member = is_member
 
 
 def role_may_decide(role: Role | str, gate_type: str) -> bool:
@@ -386,8 +392,10 @@ async def record_decision(
         # membership_service takes the organization row, then the membership,
         # and never a gate, so the two cannot deadlock.
         membership = await uow.memberships.get_for_share(organization_id, decided_by)
-        if membership is None or not role_may_decide(membership.role, gate.gate_type):
-            raise DeciderNotPermittedError()
+        if membership is None:
+            raise DeciderNotPermittedError(is_member=False)
+        if not role_may_decide(membership.role, gate.gate_type):
+            raise DeciderNotPermittedError(is_member=True)
         decided_by_role = Role(membership.role).value
 
         decision_payload: dict = {"decision": decision, "notes": notes, "waived": waived}

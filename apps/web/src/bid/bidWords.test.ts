@@ -2552,6 +2552,23 @@ describe("recordWords: the sign-off's record, or a reviewer's note", () => {
       more: null,
     });
     expect(record?.by).toMatch(/^Commercial reviewer · 16 Dec 2026, 16:20( IST)?$/);
+    expect(record?.withheld).toBeNull();
+
+    // As the api serves it to a role that may not read pricing.
+    const forOthers = gates.map(
+      (one) =>
+        ({
+          ...one,
+          decision_payload: { notes: null },
+          note_restricted_to: "pricing",
+        }) as typeof one,
+    );
+    expect(recordWords(factsOf(item, { gates: forOthers }))).toMatchObject({
+      title: "Stopped at the pricing review",
+      quote: null,
+      withheld: "The reason is private to the people who decide pricing.",
+      name: "Vikram Menon",
+    });
   });
 
   it("changes requested on an old run: the note of the reviewer who asked", () => {

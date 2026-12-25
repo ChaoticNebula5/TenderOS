@@ -39,14 +39,10 @@ describe("the upload limit", () => {
     expect(MULTIPART_ALLOWANCE_BYTES).toBeGreaterThanOrEqual(990 * 4);
   });
 
-  it("takes only types the api reads", () => {
+  it("takes the types the api's bid upload takes, and no other", () => {
     const route = read("apps/api/src/tenderos_api/routes/documents.py");
-    const table = route.slice(route.indexOf("_ALLOWED_TYPES: dict"), route.indexOf("\n}\n"));
-    const served = [...table.matchAll(/^\s{4}"(\.\w+)":/gm)].map((m) => m[1]);
-    expect(served).toEqual(expect.arrayContaining([...ACCEPTED_EXTENSIONS]));
-    // .csv is taken by the route and cannot be read (KNOWN_LIMITATIONS.md).
-    expect(served).toContain(".csv");
-    expect(ACCEPTED_EXTENSIONS).not.toContain(".csv");
+    const taken = route.match(/^UPLOAD_TYPES = \((.+)\)$/m)?.[1] ?? "";
+    expect([...taken.matchAll(/"(\.\w+)"/g)].map((m) => m[1])).toEqual([...ACCEPTED_EXTENSIONS]);
   });
 
   it("is the one DESIGN.md's drop zone gives", () => {

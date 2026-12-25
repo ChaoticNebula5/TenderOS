@@ -4,6 +4,7 @@ import { getGate } from "../api/client";
 import { formatDate } from "../format/date";
 import { formatUsd } from "../format/usd";
 import { closedWhileWriting, endWords } from "../gates/decisionWords";
+import { privateNote } from "../gates/privateNote";
 import type { Decision } from "../gates/settleDecision";
 import { SIGN_OFF_STEP_LABELS, signOffStepLabel } from "../gates/signOffSteps";
 import { useGateDecision } from "../gates/useGateDecision";
@@ -241,6 +242,7 @@ function GateDecisionPanelForGate({
     // is the message to a person whose own decision, or the note they were
     // still writing, came too late.
     const recorded = decisionNotes(gate);
+    const withheld = privateNote(gate);
     const unsent = !submitting && notes.trim() !== "" ? notes : null;
     const late = error ?? (unsent !== null ? closedWhileWriting(gate, myId) : null);
     // PR 60: a sign-off sent back names the step it was sent back to.
@@ -275,6 +277,7 @@ function GateDecisionPanelForGate({
             <span className="gate-panel__notes-label">Reviewer&apos;s notes:</span> {recorded}
           </p>
         )}
+        {withheld !== null && <p className="gate-panel__notes">{withheld}</p>}
       </section>
     );
   }
@@ -394,6 +397,7 @@ function GateDecisionPanelForGate({
 // decision_payload.notes, as every gate response carries them), so the
 // panel reads that gate once. While the read is out, or if it fails, the
 // line above still says the review was sent back; nothing more is guessed.
+// A note the api left out for this role is said to be private in its place.
 function SentBackNote({ sentBackGateId }: { sentBackGateId: string }) {
   const [sentBack, setSentBack] = useState<GateResponse | null>(null);
   useEffect(() => {
@@ -412,7 +416,8 @@ function SentBackNote({ sentBackGateId }: { sentBackGateId: string }) {
   }, [sentBackGateId]);
   if (sentBack === null) return null;
   const notes = decisionNotes(sentBack);
-  if (notes === null) return null;
+  const withheld = privateNote(sentBack);
+  if (notes === null && withheld === null) return null;
   const by = sentBack.decided_by_name ? ` by ${sentBack.decided_by_name}` : "";
   // PR 60: a review a sign-off redo reopened reads the sign-off, which
   // names the step it was sent back to; the review itself may be one that
@@ -421,13 +426,13 @@ function SentBackNote({ sentBackGateId }: { sentBackGateId: string }) {
     sentBack.gate_type === "final_readiness"
       ? signOffStepLabel(sentBack.decision_payload?.send_back_to)
       : null;
-  const label =
-    step !== null
-      ? `The sign-off was sent back to ${step}${by} with this note:`
-      : `Sent back${by} with this note:`;
+  const what = step !== null ? `The sign-off was sent back to ${step}${by}` : `Sent back${by}`;
   return (
     <p className="gate-panel__notes">
-      <span className="gate-panel__notes-label">{label}</span> {notes}
+      <span className="gate-panel__notes-label">
+        {withheld !== null ? `${what}.` : `${what} with this note:`}
+      </span>{" "}
+      {withheld ?? notes}
     </p>
   );
 }

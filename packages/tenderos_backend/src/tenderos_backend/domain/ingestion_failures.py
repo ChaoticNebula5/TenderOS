@@ -70,8 +70,9 @@ class ReparseWhileBeingReadError(RuntimeError):
 
 class UnsupportedDocumentTypeError(ValueError):
     """The parse job has no reader for this file's extension. Upload accepts
-    .csv for the library's imports, which never reach the parse job; a .csv
-    that does reach it ends here."""
+    .csv for the employee master only, whose import never reaches the parse
+    job; a .csv that does reach it (one uploaded to a bid before the upload
+    routes refused it) ends here."""
 
 
 def message_for(code: str | None) -> str | None:

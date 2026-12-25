@@ -505,7 +505,7 @@ async def test_a_member_not_allowed_the_route_gets_the_403_and_not_a_word_about_
     refused, writes = _send(client, call, members.not_allowed, key)
 
     assert refused.status_code == 403, refused.text
-    assert refused.json()["error"]["code"] == "ORG_ACCESS_DENIED"
+    assert refused.json()["error"]["code"] == "ROLE_NOT_PERMITTED"
     assert writes == []
     after = await _row_counts()
     assert after == before, _changed(before, after)

@@ -119,6 +119,8 @@ describe("the body sent", () => {
   it.each<[string, Partial<BidForm>]>([
     ["no name", { name: "" }],
     ["a name of spaces", { name: "   " }],
+    ["a name that is too long", { name: "B".repeat(301) }],
+    ["a client that is too long", { name: "A bid", client: "K".repeat(301) }],
     ["a value that is refused", { name: "A bid", value: "38,4 crore" }],
     ["a value finer than a paisa", { name: "A bid", value: "0.005" }],
     ["a time with no date", { name: "A bid", time: "15:00" }],

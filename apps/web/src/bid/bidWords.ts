@@ -16,6 +16,7 @@ import type { DateView } from "../format/date";
 import { roleWords } from "../format/role";
 import { formatUsd } from "../format/usd";
 import { nameDeciders } from "../gates/people";
+import { privateNote } from "../gates/privateNote";
 import type { Actions, Holder } from "../home/bidState";
 import {
   NEAR_DAYS,
@@ -1316,6 +1317,8 @@ export interface RecordWords {
   title: string;
   // The reviewer's own note, without quotation marks; null when none was left.
   quote: string | null;
+  // Said in place of a note this person may not read. Not a quotation.
+  withheld: string | null;
   name: string | null;
   // "Approver · 5 Jan 2027, 16:20 IST"
   by: string | null;
@@ -1357,6 +1360,7 @@ export function recordWords(facts: WordFacts): RecordWords | null {
     return {
       title: "Approved for submission",
       quote: noteOf(approved),
+      withheld: privateNote(approved),
       name: approved?.decided_by_name ?? outcome.decided_by_name ?? null,
       by: byLine(approved?.decided_by_role, approved?.decided_at ?? outcome.decided_at),
       more:
@@ -1385,6 +1389,7 @@ export function recordWords(facts: WordFacts): RecordWords | null {
   return {
     title,
     quote: noteOf(gate),
+    withheld: privateNote(gate),
     name: gate?.decided_by_name ?? outcome.decided_by_name ?? null,
     by: byLine(gate?.decided_by_role, gate?.decided_at ?? outcome.decided_at),
     more: null,

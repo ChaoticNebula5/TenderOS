@@ -1087,7 +1087,11 @@ The sentences are in `src/gates/outcomeWords.ts`.
 
 - **Who decided it** is a line of text under the heading, when it was
   somebody else.
-- **The note that sent it back** is on `--sunk`, with every line of it.
+- **The note that sent it back** is on `--sunk`, with every line of it. A note
+  that is private to the pricing roles is not served to the others. In its
+  place, with no label: "The reason is private to the people who decide
+  pricing." The gate panel and the Bid page's record say the same sentence
+  (`gates/privateNote.ts`), and never put it in quotation marks.
 - **A person whose own decision came too late** is told by a `warning`
   notice, with the note they had written: "Your note was not sent".
 - **Focus** goes to the heading when the review was decided while the person
@@ -1584,6 +1588,10 @@ the value (The serif).
   for in ink under it; once the two are left, or the form is sent, it is the
   field's error. "Create bid" is always enabled (decision 29): a press shows
   every error and puts focus in the first field that has one.
+- **A name or a client the api would refuse stops it too,** once the form is
+  sent: "A bid's name can be up to 300 characters.", "A client's name can be
+  up to 300 characters.", or "Take out the tab or line break." What was typed
+  or pasted is never cut (`newbid/bidName.ts`).
 - **The tender documents** are held in the tab, checked as they are added
   (File lines, held files) and sent once the bid exists. Only a role that
   may add documents has this part. The button counts what will go: "Create

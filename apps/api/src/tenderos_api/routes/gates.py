@@ -35,6 +35,7 @@ from tenderos_api.errors import (
     ReadinessChangedError,
     ReadinessNotWaivableError,
     ReadinessNotWaivedError,
+    RoleNotPermittedError,
     SendBackLimitReachedError,
     SendBackNoteRequiredError,
     SendBackNotOfferedError,
@@ -44,6 +45,7 @@ from tenderos_api.errors import (
 )
 from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
 from tenderos_api.readiness_view import blocker_view, blocker_views, people_in
+from tenderos_api.redaction import hide_pricing_note
 from tenderos_api.schemas.gates import (
     CommercialApprovalGateResponse,
     ComplianceReviewGateResponse,
@@ -270,7 +272,10 @@ async def _gate_responses(
 
     live_counts (plan item 73): a pending gate's response also carries its
     counts as they are now (gate_summary_service.live_summary), so the panel
-    can show them above the snapshot taken when the gate opened."""
+    can show them above the snapshot taken when the gate opened.
+
+    Whole, note included: every route here passes what it serves through
+    redaction.hide_pricing_note with the caller's role."""
     # PR 55: a final gate's summary holds readiness blockers, which name
     # the people behind them; their names join the one names query.
     stored_blockers = {
@@ -309,7 +314,8 @@ async def list_gates(
     run_id: UUID, actor: AuthorizedActor = Depends(require_permission_with_org("view_gates"))
 ) -> list[GateResponse]:
     gates = await gate_service.list_gates_for_run(run_id)
-    return await _gate_responses(gates, actor.organization_id, actor.role, live_counts=True)
+    responses = await _gate_responses(gates, actor.organization_id, actor.role, live_counts=True)
+    return [hide_pricing_note(response, actor.role) for response in responses]
 
 
 @router.get("/gates/{gate_id}", response_model=GateResponse)
@@ -320,14 +326,14 @@ async def get_gate(
     if gate is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gate not found")
     [response] = await _gate_responses([gate], actor.organization_id, actor.role, live_counts=True)
-    return response
+    return hide_pricing_note(response, actor.role)
 
 
 @router.post("/gates/{gate_id}/decision", response_model=GateResponse)
 async def decide_gate(
     gate_id: UUID,
     body: GateDecisionRequest,
-    current_user: User = Depends(require_gate_decision_permission),
+    actor: AuthorizedActor = Depends(require_gate_decision_permission),
     idempotency: IdempotencyContext = Depends(
         get_idempotency_context("gate_decision", required=True)
     ),
@@ -336,10 +342,13 @@ async def decide_gate(
         # GateResponse is now a discriminated Union alias, not a class - it
         # has no .model_validate of its own. Same dispatch-by-gate_type
         # dict _gate_to_response uses, keyed off the cached body's own
-        # gate_type field instead of a live ApprovalGate row.
+        # gate_type field instead of a live ApprovalGate row. The body is
+        # stored whole, so it is cut to the caller's role now, as it is for
+        # the first answer: the role may have changed in between.
         _, cached_body = idempotency.replay_response
         response_class = _GATE_TYPE_TO_RESPONSE_CLASS[cached_body["gate_type"]]
-        return cast(GateResponse, response_class.model_validate(cached_body))
+        replayed = cast(GateResponse, response_class.model_validate(cached_body))
+        return hide_pricing_note(replayed, actor.role)
 
     gate = await gate_service.get_gate(gate_id)
     if gate is None:
@@ -488,7 +497,7 @@ async def decide_gate(
         _decided, _is_new = await gate_service.record_decision(
             gate_id=gate_id,
             organization_id=tender.organization_id,
-            decided_by=current_user.id,
+            decided_by=actor.user.id,
             decision=body.decision,
             notes=body.notes,
             waived=waived,
@@ -521,7 +530,11 @@ async def decide_gate(
         # longer permits it (a demotion or removal since the route's check).
         # Nothing was written, and the idempotency dependency releases this
         # request's key (tenderos_api.idempotency), so a retry with the same
-        # key is decided afresh rather than replayed as this refusal.
+        # key is decided afresh rather than replayed as this refusal. A
+        # person demoted is still a member and is told about their role; one
+        # removed is told they are not a member, as the route's own check says.
+        if exc.is_member:
+            raise RoleNotPermittedError() from exc
         raise OrgAccessDeniedError() from exc
     except gate_service.TenderStateMovedError as exc:
         _log_readiness_changed(gate, VERSION_MOVED, latest, fresh)
@@ -543,4 +556,4 @@ async def decide_gate(
     except gate_service.SendBackStepNotOfferedError as exc:
         raise SendBackStepNotOfferedError() from exc
 
-    return answers[-1]
+    return hide_pricing_note(answers[-1], actor.role)

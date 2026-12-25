@@ -443,7 +443,7 @@ async def test_the_four_roles_that_approve_compliance_may_apply_a_change_again_a
             expected = (1, 1)
         else:
             assert response.status_code == 403, f"{role}: {response.text}"
-            assert response.json()["error"]["code"] == "ORG_ACCESS_DENIED", role
+            assert response.json()["error"]["code"] == "ROLE_NOT_PERMITTED", role
             expected = (0, 0)
         stored = await _stored(tender_id)
         assert (stored["operations"], stored["history"]) == expected, role

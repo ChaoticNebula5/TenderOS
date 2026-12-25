@@ -52,7 +52,13 @@ export function Outcome({
       {children && <div className="outcome__words">{children}</div>}
       {note !== null && (
         <p className="outcome__note">
-          <b>{note.label}</b> {note.text}
+          {/* The space goes with the label: this line keeps its white space. */}
+          {note.label !== null && (
+            <>
+              <b>{note.label}</b>{" "}
+            </>
+          )}
+          {note.text}
         </p>
       )}
       {unsentNote !== null && (

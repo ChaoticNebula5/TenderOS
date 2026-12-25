@@ -264,6 +264,7 @@ async def test_a_retry_is_refused_outside_the_organization_and_the_role(
     assert outsider.status_code == 403, outsider.text
     assert outsider.json()["error"]["code"] == "ORG_ACCESS_DENIED"
     assert member.status_code == 403, member.text
+    assert member.json()["error"]["code"] == "ROLE_NOT_PERMITTED"
     async with UnitOfWork() as uow:
         unchanged = await uow.knowledge.get_import_item(item.id)
     assert unchanged is not None and unchanged.project_links_status == "failed"

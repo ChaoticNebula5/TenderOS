@@ -10,7 +10,7 @@ Three tests:
 - test_every_read_answers_each_role_as_the_matrix_says: one bid with a row
   behind every route (read_world.py), a member of each role, and every row
   of the matrix called as each of them. A permitted role gets the route's
-  success status; any other gets 403 ORG_ACCESS_DENIED. One failure lists
+  success status; any other gets 403 ROLE_NOT_PERMITTED. One failure lists
   every route and role that differ.
 - test_every_read_route_is_in_the_matrix: a new GET route (or a read sent by
   POST) fails until it is added here or to EXEMPT with a reason.
@@ -56,9 +56,10 @@ class Read:
     body: Callable[[ReadWorld], dict] | None = None
     note: str = field(default="")
     # PR 54: the code a role outside `allowed` is refused with. Every read
-    # refuses with ORG_ACCESS_DENIED except a need-to-know file, which a
-    # member is refused with DOCUMENT_RESTRICTED (they read its record).
-    refused_with: str = field(default="ORG_ACCESS_DENIED")
+    # refuses with ROLE_NOT_PERMITTED (each caller here is a member) except a
+    # need-to-know file, which a member is refused with DOCUMENT_RESTRICTED
+    # (they read its record).
+    refused_with: str = field(default="ROLE_NOT_PERMITTED")
 
 
 READ_MATRIX: tuple[Read, ...] = (
@@ -577,11 +578,11 @@ def test_the_file_route_has_a_row_per_rule():
     refuses a member with DOCUMENT_RESTRICTED."""
     file_rows = [read for read in READ_MATRIX if read.template == "/documents/{document_id}/file"]
     assert [(read.note, read.allowed, read.refused_with) for read in file_rows] == [
-        ("a bid document every member opens (the RFP)", ALL_ROLES, "ORG_ACCESS_DENIED"),
+        ("a bid document every member opens (the RFP)", ALL_ROLES, "ROLE_NOT_PERMITTED"),
         ("a pricing workbook", PRICING, "DOCUMENT_RESTRICTED"),
         ("a resume", PERSONAL_DETAILS, "DOCUMENT_RESTRICTED"),
     ]
-    assert {read.template for read in READ_MATRIX if read.refused_with != "ORG_ACCESS_DENIED"} == {
+    assert {read.template for read in READ_MATRIX if read.refused_with != "ROLE_NOT_PERMITTED"} == {
         "/documents/{document_id}/file"
     }
 

@@ -86,6 +86,18 @@ describe("the note", () => {
     expect(outcomeWords(nameless, ME)!.note!.label).toBe("The note:");
   });
 
+  it("that is private is said to be, with no label", () => {
+    const back = decidedGate(ASHA, "request_changes", null, { send_back_to: "pricing" });
+    const withheld = { ...back, note_restricted_to: "pricing" } as GateResponse;
+    expect(outcomeWords(withheld, ME)!.note).toEqual({
+      label: null,
+      text: "The reason is private to the people who decide pricing.",
+    });
+    // An approval shows no note, so it says nothing of one.
+    const approved = { ...decidedGate(ASHA), note_restricted_to: "pricing" } as GateResponse;
+    expect(outcomeWords(approved, ME)!.note).toBeNull();
+  });
+
   it("is not shown after anything else, or when it is empty", () => {
     expect(outcomeWords(decidedGate(I, "approve", "Fine."), ME)!.note).toBeNull();
     expect(outcomeWords(decidedGate(I, "request_changes", " "), ME)!.note).toBeNull();

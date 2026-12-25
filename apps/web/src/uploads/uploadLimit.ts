@@ -20,8 +20,9 @@ export const MULTIPART_ALLOWANCE_BYTES = 4096;
 
 export const MAX_FILE_BYTES = UPLOAD_LIMIT_MB * 1024 * 1024 - MULTIPART_ALLOWANCE_BYTES;
 
-// The types the api reads (routes/documents.py, _ALLOWED_TYPES, without .csv:
-// it is taken but cannot be read; KNOWN_LIMITATIONS.md).
+// The types the api takes for a bid's documents (routes/documents.py,
+// UPLOAD_TYPES). A .csv is taken for the employee master only, on a page of its
+// own.
 export const ACCEPTED_EXTENSIONS = [".pdf", ".docx", ".xlsx"] as const;
 
 // For the file input's accept attribute.

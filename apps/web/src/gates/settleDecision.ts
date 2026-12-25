@@ -2,6 +2,7 @@ import { ApiError, currentUserId, decideGate, getGate } from "../api/client";
 import type { GateDecider, GateDecisionRequest, GateResponse } from "../api/client";
 import { formatErrorDetail, readEnvelopeCode, readEnvelopeDetail } from "../api/formatErrorDetail";
 import { retryTransient } from "../api/retryTransient";
+import { privateNote } from "./privateNote";
 
 // Sends a review's decision and finds out how it ended. No React here: the
 // store (useDecisionStore.ts) calls this and keeps the answer, whatever page
@@ -113,9 +114,12 @@ const recorded = (gate: GateResponse, field: string): string | null => {
   return typeof value === "string" ? value : null;
 };
 
-// A note the server does not have, though it has the decision.
+// A note the server does not have, though it has the decision. A note this
+// person may not read is there, and cannot be compared: nothing is claimed
+// about it. Everybody who may decide such a review may read its note, so that
+// is a person whose role changed as they decided.
 function leftOut(gate: GateResponse, body: DecisionBody): boolean {
-  if (gate.decision_payload === null) return false;
+  if (gate.decision_payload === null || privateNote(gate) !== null) return false;
   const mine = body.notes?.trim() ?? "";
   return mine !== "" && mine !== (recorded(gate, "notes")?.trim() ?? "");
 }

@@ -20,7 +20,7 @@ OrganizationName = Annotated[str, AfterValidator(normalize_organization_name)]
 class RegisterRequest(BaseModel):
     email: EmailStr
     # 15 to 128 characters (core/password_rule.py). The route checks it, so
-    # that a refusal does not repeat the password.
+    # that a refused password has its own code and sentence.
     password: str
     organization_name: OrganizationName
     display_name: DisplayName
