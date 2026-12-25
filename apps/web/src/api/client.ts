@@ -190,6 +190,14 @@ export class ApiError extends Error {
   }
 }
 
+// The api's own code for a refusal ("DOCUMENT_IN_USE"), from the error's
+// body. Null for anything that is not an ApiError, and for one with no code.
+export function apiErrorCode(err: unknown): string | null {
+  if (!(err instanceof ApiError)) return null;
+  const code = (err.body as { error?: { code?: unknown } } | null)?.error?.code;
+  return typeof code === "string" ? code : null;
+}
+
 // Retry-After may also be an HTTP date; this API only ever sends whole
 // seconds (rate_limit.py), so a date, or anything else, reads as null and
 // the UI falls back to a message without a number.
@@ -1016,7 +1024,7 @@ export interface TenderUpdateRequest {
 
 export interface BidPhase {
   number: 1 | 2 | 3;
-  label: "The tender" | "Our response" | "Signed off";
+  label: "The tender" | "Our response" | "Submission";
 }
 
 // Requirement extraction's batches answered out of batches to answer. It
@@ -1701,8 +1709,8 @@ export async function fetchSubmissionPackFile(tenderId: string): Promise<Documen
 // are marked "replaced" until the next run finds them again or a person
 // confirms, edits or sets them aside. Refused: 403 DOCUMENT_RESTRICTED, 404,
 // 409 DOCUMENT_SUPERSEDED, DOCUMENT_DUPLICATE, DOCUMENT_BEING_READ,
-// PRICING_CHECK_RUNNING, 413, 415, 422 DOCUMENT_KIND_INVALID. No screen calls
-// it yet.
+// PRICING_CHECK_RUNNING, 413, 415, 422 DOCUMENT_KIND_INVALID. The Bid page
+// replaces a file through replaceDocumentWithProgress below.
 export function replaceDocument(
   documentId: string,
   file: File,
@@ -1715,12 +1723,27 @@ export function replaceDocument(
   );
 }
 
+// The same route, for the tab's upload store (uploads/uploadStore.ts): with
+// how many bytes have gone, a stop, and whether anything was written.
+// `existed` is the 200 the api gives the document's own bytes, or a
+// replacement already made; a new version is 202. The version keeps the
+// document's kind.
+export async function replaceDocumentWithProgress(
+  documentId: string,
+  file: File,
+  sending: FileSending,
+): Promise<{ document: DocumentResponse; existed: boolean }> {
+  const response = await sendFile(`/documents/${documentId}/replacement`, file, undefined, sending);
+  const document = await handleResponse<DocumentResponse>(response);
+  return { document, existed: response.status === 200 };
+}
+
 // PR 57b: removes a bid's current document while nothing on the bid rests on
 // it (204). Removing a replacement makes the version it replaced current
 // again. A repeat is 404, so no Idempotency-Key. Refused: 403
 // DOCUMENT_RESTRICTED, 404, 409 DOCUMENT_IN_USE, DOCUMENT_SUPERSEDED,
-// DOCUMENT_DUPLICATE, DOCUMENT_BEING_READ, PRICING_CHECK_RUNNING. No screen
-// calls it yet.
+// DOCUMENT_DUPLICATE, DOCUMENT_BEING_READ, PRICING_CHECK_RUNNING. The Bid
+// page calls it for a file that could not be read.
 export function removeDocument(documentId: string): Promise<void> {
   return apiFetch<void>(`/documents/${documentId}`, { method: "DELETE" });
 }
@@ -1901,6 +1924,10 @@ export interface ComplianceReviewSummary {
   // PR 51: every entry by status, for the tally ("34 met, 2 partly met").
   // Absent on a review opened before PR 51.
   status_counts?: Record<string, number> | null;
+  // The answers that are not met and not approved: what still needs a
+  // person. It goes down as answers are approved, which the statuses do not.
+  // Absent on a snapshot stored before it existed.
+  needs_judgement_count?: number | null;
 }
 
 export interface ComplianceReviewGateResponse extends GateResponseBase {

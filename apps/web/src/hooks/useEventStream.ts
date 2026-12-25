@@ -78,9 +78,17 @@ const STREAM_ROUTES = {
   },
 } as const;
 
+// Why the hook asks for a read: before it connects, when a connection opens
+// (the first one or a reconnect), or because a message came. The fetcher is
+// told, and may ignore it: a fetcher that takes no argument works as before.
+// The Bid page uses it (bid/useBidReads.ts) to skip the read before the
+// connection, which it has just made itself, and to tell a message's read
+// from an opening's.
+export type StreamRead = "connecting" | "open" | "message";
+
 // The workflow-run form every existing caller uses; unchanged behaviour.
 export function useEventStream<T>(
-  fetcher: () => Promise<T>,
+  fetcher: (why: StreamRead) => Promise<T>,
   workflowRunId: string,
   enabled: boolean,
 ): { data: T | null; error: unknown; streamDown: boolean } {
@@ -88,7 +96,7 @@ export function useEventStream<T>(
 }
 
 export function useEventStreamFor<T>(
-  fetcher: () => Promise<T>,
+  fetcher: (why: StreamRead) => Promise<T>,
   target: EventStreamTarget,
   enabled: boolean,
 ): { data: T | null; error: unknown; streamDown: boolean } {
@@ -130,10 +138,10 @@ export function useEventStreamFor<T>(
     // like `cancelled`, so a new target starts from zero.
     let reads = 0;
     let lastApplied = 0;
-    async function refetch() {
+    async function refetch(why: StreamRead) {
       const read = ++reads;
       try {
-        const result = await fetcherRef.current();
+        const result = await fetcherRef.current(why);
         if (!cancelled && read > lastApplied) {
           lastApplied = read;
           setData(result);
@@ -169,7 +177,7 @@ export function useEventStreamFor<T>(
       }
       if (cancelled) return;
 
-      void refetch();
+      void refetch("connecting");
 
       // Plan item 27: resolved against the page, so a relative base URL
       // (/api, the production build's same-origin proxy) works as well as an
@@ -190,10 +198,10 @@ export function useEventStreamFor<T>(
         // that answer, so it sees everything the starting set holds. The read
         // above, sent before the stream opened, can land before a change the
         // starting set already holds, and that change would never be sent.
-        void refetch();
+        void refetch("open");
       };
       source.onmessage = () => {
-        void refetch();
+        void refetch("message");
       };
       source.onerror = () => {
         if (cancelled || source === null) return;

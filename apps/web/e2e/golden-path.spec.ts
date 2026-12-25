@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { Locator, Page, Request } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -584,6 +584,8 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
   // New bid opens the bid's own page.
   await expect(page).toHaveURL(/\/tenders\/[0-9a-f-]{36}$/);
   const tenderId = page.url().split("/tenders/")[1];
+  // The id is read before this move: after it the address has more behind it.
+  await page.goto(`/tenders/${tenderId}/documents`);
 
   // ------------------------------------------------------------------
   // 3. Upload synthetic package (tender-side documents only - the
@@ -599,9 +601,9 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
     "pricing_schedule_1.xlsx",
     "pricing_schedule_2.xlsx",
   ];
-  // New bid has a file input of its own, and the URL changes before New
-  // bid leaves the page: wait for the bid page before taking its input.
-  await expect(page.getByRole("heading", { name: "Upload and processing status" })).toBeVisible();
+  // New bid and the Bid page have file inputs of their own: wait for the
+  // documents page before taking its input.
+  await expect(page.getByRole("heading", { name: "Documents" })).toBeVisible();
   const fileInput = page.locator('input[type="file"]').first();
   let expectedDocCount = 0;
   for (const filename of tenderDocs) {
@@ -621,14 +623,14 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
   // count, by design, so a genuinely failed parse would leave this
   // waiting forever rather than silently starting a run that extracts
   // nothing). Uploaded != parsed - parsing is real, async, per-document
-  // work the worker picks up after upload; clicking "Start processing"
+  // work the worker picks up after upload; clicking "Start the run"
   // right after the upload loop above risked the documented 409 this
   // route returns for exactly this precondition.
   await expect
     .poll(
       async () => {
         tick("poll:documents-parsed");
-        await reloadAndSettleOnRoute(page, `/tenders/${tenderId}`);
+        await reloadAndSettleOnRoute(page, `/tenders/${tenderId}/documents`);
         const statuses = await page
           .locator("table")
           .first()
@@ -661,8 +663,8 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
   // away: navigating cancels a request still in flight, and a cancel that
   // lands before the API has read the body creates no run, so the gate
   // below never opens (main's runs 40116721087 and 40163720306). The
-  // button is not the signal: while busy its name is "Starting...", so
-  // "Start processing" counts as hidden the moment it is clicked. The
+  // button is not the signal: while busy its name is "Starting the run", so
+  // "Start the run" counts as hidden the moment it is clicked. The
   // listener is registered before the click so the response cannot be
   // missed.
   const workflowRunCreated = page.waitForResponse(
@@ -671,7 +673,8 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
       new URL(resp.url()).pathname.endsWith(`/tenders/${tenderId}/workflow-runs`),
     { timeout: 30_000 },
   );
-  await page.getByRole("button", { name: "Start processing" }).click();
+  await page.goto(`/tenders/${tenderId}`);
+  await page.getByRole("button", { name: "Start the run" }).click();
   const workflowRunResponse = await workflowRunCreated;
   expect(
     workflowRunResponse.ok(),
@@ -1003,14 +1006,16 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
   ).toBeGreaterThan(0);
   {
     // Live progress, moved here from step 11 (KNOWN_LIMITATIONS, "E2E step
-    // 11 depends on the workflow still running"). A second tab on the
-    // Upload/Processing screen, settled before the approval: its own first
-    // GET .../tasks has answered and both of its event streams (tasks and
-    // run) have been requested. The tab refetches tasks only after minting a
-    // ticket, on a stream message, or on a reconnect (useEventStream.ts), and
-    // the server sends heartbeats as SSE comments, which raise no message. So
-    // a tasks request after this point, with no new stream request before
-    // it, can only come from an event pushed to the open stream. Approving
+    // 11 depends on the workflow still running"). A second tab on the Bid
+    // page, opened before the approval: its first read of the bid has
+    // answered and its one event stream has been requested. The run waits at
+    // a review, so the tab reads no tasks on opening. A round a stream
+    // message asked for reads them while the run is active; the round after
+    // the stream opens, or opens again, reads them only while TenderOS works
+    // (bid/bidReader.ts); the page's own poll never reads them. The server
+    // sends heartbeats as SSE comments, which raise no message. So a tasks
+    // request after a message, with no new stream request between them,
+    // comes from the open stream. Approving
     // the commercial gate resumes the workflow (the revision loop that once
     // added findings no open screen showed), which writes
     // WorkflowRunStatusChanged and task events; the manual red team writes
@@ -1066,24 +1071,26 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
         return response;
       };
     });
-    const isTasksRequest = (req: Request) =>
-      req.method() === "GET" && /\/workflow-runs\/[^/]+\/tasks$/.test(req.url());
     let liveTabStreamRequests = 0;
     liveProgressTab.on("request", (req) => {
       if (/\/workflow-runs\/[^/]+\/events\/stream/.test(req.url())) liveTabStreamRequests += 1;
     });
-    const liveTabFirstTasks = liveProgressTab.waitForResponse(
-      (resp) => isTasksRequest(resp.request()),
+    // The page's own read of the bid, not the address being opened.
+    const liveTabFirstRead = liveProgressTab.waitForResponse(
+      (resp) =>
+        resp.request().method() === "GET" &&
+        resp.request().resourceType() === "fetch" &&
+        new URL(resp.url()).pathname.endsWith(`/tenders/${tenderId}`),
       { timeout: 30_000 },
     );
     await liveProgressTab.goto(`/tenders/${tenderId}`);
-    await liveTabFirstTasks;
+    await liveTabFirstRead;
     await expect
       .poll(() => liveTabStreamRequests, {
         timeout: 30_000,
-        message: "waiting for the live tab to open its tasks and run event streams",
+        message: "waiting for the live tab to open its one event stream",
       })
-      .toBeGreaterThanOrEqual(2);
+      .toBeGreaterThanOrEqual(1);
 
     const decision = page.waitForResponse(
       (resp) =>
@@ -1202,8 +1209,8 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
   // snapshot"). §5a of this block's own plan names that finding as B14's
   // concrete justification for building SSE at all.
   //
-  // A second tab left open on the Upload/Processing screen
-  // (UploadAndProcessingStatus.tsx, useEventStream's one real consumer)
+  // A second tab left open on the Bid page
+  // (routes/Bid.tsx, through bid/useBidReads.ts and useEventStream)
   // is the direct test: trigger red team on the FIRST tab, then assert -
   // on the SECOND tab, with zero page.reload()/reloadAndSettle() calls
   // on it from this point forward - that a genuinely new network request

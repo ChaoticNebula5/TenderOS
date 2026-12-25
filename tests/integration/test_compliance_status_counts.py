@@ -21,7 +21,9 @@ from tenderos_backend.domain.services import gate_summary_service
 pytestmark = pytest.mark.asyncio
 
 
-async def _tender_with_entries(*statuses: str) -> uuid.UUID:
+async def _tender_with_entries(*statuses: str, approved: tuple[int, ...] = ()) -> uuid.UUID:
+    """One mandatory requirement and one entry per status. `approved` holds
+    the positions, from 1, of the entries a person has approved."""
     async with get_session() as session:
         org = Organization(name=f"Status Counts {uuid.uuid4().hex[:8]} Org")
         session.add(org)
@@ -59,9 +61,10 @@ async def _tender_with_entries(*statuses: str) -> uuid.UUID:
                 source_chunk_id=chunk.id,
                 content_fingerprint=uuid.uuid4().hex,
             )
-            await uow.compliance.create_compliance_entry(
+            entry = await uow.compliance.create_compliance_entry(
                 requirement_id=requirement.id, status=status
             )
+            entry.human_approved = n in approved
         await uow.commit()
     return tender_id
 
@@ -100,3 +103,46 @@ async def test_a_bid_with_no_entries_counts_zero_of_each():
     summary = await _summary(tender_id)
 
     assert summary["status_counts"] == dict.fromkeys(COMPLIANCE_ENTRY_STATUSES, 0)
+    assert summary["needs_judgement_count"] == 0
+
+
+async def test_what_needs_judgement_is_every_entry_not_met_and_not_approved():
+    tender_id = await _tender_with_entries(
+        "fully_compliant",
+        "partially_compliant",
+        "evidence_unavailable",
+        "clarification_required",
+        "non_compliant",
+    )
+
+    summary = await _summary(tender_id)
+
+    assert summary["needs_judgement_count"] == 4
+
+
+async def test_approving_an_answer_lowers_the_count_and_leaves_the_statuses():
+    """The reason the count exists: the statuses are the same before and
+    after an approval, so "four answers need you" made from them would not
+    move."""
+    statuses = (
+        "fully_compliant",
+        "partially_compliant",
+        "evidence_unavailable",
+        "clarification_required",
+    )
+    before = await _summary(await _tender_with_entries(*statuses))
+    after = await _summary(await _tender_with_entries(*statuses, approved=(2, 3)))
+
+    assert before["needs_judgement_count"] == 3
+    assert after["needs_judgement_count"] == 1
+    assert after["status_counts"] == before["status_counts"]
+
+
+async def test_an_approved_met_answer_is_not_counted_twice_or_at_all():
+    tender_id = await _tender_with_entries(
+        "fully_compliant", "fully_compliant", "non_compliant", approved=(1,)
+    )
+
+    summary = await _summary(tender_id)
+
+    assert summary["needs_judgement_count"] == 1

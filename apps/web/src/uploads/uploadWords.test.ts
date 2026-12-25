@@ -9,21 +9,23 @@ import {
   FORMATS,
   NOT_SENT_EMPTY,
   NOT_SENT_TYPE,
+  allReplacements,
   arrivingSoon,
   batchShare,
   cardTitle,
   doneSentence,
   draggedCount,
   dropTo,
+  failedPill,
   fileStatus,
   formatFileSize,
   leftBehindWords,
   lineWords,
   notAddedFor,
+  notReplacedFor,
   notSentSize,
   percentOf,
   saidAtEnd,
-  startHeld,
   startWithout,
 } from "./uploadWords";
 
@@ -326,15 +328,6 @@ describe("the bid's own page, for this tab's files to it", () => {
     );
   });
 
-  it("says why a run cannot start yet, and when it can", () => {
-    expect(startHeld(1)).toBe(
-      "1 file is still being sent to this bid. Processing can start once it has arrived.",
-    );
-    expect(startHeld(4)).toBe(
-      "4 files are still being sent to this bid. Processing can start once they have arrived.",
-    );
-  });
-
   it("names the files that were not added, and what a run started now will miss", () => {
     expect(startWithout(["a.pdf"])).toBe(
       "a.pdf was not added to this bid. A run started now will not read it.",
@@ -361,5 +354,164 @@ describe("what a session's end leaves on the login page", () => {
       "a.pdf did not arrive. Add it again once you are signed in.",
     ]);
     expect(leftBehindWords({ notSent: [], maybe: [] })).toEqual([]);
+  });
+});
+
+// A file sent as a newer version of one of the bid's documents (the Bid
+// page's "Replace the file").
+const replacing = (one: UploadFile): UploadFile => ({
+  ...one,
+  replaces: { documentId: "doc-1", name: "Annexure B.pdf" },
+});
+
+describe("why the api did not replace a file", () => {
+  it.each<[number, string, string]>([
+    [403, "DOCUMENT_RESTRICTED", "Your role cannot replace this file."],
+    [
+      409,
+      "DOCUMENT_SUPERSEDED",
+      "This file has already been replaced. The page shows the newer one.",
+    ],
+    [409, "DOCUMENT_DUPLICATE", "That file is already on this bid."],
+    [
+      409,
+      "DOCUMENT_BEING_READ",
+      "TenderOS is reading this file for requirements. It can be replaced once that ends.",
+    ],
+    [
+      409,
+      "PRICING_CHECK_RUNNING",
+      "TenderOS is checking the pricing. The workbook can be replaced once that ends.",
+    ],
+    [
+      422,
+      "DOCUMENT_KIND_INVALID",
+      "A pricing workbook can only be replaced by an Excel (.xlsx) file.",
+    ],
+    [
+      409,
+      "SUBMISSION_PACK_BUILDING",
+      "TenderOS is making the submission pack. The file can be replaced once that ends.",
+    ],
+  ])("for %i %s: %s", (status, code, words) => {
+    expect(notReplacedFor(status, code)).toBe(words);
+  });
+
+  it.each<[number, string]>([
+    [403, "Your role cannot replace this file."],
+    [404, "This file is no longer on the bid."],
+    // A 5xx, once the bid's documents show the file is not on it. No code.
+    [500, "TenderOS had a problem taking this file. It was not replaced."],
+    [503, "TenderOS had a problem taking this file. It was not replaced."],
+    // No sentence of its own: the status, in a replacement's words.
+    [409, "TenderOS could not replace the file (409)."],
+    [422, "TenderOS could not replace the file (422)."],
+    [410, "TenderOS could not replace the file (410)."],
+    [418, "TenderOS could not replace the file (418)."],
+  ])("for %i with no code: %s", (status, words) => {
+    expect(notReplacedFor(status, null)).toBe(words);
+  });
+
+  it("never says add of a replacement, whatever the status", () => {
+    for (let status = 400; status < 600; status += 1) {
+      expect(notReplacedFor(status, null)).not.toMatch(/\badd(ed)?\b/);
+    }
+  });
+
+  it("goes by the status when the code is one it has no sentence for", () => {
+    expect(notReplacedFor(409, "SOMETHING_NEW")).toBe("TenderOS could not replace the file (409).");
+    expect(notReplacedFor(404, "SOMETHING_NEW")).toBe("This file is no longer on the bid.");
+  });
+
+  // What an upload is refused for by status, said of a replacement.
+  it.each<[number, string]>([
+    [400, "This file is empty. It was not replaced."],
+    [401, "TenderOS could not renew your sign-in just then. It was not replaced."],
+    [408, "The file took too long to reach TenderOS. It was not replaced."],
+    [413, `This file is larger than ${UPLOAD_LIMIT_MB} MB. It was not replaced.`],
+    [
+      415,
+      "This file's contents are not a PDF, Word or Excel file, or the file is damaged. It was not replaced.",
+    ],
+    [429, "TenderOS was busy and is still busy. Try again in a minute."],
+  ])("for %i, the upload's sentence with replaced for added: %s", (status, words) => {
+    expect(notReplacedFor(status, null)).toBe(words);
+  });
+});
+
+describe("a replacement's line", () => {
+  it("reads Replaced where an added file reads Added", () => {
+    expect(fileStatus(file(added))).toBe("Added");
+    expect(fileStatus(replacing(file(added)))).toBe("Replaced");
+  });
+
+  it("reads Not replaced where an added file reads Not added, on the line and the pill", () => {
+    expect(failedPill(file(failed))).toBe("Not added");
+    expect(failedPill(replacing(file(failed)))).toBe("Not replaced");
+    expect(fileStatus(replacing(file(failed)))).toBe("Not replaced");
+  });
+
+  it.each<[FileStep, string]>([
+    [waiting, "Waiting"],
+    [{ step: "sending", sent: 64, total: 100 }, "64% of 18.2 MB"],
+    [{ step: "checking" }, "Checking the file"],
+    [{ step: "busy", seconds: 20 }, "TenderOS is busy. Sending again in 20 seconds"],
+    [{ step: "settling" }, "Checking whether it arrived"],
+    [already, "Already on this bid"],
+  ])("reads %j as an upload's does: %s", (at, words) => {
+    expect(fileStatus(replacing(file(at, Math.round(18.2 * MIB))))).toBe(words);
+  });
+});
+
+describe("a bid whose files going now are all replacements", () => {
+  it("is one with a replacement on its way and nothing else", () => {
+    expect(allReplacements(batch(replacing(file(waiting))))).toBe(true);
+    expect(
+      allReplacements(
+        batch(replacing(file({ step: "sending", sent: 1, total: 2 })), replacing(file(waiting))),
+      ),
+    ).toBe(true);
+  });
+
+  it("is not one with an added file among them", () => {
+    expect(allReplacements(batch(replacing(file(waiting)), file(waiting)))).toBe(false);
+    expect(allReplacements(batch(file(waiting)))).toBe(false);
+  });
+
+  it("is not one with no file at all", () => {
+    expect(allReplacements(batch())).toBe(false);
+  });
+
+  it("counts this run's files alone, not those that ended before it", () => {
+    expect(allReplacements(batch(before(file(added)), replacing(file(waiting))))).toBe(true);
+    expect(allReplacements(batch(before(replacing(file(added))), file(waiting)))).toBe(false);
+  });
+
+  it("does not count a file the browser refused, which is never sent", () => {
+    expect(allReplacements(batch(replacing(file(failed, 0, true))))).toBe(false);
+    expect(allReplacements(batch(replacing(file(waiting)), file(failed, 0, true)))).toBe(true);
+  });
+});
+
+describe("the status region, for a replacement", () => {
+  it("says which file it replaced once it has", () => {
+    const one = replacing(file(added));
+    expect(saidAtEnd(one, BID)).toBe(
+      `${one.name} replaced Annexure B.pdf on Port operations platform.`,
+    );
+  });
+
+  it("says which file it did not replace, and why", () => {
+    const one = replacing(file(failed));
+    expect(saidAtEnd(one, BID)).toBe(
+      `${one.name} did not replace Annexure B.pdf on Port operations platform. It was damaged.`,
+    );
+  });
+
+  it("says the same bytes are already on the bid, and nothing while it is on its way", () => {
+    const one = replacing(file(already));
+    expect(saidAtEnd(one, BID)).toBe(`${one.name} is already on Port operations platform.`);
+    expect(saidAtEnd(replacing(file({ step: "sending", sent: 1, total: 2 })), BID)).toBeNull();
+    expect(saidAtEnd(replacing(file(waiting)), BID)).toBeNull();
   });
 });

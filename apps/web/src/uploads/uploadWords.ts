@@ -94,6 +94,54 @@ export function notAddedFor(status: number): string {
   }
 }
 
+// The api's answer to a replacement (the Bid page's "Replace the file"), by
+// its code and then its status. What an upload is refused for by status is
+// said the same way, with "replaced" for "added".
+export function notReplacedFor(status: number, code: string | null): string {
+  switch (code) {
+    case "DOCUMENT_RESTRICTED":
+      return "Your role cannot replace this file.";
+    case "DOCUMENT_SUPERSEDED":
+      return "This file has already been replaced. The page shows the newer one.";
+    case "DOCUMENT_DUPLICATE":
+      return "That file is already on this bid.";
+    case "DOCUMENT_BEING_READ":
+      return "TenderOS is reading this file for requirements. It can be replaced once that ends.";
+    case "PRICING_CHECK_RUNNING":
+      return "TenderOS is checking the pricing. The workbook can be replaced once that ends.";
+    case "DOCUMENT_KIND_INVALID":
+      return "A pricing workbook can only be replaced by an Excel (.xlsx) file.";
+    case "SUBMISSION_PACK_BUILDING":
+      return "TenderOS is making the submission pack. The file can be replaced once that ends.";
+  }
+  if (status >= 500) return "TenderOS had a problem taking this file. It was not replaced.";
+  switch (status) {
+    case 403:
+      return "Your role cannot replace this file.";
+    case 404:
+      return "This file is no longer on the bid.";
+    case 429:
+      return notAddedFor(status);
+    case 400:
+    case 401:
+    case 408:
+    case 413:
+    case 415:
+      return notAddedFor(status).replace("It was not added.", "It was not replaced.");
+    default:
+      // Never the upload's own last words here: they say "add".
+      return `TenderOS could not replace the file (${status}).`;
+  }
+}
+
+// The refusals that waiting can change: the same file sent again later may
+// be taken, so the line keeps its "Try again".
+export const REPLACE_LATER: ReadonlySet<string> = new Set([
+  "DOCUMENT_BEING_READ",
+  "PRICING_CHECK_RUNNING",
+  "SUBMISSION_PACK_BUILDING",
+]);
+
 export const DROPPED_WHILE_SENDING = "The connection dropped while the file was being sent.";
 export const DROPPED_BEFORE_ANSWER = "The connection dropped before TenderOS answered.";
 export const NOT_KNOWN =
@@ -115,13 +163,24 @@ export function fileStatus(file: UploadFile): string {
     case "settling":
       return "Checking whether it arrived";
     case "added":
-      return "Added";
+      return file.replaces === undefined ? "Added" : "Replaced";
     case "already":
       return "Already on this bid";
     case "failed":
-      return "Not added";
+      return failedPill(file);
   }
 }
+
+// The pill of a file that did not arrive: a replacement was not replaced.
+export const failedPill = (file: UploadFile) =>
+  file.replaces === undefined ? "Not added" : "Not replaced";
+
+// A bid's files going now are all replacements: the Bid page then says so in
+// place of "Its documents are going in".
+export const allReplacements = (batch: Batch) => {
+  const going = thisRun(batch);
+  return going.length > 0 && going.every((file) => file.replaces !== undefined);
+};
 
 // Whole numbers that never say 100 before the last byte has gone.
 export function percentOf(sent: number, total: number): number {
@@ -214,6 +273,19 @@ export function batchShare(batch: Batch): number {
 export const saidAtStart = (name: string, bid: string) => `Sending ${name} to ${bid}.`;
 
 export function saidAtEnd(file: UploadFile, bid: string): string | null {
+  if (file.replaces !== undefined) {
+    const old = file.replaces.name;
+    switch (file.at.step) {
+      case "added":
+        return `${file.name} replaced ${old} on ${bid}.`;
+      case "already":
+        return `${file.name} is already on ${bid}.`;
+      case "failed":
+        return `${file.name} did not replace ${old} on ${bid}. ${file.at.reason}`;
+      default:
+        return null;
+    }
+  }
   switch (file.at.step) {
     case "added":
       return `${file.name} added to ${bid}.`;
@@ -241,16 +313,10 @@ export function arrivingSoon(count: number): string {
   return `No documents have arrived yet. ${coming} here once it is added.`;
 }
 
-// Beside "Start processing" while files are waiting or being sent: a run
-// started now would read the bid without them.
-export function startHeld(count: number): string {
-  return count === 1
-    ? "1 file is still being sent to this bid. Processing can start once it has arrived."
-    : `${count} files are still being sent to this bid. Processing can start once they have arrived.`;
-}
-
-// Beside it for files that were not added. They do not hold the run: it may
-// be that the bid does not need them.
+// On the Bid page, beside "Start the run", for files that were not added.
+// They do not hold the run: it may be that the bid does not need them. (Why
+// the start is held while files still go is the Bid page's own sentence,
+// bid/bidWords.ts.)
 export function startWithout(names: readonly string[]): string {
   return names.length === 1
     ? `${names[0]} was not added to this bid. A run started now will not read it.`

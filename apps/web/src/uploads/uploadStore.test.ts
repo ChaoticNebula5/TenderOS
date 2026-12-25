@@ -1,13 +1,16 @@
 import { createHash, webcrypto } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Mock } from "vitest";
 
-import { clearTokens, setSessionExpiredHandler, startSession } from "../api/client";
+import { ApiError, clearTokens, setSessionExpiredHandler, startSession } from "../api/client";
+import type { FileSending } from "../api/client";
 import { installFakeXhr } from "../api/testXhr";
 import type { SentRequest } from "../api/testXhr";
 import { accessTokenOf } from "../auth/testPeople";
+import type { Settled } from "./settleUpload";
 import { MAX_FILE_BYTES } from "./uploadLimit";
 import { UploadStore } from "./uploadStore";
-import type { Batch, FileStep } from "./uploadStore";
+import type { Batch, FileStep, StoreParts } from "./uploadStore";
 import {
   DROPPED_BEFORE_ANSWER,
   DROPPED_WHILE_SENDING,
@@ -18,6 +21,7 @@ import {
   cardTitle,
   lineWords,
   notAddedFor,
+  notReplacedFor,
 } from "./uploadWords";
 
 // The store against the real client: each file by the fake XMLHttpRequest, the
@@ -522,5 +526,365 @@ describe("what is kept", () => {
     await sentNow(1);
     store.dismiss(batchesNow()[0].files[0].id);
     expect(filesNow()).toHaveLength(1);
+  });
+});
+
+// The Bid page's "Replace the file". By the real client first, for the route;
+// then with the store's parts stood in for, so each answer is given by hand.
+describe("a replacement of one of the bid's documents", () => {
+  const OLD = { id: "doc-1", filename: "Annexure B.pdf" };
+  const NEWER = "Annexure B v2.pdf";
+
+  describe("by the real client", () => {
+    it("goes to the document's own replacement route, and is then replaced", async () => {
+      store.replace(PORT, OLD, pdf(NEWER));
+      const request = await sentNow(1);
+      expect(request.method).toBe("POST");
+      expect(new URL(request.url).pathname).toBe("/documents/doc-1/replacement");
+      expect(nameOf(request)).toBe(NEWER);
+
+      request.answer(202, DOC);
+      await vi.waitFor(() => expect(stepOf(NEWER)).toEqual({ step: "added" }));
+      expect(xhr.sent).toHaveLength(1);
+      expect(said).toEqual([
+        "Sending Annexure B v2.pdf to Port operations platform.",
+        "Annexure B v2.pdf replaced Annexure B.pdf on Port operations platform.",
+      ]);
+    });
+
+    it("reads the api's code from a refusal's body for its sentence", async () => {
+      store.replace(PORT, OLD, pdf(NEWER));
+      (await sentNow(1)).answer(409, {
+        error: { code: "DOCUMENT_SUPERSEDED", message: "The document has a newer version." },
+      });
+      await vi.waitFor(() =>
+        expect(stepOf(NEWER)).toEqual({
+          step: "failed",
+          reason: "This file has already been replaced. The page shows the newer one.",
+          again: false,
+        }),
+      );
+    });
+  });
+
+  describe("with the store's parts stood in for", () => {
+    interface Going {
+      // The bid for an upload, the document for a replacement.
+      to: string;
+      file: File;
+      sending: FileSending;
+      answer: (existed?: boolean) => void;
+      fail: (err: unknown) => void;
+    }
+
+    let uploads: Going[];
+    let replacements: Going[];
+    // Each second of a 429's wait, ended by hand.
+    let waits: (() => void)[];
+    let settled: Settled;
+    let parts: { [Part in keyof StoreParts]: Mock<StoreParts[Part]> };
+    let own: UploadStore;
+    let heard: string[];
+
+    const record = (list: Going[]) => (to: string, file: File, sending: FileSending) =>
+      new Promise<{ existed: boolean }>((resolve, reject) => {
+        list.push({
+          to,
+          file,
+          sending,
+          answer: (existed = false) => resolve({ existed }),
+          fail: reject,
+        });
+      });
+
+    const ownFiles = () => own.getSnapshot().batches.flatMap((batch) => batch.files);
+    const fileOf = (name: string) => ownFiles().find((file) => file.name === name);
+    const atOf = (name: string) => fileOf(name)?.at;
+    async function replacing(count = 1): Promise<Going> {
+      await vi.waitFor(() => expect(replacements).toHaveLength(count));
+      return replacements[count - 1];
+    }
+    const refusal = (status: number, code?: string) =>
+      new ApiError(status, code === undefined ? {} : { error: { code, message: "Refused." } });
+    const notReplaced = (reason: string) =>
+      `${NEWER} did not replace Annexure B.pdf on Port operations platform. ${reason}`;
+
+    beforeEach(() => {
+      uploads = [];
+      replacements = [];
+      waits = [];
+      heard = [];
+      settled = "not-there";
+      parts = {
+        send: vi.fn(record(uploads)),
+        replace: vi.fn(record(replacements)),
+        settle: vi.fn(async () => settled),
+        wait: vi.fn(
+          () =>
+            new Promise<void>((resolve) => {
+              waits.push(resolve);
+            }),
+        ),
+      };
+      own = new UploadStore((message) => heard.push(message), parts);
+      own.start();
+      own.show(PORT.tenderId);
+    });
+
+    afterEach(() => {
+      own.stopAll();
+    });
+
+    it("is sent with the document's id, marked with what it replaces, and never as an upload", async () => {
+      const file = pdf(NEWER);
+      own.replace(PORT, OLD, file);
+      const sent = await replacing();
+      expect(sent.to).toBe("doc-1");
+      expect(sent.file).toBe(file);
+      expect(fileOf(NEWER)?.replaces).toEqual({ documentId: "doc-1", name: "Annexure B.pdf" });
+
+      sent.answer();
+      await vi.waitFor(() => expect(atOf(NEWER)).toEqual({ step: "added" }));
+      expect(fileOf(NEWER)?.replaces).toEqual({ documentId: "doc-1", name: "Annexure B.pdf" });
+      expect(parts.replace).toHaveBeenCalledTimes(1);
+      expect(parts.send).not.toHaveBeenCalled();
+      expect(heard).toEqual([
+        "Sending Annexure B v2.pdf to Port operations platform.",
+        "Annexure B v2.pdf replaced Annexure B.pdf on Port operations platform.",
+      ]);
+    });
+
+    it("shows its bytes as they go, then that the file is being checked, as an upload does", async () => {
+      const file = pdf(NEWER);
+      own.replace(PORT, OLD, file);
+      const sent = await replacing();
+      expect(atOf(NEWER)).toEqual({ step: "sending", sent: 0, total: file.size });
+
+      sent.sending.onSent?.(5, 20);
+      expect(atOf(NEWER)).toEqual({ step: "sending", sent: 5, total: 20 });
+      sent.sending.onSent?.(20, 20);
+      expect(atOf(NEWER)).toEqual({ step: "checking" });
+
+      sent.answer();
+      await vi.waitFor(() => expect(atOf(NEWER)).toEqual({ step: "added" }));
+    });
+
+    it("calls the same bytes already there what they are, and no failure", async () => {
+      own.replace(PORT, OLD, pdf(NEWER));
+      (await replacing()).answer(true);
+      await vi.waitFor(() => expect(atOf(NEWER)).toEqual({ step: "already" }));
+      expect(heard.at(-1)).toBe("Annexure B v2.pdf is already on Port operations platform.");
+    });
+
+    it("waits out a 429 a second at a time, is sent again the same way, and then fails", async () => {
+      own.replace(PORT, OLD, pdf(NEWER));
+      (await replacing()).fail(new ApiError(429, {}, 2));
+      await vi.waitFor(() => expect(atOf(NEWER)).toEqual({ step: "busy", seconds: 2 }));
+      expect(parts.wait).toHaveBeenLastCalledWith(1000, expect.any(AbortSignal));
+
+      waits[0]();
+      await vi.waitFor(() => expect(atOf(NEWER)).toEqual({ step: "busy", seconds: 1 }));
+      expect(replacements).toHaveLength(1);
+
+      waits[1]();
+      const again = await replacing(2);
+      expect(again.to).toBe("doc-1");
+      expect(parts.send).not.toHaveBeenCalled();
+      // The wait is not said.
+      expect(heard).toEqual(["Sending Annexure B v2.pdf to Port operations platform."]);
+
+      again.fail(new ApiError(429, {}, 2));
+      await vi.waitFor(() =>
+        expect(atOf(NEWER)).toEqual({
+          step: "failed",
+          reason: "TenderOS was busy and is still busy. Try again in a minute.",
+          again: true,
+        }),
+      );
+      expect(parts.wait).toHaveBeenCalledTimes(2);
+      expect(replacements).toHaveLength(2);
+    });
+
+    it("is replaced when the send after a 429's wait is answered", async () => {
+      own.replace(PORT, OLD, pdf(NEWER));
+      (await replacing()).fail(new ApiError(429, {}, 1));
+      await vi.waitFor(() => expect(waits).toHaveLength(1));
+      waits[0]();
+      (await replacing(2)).answer();
+      await vi.waitFor(() => expect(atOf(NEWER)).toEqual({ step: "added" }));
+    });
+
+    it.each<[number, string, string, boolean]>([
+      [403, "DOCUMENT_RESTRICTED", "Your role cannot replace this file.", false],
+      [
+        409,
+        "DOCUMENT_SUPERSEDED",
+        "This file has already been replaced. The page shows the newer one.",
+        false,
+      ],
+      [409, "DOCUMENT_DUPLICATE", "That file is already on this bid.", false],
+      [
+        422,
+        "DOCUMENT_KIND_INVALID",
+        "A pricing workbook can only be replaced by an Excel (.xlsx) file.",
+        false,
+      ],
+      // These three pass with time, so the line keeps its "Try again".
+      [
+        409,
+        "DOCUMENT_BEING_READ",
+        "TenderOS is reading this file for requirements. It can be replaced once that ends.",
+        true,
+      ],
+      [
+        409,
+        "PRICING_CHECK_RUNNING",
+        "TenderOS is checking the pricing. The workbook can be replaced once that ends.",
+        true,
+      ],
+      [
+        409,
+        "SUBMISSION_PACK_BUILDING",
+        "TenderOS is making the submission pack. The file can be replaced once that ends.",
+        true,
+      ],
+    ])("a %i %s fails with its own sentence: %s", async (status, code, reason, again) => {
+      own.replace(PORT, OLD, pdf(NEWER));
+      (await replacing()).fail(refusal(status, code));
+      await vi.waitFor(() => expect(atOf(NEWER)).toEqual({ step: "failed", reason, again }));
+      expect(reason).toBe(notReplacedFor(status, code));
+      expect(heard.at(-1)).toBe(notReplaced(reason));
+      // A refusal is an answer: the bid's documents are not read to see.
+      expect(parts.settle).not.toHaveBeenCalled();
+    });
+
+    it.each<[number, string, boolean]>([
+      [404, "This file is no longer on the bid.", false],
+      [403, "Your role cannot replace this file.", false],
+      [408, "The file took too long to reach TenderOS. It was not replaced.", true],
+    ])("a %i with no code fails with its sentence: %s", async (status, reason, again) => {
+      own.replace(PORT, OLD, pdf(NEWER));
+      (await replacing()).fail(refusal(status));
+      await vi.waitFor(() => expect(atOf(NEWER)).toEqual({ step: "failed", reason, again }));
+    });
+
+    it("is sent again as a replacement by Try again, and not at all when that cannot help", async () => {
+      own.replace(PORT, OLD, pdf(NEWER));
+      (await replacing()).fail(refusal(409, "DOCUMENT_BEING_READ"));
+      await vi.waitFor(() => expect(atOf(NEWER)).toMatchObject({ step: "failed", again: true }));
+
+      own.retry(fileOf(NEWER)!.id);
+      const again = await replacing(2);
+      expect(again.to).toBe("doc-1");
+      expect(parts.send).not.toHaveBeenCalled();
+
+      again.fail(refusal(409, "DOCUMENT_SUPERSEDED"));
+      await vi.waitFor(() => expect(atOf(NEWER)).toMatchObject({ step: "failed", again: false }));
+      own.retry(fileOf(NEWER)!.id);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(replacements).toHaveLength(2);
+    });
+
+    it("after a 5xx, reads the bid's documents, and fails in a replacement's words when it is not there", async () => {
+      const file = pdf(NEWER);
+      own.replace(PORT, OLD, file);
+      (await replacing()).fail(refusal(503));
+      const reason = "TenderOS had a problem taking this file. It was not replaced.";
+      await vi.waitFor(() => expect(atOf(NEWER)).toEqual({ step: "failed", reason, again: true }));
+      expect(parts.settle).toHaveBeenCalledTimes(1);
+      expect(parts.settle).toHaveBeenCalledWith(PORT.tenderId, file);
+      expect(heard.at(-1)).toBe(notReplaced(reason));
+    });
+
+    it("after a 5xx, is replaced when the bid's documents have its bytes", async () => {
+      settled = "on-the-bid";
+      own.replace(PORT, OLD, pdf(NEWER));
+      (await replacing()).fail(refusal(502));
+      await vi.waitFor(() => expect(atOf(NEWER)).toEqual({ step: "added" }));
+      expect(heard.at(-1)).toBe(
+        "Annexure B v2.pdf replaced Annexure B.pdf on Port operations platform.",
+      );
+    });
+
+    it("looks for it on the bid when no answer came once every byte had gone", async () => {
+      own.replace(PORT, OLD, pdf(NEWER));
+      const sent = await replacing();
+      sent.sending.onSent?.(20, 20);
+      sent.fail(new TypeError("Failed to fetch"));
+      await vi.waitFor(() =>
+        expect(atOf(NEWER)).toEqual({ step: "failed", reason: DROPPED_BEFORE_ANSWER, again: true }),
+      );
+      expect(parts.settle).toHaveBeenCalledTimes(1);
+    });
+
+    it("says nobody can tell yet when the bid's documents cannot be read either", async () => {
+      settled = "unknown";
+      own.replace(PORT, OLD, pdf(NEWER));
+      const sent = await replacing();
+      sent.sending.onSent?.(20, 20);
+      sent.fail(new TypeError("Failed to fetch"));
+      await vi.waitFor(() =>
+        expect(atOf(NEWER)).toEqual({ step: "failed", reason: NOT_KNOWN, again: true }),
+      );
+    });
+
+    it("is not looked for when the connection went before the last byte", async () => {
+      own.replace(PORT, OLD, pdf(NEWER));
+      const sent = await replacing();
+      sent.sending.onSent?.(8, 20);
+      sent.fail(new TypeError("Failed to fetch"));
+      await vi.waitFor(() =>
+        expect(atOf(NEWER)).toEqual({ step: "failed", reason: DROPPED_WHILE_SENDING, again: true }),
+      );
+      expect(parts.settle).not.toHaveBeenCalled();
+    });
+
+    it("joins the bid's files that are going, and waits its turn", async () => {
+      own.add(PORT, [pdf("volume 1.pdf")]);
+      await vi.waitFor(() => expect(uploads).toHaveLength(1));
+      own.replace(PORT, OLD, pdf(NEWER));
+
+      const batches = own.getSnapshot().batches;
+      expect(batches).toHaveLength(1);
+      const [batch] = batches;
+      expect(batch.files.map((file) => file.name)).toEqual(["volume 1.pdf", NEWER]);
+      expect(batch.files.map((file) => file.run)).toEqual([batch.run, batch.run]);
+      // Only the replacement is marked.
+      expect(batch.files[0]).not.toHaveProperty("replaces");
+      expect(cardTitle(batch)).toBe("Adding 2 documents");
+      expect(lineWords(batch)?.words).toBe("Sending 1 of 2 to Port operations platform");
+      expect(atOf(NEWER)).toEqual({ step: "waiting" });
+      expect(replacements).toHaveLength(0);
+
+      uploads[0].answer();
+      const sent = await replacing();
+      expect(sent.to).toBe("doc-1");
+      expect(uploads).toHaveLength(1);
+      expect(uploads[0].to).toBe(PORT.tenderId);
+    });
+
+    it("starts a new run on a bid whose files have all ended, as added files do", async () => {
+      own.add(PORT, [pdf("volume 1.pdf")]);
+      await vi.waitFor(() => expect(uploads).toHaveLength(1));
+      uploads[0].answer();
+      await vi.waitFor(() => expect(atOf("volume 1.pdf")).toEqual({ step: "added" }));
+      const before = own.getSnapshot().batches[0].run;
+
+      own.replace(PORT, OLD, pdf(NEWER));
+      const [batch] = own.getSnapshot().batches;
+      expect(batch.files.map((file) => file.name)).toEqual([NEWER]);
+      expect(batch.run).toBeGreaterThan(before);
+      expect(cardTitle(batch)).toBe("Adding 1 document");
+    });
+
+    it("is refused by the browser's own check like any file, and then never sent", async () => {
+      own.replace(PORT, OLD, new File(["plain words"], "notes.txt"));
+      expect(atOf("notes.txt")).toEqual({ step: "failed", reason: NOT_SENT_TYPE, again: false });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(parts.replace).not.toHaveBeenCalled();
+      expect(heard).toEqual([
+        `notes.txt did not replace Annexure B.pdf on Port operations platform. ${NOT_SENT_TYPE}`,
+      ]);
+    });
   });
 });

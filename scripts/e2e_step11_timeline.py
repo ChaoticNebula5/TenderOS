@@ -6,10 +6,11 @@ refetch after the red-team click, but the manual red team writes no
 workflow event, and the refetch that met the wait was the tab's own first
 fetch in every CI run read (KNOWN_LIMITATIONS, "E2E step 11 depends on the
 workflow still running"). The check now runs at step 8: a second tab on the
-Upload/Processing screen, settled (its first /tasks answered, both event
-streams requested), then the commercial-gate approval, which resumes the
-workflow, and the tab's next /tasks request, which only a pushed event can
-cause. This script reports that sequence from the server's side.
+Bid page, settled (its first read of the bid answered, its one event stream
+requested; the run waits at a review, so it reads no /tasks on opening), then
+the commercial-gate approval, which resumes the workflow, and the tab's
+/tasks request after it, which only a pushed event can cause. This script
+reports that sequence from the server's side.
 
 Inputs: `docker compose logs --no-color --timestamps` for api and
 workflow_worker (the workflow worker's own service since plan item 44), and,

@@ -100,6 +100,30 @@ describe("useEventStream", () => {
     await waitFor(() => expect(result.current.data).toBe("after the change"));
   });
 
+  it("tells the fetcher why it is asked: before connecting, on each opening, for a message", async () => {
+    mintWorkflowEventsTicket.mockResolvedValue({ ticket: "t", expires_in_seconds: 30 });
+    const told: string[] = [];
+    const listening = async (why: string) => {
+      told.push(why);
+    };
+
+    renderHook(() => useEventStream(listening, "run-10", true));
+
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+    expect(told).toEqual(["connecting"]);
+    const first = FakeEventSource.instances[0]!;
+    first.onopen?.();
+    first.onmessage?.(new MessageEvent("message"));
+    expect(told).toEqual(["connecting", "open", "message"]);
+
+    // A reconnect says the same three, in the same order.
+    first.readyState = FakeEventSource.CLOSED;
+    first.onerror?.();
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(2), { timeout: 2000 });
+    FakeEventSource.instances[1]!.onopen?.();
+    expect(told).toEqual(["connecting", "open", "message", "connecting", "open"]);
+  });
+
   // Plan item 56: the read sent before the stream opened and the read on
   // open are both in flight; the older one can answer last (a slow request,
   // or one that waited for an access-token refresh), and no message may

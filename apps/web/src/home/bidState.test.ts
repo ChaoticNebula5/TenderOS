@@ -75,7 +75,7 @@ describe("bidState: the card, only for a person who can act on it", () => {
 describe("bidState: the phase bar", () => {
   const at = (number: 1 | 2 | 3) => ({
     number,
-    label: (["The tender", "Our response", "Signed off"] as const)[number - 1],
+    label: (["The tender", "Our response", "Submission"] as const)[number - 1],
   });
 
   it("is all done on a signed-off bid, open or closed, and all later before any run", () => {

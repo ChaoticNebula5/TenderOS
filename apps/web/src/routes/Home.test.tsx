@@ -98,6 +98,7 @@ function uploadsOf(batches: Batch[] = []): Uploads {
     batches,
     onCard: new Set(),
     add: vi.fn(),
+    replace: vi.fn(),
     retry: vi.fn(),
     dismiss: vi.fn(),
     show: vi.fn(() => () => {}),
@@ -343,7 +344,7 @@ describe("Home: what needs this person", () => {
     const [title, which] = [...cards[1].querySelectorAll("h3, p")].map((part) => part.textContent);
     expect(title).toBe("Add the tender documents");
     expect(which).toBe("Port Trust · Created 1 Dec");
-    expect(within(cards[0]).getByRole("link", { name: "Review the 4" })).toHaveAttribute(
+    expect(within(cards[0]).getByRole("link", { name: "Review the four" })).toHaveAttribute(
       "href",
       `/tenders/${waiting.id}/compliance`,
     );
@@ -372,6 +373,26 @@ describe("Home: what needs this person", () => {
     expect(screen.getByRole("link", { name: /Port Trust/ })).toHaveTextContent(
       "Waiting for the tender documents",
     );
+  });
+
+  it("sends a file that could not be read to the bid's own page, where it is named", async () => {
+    const stuck = bid({ name: "Port Trust", documents: { total: 3, parsed: 2, failed: 1 } });
+    serve([stuck]);
+    renderHome(someone("admin"));
+    const card = within(await screen.findByRole("region", { name: "Needs you" })).getByRole(
+      "listitem",
+    );
+    expect(within(card).getByRole("heading")).toHaveTextContent("A file could not be read");
+    expect(card).toHaveTextContent(
+      "1 of the 3 files on this bid could not be read, so the run cannot start yet. The bid's page says which, and what to do about it.",
+    );
+    // The Bid page names the file and has Replace and Remove; the documents
+    // page has neither.
+    expect(within(card).getByRole("link", { name: "Open the bid" })).toHaveAttribute(
+      "href",
+      `/tenders/${stuck.id}`,
+    );
+    expect(screen.queryByRole("link", { name: "Open the documents" })).toBeNull();
   });
 
   it("tells a proposal writer who starts the run, from the role table", async () => {

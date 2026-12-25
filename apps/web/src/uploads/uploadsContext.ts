@@ -11,6 +11,8 @@ export interface Uploads {
   // under the header leaves them out.
   onCard: ReadonlySet<string>;
   add: (target: UploadTarget, files: readonly File[]) => void;
+  // A newer version of one of the bid's documents, sent as a file is.
+  replace: (target: UploadTarget, document: { id: string; filename: string }, file: File) => void;
   retry: (id: string) => void;
   dismiss: (id: string) => void;
   // A card shows a bid's files until the function it gets back is called.

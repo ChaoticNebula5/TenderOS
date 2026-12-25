@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AuthProvider } from "./auth/AuthContext";
 import { RequireAuth } from "./auth/RequireAuth";
+import { Bid } from "./routes/Bid";
 import { Bids } from "./routes/Bids";
 import { ComplianceMatrix } from "./routes/ComplianceMatrix";
 import { CommercialFindings } from "./routes/CommercialFindings";
@@ -29,11 +30,16 @@ import { SignInScreens } from "./signin/SignInScreens";
 // The sign-in and sign-up pages stand beside the routes: SignInScreens.tsx says
 // why. Their routes render nothing, and are here so the addresses are known.
 //
-// Tender routes nest under /tenders/:tenderId so TenderLayout can draw the
-// workflow nav; child screens still read tenderId from useParams, which
-// includes parent params. "/tenders/new" is a static segment and still
-// outranks ":tenderId", as it did when both were siblings.
+// A bid's own page (/tenders/:tenderId) is the Bid page, in the frame like the
+// pages outside a bid. The bid pages not yet rebuilt sit under TenderLayout,
+// which draws their tab strip. That layout has no path of its own and each
+// page under it carries its whole path, so only one route can match
+// /tenders/:tenderId. The layout and its pages still read tenderId from
+// useParams: a match's params are those of its whole branch. "/tenders/new"
+// is a static segment and still outranks ":tenderId".
 //
+const BID = "/tenders/:tenderId";
+
 // Own export, separate from App's BrowserRouter, so AppRoutes.test.tsx can
 // render the real route tree inside a MemoryRouter.
 export function AppRoutes() {
@@ -61,18 +67,19 @@ export function AppRoutes() {
             <Route path="/talent" element={<TalentLibrary />} />
             <Route path="/talent/import" element={<TalentImportReview />} />
             <Route path="/talent/employees/:knowledgeItemId" element={<EmployeeProfile />} />
+            <Route path="/tenders/:tenderId" element={<Bid />} />
           </Route>
-          <Route path="/tenders/:tenderId" element={<TenderLayout />}>
-            <Route index element={<UploadAndProcessingStatus />} />
-            <Route path="requirements" element={<RequirementRegister />} />
-            <Route path="compliance" element={<ComplianceMatrix />} />
-            <Route path="team" element={<TeamWorkspace />} />
-            <Route path="commercial" element={<CommercialFindings />} />
-            <Route path="knowledge-selections" element={<KnowledgeSelections />} />
-            <Route path="proposal" element={<ProposalWorkspace />} />
-            <Route path="redteam" element={<RedteamFindings />} />
-            <Route path="graph" element={<GraphExplorer />} />
-            <Route path="readiness" element={<Readiness />} />
+          <Route element={<TenderLayout />}>
+            <Route path={`${BID}/documents`} element={<UploadAndProcessingStatus />} />
+            <Route path={`${BID}/requirements`} element={<RequirementRegister />} />
+            <Route path={`${BID}/compliance`} element={<ComplianceMatrix />} />
+            <Route path={`${BID}/team`} element={<TeamWorkspace />} />
+            <Route path={`${BID}/commercial`} element={<CommercialFindings />} />
+            <Route path={`${BID}/knowledge-selections`} element={<KnowledgeSelections />} />
+            <Route path={`${BID}/proposal`} element={<ProposalWorkspace />} />
+            <Route path={`${BID}/redteam`} element={<RedteamFindings />} />
+            <Route path={`${BID}/graph`} element={<GraphExplorer />} />
+            <Route path={`${BID}/readiness`} element={<Readiness />} />
           </Route>
         </Route>
       </Routes>

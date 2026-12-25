@@ -1,126 +1,18 @@
-/* Upload and processing status - parse badges, the start row, the task
-   list (DESIGN.md Screen patterns, "Processing"). */
+/* The documents page (/tenders/:id/documents, not yet rebuilt): the parse
+   badges and the line that stands in for the list. Starting a run, the task
+   list, cancelling and the spend cap left for the Bid page (routes/Bid.css),
+   and their rules with them. */
 
 /* Spec-forced: the parse badge's DOM text is the backend word ("parsed"),
-   because full-flow.spec.ts (step 3, upload) compares that cell's textContent to
-   "parsed". text-transform changes only what is drawn, not textContent, so
-   the operator reads "Parsed" - the same word statusMap.ts's parse labels
-   use. */
+   because the end-to-end run compares that cell's textContent to "parsed".
+   text-transform changes only what is drawn, not textContent, so the
+   operator reads "Parsed" - the same word statusMap.ts's parse labels use. */
 .parse-status .status-badge {
   text-transform: capitalize;
-}
-
-.processing__start {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.processing__last-run {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0;
-  color: var(--ink-2);
-}
-
-/* Plan item 19: why the last run failed, one sentence on its own line under
-   "Last run" (the start row wraps), the button after it. */
-.processing__last-run-reason {
-  flex-basis: 100%;
-  margin: 0;
-  max-width: 60ch;
-  color: var(--ink-2);
-}
-
-/* Beside "Start processing": why a press will not start a run while this
-   tab's files are still arriving, and which files were not added. In ink: it
-   is the reason the button does nothing. One under the other, and under the
-   button on a narrow page, where the row wraps. */
-.processing__reasons {
-  display: flex;
-  flex: 1 1 28ch;
-  flex-direction: column;
-  gap: var(--space-2);
-  max-width: 60ch;
-}
-
-.processing__held {
-  margin: 0;
-  color: var(--ink);
 }
 
 /* Where the documents will be listed, while the first of them is arriving. */
 .documents__arriving {
   margin: var(--space-3) 0 0;
   color: var(--ink);
-}
-
-/* A vertical sequence: task type, then its status badge. */
-.task-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.task-list__item {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  max-width: var(--width-form);
-  padding: var(--space-2) 0;
-  border-bottom: 1px solid var(--rule);
-}
-
-.task-list__type {
-  color: var(--ink);
-}
-
-/* Plan item 123a: a waiting retry's line, on its own row under the task. */
-.task-list__retry {
-  flex-basis: 100%;
-  color: var(--ink-2);
-}
-
-/* Plan item 71: a run ended by Request changes - a few lines, so its <p>s
-   need their own spacing; the notes keep the reviewer's line breaks. */
-.processing__last-run-reason p {
-  margin: 0 0 var(--space-1);
-}
-
-.processing__last-run-notes {
-  color: var(--ink);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.processing__last-run-notes-label {
-  color: var(--ink-2);
-}
-
-/* Plan item 72: cancel sits under the task list. Its confirmation is a
-   raised region (the gate panel's surface), so it reads as a step in the
-   page, not a dialog. */
-.processing__cancel {
-  margin-top: var(--space-4);
-}
-
-.processing__cancel-confirm {
-  max-width: var(--width-form);
-  padding: var(--space-4);
-  border-radius: var(--radius-md);
-  background: var(--surface-raise);
-}
-
-.processing__cancel-confirm p {
-  margin: 0 0 var(--space-3);
-  max-width: 60ch;
-}
-
-.processing__cancel-title {
-  color: var(--ink);
-  font-weight: 600;
 }

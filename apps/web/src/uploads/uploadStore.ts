@@ -1,4 +1,10 @@
-import { ApiError, currentSession, uploadDocumentWithProgress } from "../api/client";
+import {
+  ApiError,
+  apiErrorCode,
+  currentSession,
+  replaceDocumentWithProgress,
+  uploadDocumentWithProgress,
+} from "../api/client";
 import type { FileSending } from "../api/client";
 import { checkFile } from "./checkFile";
 import { settleUpload } from "./settleUpload";
@@ -7,8 +13,10 @@ import {
   DROPPED_BEFORE_ANSWER,
   DROPPED_WHILE_SENDING,
   NOT_KNOWN,
+  REPLACE_LATER,
   isFinished,
   notAddedFor,
+  notReplacedFor,
   saidAtEnd,
   saidAtStart,
 } from "./uploadWords";
@@ -32,6 +40,10 @@ import {
 //   file's hash say whether it arrived (settleUpload.ts).
 // - "Try again" only where the same bytes sent again could be answered
 //   otherwise (canChange below).
+// - A replacement of a bid's document (replace() below) is a file like any
+//   other here: it waits its turn, shows its progress, waits out a 429 and is
+//   settled the same way. Only the route it is sent to differs, and the words
+//   for how it ended.
 
 export type FileStep =
   | { step: "waiting" }
@@ -56,6 +68,9 @@ export interface UploadFile {
   at: FileStep;
   // The run of its bid's files it was last sent in (Batch.run).
   run: number;
+  // The bid's document this file is a newer version of, and that document's
+  // name. Absent for a file that is added.
+  replaces?: { documentId: string; name: string };
 }
 
 // A bid's files, in the order given.
@@ -99,6 +114,7 @@ const BUSY_WAIT_DEFAULT_SECONDS = 30;
 
 export interface StoreParts {
   send: (tenderId: string, file: File, sending: FileSending) => Promise<{ existed: boolean }>;
+  replace: (documentId: string, file: File, sending: FileSending) => Promise<{ existed: boolean }>;
   settle: (tenderId: string, file: File) => Promise<Settled>;
   wait: (ms: number, signal: AbortSignal) => Promise<void>;
 }
@@ -119,7 +135,12 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-const REAL_PARTS: StoreParts = { send: uploadDocumentWithProgress, settle: settleUpload, wait };
+const REAL_PARTS: StoreParts = {
+  send: uploadDocumentWithProgress,
+  replace: replaceDocumentWithProgress,
+  settle: settleUpload,
+  wait,
+};
 
 const failed = (reason: string, again: boolean): FileStep => ({ step: "failed", reason, again });
 
@@ -201,7 +222,18 @@ export class UploadStore {
   // pass wait their turn. On a bid whose files have all ended, they replace
   // those files, not added or not: those were shown, and choosing new files
   // moves on. While the bid's files go, they join them.
-  add = (target: UploadTarget, chosen: readonly File[]) => {
+  add = (target: UploadTarget, chosen: readonly File[]) => this.take(target, chosen);
+
+  // A newer version of one of the bid's documents (the Bid page's "Replace
+  // the file"). The file joins the bid's files exactly as an added one does.
+  replace = (target: UploadTarget, document: { id: string; filename: string }, file: File) =>
+    this.take(target, [file], { documentId: document.id, name: document.filename });
+
+  private take(
+    target: UploadTarget,
+    chosen: readonly File[],
+    replaces?: { documentId: string; name: string },
+  ) {
     if (this.ended() || chosen.length === 0) return;
     const last = this.batches.find((batch) => batch.tenderId === target.tenderId);
     const going = last !== undefined && !last.files.every(isFinished);
@@ -218,6 +250,7 @@ export class UploadStore {
         // Refused here: sent again, it would be refused again.
         at: refusal === null ? { step: "waiting" } : failed(refusal, false),
         run,
+        ...(replaces === undefined ? {} : { replaces }),
       };
     });
     if (last === undefined) {
@@ -234,7 +267,7 @@ export class UploadStore {
       if (file.refusedHere) this.say(saidAtEnd(file, target.bidName)!);
     }
     void this.pump();
-  };
+  }
 
   // One file sent again. On a bid whose files have all ended it is a run of
   // its own; while the bid's files go, it joins them.
@@ -317,20 +350,26 @@ export class UploadStore {
 
   private async sendOne(tenderId: string, id: string): Promise<void> {
     const file = this.files.get(id)!;
-    this.say(saidAtStart(file.name, this.find(id)!.batch.bidName));
+    const found = this.find(id)!;
+    const replaces = found.file.replaces;
+    this.say(saidAtStart(file.name, found.batch.bidName));
     let waitedOnce = false;
     for (;;) {
       this.put(id, { step: "sending", sent: 0, total: file.size });
       // A 401's second send starts again from the first byte.
       let allSent = false;
       try {
-        const { existed } = await this.parts.send(tenderId, file, {
+        const sending: FileSending = {
           signal: this.stop.signal,
           onSent: (sent, total) => {
             allSent = sent >= total;
             this.put(id, allSent ? { step: "checking" } : { step: "sending", sent, total });
           },
-        });
+        };
+        const { existed } =
+          replaces === undefined
+            ? await this.parts.send(tenderId, file, sending)
+            : await this.parts.replace(replaces.documentId, file, sending);
         return this.end(id, { step: existed ? "already" : "added" });
       } catch (err) {
         // The session ended (sign out, somebody else, a refresh refused) or the
@@ -353,10 +392,19 @@ export class UploadStore {
           continue;
         }
         if (err instanceof ApiError && err.status < 500) {
-          return this.end(id, failed(notAddedFor(err.status), canChange(err.status)));
+          if (replaces === undefined) {
+            return this.end(id, failed(notAddedFor(err.status), canChange(err.status)));
+          }
+          // A replacement's refusals have the api's own code, and some of
+          // them pass with time.
+          const code = apiErrorCode(err);
+          const again = canChange(err.status) || (code !== null && REPLACE_LATER.has(code));
+          return this.end(id, failed(notReplacedFor(err.status, code), again));
         }
         if (err instanceof ApiError) {
-          return this.settle(tenderId, id, file, notAddedFor(err.status));
+          const ifNot =
+            replaces === undefined ? notAddedFor(err.status) : notReplacedFor(err.status, null);
+          return this.settle(tenderId, id, file, ifNot);
         }
         // No answer. Before the last byte, the api cannot have it: nginx passes
         // nothing on until the whole body is in.

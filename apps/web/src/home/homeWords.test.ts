@@ -12,7 +12,9 @@ import {
   bidsLine,
   reviewButton,
   reviewSentence,
+  reviewThe,
   rowWords,
+  tallyOf,
   waitingOn,
   whoCanDecide,
   whoStartsRuns,
@@ -149,12 +151,38 @@ describe("the review card's words", () => {
     expect(reviewSentence(gate)).toBe(
       "When this review opened, 30 of 34 requirements were met and 4 needed your judgement.",
     );
-    expect(reviewButton(gate)).toBe("Review the 4");
+    // A count up to nine is a word, as in Home's title and on the Bid page.
+    expect(reviewButton(gate)).toBe("Review the four");
     expect(complianceTally(gate)).toEqual([
       { label: "met", count: 30, tone: "amber" },
       { label: "partly met", count: 3, tone: "slate" },
       { label: "not met", count: 1, tone: "alarm" },
     ]);
+  });
+
+  it("says the answer when one is left, a word up to nine, then a figure", () => {
+    expect(reviewThe(1)).toBe("Review the answer");
+    expect(reviewThe(2)).toBe("Review the two");
+    expect(reviewThe(9)).toBe("Review the nine");
+    expect(reviewThe(10)).toBe("Review the 10");
+    const one = complianceGate({ fully_compliant: 33, non_compliant: 1 });
+    expect(reviewButton(one)).toBe("Review the answer");
+    // Every answer met: there is no count to put on the button.
+    expect(reviewButton(complianceGate({ fully_compliant: 34 }))).toBe("Open the review");
+  });
+
+  it("makes the same tally from any count by status, in the status map's order", () => {
+    // The Bid page gives it the live counts, not a card's snapshot.
+    expect(
+      tallyOf({ not_reviewed: 2, non_compliant: 1, fully_compliant: 30, partially_compliant: 0 }),
+    ).toEqual([
+      { label: "met", count: 30, tone: "amber" },
+      { label: "not met", count: 1, tone: "alarm" },
+      { label: "not reviewed", count: 2, tone: "neutral" },
+    ]);
+    expect(tallyOf({})).toEqual([]);
+    // A status the map does not know is left out, not drawn without a colour.
+    expect(tallyOf({ something_new: 3 })).toEqual([]);
   });
 
   it("has no tally and no count on a compliance review opened before the counts by status", () => {
@@ -196,7 +224,7 @@ describe("rowWords: the pill and the line", () => {
   it("says Approved with who signed it off, and when", () => {
     const signed = bid({
       run: run({ status: "completed" }),
-      phase: { number: 3, label: "Signed off" },
+      phase: { number: 3, label: "Submission" },
       outcome: outcome("signed_off", {
         decided_by_name: "Meera Iyer",
         decided_at: "2026-12-09T06:00:00Z",

@@ -4,7 +4,7 @@ import { Pill } from "../components/ui/Pill";
 import { UploadBar } from "../uploads/UploadBar";
 import { useUploads } from "../uploads/uploadsContext";
 import type { Batch, UploadFile } from "../uploads/uploadStore";
-import { batchShare, lineWords } from "../uploads/uploadWords";
+import { batchShare, failedPill, lineWords } from "../uploads/uploadWords";
 import "./UploadLine.css";
 
 // The files this tab is adding, under the header on every page (DESIGN.md,
@@ -99,7 +99,7 @@ function NotAdded({ batch, file, onRetry, onDismiss }: NotAddedProps) {
   return (
     <div ref={line} className="upload-line__failed">
       <p id={words} className="upload-line__what">
-        <Pill tone="alarm">Not added</Pill> {file.name} · {batch.bidName}
+        <Pill tone="alarm">{failedPill(file)}</Pill> {file.name} · {batch.bidName}
         {file.at.step === "failed" && <span className="upload-line__why">{file.at.reason}</span>}
       </p>
       <div className="upload-line__actions">

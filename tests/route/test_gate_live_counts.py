@@ -62,6 +62,7 @@ async def _open_gate(tender_id: uuid.UUID, gate_type: str) -> tuple[uuid.UUID, u
     the same function its node uses. Returns (run id, gate id)."""
     summarise = {
         "requirement_review": gate_summary_service.requirement_review_summary,
+        "compliance_review": gate_summary_service.compliance_review_summary,
         "resource_selection": gate_summary_service.resource_selection_summary,
         "finding_resolution": gate_summary_service.finding_resolution_summary,
     }[gate_type]
@@ -346,3 +347,77 @@ async def test_a_pending_resource_gate_counts_a_selection_archived_after_it_open
 
     assert body["summary"]["archived_selected_count"] == 0
     assert body["live_summary"]["archived_selected_count"] == 1
+
+
+async def _answer_not_met(tender_id: uuid.UUID) -> uuid.UUID:
+    """One mandatory requirement with a "not met" answer nobody has approved."""
+    requirement_id = await _mandatory_requirement(tender_id)
+    async with UnitOfWork() as uow:
+        entry = await uow.compliance.create_compliance_entry(
+            requirement_id=requirement_id, status="non_compliant"
+        )
+        await uow.commit()
+        return entry.id
+
+
+async def test_a_pending_compliance_gate_serves_what_still_needs_judgement_live(
+    client: TestClient, register_actor
+):
+    """The bid's page says "one answer needs you" from needs_judgement_count.
+    Approving an answer leaves its status as it was, so the live count is the
+    only one that goes down; the snapshot keeps what the review opened with."""
+    headers, _, org_id = register_actor()
+    tender_id = _tender(client, headers, org_id)
+    entry_id = await _answer_not_met(tender_id)
+    run_id, gate_id = await _open_gate(tender_id, "compliance_review")
+
+    # A person approves the answer as it stands, after the review opened.
+    async with UnitOfWork() as uow:
+        entry = await uow.compliance.get_compliance_entry(entry_id)
+        assert entry is not None
+        entry.human_approved = True
+        await uow.commit()
+
+    one = client.get(f"/gates/{gate_id}", headers=headers)
+    listed = client.get(f"/workflow-runs/{run_id}/gates", headers=headers)
+
+    assert one.status_code == 200, one.text
+    assert listed.status_code == 200, listed.text
+    for body in (one.json(), listed.json()[0]):
+        assert body["summary"]["needs_judgement_count"] == 1
+        assert body["live_summary"]["needs_judgement_count"] == 0
+        # The status did not move: the reason the count exists.
+        assert body["summary"]["status_counts"]["non_compliant"] == 1
+        assert body["live_summary"]["status_counts"]["non_compliant"] == 1
+
+
+async def test_a_compliance_gate_opened_before_the_count_shows_none_for_it(
+    client: TestClient, register_actor
+):
+    """A review whose snapshot was stored before needs_judgement_count has
+    null for it, and its live counts, computed now, have the number."""
+    headers, _, org_id = register_actor()
+    tender_id = _tender(client, headers, org_id)
+    await _answer_not_met(tender_id)
+    old_summary = {"compliance_entry_count": 1, "pending_count": 1, "high_risk_count": 1}
+    async with UnitOfWork() as uow:
+        run = await uow.workflow.create_run(
+            tender_id=tender_id, prompt_bundle_version="test", model_config={}
+        )
+        gate_id = uuid.uuid4()
+        await uow.gates.create(
+            gate_id=gate_id,
+            tender_id=tender_id,
+            workflow_run_id=run.id,
+            gate_key="compliance_review:plan-0",
+            gate_type="compliance_review",
+            request_payload=build_gate_payload(
+                gate_id, "compliance_review", run.id, targets=[], summary=old_summary
+            ),
+        )
+        await uow.commit()
+
+    body = client.get(f"/gates/{gate_id}", headers=headers).json()
+
+    assert body["summary"]["needs_judgement_count"] is None
+    assert body["live_summary"]["needs_judgement_count"] == 1

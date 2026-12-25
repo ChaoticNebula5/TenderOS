@@ -32,11 +32,15 @@ interface DropZoneProps {
   // other than send the files at once: New bid holds them until its bid is
   // created, and says so here. Not shown while files are dragged.
   note?: string;
+  // The zone's first line, for a page whose own button already opens the file
+  // chooser (the Bid page: "Or drop them here"). The zone then has no "browse"
+  // and no button of its own, so the page keeps one way to choose.
+  beside?: string;
 }
 
 const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes("Files");
 
-export function DropZone({ bidName, onFiles, note }: DropZoneProps) {
+export function DropZone({ bidName, onFiles, note, beside }: DropZoneProps) {
   const drag = useUploads()?.drag ?? null;
   const input = useRef<HTMLInputElement>(null);
   const choose = () => input.current?.click();
@@ -62,6 +66,11 @@ export function DropZone({ bidName, onFiles, note }: DropZoneProps) {
         <>
           <p className="drop-zone__first">{dropTo(bidName)}</p>
           {drag.count !== null && <p className="drop-zone__second">{draggedCount(drag.count)}</p>}
+        </>
+      ) : beside !== undefined ? (
+        <>
+          <p className="drop-zone__first drop-zone__by-pointer">{beside}</p>
+          <p className="drop-zone__second">{FORMATS}</p>
         </>
       ) : (
         <>

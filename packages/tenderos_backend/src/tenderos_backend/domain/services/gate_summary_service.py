@@ -32,6 +32,8 @@ from tenderos_backend.db.unit_of_work import UnitOfWork
 # that most need a human's eyes before the tender proceeds (moved here from
 # compliance_gate_node with its count, plan item 73).
 _HIGH_RISK_COMPLIANCE = ("evidence_unavailable", "non_compliant")
+# The one status that needs no person's judgement.
+_MET = "fully_compliant"
 # The finding gate counts open findings of these severities.
 FINDING_GATE_SEVERITIES = ("critical", "major")
 
@@ -66,7 +68,13 @@ async def compliance_review_summary(uow: UnitOfWork, tender_id: uuid.UUID) -> di
     """`status_counts` (PR 51): every entry by status, each status present
     with 0 when none has it, for the tally Home and the review show ("34
     met, 2 partly met, 1 no evidence, 1 clarification needed"). A snapshot
-    taken before PR 51 has none, and the tally is not shown."""
+    taken before PR 51 has none, and the tally is not shown.
+
+    `needs_judgement_count`: the entries that are not met and not approved,
+    which is what "four answers need you" on the bid's page counts. The
+    statuses cannot say it: approving an answer leaves its status as it was,
+    so a count made from them never goes down while a person works through
+    the review. A snapshot taken before this key existed has none."""
     entries = await uow.compliance.list_compliance_entries_for_tender(tender_id)
     pending = [e for e in entries if not e.human_approved]
     status_counts = dict.fromkeys(COMPLIANCE_ENTRY_STATUSES, 0)
@@ -77,6 +85,7 @@ async def compliance_review_summary(uow: UnitOfWork, tender_id: uuid.UUID) -> di
         "pending_count": len(pending),
         "high_risk_count": len([e for e in pending if e.status in _HIGH_RISK_COMPLIANCE]),
         "status_counts": status_counts,
+        "needs_judgement_count": len([e for e in pending if e.status != _MET]),
     }
 
 

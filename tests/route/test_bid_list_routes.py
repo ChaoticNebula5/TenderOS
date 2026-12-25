@@ -259,7 +259,7 @@ async def test_the_final_review_is_served_as_counts_without_its_blockers(
 
     item = _item(client, org_id, headers, tender_id)
 
-    assert item["phase"] == {"number": 3, "label": "Signed off"}
+    assert item["phase"] == {"number": 3, "label": "Submission"}
     assert item["open_gate"]["summary"] == {"ready": False, "blocker_count": 2, "counts": counts}
 
 

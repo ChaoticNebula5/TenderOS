@@ -8,14 +8,16 @@ import type { GateResponse, GateType, WorkflowRunResponse } from "../api/client"
 import { AppRoutes } from "../App";
 import { AuthContext } from "../auth/authContextValue";
 import { membership, person } from "../auth/testPeople";
+import { bid, run } from "../home/testBids";
 import { GATE_SCREENS, gateScreenPath } from "./gateScreens";
 
 // Plan item 73: no gate can pause a run without a screen. For every entry
 // in the registry, the REAL route table (AppRoutes) is rendered at the
 // entry's path with the tender's latest run waiting at a pending gate of
 // that type, and the screen must show the entry's heading followed by the
-// gate panel's <section> with its Approve button: the shape
-// full-flow.spec.ts's gatePanel() finds. A registry entry pointing at a
+// gate panel's <section> with its Approve button: the shape the end-to-end
+// run's gatePanel() finds. The spend cap is decided on the Bid page, which
+// must then offer "Approve and carry on". A registry entry pointing at a
 // screen that shows no panel for its gate type fails here; a gate type
 // with no entry fails tsc (the registry is a Record over the union); and a
 // gate type the backend opens with no entry fails
@@ -42,6 +44,8 @@ vi.mock("../api/client", async (importOriginal) => {
     listRedteamFindings: vi.fn(),
     getReadiness: vi.fn(),
     getActiveOperation: vi.fn(),
+    listRolePermissions: vi.fn().mockResolvedValue([]),
+    listReanalysisClaims: vi.fn().mockResolvedValue({ claims: [], next_cursor: null }),
   };
 });
 
@@ -163,30 +167,76 @@ function renderAt(path: string) {
   );
 }
 
+// The reviews with a screen of their own. The spend cap has none: it is
+// decided on the Bid page, and has its own case below.
+const OWN_SCREENS = (
+  Object.entries(GATE_SCREENS) as [GateType, (typeof GATE_SCREENS)[GateType]][]
+).flatMap(([type, entry]) =>
+  entry.heading === undefined ? [] : [[type, entry.heading, entry.label] as const],
+);
+
 describe("every gate type has a screen that shows its panel", () => {
-  it.each(Object.entries(GATE_SCREENS) as [GateType, (typeof GATE_SCREENS)[GateType]][])(
-    "%s",
-    async (gateType, entry) => {
-      mocked.listGates.mockResolvedValue([pendingGate(gateType)]);
-      const path = gateScreenPath("t1", gateType);
-      const { container } = renderAt(path);
+  it("leaves only the spend cap to the Bid page", () => {
+    const own = OWN_SCREENS.map(([type]) => type as string);
+    const onTheBidPage = Object.keys(GATE_SCREENS).filter((type) => !own.includes(type));
+    expect(onTheBidPage).toEqual(["cost_budget"]);
+    expect(GATE_SCREENS.cost_budget.path).toBe("");
+    expect(gateScreenPath("t1", "cost_budget")).toBe("/tenders/t1");
+  });
 
-      // Some screens render the heading with a "No open ... gate yet" line
-      // until the gate has loaded, so wait for the panel itself.
-      await waitFor(() => {
-        const heading = screen.getByRole("heading", { name: entry.heading });
-        expect(heading.nextElementSibling?.tagName).toBe("SECTION");
-      });
-      const heading = screen.getByRole("heading", { name: entry.heading });
-      const panel = heading.nextElementSibling as HTMLElement;
-      expect(within(panel).getByRole("button", { name: "Approve" })).toBeInTheDocument();
+  it("cost_budget: the Bid page is its screen, and offers the decision", async () => {
+    const gate = pendingGate("cost_budget");
+    mocked.listGates.mockResolvedValue([gate]);
+    mocked.getTender.mockResolvedValue(
+      bid({
+        id: "t1",
+        name: "Registry test bid",
+        documents: { total: 1, parsed: 1, failed: 0 },
+        run: run({ status: "waiting_for_human", step: "awaiting_cost_budget_review" }),
+        open_gate: {
+          gate_id: gate.gate_id,
+          gate_type: "cost_budget",
+          requested_at: gate.requested_at,
+          deciders: [],
+          can_decide: true,
+          summary: SUMMARIES.cost_budget,
+        },
+      }),
+    );
+    renderAt(gateScreenPath("t1", "cost_budget"));
 
-      // Plan item 74: the tender bar names this gate and links to its screen.
-      await waitFor(() =>
-        expect(container.querySelector(".tender-bar__run-at a")).toHaveAttribute("href", path),
-      );
-      expect(container.querySelector(".tender-bar__run-at")).toHaveTextContent(`at ${entry.label}`);
-      expect(container.querySelector(".tender-bar__name")).toHaveTextContent("Registry test bid");
-    },
-  );
+    // The decision needs the review itself, so the buttons come with the
+    // reviews read. Without them a spend cap could pause a run for good.
+    expect(await screen.findByRole("button", { name: "Approve and carry on" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop the bid" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Registry test bid" }),
+    ).toBeInTheDocument();
+    // The old page's heading and strip are not here.
+    expect(screen.queryByRole("heading", { name: "Cost budget gate" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Tender workflow" })).toBeNull();
+  });
+
+  it.each(OWN_SCREENS)("%s", async (gateType, title, label) => {
+    mocked.listGates.mockResolvedValue([pendingGate(gateType)]);
+    const path = gateScreenPath("t1", gateType);
+    const { container } = renderAt(path);
+
+    // Some screens render the heading with a "No open ... gate yet" line
+    // until the gate has loaded, so wait for the panel itself.
+    await waitFor(() => {
+      const heading = screen.getByRole("heading", { name: title });
+      expect(heading.nextElementSibling?.tagName).toBe("SECTION");
+    });
+    const heading = screen.getByRole("heading", { name: title });
+    const panel = heading.nextElementSibling as HTMLElement;
+    expect(within(panel).getByRole("button", { name: "Approve" })).toBeInTheDocument();
+
+    // Plan item 74: the tender bar names this gate and links to its screen.
+    await waitFor(() =>
+      expect(container.querySelector(".tender-bar__run-at a")).toHaveAttribute("href", path),
+    );
+    expect(container.querySelector(".tender-bar__run-at")).toHaveTextContent(`at ${label}`);
+    expect(container.querySelector(".tender-bar__name")).toHaveTextContent("Registry test bid");
+  });
 });

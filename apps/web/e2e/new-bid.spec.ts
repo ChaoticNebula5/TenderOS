@@ -41,8 +41,10 @@ type Bid = {
 };
 
 const held = (page: Page) => page.locator(".held-list").getByRole("listitem");
-const documentRows = (page: Page) => page.locator("table").first().locator("tbody tr");
-const startProcessing = (page: Page) => page.getByRole("button", { name: "Start processing" });
+// The bid's files on its own page: one line each in "What is on the bid",
+// which takes the place of this tab's uploads once they are all in.
+const fileLines = (page: Page) => page.locator(".bid-panel__files").getByRole("listitem");
+const startTheRun = (page: Page) => page.getByRole("button", { name: "Start the run" });
 
 // A new organisation's admin, on New bid by Home's own link.
 async function onNewBid(page: Page): Promise<{ organizationId: string }> {
@@ -70,10 +72,11 @@ const madeFrom = (name: string): MadeFile => ({
 // What the page tells a screen reader, in the shell's one status region.
 const said = (page: Page) => page.getByRole("status");
 
-// The bid's page, opened in place of New bid.
-async function onTheBidPage(page: Page): Promise<string> {
+// The bid's page, opened in place of New bid: its first heading is the bid's
+// name.
+async function onTheBidPage(page: Page, name: string): Promise<string> {
   await expect(page).toHaveURL(BID_PAGE);
-  await expect(page.getByRole("heading", { name: "Upload and processing status" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
   return page.url().split("/tenders/")[1];
 }
 
@@ -124,7 +127,7 @@ test("a bid with no files is created as it was read back, and its page opens in 
   await expect(preview.getByRole("link")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Create bid", exact: true }).click();
-  const tenderId = await onTheBidPage(page);
+  const tenderId = await onTheBidPage(page, name);
 
   const bid = await apiGet<Bid>(page, `/tenders/${tenderId}`);
   expect(bid).toMatchObject({
@@ -146,10 +149,11 @@ test("a bid with no files is created as it was read back, and its page opens in 
   ).toBeVisible();
 });
 
-test("three files are sent once the bid exists, and its page holds Start processing until they are in", async ({
+test("three files are sent once the bid exists, and its page holds Start the run until they are in and read", async ({
   page,
 }) => {
   await onNewBid(page);
+  const name = `Canal automation ${Date.now()}`;
   // In order: the create's answer, then each send as it leaves.
   const order: string[] = [];
   const runs: string[] = [];
@@ -169,29 +173,31 @@ test("three files are sent once the bid exists, and its page holds Start process
     await route.continue();
   });
 
-  await page.getByLabel("Bid name").fill(`Canal automation ${Date.now()}`);
+  await page.getByLabel("Bid name").fill(name);
   await addFiles(page, from(RFP, AMENDMENT, ANNEXURE));
   await expect(held(page)).toHaveCount(3);
   await expect(held(page).nth(0)).toContainText(RFP);
   expect(order).toEqual([]);
 
   await page.getByRole("button", { name: "Create bid and send 3 documents" }).click();
-  const tenderId = await onTheBidPage(page);
+  const tenderId = await onTheBidPage(page, name);
 
-  // On their way: said where the documents will be, and beside the button.
-  const stillGoing = /files? (is|are) still being sent to this bid\. Processing can start once/;
-  const reason = page.locator(".processing__held");
+  // On their way: the panel lists them, and the reason is beside the button.
+  await expect(page.getByRole("heading", { name: "Adding 3 documents" })).toBeVisible();
+  const stillGoing = "You can start once all three have been read.";
+  const reason = page.locator(".bid-now__held");
   await expect(reason).toHaveText(stillGoing);
-  await expect(startProcessing(page)).toHaveAccessibleDescription(stillGoing);
+  await expect(startTheRun(page)).toHaveAccessibleDescription(stillGoing);
   // A press now starts no run: it says why, and the reason stays.
-  await startProcessing(page).click();
+  await startTheRun(page).click();
   await expect(said(page)).toContainText(stillGoing);
   await expect(reason).toHaveText(stillGoing);
 
-  // Each file shows as it ends, with no reload.
-  await expect(documentRows(page)).toHaveCount(3, { timeout: 60_000 });
-  await expect(reason).toHaveCount(0);
-  await expect(startProcessing(page)).toHaveAccessibleDescription("");
+  // All three in, with no reload: the bid's own files take the panel.
+  await expect(fileLines(page)).toHaveCount(3, { timeout: 60_000 });
+  // The start is then held until TenderOS has read them, and no longer.
+  await expect(reason).toHaveCount(0, { timeout: 300_000 });
+  await expect(startTheRun(page)).toHaveAccessibleDescription("");
   expect(runs).toEqual([]);
   expect(order).toEqual([
     "the create answered 201",
@@ -211,7 +217,8 @@ test("a file refused on the page says why, is not counted on the button, and is 
     if (isSend(request)) sends.push(request.url());
   });
 
-  await page.getByLabel("Bid name").fill(`Depot energy audit ${Date.now()}`);
+  const name = `Depot energy audit ${Date.now()}`;
+  await page.getByLabel("Bid name").fill(name);
   await addFiles(page, [
     madeFrom(RFP),
     { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("not a tender") },
@@ -231,16 +238,17 @@ test("a file refused on the page says why, is not counted on the button, and is 
   );
 
   await page.getByRole("button", { name: "Create bid and send 2 documents" }).click();
-  const tenderId = await onTheBidPage(page);
-  await expect(documentRows(page)).toHaveCount(2, { timeout: 60_000 });
+  const tenderId = await onTheBidPage(page, name);
+  await expect(fileLines(page)).toHaveCount(2, { timeout: 60_000 });
   expect(sends).toHaveLength(2);
   expect(await documentNames(page, tenderId)).toEqual([AMENDMENT, RFP]);
 });
 
-test("a file that fails on its way is named beside Start processing, and does not hold it", async ({
+test("a file that fails on its way is named beside Start the run, and does not hold it", async ({
   page,
 }) => {
   await onNewBid(page);
+  const name = `Harbour crane telemetry ${Date.now()}`;
   // The api would take this file: here its send is answered as one it would not.
   await page.route(SEND, async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
@@ -252,16 +260,18 @@ test("a file that fails on its way is named beside Start processing, and does no
     });
   });
 
-  await page.getByLabel("Bid name").fill(`Harbour crane telemetry ${Date.now()}`);
+  await page.getByLabel("Bid name").fill(name);
   await addFiles(page, from(RFP, SHEET, ANNEXURE));
   await page.getByRole("button", { name: "Create bid and send 3 documents" }).click();
-  const tenderId = await onTheBidPage(page);
+  const tenderId = await onTheBidPage(page, name);
 
-  await expect(documentRows(page)).toHaveCount(2, { timeout: 60_000 });
+  await expect(fileLines(page)).toHaveCount(2, { timeout: 60_000 });
   const notAdded = `${SHEET} was not added to this bid. A run started now will not read it.`;
-  // Nothing is still going, so nothing holds the button: it says only this.
-  await expect(page.locator(".processing__held")).toHaveText([notAdded]);
-  await expect(startProcessing(page)).toHaveAccessibleDescription(notAdded);
+  await expect(page.locator("#bid-now-not-added")).toHaveText(notAdded);
+  // Once the two that arrived are read, nothing holds the button: it says
+  // only this.
+  await expect(page.locator(".bid-now__held")).toHaveCount(0, { timeout: 300_000 });
+  await expect(startTheRun(page)).toHaveAccessibleDescription(notAdded);
   await expect(page.getByRole("region", { name: "Files you are adding" })).toContainText(
     `Not added ${SHEET}`,
   );
@@ -319,8 +329,8 @@ test("while the bid is being created: a file removed is not sent, one added is, 
   }
 
   letGo();
-  const tenderId = await onTheBidPage(page);
-  await expect(documentRows(page)).toHaveCount(2, { timeout: 60_000 });
+  const tenderId = await onTheBidPage(page, name);
+  await expect(fileLines(page)).toHaveCount(2, { timeout: 60_000 });
   expect(await documentNames(page, tenderId)).toEqual([AMENDMENT, ANNEXURE].sort());
   expect(await apiGet<Bid>(page, `/tenders/${tenderId}`)).toMatchObject({ name });
 });
@@ -406,7 +416,7 @@ test("no answer, then a second try: one bid, not two, and nothing typed is lost"
   expect(await bidsCalled(page, organizationId, name)).toHaveLength(1);
 
   await create.click();
-  const tenderId = await onTheBidPage(page);
+  const tenderId = await onTheBidPage(page, name);
 
   // The same key both times, so the api answered with the first bid.
   expect(keys).toHaveLength(2);
@@ -415,7 +425,7 @@ test("no answer, then a second try: one bid, not two, and nothing typed is lost"
   const made = await bidsCalled(page, organizationId, name);
   expect(made.map((bid) => bid.id)).toEqual([tenderId]);
   // And the file went to that bid.
-  await expect(documentRows(page)).toHaveCount(1, { timeout: 60_000 });
+  await expect(fileLines(page)).toHaveCount(1, { timeout: 60_000 });
   expect(await documentNames(page, tenderId)).toEqual([RFP]);
 });
 
@@ -444,7 +454,7 @@ test("a try after something typed has changed carries a new key", async ({ page 
 
   await page.getByLabel("Client").fill("Education Department");
   await page.getByRole("button", { name: "Create bid", exact: true }).click();
-  const tenderId = await onTheBidPage(page);
+  const tenderId = await onTheBidPage(page, name);
 
   expect(keys).toHaveLength(2);
   expect(keys[0]).toBeTruthy();
@@ -457,9 +467,6 @@ test("a try after something typed has changed carries a new key", async ({ page 
 });
 
 test.describe("by keyboard alone", () => {
-  // A date field takes its parts in the order of the browser's language.
-  test.use({ locale: "en-IN" });
-
   // Presses a key until focus is on the control with this role and name.
   async function keyTo(page: Page, stop: string, key = "Tab"): Promise<void> {
     for (let presses = 0; presses < 40; presses += 1) {
@@ -523,8 +530,8 @@ test.describe("by keyboard alone", () => {
     await keyTo(page, 'button "Create bid and send 1 document"');
     await page.keyboard.press("Enter");
 
-    const tenderId = await onTheBidPage(page);
-    await expect(documentRows(page)).toHaveCount(1, { timeout: 60_000 });
+    const tenderId = await onTheBidPage(page, name);
+    await expect(fileLines(page)).toHaveCount(1, { timeout: 60_000 });
     const bid = await apiGet<Bid>(page, `/tenders/${tenderId}`);
     expect(bid).toMatchObject({ name, estimated_value: "5000000.00", due_time_set: false });
   });

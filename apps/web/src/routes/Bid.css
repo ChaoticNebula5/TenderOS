@@ -1,0 +1,643 @@
+/* The Bid page (routes/Bid.tsx; DESIGN.md, "Bid page"): which bid and how long
+   is left, whose move it is, what that rests on, the bid from start to
+   finish, and two links. One column of parts, each a row that wraps, so the
+   page has no breakpoints of its own. Colours and type come from tokens only;
+   nothing here moves. */
+
+.bid {
+  display: flex;
+  flex-direction: column;
+  gap: 44px;
+}
+
+.bid h1,
+.bid h2,
+.bid h3,
+.bid p,
+.bid dl,
+.bid dd,
+.bid ol,
+.bid ul {
+  margin: 0;
+}
+
+.bid ol,
+.bid ul {
+  padding: 0;
+  list-style: none;
+}
+
+/* ------------------------------------------------ which bid, how long is left */
+
+.bid-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px 40px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.bid-head__which {
+  display: flex;
+  flex: 1 1 420px;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+/* The page's name, small: it does not change, and the large line under it is
+   what the page has to say (DESIGN.md, Title steps). A long name, or one with
+   no spaces, wraps anywhere and never pushes the page wide. */
+.bid .bid-head__name {
+  font-size: var(--text-section);
+  line-height: 1.3;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.bid-head__meta {
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.bid-head__when {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* The days left, in the serif at the page-title step. */
+.bid-head__days {
+  font-family: var(--font-serif);
+  font-size: var(--text-page-title);
+  font-weight: var(--weight-title);
+  line-height: 1.1;
+  font-variant-numeric: lining-nums;
+  color: var(--ink);
+}
+
+.bid-head__days--alarm {
+  color: var(--alarm);
+}
+
+/* "Deadline passed" and "No deadline set": words, not a figure, so they are
+   set at the name's size. Passed is in ink, the bid's own top line; never in
+   alarm. */
+.bid-head__days--passed,
+.bid-head__days--none {
+  font-size: var(--text-section);
+  line-height: 1.3;
+}
+
+.bid-head__days--none {
+  color: var(--ink-2);
+}
+
+.bid-head__due {
+  color: var(--ink-2);
+}
+
+/* ------------------------------------------------ whose move it is */
+
+.bid-now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 36px 56px;
+}
+
+.bid-now__say {
+  display: flex;
+  flex: 1.25 1 440px;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+/* The large line: an h2 larger than the page's h1, on this page only. It is
+   focused when a button the person pressed goes away, and needs no ring. */
+.bid .bid-now__line {
+  font-size: var(--text-home-title);
+  line-height: 1.18;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.bid-now__line:focus {
+  outline: none;
+}
+
+/* The band on what needs this person (DESIGN.md, Emphasis): as Home's, flush
+   left where it starts a line. */
+.bid-now__marked {
+  margin: 0 -0.06em 0 0;
+  padding: 0 0.14em 0 0;
+  border-radius: var(--radius-sm);
+  background: var(--cited);
+  color: inherit;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.bid-now__sentence {
+  max-width: 56ch;
+  color: var(--ink-2);
+  font-size: var(--text-subsection);
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.bid-now__sentence b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.bid-now__sentence .pill {
+  margin-right: var(--space-2);
+  vertical-align: 2px;
+}
+
+.bid-now__measure {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 520px;
+}
+
+.bid-now__progress-words {
+  color: var(--ink-2);
+  font-size: var(--text-subsection);
+  line-height: 1.5;
+}
+
+.bid-now__progress-words b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.bid-now__bar {
+  display: block;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+}
+
+.bid-now__bar-all {
+  fill: var(--rule);
+}
+
+.bid-now__bar-done {
+  fill: var(--amber-fill);
+}
+
+.bid-now__check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  color: var(--ink-2);
+}
+
+.bid-now__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 14px;
+  margin-top: 6px;
+}
+
+.bid-now__buttons .btn {
+  white-space: nowrap;
+}
+
+/* Why the start does nothing yet, beside it. */
+.bid-now__held {
+  flex: 1 1 220px;
+  min-width: 0;
+  color: var(--ink-2);
+}
+
+.bid-now__under {
+  color: var(--ink-2);
+}
+
+.bid-now__cancel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 18px;
+  color: var(--ink-2);
+}
+
+.bid-now__cancel .btn {
+  padding-inline: 0;
+}
+
+.bid-now__trouble {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+/* ------------------------------------------------ what that rests on */
+
+.bid-panel {
+  display: flex;
+  flex: 1 1 340px;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.bid-panel__note {
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.bid-panel__files {
+  border-top: 1px solid var(--rule);
+}
+
+.bid-panel__file {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 0 12px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.bid-panel__file-name {
+  overflow: hidden;
+  min-width: 0;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bid-panel__file-status {
+  flex: none;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.bid-panel__file-status--ink {
+  color: var(--ink);
+}
+
+.bid-panel__file-status--alarm {
+  color: var(--alarm);
+}
+
+.bid-panel__rows {
+  border-top: 1px solid var(--rule);
+}
+
+.bid-panel__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.bid-panel__row dt {
+  color: var(--ink-2);
+}
+
+.bid-panel__row dd {
+  min-width: 0;
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/* The drop zone here stands alone, not in a card: no space above it, and the
+   look's height. */
+.bid-panel .drop-zone {
+  flex: none;
+  min-height: 210px;
+  margin-top: 0;
+}
+
+.bid-panel .drop-zone__first {
+  font-size: var(--text-subsection);
+  font-weight: 600;
+}
+
+.bid-panel .drop-zone__second {
+  color: var(--ink-2);
+  font-size: var(--text-body);
+}
+
+/* This tab's files on their way: the shared list (home/UploadList.tsx), set
+   as the panel's other rows are, so a file reads the same going in as it does
+   once it is on the bid. */
+.bid-panel .upload-list {
+  margin-top: 0;
+  border-top: 1px solid var(--rule);
+}
+
+.bid-panel .upload-list__file {
+  gap: 9px 16px;
+  padding: 13px 0 12px;
+  border-top: 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--text-body);
+}
+
+.bid-panel .upload-list__name {
+  font-weight: 500;
+}
+
+.bid-panel .upload-list__status {
+  color: var(--ink-2);
+}
+
+/* The sign-off's record, and a reviewer's note: a page on the desk, set in the
+   serif. Paper is cream in both themes, so only the paper tokens are used. */
+.bid-record {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 26px 28px 24px;
+  border-radius: var(--radius-paper);
+}
+
+.bid-record__title {
+  font-family: var(--font-serif);
+  font-size: var(--text-section);
+  line-height: 1.3;
+}
+
+.bid-record__quote {
+  font-family: var(--font-serif);
+  font-size: var(--text-quote);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.bid-record__more {
+  color: var(--paper-ink-2);
+}
+
+.bid-record__who {
+  padding-top: 12px;
+  border-top: 1px solid var(--paper-line);
+}
+
+.bid-record__who b {
+  display: block;
+  font-weight: 600;
+}
+
+.bid-record__by {
+  color: var(--paper-ink-2);
+}
+
+/* "Start with this one": the pill, then which requirement and why. */
+.bid-start__answer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+/* A finding or a blocker has no sentence of the tender's beside it: its own
+   words are the panel's news, so they are set above the body. */
+.bid-start__finding {
+  font-size: var(--text-subsection);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+/* ------------------------------------------------ the bid, start to finish */
+
+.bid-lower {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 44px 56px;
+}
+
+.bid-trail {
+  flex: 2.2 1 480px;
+  min-width: 0;
+}
+
+.bid .bid-trail__title {
+  margin-bottom: 12px;
+}
+
+.bid-trail__group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+}
+
+.bid .bid-trail__group-title {
+  flex: 0 0 118px;
+  padding-top: 15px;
+}
+
+.bid-trail__group-title--later {
+  color: var(--ink-2);
+}
+
+.bid-trail__steps {
+  flex: 999 1 330px;
+  min-width: 0;
+}
+
+.bid-trail__step {
+  position: relative;
+  display: flex;
+  gap: 16px;
+  padding: 14px 0;
+}
+
+/* The line that joins the dots: its top half is ink when the step before is
+   done, its bottom half when this one is. The first has no top half and the
+   last no bottom. */
+.bid-trail__step::before,
+.bid-trail__step::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  width: 2px;
+  background: var(--rule);
+}
+
+.bid-trail__step::before {
+  top: 0;
+  height: 26px;
+}
+
+.bid-trail__step::after {
+  top: 26px;
+  bottom: 0;
+}
+
+.bid-trail__step--after-done::before,
+.bid-trail__step--done::after {
+  background: var(--ink);
+}
+
+.bid-trail__step--first::before,
+.bid-trail__step--last::after {
+  background: transparent;
+}
+
+/* The dot repeats what the step's own words say; it is never the only sign.
+   The current step's amber is 2.31:1 on the light ground, under the 3:1 a
+   graphic needs, which is why every step also has "Done", "Now" or "Later"
+   for a screen reader and its own words in ink for the eye. */
+.bid-trail__dot {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  flex: none;
+  place-items: center;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  border: 2px solid var(--ink-3);
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--on-ink);
+}
+
+.bid-trail__dot--done {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+
+.bid-trail__dot--now {
+  border-color: var(--amber-fill);
+  background: var(--amber-fill);
+}
+
+.bid-trail__dot--alarm {
+  border-color: var(--alarm-fill);
+  background: var(--alarm-fill);
+}
+
+.bid-trail__dot svg {
+  width: 11px;
+  height: 11px;
+}
+
+.bid-trail__said {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 14px;
+  min-width: 0;
+}
+
+.bid-trail__name {
+  flex: 0 0 104px;
+  color: var(--ink-2);
+  font-size: var(--text-lead);
+  font-weight: 600;
+}
+
+/* A step's name as a link: 44px to press, without moving the line. */
+a.bid-trail__name {
+  margin: -11px 0;
+  padding: 11px 0;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 4px;
+}
+
+a.bid-trail__name:hover {
+  text-decoration-color: currentColor;
+}
+
+.bid-trail__words {
+  flex: 1 1 220px;
+  min-width: 0;
+  color: var(--ink-2);
+}
+
+.bid-trail__step--now .bid-trail__words {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.bid-trail__trouble {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 12px;
+  color: var(--ink-2);
+}
+
+/* ------------------------------------------------ the two links */
+
+.bid-links {
+  display: flex;
+  flex: 1 1 280px;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.bid-links__link {
+  display: block;
+  padding: 4px 0;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.bid-links__words {
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 4px;
+}
+
+.bid-links__link:hover .bid-links__words {
+  text-decoration-color: currentColor;
+}
+
+.bid-links__more {
+  display: block;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+/* ------------------------------------------------ loading, and not opening */
+
+.bid-wait {
+  max-width: 520px;
+}
+
+.bid-trouble {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.bid-trouble p {
+  color: var(--ink-2);
+  font-size: var(--text-subsection);
+}
+
+.bid-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}

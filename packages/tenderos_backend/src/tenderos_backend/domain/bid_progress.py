@@ -5,7 +5,7 @@ Pure functions over what the Home read and the bid read have already
 loaded, so both reads give one answer and no screen works either out for
 itself. Nothing here touches the database.
 
-- bid_phase: 1 "The tender", 2 "Our response", 3 "Signed off".
+- bid_phase: 1 "The tender", 2 "Our response", 3 "Submission".
 - run_outcome: signed off, changes requested, cancelled, stopped by a
   reviewer, or failed with a fixed reason code and a plain message. The
   message is built from the code and the step the run ended at ("Timed out
@@ -34,7 +34,9 @@ from tenderos_backend.db.models.workflow import (
 )
 
 Phase = Literal[1, 2, 3]
-PHASE_LABELS: dict[int, str] = {1: "The tender", 2: "Our response", 3: "Signed off"}
+# "Submission", not "Signed off": a bid is in phase 3 from its final check
+# on, before anybody has signed it off, and the name has to be true then too.
+PHASE_LABELS: dict[int, str] = {1: "The tender", 2: "Our response", 3: "Submission"}
 
 # The phase of each step (core/enums.py RUN_STEPS). The four steps a
 # revision pass goes through again read 3 when revision_count > 0: the bid
