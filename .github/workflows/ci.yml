@@ -362,11 +362,46 @@ jobs:
   # step 11 timelines recorded, counted from the one-time spec edit's merge
   # (runs 41617547377 to 41675559313, 2026-11-03; KNOWN_LIMITATIONS, item
   # 30). Step 11 still depends on timing, so every run keeps writing its
-  # timeline to the job summary and the e2e-logs artifact.
+  # timeline to the job summary and its shard's e2e-logs artifact.
+  #
+  # Split in two (2026-12-25), as the test job is. One job ran every browser
+  # test, one after another, and had grown to 29 min 17 s of its 40. Each shard
+  # below is its own job with its own images, stack and database, and e2e-gate
+  # after it reports for both under the check name `e2e`. This job keeps the id
+  # `e2e`: scripts/check_ci_stays_fake.py reports by job id, and its tests name
+  # this job.
+  #
+  # `screens` takes the spec files SCREENS_SPECS names and `rest` takes every
+  # test that pattern does not match, so no test can be in both or in neither,
+  # whatever the pattern says, and a new spec file runs in `rest` with nothing
+  # to add here. Playwright matches the pattern against each test's project,
+  # file name and title. On 2026-12-25 `--list` gave 182 + 109 = 291 tests, the
+  # same ones as the whole suite, none twice.
+  #
+  # The files were divided by time, not by number of tests: harness.spec.ts
+  # alone was 447 s of 1,255 s (the mean of four green runs, 2026-12-25). By
+  # those times `screens` is 621 s and `rest` 634 s. To balance them again,
+  # move a file into or out of SCREENS_SPECS. Each shard must keep a test that
+  # follows a real run, because e2e_proxy_log_check.py fails on a log with no
+  # event stream in it: here golden-path.spec.ts, and in `rest` six others.
+  #
+  # The limit stays at 40 minutes until the shards have run a few times; then
+  # the rule at the top of this file applies.
   e2e:
+    name: e2e (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    strategy:
+      # Both shards run to their end, so one failure does not hide another.
+      fail-fast: false
+      matrix:
+        include:
+          - shard: screens
+            pick: --grep
+          - shard: rest
+            pick: --grep-invert
     env:
+      SCREENS_SPECS: '\s(golden-path|harness|harness-proofs)\.spec\.ts\s'
       COMPOSE_PROJECT_NAME: tenderos
       # Every docker compose command in this job uses all four files. A
       # partial file list starts the stack with the wrong settings and still
@@ -420,6 +455,10 @@ jobs:
       # lockfile change (every Dependabot uv PR) invalidates the dependency
       # layer and everything after it, so those runs pay close to a cold
       # build.
+      #
+      # Both shards build the same commit and read the cache; only `rest`
+      # writes it. Two writers would upload the same layers twice, to the same
+      # scope at the same time.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the api image (api, migrate)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -430,7 +469,7 @@ jobs:
           load: true
           provenance: false
           cache-from: type=gha,scope=e2e-api
-          cache-to: type=gha,scope=e2e-api,mode=max
+          cache-to: ${{ matrix.shard == 'rest' && 'type=gha,scope=e2e-api,mode=max' || '' }}
       - name: Disk after the api build
         run: df -h /
       - name: Build the worker image (the four workers and outbox_dispatcher)
@@ -442,7 +481,7 @@ jobs:
           load: true
           provenance: false
           cache-from: type=gha,scope=e2e-worker
-          cache-to: type=gha,scope=e2e-worker,mode=max
+          cache-to: ${{ matrix.shard == 'rest' && 'type=gha,scope=e2e-worker,mode=max' || '' }}
       - name: Disk after the worker build
         run: df -h /
       - name: Build the web image
@@ -454,15 +493,16 @@ jobs:
           load: true
           provenance: false
           cache-from: type=gha,scope=e2e-web
-          cache-to: type=gha,scope=e2e-web,mode=max
+          cache-to: ${{ matrix.shard == 'rest' && 'type=gha,scope=e2e-web,mode=max' || '' }}
       - name: Disk after the web build
         run: |
           df -h /
           docker image ls 'tenderos-ci/*'
-      # Each build has already written its layers to the GitHub Actions
-      # cache (cache-to) and loaded its image into Docker, so the builder's
-      # own store is a second copy of the same layers. Dropping it is the
-      # biggest single saving; the next run reads the layers from the cache.
+      # Each build has already loaded its image into Docker and, in `rest`,
+      # written its layers to the GitHub Actions cache (cache-to), so the
+      # builder's own store is a second copy of the same layers. Dropping it
+      # is the biggest single saving; the next run reads the layers from the
+      # cache.
       - name: Drop the builder's copy of the layers
         run: |
           docker buildx du | tail -n 2
@@ -504,9 +544,11 @@ jobs:
           npx playwright install --with-deps chromium
           df -h /
         working-directory: apps/web
-      - name: Run the golden-path E2E
+      - name: Run this shard's browser tests
         id: playwright
-        run: npx playwright test
+        env:
+          PICK: ${{ matrix.pick }}
+        run: npx playwright test "$PICK" "$SCREENS_SPECS"
         working-directory: apps/web
       - name: Save the stack's logs
         if: always()
@@ -520,8 +562,10 @@ jobs:
           docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q' < scripts/e2e_outbox_export.sql > e2e-logs/outbox.tsv || true
       # $HOST_PYTHON, not `uv run`: inside the project, `uv run` would sync
       # the whole workspace (torch included) first.
+      # Only in the shard golden-path.spec.ts runs in. In the other one the
+      # script would take another test's approval for step 11's and report it.
       - name: Step 11 timeline
-        if: always()
+        if: always() && matrix.shard == 'screens'
         run: |
           "$HOST_PYTHON" scripts/e2e_step11_timeline.py e2e-logs/compose.log --outbox e2e-logs/outbox.tsv --json e2e-logs/step11.json | tee -a "$GITHUB_STEP_SUMMARY"
       # Plan item 27: the web container's nginx proxies the SSE streams, whose
@@ -538,6 +582,8 @@ jobs:
         run: '"$HOST_PYTHON" scripts/e2e_proxy_log_check.py e2e-logs/compose.log'
       # Masking covers the console log, not artifact files: the logs are
       # uploaded only if none of this run's generated values appears in them.
+      # Each shard names its own two artifacts: the upload refuses a name the
+      # run already has.
       - name: No generated value in the saved logs
         id: logscan
         if: always()
@@ -545,18 +591,37 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.logscan.outcome == 'success'
         with:
-          name: e2e-logs
+          name: e2e-logs-${{ matrix.shard }}
           path: e2e-logs
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: |
             apps/web/playwright-report
             apps/web/test-results
           retention-days: 14
           if-no-files-found: ignore
+
+  # The ruleset on main requires a check named exactly `e2e`. As test-gate
+  # does for `test`: the shards report as `e2e (screens)` and `e2e (rest)`,
+  # and this job, named `e2e`, passes only if both passed. if: always(),
+  # because without it a failed shard skips this job, and a required check
+  # that is skipped counts as passed.
+  e2e-gate:
+    name: e2e
+    needs: e2e
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Both e2e shards passed
+        env:
+          SHARDS: ${{ needs.e2e.result }}
+        run: |
+          echo "e2e shards: $SHARDS"
+          test "$SHARDS" = "success"
 
   # B15: secret scanning + dependency scanning. detect-secrets-hook (the
   # same command pre-commit runs locally, not `detect-secrets scan` -

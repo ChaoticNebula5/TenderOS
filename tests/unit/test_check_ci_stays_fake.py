@@ -114,6 +114,37 @@ def test_an_e2e_compose_file_without_the_fake_overlay_fails(tree):
     assert f"{_CI} job e2e: COMPOSE_FILE leaves out docker-compose.e2e-fake.yml" in _problems(tree)
 
 
+def test_an_e2e_shard_with_a_compose_file_of_its_own_fails(tree):
+    """The e2e job is a matrix. Its shards share one COMPOSE_FILE, written
+    out; one taken from the matrix could leave the fake overlay out of a
+    single shard, so it is refused even when every shard's list has it."""
+    path = tree / _CI
+    text = path.read_text(encoding="utf-8")
+    line = next(li for li in text.splitlines() if li.strip().startswith("COMPOSE_FILE: "))
+    files = line.split(": ", 1)[1]
+    text = text.replace(line, "      COMPOSE_FILE: ${{ matrix.files }}")
+    for shard in ("screens", "rest"):
+        leg = f"          - shard: {shard}\n"
+        assert text.count(leg) == 1
+        text = text.replace(leg, f"{leg}            files: {files}\n")
+    path.write_text(text, encoding="utf-8")
+    assert _problems(tree) == [
+        f"{_CI} job e2e: COMPOSE_FILE leaves out docker-compose.e2e-fake.yml"
+    ]
+
+
+def test_an_e2e_shard_with_a_provider_of_its_own_fails(tree):
+    _edit(
+        tree,
+        _CI,
+        "      COMPOSE_PROJECT_NAME: tenderos\n",
+        "      COMPOSE_PROJECT_NAME: tenderos\n      LLM_PROVIDER: ${{ matrix.provider }}\n",
+    )
+    assert _problems(tree) == [
+        f"{_CI} job e2e: LLM_PROVIDER is '${{{{ matrix.provider }}}}', not 'fake'"
+    ]
+
+
 def test_a_workflow_that_sets_a_live_provider_fails(tree):
     _edit(tree, _CI, "LLM_PROVIDER: fake", "LLM_PROVIDER: gemini")
     assert f"{_CI} job test: LLM_PROVIDER is 'gemini', not 'fake'" in _problems(tree)
