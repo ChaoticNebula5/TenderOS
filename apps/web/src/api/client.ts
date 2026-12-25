@@ -1867,6 +1867,10 @@ interface GateResponseBase {
   targets: GateTargetRef[];
   allowed_decisions: string[];
   decision_payload: Record<string, unknown> | null;
+  // "pricing": the decision has a note this caller may not read, and the
+  // payload's notes is null (gates/privateNote.ts has the words). Null with
+  // no note, and when the note is there. Optional, as the fields below.
+  note_restricted_to?: "pricing" | null;
   decided_by: string | null;
   // PR 49 (decision 0145). Optional: a decision's replay answers with the
   // body stored when it was decided, which before PR 49 had none of these.
@@ -3512,10 +3516,12 @@ export interface GraphContradictionRow {
 export interface GraphTraceResponse {
   n: Record<string, unknown> | null;
   node_labels: string[];
+  // Empty for a node with none. An api from before that was so answers one row
+  // with nothing in it, so a reader checks for the neighbour.
   neighbors: {
-    relationship: string;
-    neighbor: Record<string, unknown>;
-    neighbor_labels: string[];
+    relationship: string | null;
+    neighbor: Record<string, unknown> | null;
+    neighbor_labels: string[] | null;
   }[];
 }
 

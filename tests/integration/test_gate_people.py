@@ -244,9 +244,11 @@ async def test_a_decider_demoted_since_the_check_is_refused_and_nothing_is_writt
     gate_id = await _open_gate(tender_id)
     await _set_role(org_id, writer, Role.TALENT_REVIEWER)
 
-    with pytest.raises(gate_service.DeciderNotPermittedError):
+    with pytest.raises(gate_service.DeciderNotPermittedError) as refused:
         await gate_service.record_decision(gate_id, org_id, writer, "approve", None)
 
+    # Still a member, so the route answers that it is their role.
+    assert refused.value.is_member is True
     assert await _status(gate_id) == "pending"
     assert await _audit_after(gate_id) == []
 
@@ -259,9 +261,10 @@ async def test_a_removed_decider_is_refused_and_nothing_is_written():
     gate_id = await _open_gate(tender_id)
     await membership_service.remove_member(org_id, manager, actor_user_id=admin)
 
-    with pytest.raises(gate_service.DeciderNotPermittedError):
+    with pytest.raises(gate_service.DeciderNotPermittedError) as refused:
         await gate_service.record_decision(gate_id, org_id, manager, "approve", None)
 
+    assert refused.value.is_member is False
     assert await _status(gate_id) == "pending"
     assert await _audit_after(gate_id) == []
 

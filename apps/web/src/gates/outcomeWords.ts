@@ -1,5 +1,6 @@
 import type { GateResponse, GateType } from "../api/client";
 import { formatDate } from "../format/date";
+import { privateNote } from "./privateNote";
 import { signOffStepLabel } from "./signOffSteps";
 
 // What a decided review says for itself (components/ui/Outcome.tsx shows it):
@@ -10,7 +11,8 @@ export interface OutcomeWords {
   // One whole sentence. It is drawn in one colour, so it says the result itself.
   title: string;
   by: string | null;
-  note: { label: string; text: string } | null;
+  // No label: what is said in place of a note this person may not read.
+  note: { label: string | null; text: string } | null;
 }
 
 const FINISHED: Readonly<Record<GateType, string>> = {
@@ -53,17 +55,21 @@ export function outcomeWords(gate: GateResponse, myId: string | null): OutcomeWo
   const mine = myId !== null && gate.decided_by === myId;
   const name = gate.decided_by_name ?? null;
   const written = gate.decision_payload?.notes;
+  const withheld = privateNote(gate);
+  const noteOf = (): OutcomeWords["note"] => {
+    if (gate.status !== "changes_requested") return null;
+    if (withheld !== null) return { label: null, text: withheld };
+    if (typeof written !== "string" || written.trim() === "") return null;
+    return {
+      label: mine ? "Your note:" : name === null ? "The note:" : `${name}'s note:`,
+      text: written,
+    };
+  };
   return {
     title: titleOf(gate),
     by: mine
       ? null
       : `${name ?? "Somebody else"} ${DID[gate.status] ?? "decided this review"}${at}.`,
-    note:
-      gate.status === "changes_requested" && typeof written === "string" && written.trim() !== ""
-        ? {
-            label: mine ? "Your note:" : name === null ? "The note:" : `${name}'s note:`,
-            text: written,
-          }
-        : null,
+    note: noteOf(),
   };
 }

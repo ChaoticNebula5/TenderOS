@@ -677,7 +677,8 @@ describe("BidReader: a read that fails", () => {
   });
 
   it("says the read failed for any other refusal, and for no answer", async () => {
-    served.bid = refused(403, "FORBIDDEN");
+    // A member whose role may not: the bid is there.
+    served.bid = refused(403, "ROLE_NOT_PERMITTED");
     let reader = new BidReader("b1", parts);
     reader.start();
     await settle();

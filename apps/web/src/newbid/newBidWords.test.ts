@@ -210,7 +210,7 @@ describe("creating failed", () => {
   });
 
   it("refused for the role: none was created, and who to ask", () => {
-    expect(createFailed(new ApiError(403, envelope("FORBIDDEN")), 0)).toBe(
+    expect(createFailed(new ApiError(403, envelope("ROLE_NOT_PERMITTED")), 0)).toBe(
       "TenderOS refused this: your role here can no longer create a bid, so none was created. What you typed is still here. Ask an admin of your organisation.",
     );
   });

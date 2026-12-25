@@ -74,6 +74,14 @@ describe("an answer that says it is recorded", () => {
     expect(await settled(WITH_NOTE)).toMatchObject({ kind: "saved", noteLeftOut });
   });
 
+  // Everybody who decides a pricing review may read its note, so theirs comes
+  // back and is compared, above. This is a person whose role changed meanwhile.
+  it("does not call a note it may not read another note", async () => {
+    const decided = { ...decidedGate(PAT), note_restricted_to: "pricing" as const };
+    decideGate.mockResolvedValue(decided);
+    expect(await settled(WITH_NOTE)).toEqual({ kind: "saved", decided, noteLeftOut: false });
+  });
+
   it("does not call a decision without a note a lost note", async () => {
     decideGate.mockResolvedValue(decidedGate(PAT, "approve", "First note"));
     expect(await settled()).toMatchObject({ kind: "saved", noteLeftOut: false });
@@ -230,12 +238,12 @@ describe("a review that was already decided", () => {
 
 describe("a refusal", () => {
   it("for the role names who may decide, from the review", async () => {
-    decideGate.mockRejectedValue(refusal(403, "ORG_ACCESS_DENIED"));
+    decideGate.mockRejectedValue(refusal(403, "ROLE_NOT_PERMITTED"));
     getGate.mockResolvedValue(openGate({ deciders: [ASHA] }));
     expect(await settled()).toEqual({ kind: "not-allowed", decided: null, deciders: [ASHA] });
   });
 
-  it("for the role names nobody when the review cannot be read", async () => {
+  it("for a person removed names nobody, because the review cannot be read", async () => {
     decideGate.mockRejectedValue(refusal(403, "ORG_ACCESS_DENIED"));
     getGate.mockRejectedValue(refusal(403, "ORG_ACCESS_DENIED"));
     expect(await settled()).toEqual({ kind: "not-allowed", decided: null, deciders: [] });

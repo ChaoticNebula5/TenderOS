@@ -11,10 +11,10 @@ counts the same way (apps/web/src/signin/passwordRule.ts).
 It is for NEW passwords only. Signing in never checks it, so an account made
 before the rule keeps its password, whatever its length.
 
-The answer to a refused password must not repeat it. FastAPI's own 422 for a
-request schema does (the "input" of each error), so the route calls this and
+The answer to a refused password must not repeat it. The route calls this and
 answers in its own words (routes/auth.py), and the messages here give a
-length, never the password.
+length, never the password. The api's answer to a request that breaks its
+schema leaves out what was sent, too (tenderos_api/errors.py).
 """
 
 MIN_NEW_PASSWORD_LENGTH = 15

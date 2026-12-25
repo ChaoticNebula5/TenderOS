@@ -133,6 +133,31 @@ describe("GraphExplorer (restyle batch 5)", () => {
     expect(screen.getByText("Fresh")).toBeInTheDocument();
   });
 
+  // What the api answered for a node with no neighbours until 2026-12-25: one
+  // row with nothing in it, which took the whole page down.
+  it.each([
+    ["alone", [], "No neighbors."],
+    ["beside a whole one", trace().neighbors, "Satisfies"],
+  ])("leaves out a row with no neighbour in it, %s", async (_case, others, words) => {
+    const user = userEvent.setup();
+    const empty = { relationship: null, neighbor: null, neighbor_labels: null };
+    getGraphTrace.mockResolvedValue(trace({ neighbors: [empty, ...others] }));
+    getGraphStatus.mockResolvedValue({
+      fresh: true,
+      current_state_version: 1,
+      projected_state_version: 1,
+      last_projected_at: null,
+    });
+    getGraphContradictions.mockResolvedValue([]);
+    renderScreen();
+
+    await load(user);
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(screen.getByText("STAFF-004")).toBeInTheDocument();
+    // The heading row, and a row for each neighbour that is there.
+    expect(screen.queryAllByRole("row")).toHaveLength(others.length === 0 ? 0 : 2);
+  });
+
   it("names contradictions instead of printing their JSON", async () => {
     const user = userEvent.setup();
     getGraphTrace.mockResolvedValue(trace());

@@ -16,7 +16,7 @@ from tenderos_backend.domain.policies.rbac import ACTION_ROLES
 from tenderos_backend.domain.services import tender_service
 from tenderos_backend.orchestration.gates import action_for_gate_type
 
-from tenderos_api.errors import OrgAccessDeniedError
+from tenderos_api.errors import OrgAccessDeniedError, RoleNotPermittedError
 from tenderos_api.schemas.requirements import MergeRequirementsRequest
 from tenderos_api.sse_tickets import (
     SCOPE_OPERATION,
@@ -496,9 +496,11 @@ async def _organization_id_for_proposal_claim(claim_id: UUID) -> UUID:
 
 
 async def _check_permission(organization_id: UUID, current_user: User, action: str) -> Role:
-    """Refuses a caller with no membership in the organization, or whose
-    role is not permitted for `action`; returns the permitted role (PR 47:
-    a route that hides fields by role reads it through AuthorizedActor)."""
+    """Refuses a caller with no membership in the organization
+    (ORG_ACCESS_DENIED), and a member whose role is not permitted for
+    `action` (ROLE_NOT_PERMITTED): two refusals, because the second is not
+    told they are not a member. Returns the permitted role (PR 47: a route
+    that hides fields by role reads it through AuthorizedActor)."""
     async with UnitOfWork() as uow:
         membership = await uow.memberships.get(organization_id, current_user.id)
 
@@ -507,7 +509,7 @@ async def _check_permission(organization_id: UUID, current_user: User, action: s
 
         member_role = Role(membership.role)
         if member_role not in ACTION_ROLES[action]:
-            raise OrgAccessDeniedError()
+            raise RoleNotPermittedError()
         return member_role
 
 
@@ -618,7 +620,7 @@ def require_permission_with_org(action: str) -> Callable[..., Awaitable[Authoriz
 
 async def require_gate_decision_permission(
     request: Request, current_user: User = Depends(get_current_user)
-) -> User:
+) -> AuthorizedActor:
     """RBAC for POST /gates/{gate_id}/decision specifically.
 
     require_permission's action is a fixed string chosen at route-decoration
@@ -628,6 +630,10 @@ async def require_gate_decision_permission(
     "requirement_review"), which isn't known until the gate is fetched from
     the DB. Same membership/role check as require_permission, just with the
     action resolved dynamically instead of passed in statically.
+
+    Returns the AuthorizedActor, as require_permission_with_org does: the
+    decision's answer is a gate, and a gate is served by the caller's role
+    (redaction.hide_pricing_note).
     """
     gate_id = request.path_params.get("gate_id")
     if gate_id is None:
@@ -638,9 +644,11 @@ async def require_gate_decision_permission(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gate not found")
 
     organization_id = await _resolve_organization_id(request)
-    await _check_permission(organization_id, current_user, action_for_gate_type(gate.gate_type))
+    role = await _check_permission(
+        organization_id, current_user, action_for_gate_type(gate.gate_type)
+    )
     _bind_request_log_context(request, organization_id)
-    return current_user
+    return AuthorizedActor(user=current_user, organization_id=organization_id, role=role)
 
 
 async def require_merge_permission(

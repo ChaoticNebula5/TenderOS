@@ -113,7 +113,10 @@ def test_a_non_member_reads_no_members(client: TestClient, team, register_actor)
     response = client.get(f"/organizations/{org_id}/members", headers=outsider_headers)
 
     assert response.status_code == 403
-    assert response.json()["error"]["code"] == "ORG_ACCESS_DENIED"
+    assert response.json()["error"] == {
+        "code": "ORG_ACCESS_DENIED",
+        "message": "Not a member of this organization.",
+    }
 
 
 # --------------------------------------------- who may change or remove
@@ -131,8 +134,13 @@ def test_only_an_admin_changes_a_role_or_removes_a_member(client: TestClient, te
     )
     removed = client.delete(f"/organizations/{org_id}/members/{target}", headers=people[role][0])
 
-    assert patched.status_code == 403 and patched.json()["error"]["code"] == "ORG_ACCESS_DENIED"
-    assert removed.status_code == 403 and removed.json()["error"]["code"] == "ORG_ACCESS_DENIED"
+    for refused in (patched, removed):
+        assert refused.status_code == 403
+        # They are a member: the answer is about their role, and says so.
+        assert refused.json()["error"] == {
+            "code": "ROLE_NOT_PERMITTED",
+            "message": "Your role in this organization does not allow this.",
+        }
 
 
 @pytest.mark.asyncio

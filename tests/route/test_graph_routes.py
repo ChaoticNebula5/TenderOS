@@ -256,6 +256,42 @@ async def test_get_graph_trace_returns_a_tender_node_with_its_submission_date(
     assert body["n"]["submission_date"] == "2027-03-31"
 
 
+async def test_get_graph_trace_answers_no_neighbours_for_a_node_that_has_none(
+    client: TestClient, register_actor
+):
+    # A bid with nothing on it yet: its own node, joined to nothing. The
+    # query's OPTIONAL MATCH used to answer one neighbour with nothing in it
+    # here, and the graph page went blank on it.
+    headers, user_id, org_id = register_actor()
+    tender = client.post(
+        f"/organizations/{org_id}/tenders", json={"name": "A bid alone"}, headers=headers
+    ).json()
+    projected = client.post(
+        f"/tenders/{tender['id']}/graph/project",
+        headers={**headers, "Idempotency-Key": "project-alone"},
+    )
+    assert projected.status_code == 200, projected.text
+    params = {"node_label": "Tender", "node_id": tender["id"]}
+
+    alone = client.get(f"/tenders/{tender['id']}/graph/trace", params=params, headers=headers)
+
+    assert alone.status_code == 200, alone.text
+    assert alone.json()["n"]["id"] == tender["id"]
+    assert alone.json()["neighbors"] == []
+
+    # The same node once it has one: that neighbour, whole, and only it.
+    employee_id = await _selected_employee(org_id, tender["id"], user_id)
+    client.post(
+        f"/tenders/{tender['id']}/graph/project",
+        headers={**headers, "Idempotency-Key": "project-joined"},
+    )
+    joined = client.get(f"/tenders/{tender['id']}/graph/trace", params=params, headers=headers)
+    [neighbour] = joined.json()["neighbors"]
+    assert neighbour["relationship"] == "USED_IN"
+    assert neighbour["neighbor_labels"] == ["Employee"]
+    assert neighbour["neighbor"]["knowledge_item_id"] == employee_id
+
+
 async def test_get_graph_trace_rejects_an_unallowed_label(client: TestClient, register_actor):
     headers, _, org_id = register_actor()
     tender = client.post(

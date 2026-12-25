@@ -166,6 +166,7 @@ function PanelBody({
               {"\u201d"}
             </p>
           )}
+          {record.withheld !== null && <p className="bid-record__more">{record.withheld}</p>}
           {record.more !== null && <p className="bid-record__more">{record.more}</p>}
           {(record.name !== null || record.by !== null) && (
             <p className="bid-record__who">

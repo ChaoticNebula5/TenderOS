@@ -3,6 +3,8 @@ import { formatErrorDetail, readEnvelopeCode } from "../api/formatErrorDetail";
 import { formatDaysLeft, formatDueInFull } from "../format/date";
 import { formatInr } from "../format/inr";
 import { rupeesInWords } from "../format/inrWords";
+import { MAX_BID_NAME_LENGTH } from "./bidName";
+import type { NameProblem } from "./bidName";
 import type { BidValue } from "./bidValue";
 import type { Due } from "./draftBid";
 import type { HeldFile } from "./heldFiles";
@@ -15,7 +17,18 @@ const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` :
 
 // ------------------------------------------------------------ what stops the form
 
-export const NAME_MISSING = "Give the bid a name.";
+const TAB_OR_BREAK = "Take out the tab or line break.";
+export const NAME_REFUSED: Readonly<Record<NameProblem, string>> = {
+  missing: "Give the bid a name.",
+  "too-long": `A bid's name can be up to ${MAX_BID_NAME_LENGTH} characters.`,
+  control: TAB_OR_BREAK,
+};
+// The client may be left out, so it is never missing.
+export const CLIENT_REFUSED: Readonly<Record<NameProblem, string | null>> = {
+  missing: null,
+  "too-long": `A client's name can be up to ${MAX_BID_NAME_LENGTH} characters.`,
+  control: TAB_OR_BREAK,
+};
 export const TIME_NEEDS_A_DATE = "Add the date for this time.";
 export const TIME_NEEDS_A_DATE_OR_NONE = "Add the date for this time, or clear the time.";
 export const DATE_UNFINISHED =

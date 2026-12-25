@@ -20,7 +20,8 @@ export type MemberChange = { kind: "add"; email: string; role: string } | RowCha
 
 export type Ending =
   | "done"
-  // 403: not an admin here any more, or not a member.
+  // 403: not an admin here any more (ROLE_NOT_PERMITTED), or not a member
+  // (ORG_ACCESS_DENIED). The list read again says which.
   | "not-admin"
   // 409: no admin would be left.
   | "last-admin"

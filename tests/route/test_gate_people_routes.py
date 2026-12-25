@@ -326,7 +326,7 @@ async def test_a_refused_decision_leaves_no_key_behind_and_a_retry_decides(
     monkeypatch.setattr(tender_service, "get_tender", real_get_tender)
 
     assert refused.status_code == 403, refused.text
-    assert refused.json()["error"]["code"] == "ORG_ACCESS_DENIED"
+    assert refused.json()["error"]["code"] == "ROLE_NOT_PERMITTED"
     assert _gate(client, admin, gate_id)["status"] == "pending"
     assert await _records_for_key(key) == 0, "a refusal must not keep the key"
 
@@ -344,3 +344,38 @@ async def test_a_refused_decision_leaves_no_key_behind_and_a_retry_decides(
     replayed = _decide(client, writer, gate_id, key=key)
     assert replayed.status_code == 200
     assert replayed.json() == retried.json()
+
+
+@pytest.mark.asyncio
+async def test_a_person_removed_during_their_decision_is_told_they_are_not_a_member(
+    client: TestClient, register_actor, add_member_with_role, monkeypatch
+):
+    """The case above, with the person removed instead of demoted: the
+    refusal is about their membership, not their role."""
+    admin, _, org_id = register_actor(display_name="Zed Admin")
+    tender_id = _tender(client, admin, org_id)
+    _, gate_id = await _open_gate(tender_id)
+    writer, writer_id = _member(
+        register_actor, add_member_with_role, admin, org_id, "Pat Writer", "proposal_writer"
+    )
+    real_get_tender = tender_service.get_tender
+
+    async def removed_meanwhile(tender_id):
+        async with UnitOfWork() as uow:
+            await uow.session.execute(
+                text(
+                    "DELETE FROM organization_memberships "
+                    "WHERE organization_id = :org AND user_id = :user"
+                ),
+                {"org": org_id, "user": writer_id},
+            )
+            await uow.commit()
+        return await real_get_tender(tender_id)
+
+    with monkeypatch.context() as during:
+        during.setattr(tender_service, "get_tender", removed_meanwhile)
+        refused = _decide(client, writer, gate_id)
+
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["error"]["code"] == "ORG_ACCESS_DENIED"
+    assert _gate(client, admin, gate_id)["status"] == "pending"

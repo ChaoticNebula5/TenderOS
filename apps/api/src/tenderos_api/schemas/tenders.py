@@ -20,6 +20,7 @@ from tenderos_backend.core.bid_facts import (
     parse_due,
     parse_estimated_value,
 )
+from tenderos_backend.core.bid_name import normalize_bid_name, normalize_client_name
 from tenderos_backend.core.ist import ist_date, to_ist
 
 from tenderos_api.schemas.gates import (
@@ -43,6 +44,12 @@ TenderStatus = Literal["created", "submitted", "withdrawn", "won", "lost"]
 # these types put them on the request and tell OpenAPI (and so client.ts)
 # what a client sends.
 TenderNumber = Annotated[str, AfterValidator(normalize_tender_number)]
+
+# The bid's name and its client's (core/bid_name.py): trimmed, up to 300
+# characters, no control character. A blank client is null; a blank name is
+# refused. On requests only: a response serves an older name as it is stored.
+BidName = Annotated[str, AfterValidator(normalize_bid_name)]
+ClientName = Annotated[str | None, AfterValidator(normalize_client_name)]
 
 EstimatedValue = Annotated[
     Decimal,
@@ -82,8 +89,8 @@ class TenderCreateRequest(BaseModel):
     # removed submission_date learns it instead of losing its date silently.
     model_config = ConfigDict(extra="forbid")
 
-    name: str
-    client_name: str | None = None
+    name: BidName
+    client_name: ClientName = None
     tender_number: TenderNumber | None = None
     estimated_value: EstimatedValue | None = None
     submission_due_at: DueInput | None = None
@@ -92,13 +99,15 @@ class TenderCreateRequest(BaseModel):
 class TenderUpdateRequest(BaseModel):
     """PATCH: a field not sent is left alone. client_name, tender_number,
     estimated_value and submission_due_at sent as null are cleared (the
-    route reads model_fields_set); name and status cannot be cleared, and
-    null for them means no change."""
+    route reads model_fields_set), and so is a client_name sent blank; name
+    and status cannot be cleared, and null for them means no change. The
+    name rule is for a name that is sent: a bid stored with a longer or a
+    blank one can still have its other fields changed."""
 
     model_config = ConfigDict(extra="forbid")
 
-    name: str | None = None
-    client_name: str | None = None
+    name: BidName | None = None
+    client_name: ClientName = None
     tender_number: TenderNumber | None = None
     estimated_value: EstimatedValue | None = None
     submission_due_at: DueInput | None = None

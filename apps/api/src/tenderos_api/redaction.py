@@ -28,6 +28,13 @@ without that action gets of the text (masked or withheld). Three functions
 read it: document_read_action and may_read_document (the file route, B5b),
 and text_access, which every read that serves a chunk's text or an evidence
 excerpt is given. A kind the table does not name is readable by no role.
+
+A review's note is the reviewer's own words, and the pricing review's are
+about the prices, so hide_pricing_note leaves them out for a role without
+view_pricing, and says that it did (note_restricted_to). The same for a
+sign-off sent back to the pricing step. It is applied where a gate is
+served, never where one is stored: a decision's stored answer is whole, and
+is cut to the caller each time it is replayed.
 """
 
 from typing import Literal
@@ -51,6 +58,7 @@ from tenderos_backend.core.enums import Role
 from tenderos_backend.domain.policies.rbac import ACTION_ROLES
 from tenderos_backend.domain.services import knowledge_service
 
+from tenderos_api.schemas.gates import GateResponse
 from tenderos_api.schemas.knowledge import EmployeeResponse, KnowledgeItemResponse
 from tenderos_api.schemas.memberships import MemberResponse
 
@@ -142,6 +150,28 @@ def text_access(role: Role) -> TextAccess:
         masked=frozenset(masked),
         pricing_notes=role in ACTION_ROLES[_PRICING],
         restricted=restricted,
+    )
+
+
+def hide_pricing_note(gate: GateResponse, role: Role) -> GateResponse:
+    """The gate as this role may read it: without the note of a decision
+    about the prices (the pricing review's own, or a sign-off sent back to
+    the pricing step) unless the role holds view_pricing. Everything else in
+    the decision stays. note_restricted_to is set only when there was a note
+    to leave out."""
+    payload = gate.decision_payload
+    if payload is None or role in ACTION_ROLES[_PRICING]:
+        return gate
+    about_prices = gate.gate_type == "commercial_approval" or (
+        gate.gate_type == "final_readiness" and payload.get("send_back_to") == "pricing"
+    )
+    if not about_prices or not (payload.get("notes") or "").strip():
+        return gate
+    return gate.model_copy(
+        update={
+            "decision_payload": {**payload, "notes": None},
+            "note_restricted_to": "pricing",
+        }
     )
 
 

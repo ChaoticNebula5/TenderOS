@@ -306,7 +306,7 @@ async def test_only_the_pricing_roles_read_a_sheets_rows(
             assert "ZXLINE" in response.text
             continue
         assert response.status_code == 403, role
-        assert response.json()["error"]["code"] == "ORG_ACCESS_DENIED"
+        assert response.json()["error"]["code"] == "ROLE_NOT_PERMITTED"
         assert "ZXLINE" not in response.text and "1200" not in response.text
 
     outsider, _, _ = register_actor(email=f"{uuid.uuid4()}@example.com", org_name="Another Org")

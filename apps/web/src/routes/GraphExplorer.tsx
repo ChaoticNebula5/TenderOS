@@ -64,6 +64,18 @@ export function GraphExplorer() {
   const [history, setHistory] = useState<{ label: string; id: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // A row with no neighbour in it is left out, so one cannot blank the page.
+  const neighbors = (trace?.neighbors ?? []).flatMap((edge) =>
+    edge.neighbor && edge.neighbor_labels && edge.relationship
+      ? [
+          {
+            relationship: edge.relationship,
+            neighbor: edge.neighbor,
+            neighbor_labels: edge.neighbor_labels,
+          },
+        ]
+      : [],
+  );
 
   async function refreshStatusAndContradictions() {
     if (!tenderId) return;
@@ -229,7 +241,7 @@ export function GraphExplorer() {
           </dl>
 
           <h3 className="heading-label">Neighbors</h3>
-          {trace.neighbors.length === 0 ? (
+          {neighbors.length === 0 ? (
             <p className="graph__none">No neighbors.</p>
           ) : (
             // stickyLastColumn measured at 390px (batch 5): with Explore in
@@ -248,7 +260,7 @@ export function GraphExplorer() {
                   </tr>
                 </thead>
                 <tbody>
-                  {trace.neighbors.map((edge, i) => {
+                  {neighbors.map((edge, i) => {
                     const id = graphNodeIdFor(edge.neighbor_labels, edge.neighbor);
                     return (
                       <tr key={i}>

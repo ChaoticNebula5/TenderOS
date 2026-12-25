@@ -2,7 +2,7 @@
 sign-off route records for it, and the match rule a pack relies on.
 
 - GET /tenders/{id}/submission-pack and GET .../file are the bid manager's
-  and the admin's only, written out here by hand: 403 ORG_ACCESS_DENIED for
+  and the admin's only, written out here by hand: 403 ROLE_NOT_PERMITTED for
   every other role, before and after a build. Before the first build, GET
   answers null and the file 404 SUBMISSION_PACK_NOT_FOUND.
 - The download says only what is safe, as PR 54's file route does: its own
@@ -142,7 +142,7 @@ async def test_only_the_bid_manager_and_the_admin_read_the_pack_and_its_file(
         else:
             for response in (read, file):
                 assert response.status_code == 403, (role, response.text)
-                assert response.json()["error"]["code"] == "ORG_ACCESS_DENIED", role
+                assert response.json()["error"]["code"] == "ROLE_NOT_PERMITTED", role
 
     await _build(client, world.tender_id, world.headers["bid_manager"])
 

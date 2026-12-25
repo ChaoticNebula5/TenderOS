@@ -1286,6 +1286,16 @@ export const SCREENS: Screen[] = [
           ...bidLinks(true),
         ],
       ),
+      // The same, to a role that may not read pricing: the reviewer's note is
+      // said to be private, and the pricing step is not a link.
+      bidState(
+        "stopped-note-private",
+        async (page) => {
+          await bidWith(page, BID_PAGES.stopped, { role: "proposal_writer" });
+          await page.getByText("The reason is private to the people who decide pricing.").waitFor();
+        },
+        [...steps("Documents", "Requirements", "Compliance", "Team"), ...bidLinks(true)],
+      ),
       bidState(
         "sent-back",
         async (page) => {

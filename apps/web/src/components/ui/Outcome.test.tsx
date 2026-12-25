@@ -47,6 +47,12 @@ describe("Outcome", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("says a private note is private on its own, with no label and no space before it", () => {
+    const note = { label: null, text: "The reason is private." };
+    const { container } = render(<Outcome words={{ ...CONFIRMED, note }} />);
+    expect(container.querySelector(".outcome__note")!.innerHTML).toBe("The reason is private.");
+  });
+
   it("says once who decided when the person's own came too late, with their note", () => {
     const { container } = render(
       <Outcome words={CONFIRMED} late="Asha Rao had already approved it." unsentNote="Wait." />,

@@ -18,7 +18,7 @@ Access follows the operation's (or tender's) own organization, with the
 read action for what that kind of operation produces (PR 47, decision 0142:
 it was the action of the route that creates the kind, so a role that could
 read the proposal could not follow it being drafted); a member whose role
-may not read it gets 403 ORG_ACCESS_DENIED. A non-member is answered
+may not read it gets 403 ROLE_NOT_PERMITTED. A non-member is answered
 differently on the two kinds of path:
 - /operations/{operation_id}: 404, exactly like a missing operation, so an
   operation id alone does not reveal that another organization's operation
@@ -43,7 +43,7 @@ from tenderos_backend.domain.policies.rbac import ACTION_ROLES
 from tenderos_backend.domain.services import operation_service, tender_service
 
 from tenderos_api.dependencies import get_current_user, get_current_user_for_sse
-from tenderos_api.errors import OrgAccessDeniedError
+from tenderos_api.errors import OrgAccessDeniedError, RoleNotPermittedError
 from tenderos_api.outbox_stream import StreamViewer, open_outbox_event_stream
 from tenderos_api.schemas.operations import OperationResponse
 from tenderos_api.schemas.workflow import SSETicketResponse
@@ -91,9 +91,10 @@ OperationKind = Literal[
 
 async def _authorize(organization_id: UUID, kind: str, user: User, not_found: str | None) -> None:
     """The one organization check for every route here. A member whose role
-    may not read what this kind of operation produces gets 403. A non-member gets 404
-    with `not_found` (the same answer as a missing resource), or, when
-    `not_found` is None, 403 ORG_ACCESS_DENIED as tender-scoped routes do."""
+    may not read what this kind of operation produces gets 403
+    ROLE_NOT_PERMITTED. A non-member gets 404 with `not_found` (the same
+    answer as a missing resource), or, when `not_found` is None, 403
+    ORG_ACCESS_DENIED as tender-scoped routes do."""
     async with UnitOfWork() as uow:
         membership = await uow.memberships.get(organization_id, user.id)
     if membership is None:
@@ -101,7 +102,7 @@ async def _authorize(organization_id: UUID, kind: str, user: User, not_found: st
             raise OrgAccessDeniedError()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=not_found)
     if Role(membership.role) not in ACTION_ROLES[_KIND_ACTIONS[kind]]:
-        raise OrgAccessDeniedError()
+        raise RoleNotPermittedError()
 
 
 async def _authorized_operation(operation_id: UUID, user: User) -> AsyncOperation:

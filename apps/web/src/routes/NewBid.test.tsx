@@ -196,6 +196,35 @@ describe("New bid: the form", () => {
     expect(field("Bid name")).not.toHaveAttribute("aria-invalid");
   });
 
+  it("refuses a name and a client that are too long, sends nothing, and cuts nothing", async () => {
+    renderNewBid();
+    const long = "Port operations platform ".repeat(13).trim(); // 324 characters
+    type("Bid name", long);
+    type("Client (optional)", long);
+    // Not while it is typed.
+    expect(field("Bid name")).not.toHaveAttribute("aria-invalid");
+    fireEvent.click(button("Create bid"));
+    expect(field("Bid name")).toHaveAccessibleDescription(
+      "A bid's name can be up to 300 characters.",
+    );
+    expect(field("Bid name")).toHaveFocus();
+    expect(field("Client (optional)")).toHaveAccessibleDescription(
+      "A client's name can be up to 300 characters.",
+    );
+    expect(field("Bid name")).toHaveValue(long);
+    expect(field("Client (optional)")).toHaveValue(long);
+    // No field stops the typing or the pasting short.
+    expect(field("Bid name")).not.toHaveAttribute("maxlength");
+    expect(field("Client (optional)")).not.toHaveAttribute("maxlength");
+    expect(create).not.toHaveBeenCalled();
+
+    type("Bid name", "Port operations platform");
+    expect(field("Bid name")).not.toHaveAttribute("aria-invalid");
+    type("Client (optional)", "Kaveri Port Trust");
+    fireEvent.click(button("Create bid"));
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  });
+
   it("does not say a field is wrong before the form is sent or the field is left", () => {
     renderNewBid();
     type(VALUE, "38,4 crore");

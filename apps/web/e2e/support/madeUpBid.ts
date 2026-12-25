@@ -631,7 +631,8 @@ type Me = {
   memberships: { organization_id: string; role: Role; actions: string[] }[];
 };
 
-type Seen = { me: { id: string }; organisation: string; today: Date };
+// readsPrices: the role shown may read pricing, from the api's own table.
+type Seen = { me: { id: string }; organisation: string; today: Date; readsPrices: boolean };
 
 const personId = (person: Person, seen: Seen) =>
   person.me ? seen.me.id : `made-up-${person.name.toLowerCase().replaceAll(" ", "-")}`;
@@ -644,7 +645,10 @@ function gateOf(review: MadeUpReview, n: number, seen: Seen) {
     role: one.role ?? "approver",
   }));
   const [sinceDays, sinceTime] = review.since ?? [review.when?.[0] ?? 0, "09:00"];
-  const payload: Record<string, unknown> = { notes: review.notes ?? null };
+  // As the api leaves out the note of a decision about the prices.
+  const aboutPrices = review.type === "commercial_approval" || review.sendBackTo === "pricing";
+  const withheld = aboutPrices && review.notes !== undefined && !seen.readsPrices;
+  const payload: Record<string, unknown> = { notes: withheld ? null : (review.notes ?? null) };
   if (review.sendBackTo) payload.send_back_to = review.sendBackTo;
   return {
     gate_id: `${BID_ID}-gate-${n}`,
@@ -658,6 +662,7 @@ function gateOf(review: MadeUpReview, n: number, seen: Seen) {
         ? ["approve", "reject"]
         : ["approve", "reject", "request_changes"],
     decision_payload: pending ? null : payload,
+    note_restricted_to: withheld ? "pricing" : null,
     decided_by: review.by ? personId(review.by, seen) : null,
     decided_by_name: review.by?.name ?? null,
     decided_by_role: review.by ? (review.by.role ?? "bid_manager") : null,
@@ -917,7 +922,12 @@ export async function showBid(
   } = {},
 ): Promise<void> {
   const today = made.today ?? LOOK_DAY;
-  const seen: Seen = { me: { id: "made-up-me" }, organisation: "made-up", today };
+  const seen: Seen = {
+    me: { id: "made-up-me" },
+    organisation: "made-up",
+    today,
+    readsPrices: true,
+  };
   const gates = () => (made.reviews ?? []).map((review, n) => gateOf(review, n, seen));
 
   await page.route("**/api/auth/me", async (route) => {
@@ -932,6 +942,7 @@ export async function showBid(
     });
     const rows = (await table.json()) as { role: Role; actions: string[] }[];
     const actions = rows.find((row) => row.role === role)?.actions ?? [];
+    seen.readsPrices = actions.includes("view_pricing");
     await route.fulfill({
       response,
       json: { ...json, memberships: [{ ...here, role, actions }, ...more] },

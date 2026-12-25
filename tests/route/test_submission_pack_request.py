@@ -4,7 +4,7 @@ document writes a build holds.
 - POST /tenders/{id}/submission-pack is the bid manager's and the admin's
   only, written out here by hand (never read from rbac.py): 202 with the
   operation, the same operation for a second request while it is active,
-  403 ORG_ACCESS_DENIED for every other role, with nothing written; 404 for
+  403 ROLE_NOT_PERMITTED for every other role, with nothing written; 404 for
   no such bid.
 - The request writes one history row, with its operation; a second request
   answered with the active build writes none.
@@ -92,7 +92,7 @@ async def test_only_the_bid_manager_and_the_admin_may_ask_for_the_pack(
     for role in sorted(set(ROLES) - BUILDERS):
         response = _request(client, world, role)
         assert response.status_code == 403, (role, response.text)
-        assert response.json()["error"]["code"] == "ORG_ACCESS_DENIED", role
+        assert response.json()["error"]["code"] == "ROLE_NOT_PERMITTED", role
     assert await _pack_operations(world.tender_id) == []
     assert await _request_rows(world.tender_id) == []
 

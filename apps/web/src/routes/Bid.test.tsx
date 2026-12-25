@@ -701,6 +701,51 @@ describe("the Bid page while this tab's files are on their way", () => {
   });
 });
 
+describe("the record of a bid stopped at the pricing review", () => {
+  it.each([
+    ["quotes the note", "The margin is too thin.", null, "\u201cThe margin is too thin.\u201d"],
+    [
+      "says the reason is private, and quotes nothing, when the api left the note out",
+      null,
+      "pricing",
+      "The reason is private to the people who decide pricing.",
+    ],
+  ] as const)("%s", async (_what, notes, note_restricted_to, words) => {
+    served = bid({
+      id: "b1",
+      documents: THREE_READ,
+      run: run({ status: "completed", completed_at: "2026-12-17T20:44:00Z" }),
+      outcome: outcome("stopped", {
+        gate_type: "commercial_approval",
+        decided_by_name: "Vikram Menon",
+        decided_at: "2026-12-17T20:44:00Z",
+      }),
+    });
+    gates = [
+      {
+        gate_id: "gate-1",
+        gate_type: "commercial_approval",
+        workflow_run_id: "run-1",
+        status: "rejected",
+        requested_at: "2026-12-17T20:00:00Z",
+        decided_at: "2026-12-17T20:44:00Z",
+        decided_by: "u4",
+        decided_by_name: "Vikram Menon",
+        decided_by_role: "commercial_reviewer",
+        decision_payload: { decision: "reject", notes },
+        note_restricted_to,
+      } as unknown as GateResponse,
+    ];
+    await show({ me: asha("some_role", WRITER) });
+    const record = document.querySelector(".bid-record") as HTMLElement;
+    expect([...record.querySelectorAll("p")].map((line) => line.textContent)).toEqual([
+      "Stopped at the pricing review",
+      words,
+      expect.stringMatching(/^Vikram MenonCommercial reviewer/),
+    ]);
+  });
+});
+
 describe("Start a new run, after a run that ended", () => {
   const ended = (
     kind: "failed" | "cancelled" | "stopped" | "changes_requested",
@@ -1080,8 +1125,8 @@ describe("the Bid page before it has a bid to show", () => {
     expect(api.listDocuments).not.toHaveBeenCalled();
   });
 
-  it("treats any other 403 as a read that failed", async () => {
-    api.getTender.mockRejectedValue(new ApiError(403, { error: { code: "SOMETHING_ELSE" } }));
+  it("treats any other 403, a role's among them, as a read that failed", async () => {
+    api.getTender.mockRejectedValue(new ApiError(403, { error: { code: "ROLE_NOT_PERMITTED" } }));
     await show();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
       "This bid could not be opened",
