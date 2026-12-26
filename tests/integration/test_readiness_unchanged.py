@@ -169,6 +169,9 @@ async def test_readiness_says_what_it_said_for_a_document_in_each_state(monkeypa
         "requirements_total": 0,
         "resource_gaps": 0,
         "selected_employees_removed": 0,
+        # A new count again, 0 on this bid: it too moves the content hash of
+        # every bid's next report (KNOWN_LIMITATIONS).
+        "submission_items_need_review": 0,
     }
     assert result.ready is False
     assert result.counts == expected_counts

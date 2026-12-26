@@ -13,8 +13,10 @@ import re
 import uuid
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import get_args
 
 import pytest
+from tenderos_api.schemas.readiness import ReadinessBlocker
 from tenderos_backend.core.document_kinds import NOT_REQUIREMENT_SOURCES
 from tenderos_backend.db.models.commercial import PricingFinding
 from tenderos_backend.domain import ingestion_failures
@@ -169,6 +171,26 @@ ROWS = {
         ),
         "Required submission document missing",
         "'Bid security' is required and missing.",
+    ),
+    (rb.SUBMISSION_ITEM_NEEDS_REVIEW, "replaced"): (
+        _b(
+            rb.SUBMISSION_ITEM_NEEDS_REVIEW,
+            "submission_item",
+            "replaced",
+            labels={"item_name": "Bid security"},
+        ),
+        "Required submission document needs another look",
+        "The file chosen for 'Bid security' has a newer version. Choose its file again.",
+    ),
+    (rb.SUBMISSION_ITEM_NEEDS_REVIEW, "marked"): (
+        _b(
+            rb.SUBMISSION_ITEM_NEEDS_REVIEW,
+            "submission_item",
+            "marked",
+            labels={"item_name": "Bid security"},
+        ),
+        "Required submission document needs another look",
+        "'Bid security' is required and needs another look.",
     ),
     (rb.UNAPPROVED_REQUIRED_COMMERCIAL_ITEM, None): (
         _b(
@@ -362,10 +384,18 @@ def test_the_table_covers_exactly_what_can_be_stored():
     assert set(ROWS) == allowed
     # PR 57: one more category with one reason (31 and 15 before it).
     # PR 57b: two more reasons for it.
-    # PR 63: one more category with one reason (34 and 16 before it).
-    assert len(ROWS) == 35
+    # One more category with two reasons (35 and 17 before it).
+    assert len(ROWS) == 37
     assert set(TITLES) == set(rb.REASONS), "a title per category"
-    assert len(rb.REASONS) == 17
+    assert len(rb.REASONS) == 18
+
+
+def test_the_api_answers_with_every_category_that_can_be_stored():
+    """The response schema writes the categories out again. One missing there
+    is a 500 on the report that holds it, so the two lists are held together
+    here."""
+    served = get_args(ReadinessBlocker.model_fields["category"].annotation)
+    assert sorted(served) == sorted(rb.REASONS)
 
 
 @pytest.mark.parametrize("key", sorted(ROWS, key=str), ids=lambda key: f"{key[0]}:{key[1]}")

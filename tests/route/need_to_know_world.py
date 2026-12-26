@@ -6,7 +6,7 @@ On the read world's bid:
 - a pricing workbook whose parsed chunk holds WORKBOOK_MARKER and an amount,
   on a sheet;
 - a requirement citing that chunk first and the RFP's chunk second, and a
-  role read from the workbook chunk;
+  role and a submission item read from the workbook chunk;
 - two resolved pricing findings, grounded by the real resolve
   (commercial_service), so each note is a synthetic chunk and an evidence
   link as the application makes them: one on the workbook (NOTE_MARKER) and
@@ -69,6 +69,7 @@ class NeedToKnowWorld:
     # Cites the workbook chunk first, the RFP chunk second.
     requirement_id: str
     workbook_role_id: str
+    workbook_item_id: str
     resume_chunk_id: str
     resume_link_id: str
     note_link_id: str
@@ -144,6 +145,13 @@ async def build_need_to_know_world(
             tender_id=tender_id,
             role_name="Site supervisor",
             content_fingerprint=uuid.uuid4().hex,
+            source_chunk_id=workbook_chunk.id,
+        )
+        item = await uow.requirements.create_submission_item(
+            tender_id,
+            "Filled price schedule",
+            True,
+            uuid.uuid4().hex,
             source_chunk_id=workbook_chunk.id,
         )
 
@@ -226,6 +234,7 @@ async def build_need_to_know_world(
         rfp_chunk_id=str(rfp_chunk_id),
         requirement_id=str(requirement.id),
         workbook_role_id=str(role.id),
+        workbook_item_id=str(item.id),
         resume_chunk_id=str(resume_chunk.id),
         resume_link_id=str(resume_link.id),
         note_link_id=str(note_link.id),

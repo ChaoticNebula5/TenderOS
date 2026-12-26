@@ -27,6 +27,7 @@ import pytest
 from _lock_waits import first_then_second, pause_once
 from review_world import TEXT, audit_rows, bid, requirement, requirement_count, stored, version
 from sqlalchemy import select
+from tenderos_backend.core.unset import UNSET, Maybe
 from tenderos_backend.db.models.redteam import RedteamFinding
 from tenderos_backend.db.models.requirement import SubmissionItem
 from tenderos_backend.db.repositories.redteam import RedteamRepository
@@ -248,7 +249,9 @@ async def _item(world: dict) -> uuid.UUID:
         return item.id
 
 
-async def _tick(world: dict, item_id: uuid.UUID, status: str, document: uuid.UUID | None = None):
+async def _tick(
+    world: dict, item_id: uuid.UUID, status: str, document: Maybe[uuid.UUID | None] = UNSET
+):
     return await requirement_service.patch_submission_item(
         item_id, world["org"], world["actor"], status, document
     )
@@ -302,6 +305,65 @@ async def test_the_same_status_again_writes_nothing():
         ("present", "needs_review"),
     ]
     assert await _item_state(item_id) == ("needs_review", document_id)
+
+
+async def test_taking_the_file_off_is_one_change_with_its_before_and_after():
+    """Null takes the file off, and so does a status that holds none, in the
+    same write: one audit row, which says what the item held. The same
+    request again writes nothing, and none of it moves the bid."""
+    world = await bid()
+    item_id = await _item(world)
+    document_id = await _document(world)
+    start = await version(world["tender"])
+    await _tick(world, item_id, "present", document_id)
+
+    await _tick(world, item_id, "present", None)
+    await _tick(world, item_id, "present", None)
+    await _tick(world, item_id, "present", document_id)
+    await _tick(world, item_id, "not_applicable")
+    await _tick(world, item_id, "not_applicable", None)
+
+    held = {"status": "present", "matched_document_id": str(document_id)}
+    on_paper = {"status": "present", "matched_document_id": None}
+    assert [(r.before, r.after) for r in (await audit_rows(item_id))[1:]] == [
+        (held, on_paper),
+        (on_paper, held),
+        (held, {"status": "not_applicable", "matched_document_id": None}),
+    ]
+    assert await _item_state(item_id) == ("not_applicable", None)
+    assert await version(world["tender"]) == start
+
+
+async def test_an_older_row_that_holds_a_file_it_should_not_is_corrected_by_the_same_status():
+    """A row from before this rule: not needed, and still matched, so its
+    file is in the pack. Marking it not needed again is a change."""
+    world = await bid()
+    item_id = await _item(world)
+    document_id = await _document(world)
+    async with UnitOfWork() as uow:
+        await uow.requirements.update_submission_item(
+            item_id, status="not_applicable", matched_document_id=document_id
+        )
+        await uow.commit()
+
+    await _tick(world, item_id, "not_applicable")
+
+    assert await _item_state(item_id) == ("not_applicable", None)
+    assert _actions(await audit_rows(item_id)) == ["submission_item_status_change"]
+
+
+async def test_the_service_refuses_a_file_with_a_status_that_holds_none():
+    """The request schema refuses it first; a caller past the schema is
+    refused too, with nothing written."""
+    world = await bid()
+    item_id = await _item(world)
+    document_id = await _document(world)
+
+    with pytest.raises(ValueError, match="holds no file"):
+        await _tick(world, item_id, "not_applicable", document_id)
+
+    assert await _item_state(item_id) == ("missing", None)
+    assert await audit_rows(item_id) == []
 
 
 async def test_an_item_that_starts_missing_marked_missing_writes_nothing():

@@ -3478,6 +3478,10 @@ export interface ReadinessCounts {
   // not checked since the edit" until a redraft. Null on a report stored
   // before this count existed.
   proposal_claims_unchecked_since_edit?: number | null;
+  // Mandatory submission items to look at again: the matched file has a newer
+  // version, or the item is marked for a look. Never also counted as missing.
+  // Null on a report stored before this count existed.
+  submission_items_need_review?: number | null;
 }
 
 export interface ReadinessReportResponse {
@@ -3488,6 +3492,10 @@ export interface ReadinessReportResponse {
   blockers: ReadinessBlocker[];
   ready: boolean;
   generated_at: string;
+  // Whether a complete final check has seen the bid as it is at this answer,
+  // which can be a later version than the report's own. It says nothing about
+  // what the check found.
+  final_check_current: boolean;
 }
 
 export function getReadiness(tenderId: string): Promise<ReadinessReportResponse> {

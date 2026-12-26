@@ -36,6 +36,7 @@ const COUNT_LABELS: Readonly<Record<string, string>> = {
   requirements_lacking_valid_evidence: "Compliant decisions without valid evidence",
   critical_major_redteam_findings: "Open critical or major red-team findings",
   missing_submission_artefacts: "Missing mandatory submission items",
+  submission_items_need_review: "Mandatory submission items needing another look",
   commercial_findings_open: "Open commercial findings",
   resource_gaps: "Roles without a selected candidate",
   selected_employees_removed: "Selected employees removed from roster",

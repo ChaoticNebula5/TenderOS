@@ -3,14 +3,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from tenderos_backend.core.enums import Role
-from tenderos_backend.db.models.requirement import Requirement
-from tenderos_backend.db.models.user import User
+from tenderos_backend.core.unset import UNSET
+from tenderos_backend.db.models.requirement import Requirement, SubmissionItem
 from tenderos_backend.domain.services import requirement_service, tender_service
 
 from tenderos_api.dependencies import (
     AuthorizedActor,
     require_merge_permission,
-    require_permission,
     require_permission_with_org,
 )
 from tenderos_api.errors import (
@@ -249,6 +248,24 @@ async def split_requirement(
     return await _details(created, actor.role)
 
 
+async def _items(items: Sequence[SubmissionItem], role: Role) -> list[SubmissionItemResponse]:
+    """Each item with where the tender asks for it: a place and no text, as
+    this role may see it, the PATCH's answer included."""
+    places = await requirement_service.submission_item_places(items, access=text_access(role))
+    return [
+        SubmissionItemResponse.model_validate(i, from_attributes=True).model_copy(
+            update={
+                "location": (
+                    SourceLocation.model_validate(places[i.id], from_attributes=True)
+                    if i.id in places
+                    else None
+                )
+            }
+        )
+        for i in items
+    ]
+
+
 # review_requirements, not a dedicated action: Part H's RBAC matrix never
 # named submission items at all (the same gap B13 already found for the
 # whole 17-screen list) - reused deliberately, not inherited by default.
@@ -264,17 +281,17 @@ async def split_requirement(
 @router.get("/tenders/{tender_id}/submission-items", response_model=list[SubmissionItemResponse])
 async def list_submission_items(
     tender_id: UUID,
-    current_user: User = Depends(require_permission("view_bid")),
+    actor: AuthorizedActor = Depends(require_permission_with_org("view_bid")),
 ) -> list[SubmissionItemResponse]:
     items = await requirement_service.list_submission_items_for_tender(tender_id)
-    return [SubmissionItemResponse.model_validate(i, from_attributes=True) for i in items]
+    return await _items(items, actor.role)
 
 
 @router.patch("/submission-items/{submission_item_id}", response_model=SubmissionItemResponse)
 async def patch_submission_item(
     submission_item_id: UUID,
     body: PatchSubmissionItemRequest,
-    current_user: User = Depends(require_permission("review_requirements")),
+    actor: AuthorizedActor = Depends(require_permission_with_org("review_requirements")),
 ) -> SubmissionItemResponse:
     # Path param is submission_item_id, not item_id - dependencies.py's
     # _resolve_organization_id already has an item_id branch wired to
@@ -293,10 +310,16 @@ async def patch_submission_item(
         updated = await requirement_service.patch_submission_item(
             submission_item_id,
             tender.organization_id,
-            current_user.id,
+            actor.user.id,
             status=body.status,
-            matched_document_id=body.matched_document_id,
+            # Sent as null takes the file off; not sent leaves it.
+            matched_document_id=(
+                body.matched_document_id
+                if "matched_document_id" in body.model_fields_set
+                else UNSET
+            ),
         )
     except requirement_service.SubmissionItemDocumentNotOnBidError as exc:
         raise SubmissionItemDocumentNotOnBidAPIError() from exc
-    return SubmissionItemResponse.model_validate(updated, from_attributes=True)
+    (response,) = await _items([updated], actor.role)
+    return response

@@ -1081,8 +1081,9 @@ function bidOf(made: MadeUpBidPage, gates: Gate[], seen: Seen) {
 const REPORT_VERSION = 1;
 
 // The last report of what blocks the open sign-off: the review's own summary,
-// as the run stores both at once. Null when no sign-off is open.
-function reportOf(gates: Gate[]) {
+// as the run stores both at once. Null when no sign-off is open. The final check
+// saw the version the sign-off is about, and no version after it.
+function reportOf(gates: Gate[], changedSince: boolean) {
   const gate = gates.find((one) => one.gate_type === "final_readiness" && one.status === "pending");
   if (gate === undefined) return null;
   const { ready, blockers, counts } = gate.summary;
@@ -1094,6 +1095,7 @@ function reportOf(gates: Gate[]) {
     blockers,
     counts,
     generated_at: gate.requested_at,
+    final_check_current: !changedSince,
   };
 }
 
@@ -1393,7 +1395,7 @@ export async function showBid(
   );
 
   await page.route(under("/readiness"), (route) => {
-    const report = reportOf(gates());
+    const report = reportOf(gates(), made.changedSinceReport === true);
     if (reads === "report fails") return route.fulfill({ status: 500, json: {} });
     return route.fulfill(report === null ? { status: 404, json: {} } : { json: report });
   });

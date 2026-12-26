@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from tenderos_backend.db.models.outbox import OutboxEvent
 from tenderos_backend.db.models.workflow import WorkflowRun
+from tenderos_backend.db.repositories.tenders import TenderRepository
 from tenderos_backend.db.repositories.workflow import RunNoLongerActiveError, WorkflowRepository
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.events.outbox_events import EVENT_WORKFLOW_RUN_CREATED
@@ -63,18 +64,20 @@ async def _counts(tender_id: uuid.UUID) -> tuple[int, int]:
     return runs, created
 
 
-def _insert_together(monkeypatch: pytest.MonkeyPatch, parties: int) -> None:
-    """Every create waits at a barrier just before its insert, so all
-    `parties` calls have passed the documents check and insert at the same
-    moment on separate connections, instead of one after another by luck."""
+def _start_together(monkeypatch: pytest.MonkeyPatch, parties: int) -> None:
+    """Every start waits at a barrier just before its first statement, the
+    lock on the bid's row, so all `parties` calls ask for it at the same
+    moment on separate connections, instead of one after another by luck.
+    The barrier was before the insert until a start took that lock: two
+    starts can no longer both be there."""
     barrier = asyncio.Barrier(parties)
-    original = WorkflowRepository.create_run
+    original = TenderRepository.get_for_update
 
-    async def create_together(self, **kwargs):
+    async def lock_together(self, tender_id):
         await asyncio.wait_for(barrier.wait(), timeout=_WAIT_SECONDS)
-        return await original(self, **kwargs)
+        return await original(self, tender_id)
 
-    monkeypatch.setattr(WorkflowRepository, "create_run", create_together)
+    monkeypatch.setattr(TenderRepository, "get_for_update", lock_together)
 
 
 async def test_two_starts_at_once_make_one_run_and_one_refusal(monkeypatch):
@@ -83,7 +86,7 @@ async def test_two_starts_at_once_make_one_run_and_one_refusal(monkeypatch):
     Repeated, since one pass could pass by luck."""
     for _ in range(5):
         registered, tender = await _ready_tender("race")
-        _insert_together(monkeypatch, 2)
+        _start_together(monkeypatch, 2)
 
         results = await asyncio.wait_for(
             asyncio.gather(

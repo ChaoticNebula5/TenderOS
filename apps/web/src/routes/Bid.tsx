@@ -13,6 +13,7 @@ import {
   CHECK_AGAIN,
   POLL_STOPPED,
   STALE,
+  START_BID_CLOSED,
   START_FAILED,
   START_NEEDS_FILES,
   START_NOT_ALLOWED,
@@ -320,9 +321,10 @@ function BidPage({ asRead, reads }: { asRead: BidListItemResponse; reads: BidRea
       if (status !== null) startKey.current = null;
       // A run is going already (another tab, another person): nothing went
       // wrong, and the read below shows that run.
-      if (apiErrorCode(err) !== "WORKFLOW_RUN_ACTIVE") {
-        const why =
-          status === 409 ? START_NEEDS_FILES : status === 403 ? START_NOT_ALLOWED : START_FAILED;
+      const code = apiErrorCode(err);
+      if (code !== "WORKFLOW_RUN_ACTIVE") {
+        const conflict = code === "BID_CLOSED" ? START_BID_CLOSED : START_NEEDS_FILES;
+        const why = status === 409 ? conflict : status === 403 ? START_NOT_ALLOWED : START_FAILED;
         setRefused({ words: why, under: line });
       }
     }

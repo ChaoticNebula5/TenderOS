@@ -205,6 +205,17 @@ describe("how many", () => {
     expect(more(added)).toBe("Tender.pdf, Annexure A.pdf, Prices.xlsx and 9 more");
   });
 
+  it("says one answer when the same one was approved three times", () => {
+    // Approved, opened again and approved, twice over: three rows, one answer.
+    // Three rows of three different answers would be "3 answers".
+    const again = entry(
+      { compliance_approved: 3 },
+      { labels: { compliance_approved: codes("REQ-014") } },
+    );
+    expect(say(again)).toBe("You approved an answer.");
+    expect(more(again)).toBe("REQ-014");
+  });
+
   it("says how often when each row is one time", () => {
     expect(say(entry({ submission_pack_requested: 2 }))).toBe("You asked for the pack twice.");
     // The same two requirements merged over and over: the times are the rows.

@@ -3,7 +3,7 @@
 
 A blocker is stored as facts, never as a sentence:
 
-    category      one of the sixteen below
+    category      one of the eighteen below
     reason        which cause, where a category has more than one; else None
     target_type   what it is about ("requirement", "document", ...)
     target_id     that row's id, or None
@@ -44,7 +44,7 @@ from typing import Any
 
 from tenderos_backend.core.hashing import sha256_hex
 
-# The seventeen categories, in alphabetical order (their order here means
+# The eighteen categories, in alphabetical order (their order here means
 # nothing). Each is described where readiness_service.py computes it.
 CLAIMS_NOT_REGROUNDED = "claims_not_regrounded"
 COMPLIANCE_DECISION_PREDATES_EDIT = "compliance_decision_predates_edit"
@@ -61,6 +61,7 @@ REQUIREMENT_SOURCE_NEEDS_REVIEW = "requirement_source_needs_review"
 ROLE_WITH_NO_SELECTED_CANDIDATE = "role_with_no_selected_candidate"
 SELECTED_EMPLOYEE_REMOVED = "selected_employee_removed"
 STALE_GRAPH_PROJECTION = "stale_graph_projection"
+SUBMISSION_ITEM_NEEDS_REVIEW = "submission_item_needs_review"
 UNAPPROVED_REQUIRED_COMMERCIAL_ITEM = "unapproved_required_commercial_item"
 UNRESOLVED_MANDATORY_REQUIREMENT = "unresolved_mandatory_requirement"
 
@@ -78,6 +79,12 @@ REASONS: dict[str, tuple[str | None, ...]] = {
     COMPLIANT_DECISION_WITHOUT_VALID_EVIDENCE: ("none_valid", "expired", "unverified", "withdrawn"),
     CRITICAL_REDTEAM_FINDING: (None,),
     MISSING_MANDATORY_SUBMISSION_ITEM: (None,),
+    # A category of its own, not a reason of the one above: a title goes by
+    # category, and "missing" would be untrue of a document that is there and
+    # has to be looked at. Both reasons are states now, never what somebody
+    # did: the matched document has a newer version, or the item is in
+    # review for any other cause.
+    SUBMISSION_ITEM_NEEDS_REVIEW: ("replaced", "marked"),
     UNAPPROVED_REQUIRED_COMMERCIAL_ITEM: (None,),
     ROLE_WITH_NO_SELECTED_CANDIDATE: (None,),
     SELECTED_EMPLOYEE_REMOVED: (None,),

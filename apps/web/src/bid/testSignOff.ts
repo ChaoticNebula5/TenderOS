@@ -47,6 +47,7 @@ export function report(
     blockers: blockers(blocked),
     ready: blocked === 0,
     generated_at: "2026-12-18T04:42:00Z",
+    final_check_current: true,
     ...overrides,
   };
 }

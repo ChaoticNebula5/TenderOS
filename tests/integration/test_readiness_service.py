@@ -297,6 +297,8 @@ _EXPECTED_COUNTS_KEYS = {
     # PR 57: live requirements whose source mark is set (their source is on
     # a document of a kind extraction does not read).
     "requirements_source_needs_review",
+    # Mandatory submission items in review, or whose file was replaced.
+    "submission_items_need_review",
 }
 
 

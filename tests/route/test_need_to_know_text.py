@@ -8,8 +8,8 @@ response obeys it, by looking for the text itself: the world
 the tests search each response's whole body for it, as every role.
 
 - The walk calls every B5a response as every role: the requirements list,
-  the single requirement, PATCH, verify, merge, split, the roles list and
-  both traces.
+  the single requirement, PATCH, verify, merge, split, the roles list, the
+  submission items' list and PATCH (places only) and both traces.
     - the workbook's text and both pricing notes: the four pricing roles;
     - a resume's experience: all seven roles;
     - its contact details (two addresses, a phone number written two ways):
@@ -64,7 +64,9 @@ WALKED = frozenset(
         ("GET", "/requirements/{requirement_id}"),
         ("GET", "/tenders/{tender_id}/requirements"),
         ("GET", "/tenders/{tender_id}/roles"),
+        ("GET", "/tenders/{tender_id}/submission-items"),
         ("PATCH", "/requirements/{requirement_id}"),
+        ("PATCH", "/submission-items/{submission_item_id}"),
         ("POST", "/requirements/merge"),
         ("POST", "/requirements/{requirement_id}/split"),
         ("POST", "/requirements/{requirement_id}/verify"),
@@ -317,6 +319,30 @@ async def test_every_b5a_response_serves_text_by_the_callers_role(
         )
         if sources[world.read.role_id] is not None:
             problems.append(f"roles as {role}: a role with no source chunk has a source")
+
+        # The submission items, listed and changed: places, and no text for
+        # anyone. A role that may tick an item still learns from its place
+        # that it may not read the workbook.
+        called.add(("GET", "/tenders/{tender_id}/submission-items"))
+        response = client.get(f"/tenders/{tender_id}/submission-items", headers=headers)
+        assert response.status_code == 200, response.text
+        items = {i["id"]: i for i in response.json()}
+        answers = [("items", response.text, items[world.workbook_item_id])]
+        called.add(("PATCH", "/submission-items/{submission_item_id}"))
+        response = client.patch(
+            f"/submission-items/{world.workbook_item_id}",
+            json={"status": "needs_review"},
+            headers=headers,
+        )
+        if role in AUTHORING:
+            assert response.status_code == 200, response.text
+            answers.append(("item PATCH", response.text, response.json()))
+        else:
+            assert response.status_code == 403, response.text
+        for label, text, item in answers:
+            if _has(text, WORKBOOK_MARKER):
+                problems.append(f"{label} as {role}: carries source text")
+            _check_workbook_citation(problems, label, role, item["location"], with_text=False)
 
         # Both traces: the resume's excerpt and the two pricing notes.
         for key, path, lists in (

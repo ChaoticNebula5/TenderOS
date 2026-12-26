@@ -13,11 +13,15 @@ fix (tests/route/conftest.py's autouse _no_pooling_for_neo4j/_clean_neo4j)
 since check_freshness reaches Neo4j regardless of which branch it takes.
 """
 
+import io
 import re
 import uuid
 
 import pytest
 from fastapi.testclient import TestClient
+from readiness_facts import record_complete_pass
+from sqlalchemy import select
+from tenderos_backend.db.models.readiness import ReadinessReport
 from tenderos_backend.db.unit_of_work import UnitOfWork
 
 pytestmark = pytest.mark.asyncio
@@ -205,6 +209,178 @@ async def test_generate_readiness_returns_a_removed_selected_employee_blocker(
         }
     ]
     assert body["counts"]["selected_employees_removed"] == 1
+
+
+def _upload(client: TestClient, path: str, headers: dict, content: str) -> str:
+    response = client.post(
+        path,
+        files={
+            "file": (
+                "tax.pdf",
+                io.BytesIO(f"%PDF-1.7\n{content}\n%%EOF\n".encode()),
+                "application/pdf",
+            )
+        },
+        headers=headers,
+    )
+    assert response.status_code == 202, response.text
+    return response.json()["id"]
+
+
+async def test_a_replaced_required_document_blocks_until_its_file_is_chosen_again(
+    client: TestClient, register_actor
+):
+    """Through the real routes: a required document is matched to a file, the
+    file is replaced, and readiness blocks on it on both routes, in the
+    words a person reads and as one a waiver may pass. Choosing the file
+    again, and taking it off to hand in on paper, both clear it."""
+    headers, _, org_id = register_actor()
+    tender_id = client.post(
+        f"/organizations/{org_id}/tenders", json={"name": "Replaced form bid"}, headers=headers
+    ).json()["id"]
+    async with UnitOfWork() as uow:
+        item = await uow.requirements.create_submission_item(
+            uuid.UUID(tender_id), "Tax clearance certificate", True, uuid.uuid4().hex
+        )
+        await uow.commit()
+
+    def choose(**body: object) -> None:
+        response = client.patch(f"/submission-items/{item.id}", json=body, headers=headers)
+        assert response.status_code == 200, response.text
+
+    def served(report: dict) -> list[dict]:
+        return [b for b in report["blockers"] if b["target_id"] == str(item.id)]
+
+    def generate() -> dict:
+        response = client.post(f"/tenders/{tender_id}/readiness/generate", headers=headers)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    first = _upload(client, f"/tenders/{tender_id}/documents", headers, "one")
+    choose(status="present", matched_document_id=first)
+    assert served(generate()) == []
+    second = _upload(client, f"/documents/{first}/replacement", headers, "two")
+
+    generated = generate()
+    shown = client.get(f"/tenders/{tender_id}/readiness", headers=headers).json()
+    for body in (generated, shown):
+        (blocker,) = served(body)
+        assert _core(blocker) == {
+            "category": "submission_item_needs_review",
+            "reason": "replaced",
+            "target_type": "submission_item",
+            "target_id": str(item.id),
+            "title": "Required submission document needs another look",
+            "message": "The file chosen for 'Tax clearance certificate' has a newer version. "
+            "Choose its file again.",
+            "facts": {},
+            "labels": {"item_name": "Tax clearance certificate"},
+            "stored_wording": False,
+        }
+        assert blocker["waivable"] is True
+        assert blocker["decided_line"] is None
+        assert body["ready"] is False
+        assert body["counts"]["submission_items_need_review"] == 1
+        assert body["counts"]["missing_submission_artefacts"] == 0
+
+    choose(status="present", matched_document_id=second)
+    assert served(generate()) == []
+    choose(status="needs_review")
+    assert [b["reason"] for b in served(generate())] == ["marked"]
+    choose(status="present", matched_document_id=None)
+    cleared = generate()
+    assert served(cleared) == []
+    assert cleared["counts"]["submission_items_need_review"] == 0
+
+
+async def test_a_report_stored_before_the_newest_count_still_opens(
+    client: TestClient, register_actor
+):
+    headers, _, org_id = register_actor()
+    tender_id = client.post(
+        f"/organizations/{org_id}/tenders", json={"name": "Old report bid"}, headers=headers
+    ).json()["id"]
+    report = client.post(f"/tenders/{tender_id}/readiness/generate", headers=headers).json()
+    async with UnitOfWork() as uow:
+        stored = await uow.readiness.get(uuid.UUID(report["id"]))
+        assert stored is not None
+        stored.counts = {
+            key: value
+            for key, value in stored.counts.items()
+            if key != "submission_items_need_review"
+        }
+        await uow.commit()
+
+    shown = client.get(f"/tenders/{tender_id}/readiness", headers=headers)
+
+    assert shown.status_code == 200, shown.text
+    assert shown.json()["id"] == report["id"]
+    # Never counted, which is not the same as none.
+    assert shown.json()["counts"]["submission_items_need_review"] is None
+
+
+async def test_final_check_current_is_the_bids_now_and_not_the_reports(
+    client: TestClient, register_actor
+):
+    """A complete final check, then the due date moves to another day, then
+    another check. The answer follows the bid each time. No report is
+    generated in between, and the one stored does not change."""
+    headers, _, org_id = register_actor()
+    tender_id = client.post(
+        f"/organizations/{org_id}/tenders",
+        json={"name": "Final check bid", "submission_due_at": "2027-03-31T15:00:00+05:30"},
+        headers=headers,
+    ).json()["id"]
+
+    def shown() -> dict:
+        response = client.get(f"/tenders/{tender_id}/readiness", headers=headers)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    async def rows() -> list[tuple]:
+        async with UnitOfWork() as uow:
+            result = await uow.session.execute(
+                select(ReadinessReport).where(ReadinessReport.tender_id == uuid.UUID(tender_id))
+            )
+            return [
+                (r.id, r.content_hash, r.generation, r.counts, r.blockers, r.ready)
+                for r in result.scalars()
+            ]
+
+    path = f"/tenders/{tender_id}/readiness/generate"
+    assert client.post(path, headers=headers).json()["final_check_current"] is False
+
+    # A critical finding is open: a current check is not a clean one.
+    async with UnitOfWork() as uow:
+        await uow.redteam.create_finding(
+            tender_id=uuid.UUID(tender_id),
+            target_type="requirement",
+            target_id=None,
+            finding_category="missed_mandatory_requirement",
+            severity="critical",
+            finding_text="Test finding.",
+            violated_condition="test",
+            content_fingerprint=uuid.uuid4().hex,
+        )
+        await uow.commit()
+    await record_complete_pass(uuid.UUID(tender_id))
+    generated = client.post(path, headers=headers).json()
+    assert generated["final_check_current"] is True
+    assert generated["ready"] is False
+    stored = await rows()
+    assert "final_check_current" not in str(stored)
+
+    moved = client.patch(
+        f"/tenders/{tender_id}",
+        json={"submission_due_at": "2027-04-02T15:00:00+05:30"},
+        headers=headers,
+    )
+    assert moved.status_code == 200, moved.text
+    assert shown() == {**generated, "final_check_current": False}
+
+    await record_complete_pass(uuid.UUID(tender_id))
+    assert shown() == generated
+    assert await rows() == stored
 
 
 async def test_readiness_routes_return_a_document_not_parsed_blocker(

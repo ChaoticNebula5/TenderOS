@@ -586,6 +586,12 @@ describe("Start the run", () => {
       new ApiError(409, { error: { code: "DOCUMENTS_NOT_READY" } }),
       "Every document has to be read before the run can start.",
     ],
+    [
+      // Closed by a colleague since the page last read the bid.
+      "a 409 for a closed bid",
+      new ApiError(409, { error: { code: "BID_CLOSED", details: { status: "lost" } } }),
+      "This bid is closed, so a run cannot start.",
+    ],
     ["a 403", new ApiError(403, {}), "Your role cannot start a run."],
     ["a 500", new ApiError(500, {}), "TenderOS could not start the run just now. Try again."],
     [

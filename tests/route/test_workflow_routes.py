@@ -23,9 +23,13 @@ from datetime import UTC, datetime, timedelta
 import docx
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import update
+from sqlalchemy import func, select, update
+from tenderos_backend.db.models.audit import AuditEvent
+from tenderos_backend.db.models.outbox import OutboxEvent
+from tenderos_backend.db.models.tender import CLOSED_TENDER_STATUSES
 from tenderos_backend.db.models.workflow import WorkflowRun, WorkflowTask
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain.events.outbox_events import EVENT_WORKFLOW_RUN_CREATED
 from tenderos_worker.jobs.ingestion import parse_and_embed_document
 
 pytestmark = pytest.mark.asyncio
@@ -73,9 +77,101 @@ async def test_create_workflow_run_rejects_when_documents_are_not_parsed(
 
     assert response.status_code == 409, response.text
     assert response.json()["error"]["code"] == "DOCUMENTS_NOT_READY"
-    # Only WORKFLOW_RUN_ACTIVE carries details; every other error's body is
-    # unchanged (plan item 43).
+    # Of the refusals of a start, WORKFLOW_RUN_ACTIVE and BID_CLOSED carry
+    # details; this one does not (plan item 43).
     assert "details" not in response.json()["error"]
+
+
+def _start(client: TestClient, headers: dict, tender_id: str, key: str):
+    return client.post(
+        f"/tenders/{tender_id}/workflow-runs", headers={**headers, "Idempotency-Key": key}
+    )
+
+
+def _set_status(client: TestClient, headers: dict, tender_id: str, status: str) -> None:
+    response = client.patch(f"/tenders/{tender_id}", json={"status": status}, headers=headers)
+    assert response.status_code == 200, response.text
+
+
+async def _run_rows(tender_id: str) -> tuple[int, int, int]:
+    """The bid's runs, the outbox rows that start one, and the audit rows
+    that say who did."""
+    async with UnitOfWork() as uow:
+        runs = await uow.session.scalar(
+            select(func.count())
+            .select_from(WorkflowRun)
+            .where(WorkflowRun.tender_id == uuid.UUID(tender_id))
+        )
+        events = await uow.session.scalar(
+            select(func.count())
+            .select_from(OutboxEvent)
+            .where(
+                OutboxEvent.event_type == EVENT_WORKFLOW_RUN_CREATED,
+                OutboxEvent.payload["tender_id"].astext == tender_id,
+            )
+        )
+        rows = await uow.session.scalar(
+            select(func.count())
+            .select_from(AuditEvent)
+            .where(
+                AuditEvent.action == "create_workflow_run",
+                AuditEvent.tender_id == uuid.UUID(tender_id),
+            )
+        )
+    return runs, events, rows
+
+
+@pytest.mark.parametrize("status", CLOSED_TENDER_STATUSES)
+async def test_no_run_starts_on_a_closed_bid_and_one_opened_again_can_start(
+    client: TestClient, register_actor, status
+):
+    headers, _, org_id = register_actor()
+    tender_id = await _tender_with_parsed_document(client, headers, org_id)
+    _set_status(client, headers, tender_id, status)
+
+    refused = _start(client, headers, tender_id, "closed")
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json() == {
+        "error": {
+            "code": "BID_CLOSED",
+            "message": "This bid is closed, so a run cannot start.",
+            "details": {"status": status},
+        }
+    }
+    assert await _run_rows(tender_id) == (0, 0, 0)
+
+    # The same press again, once the bid is open: a refusal keeps no reply.
+    _set_status(client, headers, tender_id, "created")
+    started = _start(client, headers, tender_id, "closed")
+    assert started.status_code == 202, started.text
+    assert await _run_rows(tender_id) == (1, 1, 1)
+
+
+async def test_the_order_a_start_is_judged_in(client: TestClient, register_actor):
+    """The reply already given first, then whether there is such a bid, then
+    whether it is closed, then whether its documents are read."""
+    headers, _, org_id = register_actor()
+    tender_id = await _tender_with_parsed_document(client, headers, org_id)
+    first = _start(client, headers, tender_id, "before-the-close")
+    assert first.status_code == 202, first.text
+    _set_status(client, headers, tender_id, "submitted")
+
+    # The same press sent again gets its own answer, closed or not. A new
+    # one is refused for the bid, with a run still active on it.
+    replayed = _start(client, headers, tender_id, "before-the-close")
+    assert (replayed.status_code, replayed.json()) == (202, first.json())
+    assert _start(client, headers, tender_id, "new").json()["error"]["code"] == "BID_CLOSED"
+
+    unknown = _start(client, headers, str(uuid.uuid4()), "unknown")
+    assert unknown.status_code == 404, unknown.text
+
+    # Closed, and with no document read either.
+    empty = client.post(
+        f"/organizations/{org_id}/tenders", json={"name": "Closed and empty"}, headers=headers
+    ).json()
+    _set_status(client, headers, empty["id"], "withdrawn")
+    assert _start(client, headers, empty["id"], "empty").json()["error"]["code"] == "BID_CLOSED"
 
 
 async def test_a_second_run_while_one_is_active_answers_409_naming_it(

@@ -4,6 +4,8 @@ number of SQL statements for 3 rows as for 30.
 - The requirements list: the rows, the citation order, the cited chunks with
   their documents. Three statements, whatever the count.
 - The roles list: the rows, their source chunks with their documents.
+- The submission items list: the rows in the tender's order, their source
+  chunks with their documents. Neither statement reads a chunk's text.
 - The compliance trace and the claim trace: the evidence links with their
   chunks, documents, items and past projects in one statement, their
   validity in one, and the stored emails to mask in one. Before PR 53 each
@@ -42,9 +44,9 @@ class Counted:
 
 async def _bid_with(org_id: str, rows: int) -> Counted:
     """A bid with `rows` requirements (each citing two chunks on two
-    documents of its own), `rows` roles (each with its own source), and one
-    compliance entry and one claim holding `rows` evidence links, each a
-    different employee's resume."""
+    documents of its own), `rows` roles and `rows` submission items (each
+    with its own source), and one compliance entry and one claim holding
+    `rows` evidence links, each a different employee's resume."""
     org = uuid.UUID(org_id)
     async with UnitOfWork() as uow:
         tender = Tender(organization_id=org, name="Counted bid")
@@ -97,6 +99,9 @@ async def _bid_with(org_id: str, rows: int) -> Counted:
                 role_name=f"Role {i}",
                 content_fingerprint=uuid.uuid4().hex,
                 source_chunk_id=primary.id,
+            )
+            await uow.requirements.create_submission_item(
+                tender.id, f"Form {i}", True, uuid.uuid4().hex, source_chunk_id=primary.id
             )
 
         assert first_chunk is not None
@@ -157,7 +162,13 @@ async def _bid_with(org_id: str, rows: int) -> Counted:
 
 
 def _counted_get(client: TestClient, path: str, headers: dict) -> tuple[object, int]:
-    """(the response's JSON, statements sent) for one GET."""
+    """(the response's JSON, how many statements were sent) for one GET."""
+    body, statements = _statements_of_get(client, path, headers)
+    return body, len(statements)
+
+
+def _statements_of_get(client: TestClient, path: str, headers: dict) -> tuple[object, list[str]]:
+    """(the response's JSON, the statements sent) for one GET."""
     statements: list[str] = []
 
     def _record(conn, cursor, statement, parameters, context, executemany):
@@ -172,7 +183,7 @@ def _counted_get(client: TestClient, path: str, headers: dict) -> tuple[object, 
     finally:
         event.remove(app_engine, "before_cursor_execute", _record)
     assert response.status_code == 200, response.text
-    return response.json(), len(statements)
+    return response.json(), statements
 
 
 def _reviewer(register_actor, add_member_with_role) -> tuple[dict, str]:
@@ -222,6 +233,28 @@ async def test_the_roles_list_costs_the_same_for_3_as_for_30(
         assert all(r["source"] is not None and r["source"]["text"] for r in body)
         assert len({r["source"]["document_id"] for r in body}) == rows
         counts[rows] = statements
+    assert counts[30] == counts[3], counts
+
+
+@pytest.mark.asyncio
+async def test_the_submission_items_list_costs_the_same_for_3_as_for_30_and_reads_no_text(
+    client: TestClient, register_actor, add_member_with_role
+):
+    counts = {}
+    for rows in (3, 30):
+        headers, org_id = _reviewer(register_actor, add_member_with_role)
+        seeded = await _bid_with(org_id, rows)
+        body, statements = _statements_of_get(
+            client, f"/tenders/{seeded.tender_id}/submission-items", headers
+        )
+        assert len(body) == rows
+        assert len({item["location"]["document_id"] for item in body}) == rows
+        counts[rows] = len(statements)
+        # The rows in their order, and their places: two, and neither asks
+        # for a chunk's text.
+        on_chunks = [sql for sql in statements if "document_chunks" in sql]
+        assert len(on_chunks) == 2, on_chunks
+        assert not [sql for sql in on_chunks if "_text" in sql], on_chunks
     assert counts[30] == counts[3], counts
 
 
