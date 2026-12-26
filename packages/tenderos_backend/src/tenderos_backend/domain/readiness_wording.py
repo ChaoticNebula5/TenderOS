@@ -43,6 +43,7 @@ TITLES: dict[str, str] = {
     rb.COMPLIANT_DECISION_WITHOUT_VALID_EVIDENCE: "Answer without valid evidence",
     rb.CRITICAL_REDTEAM_FINDING: "Critical problem open in the proposal",
     rb.MISSING_MANDATORY_SUBMISSION_ITEM: "Required submission document missing",
+    rb.SUBMISSION_ITEM_NEEDS_REVIEW: "Required submission document needs another look",
     rb.UNAPPROVED_REQUIRED_COMMERCIAL_ITEM: "Serious pricing issue open",
     rb.ROLE_WITH_NO_SELECTED_CANDIDATE: "Role with nobody selected",
     rb.SELECTED_EMPLOYEE_REMOVED: "Selected person left the roster",
@@ -232,6 +233,12 @@ def _sentence(stored: Mapping[str, Any]) -> str:
         return f"Open problem: {finding}. Resolve it on the Final check page."
     if category == rb.MISSING_MANDATORY_SUBMISSION_ITEM:
         return f"{_quoted(labels, 'item_name', 'A submission document')} is required and missing."
+    if category == rb.SUBMISSION_ITEM_NEEDS_REVIEW:
+        if reason == "replaced":
+            item = _quoted(labels, "item_name", "a submission document")
+            return f"The file chosen for {item} has a newer version. Choose its file again."
+        item = _quoted(labels, "item_name", "A submission document")
+        return f"{item} is required and needs another look."
     if category == rb.UNAPPROVED_REQUIRED_COMMERCIAL_ITEM:
         finding = PRICING_WORDS.get(str(facts.get("finding_type")), UNKNOWN_PRICING)
         return f"{finding} in the price workbook is not resolved."

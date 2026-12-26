@@ -14,7 +14,11 @@ from tenderos_api.dependencies import (
     require_permission,
     require_permission_for_sse,
 )
-from tenderos_api.errors import DocumentsNotReadyError, WorkflowRunActiveAPIError
+from tenderos_api.errors import (
+    BidClosedAPIError,
+    DocumentsNotReadyError,
+    WorkflowRunActiveAPIError,
+)
 from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
 from tenderos_api.outbox_stream import StreamViewer, open_outbox_event_stream
 from tenderos_api.schemas.workflow import (
@@ -152,6 +156,12 @@ async def create_workflow_run(
         run = await workflow_service.create_workflow_run(
             tender_id=tender_id, organization_id=tender.organization_id, created_by=current_user.id
         )
+    except workflow_service.TenderNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found"
+        ) from exc
+    except workflow_service.BidClosedError as exc:
+        raise BidClosedAPIError(exc.status) from exc
     except workflow_service.DocumentsNotReadyError as exc:
         raise DocumentsNotReadyError() from exc
     except workflow_service.WorkflowRunActiveError as exc:

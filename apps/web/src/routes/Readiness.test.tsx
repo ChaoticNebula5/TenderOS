@@ -61,6 +61,7 @@ function report(overrides: Partial<ReadinessReportResponse> = {}): ReadinessRepo
     blockers: [],
     ready: true,
     generated_at: "2026-10-11T16:29:26Z",
+    final_check_current: true,
     ...overrides,
   };
 }
@@ -329,6 +330,22 @@ describe("Readiness (restyle batch 5)", () => {
 
     const term = await screen.findByText("Requirements not checked for compliance yet");
     expect(term.nextElementSibling).toHaveTextContent("1");
+  });
+
+  it("labels the count of required submission items that need another look", async () => {
+    getReadiness.mockResolvedValue(
+      report({
+        counts: {
+          missing_submission_artefacts: 1,
+          submission_items_need_review: 2,
+        } as unknown as ReadinessReportResponse["counts"],
+      }),
+    );
+    listWorkflowRuns.mockResolvedValue([]);
+    renderScreen();
+
+    const term = await screen.findByText("Mandatory submission items needing another look");
+    expect(term.nextElementSibling).toHaveTextContent("2");
   });
 
   it("labels item 86's blocker and count, and shows no row for a count the stored report never had", async () => {

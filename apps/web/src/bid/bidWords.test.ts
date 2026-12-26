@@ -32,6 +32,7 @@ import {
   REVIEWS_FAILED,
   SPEND_TITLE,
   STALE,
+  START_BID_CLOSED,
   START_NEEDS_FILES,
   TRAIL_TITLE,
   cancelRefused,
@@ -2902,6 +2903,7 @@ describe("the lines that are the same in every state", () => {
       "A change to this bid's knowledge was not applied. It blocks the sign-off.",
     );
     expect(START_NEEDS_FILES).toBe("Every document has to be read before the run can start.");
+    expect(START_BID_CLOSED).toBe("This bid is closed, so a run cannot start.");
     expect(TRAIL_TITLE).toBe("The bid, start to finish");
   });
 });

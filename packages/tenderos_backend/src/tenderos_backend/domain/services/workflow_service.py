@@ -7,6 +7,7 @@ from tenderos_backend.core.enums import WorkflowStatus, coarse_status_for, step_
 from tenderos_backend.core.prompts import bundle_version
 from tenderos_backend.db.integrity import violated_constraint
 from tenderos_backend.db.models.audit import AuditEvent
+from tenderos_backend.db.models.tender import CLOSED_TENDER_STATUSES
 from tenderos_backend.db.models.workflow import (
     ACTIVE_RUN_STATUSES,
     TERMINAL_RUN_STATUSES,
@@ -56,10 +57,43 @@ class DocumentsNotReadyError(Exception):
     """
 
 
+class TenderNotFoundError(Exception):
+    """There is no such bid. The route has read the bid before it calls, so
+    only a bid that went in between reaches this."""
+
+
+class BidClosedError(Exception):
+    """The bid is closed (CLOSED_TENDER_STATUSES), so no run starts on it:
+    a run is paid work on a bid that is over. Opened again, it can start
+    one. Carries the status, so the caller can say which it is."""
+
+    def __init__(self, status: str) -> None:
+        super().__init__(f"the bid is closed: {status}")
+        self.status = status
+
+
 async def create_workflow_run(
     tender_id: uuid.UUID, organization_id: uuid.UUID, created_by: uuid.UUID
 ) -> WorkflowRun:
+    """Start a run: the run, its outbox row and its audit row in one
+    transaction, or none of them.
+
+    The bid's row is locked first and its status read under the lock, which
+    tender_service.update_tender takes first too. So of a close and a start
+    at the same moment the second waits for the first and sees what it
+    committed: either the run was there before the bid closed, or the start
+    is refused. Read without the lock, both could pass.
+
+    Two starts at once wait on the same lock, so the second one's insert
+    meets a committed run. The index stays the one check that there is one
+    active run: nothing here looks for a run first.
+    """
     async with UnitOfWork() as uow:
+        tender = await uow.tenders.get_for_update(tender_id)
+        if tender is None:
+            raise TenderNotFoundError()
+        if tender.status in CLOSED_TENDER_STATUSES:
+            raise BidClosedError(tender.status)
         if not await uow.documents.all_parsed_for_tender(tender_id):
             raise DocumentsNotReadyError()
 
@@ -79,8 +113,8 @@ async def create_workflow_run(
             # the one check, so two concurrent calls cannot both pass it.
             # Any other violation is re-raised as it is (plan item 44): with
             # an active run on the tender, the re-read below would otherwise
-            # report it as that run. The loser's insert waits for the
-            # winner's commit, so the winner is visible to a fresh read; if
+            # report it as that run. The loser waited for the winner's
+            # commit, so the winner is visible to a fresh read; if
             # none is active any more (it finished in between), the original
             # error stands.
             if violated_constraint(exc) != _ONE_ACTIVE_RUN_INDEX:

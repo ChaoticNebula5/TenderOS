@@ -1,6 +1,7 @@
 import re
 import unicodedata
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -8,6 +9,7 @@ from sqlalchemy import exists, select
 
 from tenderos_backend.core.document_kinds import TextAccess
 from tenderos_backend.core.hashing import sha256_hex
+from tenderos_backend.core.unset import UNSET, Maybe
 from tenderos_backend.db.models.agent_trace import AgentTrace
 from tenderos_backend.db.models.compliance import ComplianceEntry
 from tenderos_backend.db.models.document import CHUNK_ORIGIN_PARSED, DocumentChunk
@@ -604,12 +606,37 @@ async def list_submission_items_for_tender(tender_id: uuid.UUID) -> list[Submiss
         return await uow.requirements.list_submission_items_for_tender(tender_id)
 
 
+async def submission_item_places(
+    items: Collection[SubmissionItem], *, access: TextAccess
+) -> dict[uuid.UUID, CitedSource]:
+    """Where the tender asks for each item, by item id: the requirements
+    list's own read (cited_sources_in_uow, locations only), so no document
+    text leaves the database. One statement however many items, none when no
+    item has a chunk. An item with no chunk, or whose chunk is gone, is not
+    in the answer."""
+    chunk_ids = {item.source_chunk_id for item in items if item.source_chunk_id is not None}
+    async with UnitOfWork() as uow:
+        sources = await cited_sources_in_uow(uow, chunk_ids, access=access, with_text=False)
+    return {
+        item.id: sources[item.source_chunk_id]
+        for item in items
+        if item.source_chunk_id is not None and item.source_chunk_id in sources
+    }
+
+
+# The statuses of an item that is not in the pack: nobody has the document,
+# or nobody needs it. Neither holds a file. The pack copies a matched file
+# whatever the item's status (submission_pack/names.py plan_files), so a file
+# left on a "not needed" item would still be handed in.
+SUBMISSION_ITEM_STATUSES_WITHOUT_FILE = frozenset({"missing", "not_applicable"})
+
+
 async def patch_submission_item(
     item_id: uuid.UUID,
     organization_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     status: str,
-    matched_document_id: uuid.UUID | None = None,
+    matched_document_id: Maybe[uuid.UUID | None] = UNSET,
 ) -> SubmissionItem:
     """The write path readiness_service.py's blocker 4
     (missing_mandatory_submission_item) and redteam_checks.py's identical-
@@ -635,7 +662,11 @@ async def patch_submission_item(
     what makes the comparison safe: without it, a request equal to a stale
     read would write nothing while its update overwrote a change committed
     in between (decision 0148's reason for leaving this writer alone then).
-    A null matched_document_id in the request means "leave it", as before.
+
+    `matched_document_id` left out (UNSET) leaves the match alone; None
+    clears it, so a wrong match can be taken off and not only swapped. The
+    two statuses that hold no file clear it in the same write, whatever the
+    item held (SUBMISSION_ITEM_STATUSES_WITHOUT_FILE).
 
     PR 61 (D17): a matched document must be a current document of the
     item's own bid. Before, any id was taken, another organisation's
@@ -644,13 +675,28 @@ async def patch_submission_item(
     under the item's row lock, against the document as this transaction
     reads it; a replace or remove of that document afterwards is the
     replace's and remove's own rule (the match is flagged or refused).
+    The same holds for the match an item keeps when it is marked present:
+    after a replace it is to the older version, and "present" would say
+    that the bid has a document it no longer has. This is a repeat's check
+    too, so an older row in that state is refused and not passed over.
     """
+    holds_no_file = status in SUBMISSION_ITEM_STATUSES_WITHOUT_FILE
+    if holds_no_file and matched_document_id is not UNSET and matched_document_id is not None:
+        # The request schema refuses this first (422).
+        raise ValueError(f"a submission item marked {status} holds no file")
     async with UnitOfWork() as uow:
         item = await uow.requirements.get_submission_item_for_update(item_id)
         if item is None:
             raise SubmissionItemNotFoundError()
-        if matched_document_id is not None:
-            document = await uow.documents.get(matched_document_id)
+        if holds_no_file:
+            match = None
+        elif matched_document_id is UNSET:
+            match = item.matched_document_id
+        else:
+            match = matched_document_id
+        # A match the request names, or one "present" would vouch for.
+        if match is not None and (matched_document_id is not UNSET or status == "present"):
+            document = await uow.documents.get(match)
             if (
                 document is None
                 or document.tender_id != item.tender_id
@@ -664,9 +710,7 @@ async def patch_submission_item(
                 str(item.matched_document_id) if item.matched_document_id else None
             ),
         }
-        fields: dict[str, object] = {"status": status}
-        if matched_document_id is not None:
-            fields["matched_document_id"] = matched_document_id
+        fields: dict[str, object] = {"status": status, "matched_document_id": match}
         if all(getattr(item, key) == value for key, value in fields.items()):
             # A repeat: the item already says this.
             return item

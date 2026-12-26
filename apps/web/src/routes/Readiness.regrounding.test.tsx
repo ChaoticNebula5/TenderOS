@@ -110,6 +110,7 @@ function report(): ReadinessReportResponse {
     ],
     ready: false,
     generated_at: "2026-10-11T16:29:26Z",
+    final_check_current: true,
   };
 }
 

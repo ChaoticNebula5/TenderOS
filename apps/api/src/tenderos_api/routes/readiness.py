@@ -26,6 +26,9 @@ async def _result_to_response(result: readiness_service.ReadinessResult) -> Read
         blockers=await blocker_views(result.blockers),
         ready=result.ready,
         generated_at=result.generated_at,
+        # The bid's, now: a report read later still answers for the bid as
+        # it is, not as it was when the report was generated.
+        final_check_current=await readiness_service.final_check_is_current(result.tender_id),
     )
 
 

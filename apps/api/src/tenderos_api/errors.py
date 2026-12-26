@@ -802,6 +802,19 @@ class WorkflowRunActiveAPIError(APIError):
         )
 
 
+class BidClosedAPIError(APIError):
+    """A run was asked for on a closed bid. The bid's status is in
+    error.details.status. Opened again, the bid can start a run."""
+
+    def __init__(self, bid_status: str) -> None:
+        super().__init__(
+            409,
+            "BID_CLOSED",
+            "This bid is closed, so a run cannot start.",
+            details={"status": bid_status},
+        )
+
+
 class IdempotencyKeyRequiredError(APIError):
     def __init__(self) -> None:
         super().__init__(

@@ -40,6 +40,7 @@ from tenderos_backend.domain.readiness_blockers import (
     ROLE_WITH_NO_SELECTED_CANDIDATE,
     SELECTED_EMPLOYEE_REMOVED,
     STALE_GRAPH_PROJECTION,
+    SUBMISSION_ITEM_NEEDS_REVIEW,
     UNAPPROVED_REQUIRED_COMMERCIAL_ITEM,
     UNRESOLVED_MANDATORY_REQUIREMENT,
     report_content_hash,
@@ -67,7 +68,7 @@ class TenderNotFoundError(Exception):
     pass
 
 
-# The fifteen blocker categories are named in domain/readiness_blockers.py:
+# The eighteen blocker categories are named in domain/readiness_blockers.py:
 # the seven required ones plus red_team_review_incomplete (a failed final
 # check must never read as "nothing open"), selected_employee_removed (plan
 # item 86), document_not_parsed (99: a document that is not parsed has had no
@@ -76,10 +77,13 @@ class TenderNotFoundError(Exception):
 # read in full, or with no readable text), reopened_compliance_decision
 # (121), reanalysis_not_applied (124: a knowledge selection change whose
 # reanalysis failed, with no later completed one for the item),
-# compliance_decision_predates_edit (127) and mandatory_requirement_not_met
+# compliance_decision_predates_edit (127), mandatory_requirement_not_met
 # (131: decided Not met, approved or not; only a change of the decision or of
 # the mandatory flag clears it, otherwise the final gate's waiver is the
-# recorded choice to go ahead).
+# recorded choice to go ahead), requirement_source_needs_review (PR 57),
+# claims_not_regrounded (PR 63) and submission_item_needs_review (a required
+# document that is there, but whose file was replaced or which is in review:
+# before it, such a bid could be signed off and the pack left the file out).
 
 _COMPLIANT_STATUSES = ("fully_compliant", "partially_compliant")
 _UNRESOLVED_COMPLIANCE_STATUSES = ("not_reviewed", "clarification_required", "evidence_unavailable")
@@ -584,11 +588,40 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         counts["critical_major_redteam_findings"] = len(open_redteam)
 
         # ------------------------------------------------------------
-        # 4. Missing mandatory submission item
+        # 4. Missing mandatory submission item, and 18. a mandatory item that
+        # needs another look. One blocker per item, never both.
+        #
+        # 18 has two reasons, read from the state now. "replaced": the item's
+        # document has a newer version, whether the replace sent the item to
+        # review or it still says present (a row from before a replace did
+        # that, or a match and a replace that crossed). The pack leaves such
+        # a file out, so without this blocker a bid could be signed off with
+        # a required document not in it. "marked": in review for any other
+        # cause; nothing says a person did it.
+        #
+        # The bid's documents are read here, every version, and used by
+        # blockers 9, 10 and 16 too. After the items: a replace that commits
+        # between the two reads then shows as "replaced", its true cause.
         # ------------------------------------------------------------
         submission_items = await uow.requirements.list_submission_items_for_tender(tender_id)
+        every_version = await uow.documents.list_for_tender(tender_id, include_superseded=True)
+        superseded_ids = {doc.id for doc in every_version if doc.superseded_at is not None}
         missing_items = 0
+        items_need_review = 0
         for item in submission_items:
+            if item.mandatory and item.status in ("needs_review", "present"):
+                replaced = item.matched_document_id in superseded_ids
+                if replaced or item.status == "needs_review":
+                    items_need_review += 1
+                    blockers.append(
+                        _blocker(
+                            SUBMISSION_ITEM_NEEDS_REVIEW,
+                            "submission_item",
+                            item.id,
+                            reason="replaced" if replaced else "marked",
+                            labels={"item_name": item.name},
+                        )
+                    )
             if item.mandatory and item.status == "missing":
                 missing_items += 1
                 # A decision is behind it only when a person marked the item
@@ -607,6 +640,7 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
                     )
                 )
         counts["missing_submission_artefacts"] = missing_items
+        counts["submission_items_need_review"] = items_need_review
 
         # ------------------------------------------------------------
         # 5. Unapproved required commercial item
@@ -745,15 +779,15 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         # ------------------------------------------------------------
         # 9. Documents not parsed (plan item 99). Every current tender
         # document counts. PR 57b: the bid's documents are read once, every
-        # version, and split here: blockers 9 and 10 are over the current
-        # ones, and blocker 16 labels a replaced document's requirements from
-        # its own (superseded) row. A failed parse says how to retry it.
+        # version (at blocker 4), and split here: blockers 9 and 10 are over
+        # the current ones, and blocker 16 labels a replaced document's
+        # requirements from its own (superseded) row. A failed parse says how
+        # to retry it.
         # Any other unfinished status is named as it is, never as "still
         # being processed": a document left
         # in uploaded or queued may be stuck. A bid with no documents is
         # blocked too, as a new run is (user decision, Q4).
         # ------------------------------------------------------------
-        every_version = await uow.documents.list_for_tender(tender_id, include_superseded=True)
         documents = [doc for doc in every_version if doc.superseded_at is None]
         if not documents:
             blockers.append(
@@ -1082,3 +1116,18 @@ async def get_latest_readiness(tender_id: uuid.UUID) -> ReadinessResult | None:
     async with UnitOfWork() as uow:
         report = await uow.readiness.get_latest_for_tender(tender_id)
     return _result_from_report(report) if report is not None else None
+
+
+async def final_check_is_current(tender_id: uuid.UUID) -> bool:
+    """Whether a complete final check has seen the bid as it is now: the
+    question blocker 8 asks, at the bid's state version now and not at any
+    report's. It says nothing about what the check found.
+
+    Asked on every answer and never stored with a report: a report describes
+    the version it was generated at, and the bid moves on without it. So it
+    is not in the report's content hash either."""
+    async with UnitOfWork() as uow:
+        tender = await uow.tenders.get(tender_id)
+        if tender is None:
+            return False
+        return await uow.redteam.has_complete_pass_at(tender_id, tender.state_version)

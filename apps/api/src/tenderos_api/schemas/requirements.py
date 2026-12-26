@@ -2,8 +2,11 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from tenderos_backend.agents.schemas.requirements import RequirementCategory
+from tenderos_backend.domain.services.requirement_service import (
+    SUBMISSION_ITEM_STATUSES_WITHOUT_FILE,
+)
 
 from tenderos_api.schemas.sources import SourceCitation, SourceLocation
 
@@ -118,6 +121,9 @@ class SplitRequirementRequest(BaseModel):
 
 
 class SubmissionItemResponse(BaseModel):
+    """One submission item. The list is in the order the tender asks for
+    them, and a PATCH does not move one."""
+
     id: UUID
     tender_id: UUID
     name: str
@@ -125,6 +131,11 @@ class SubmissionItemResponse(BaseModel):
     status: str
     source_chunk_id: UUID | None
     matched_document_id: UUID | None
+    # Where the tender asks for it: the file, its kind, and the page, sheet
+    # or headings, with no text, as the requirements list serves a citation.
+    # Null when the item has no chunk, or the chunk is gone. Filled by the
+    # routes (one query for the whole list), never read off the ORM row.
+    location: SourceLocation | None = None
 
     model_config = {"from_attributes": True}
 
@@ -133,7 +144,21 @@ class PatchSubmissionItemRequest(BaseModel):
     """The write path readiness_service.py's missing_mandatory_submission_item
     blocker (and redteam_checks.py's identically-named finding) have both
     been waiting on since B5 - see requirement_service.patch_submission_item.
-    """
+
+    `matched_document_id` left out leaves the item's file as it is; null
+    takes it off. An item marked `missing` or `not_applicable` holds no
+    file: setting either takes it off too, and a file id sent with either
+    is a 422. `present` with no file is allowed: some papers go in on
+    paper."""
 
     status: Literal["missing", "present", "needs_review", "not_applicable"]
     matched_document_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _no_file_where_none_is_held(self) -> "PatchSubmissionItemRequest":
+        if (
+            self.matched_document_id is not None
+            and self.status in SUBMISSION_ITEM_STATUSES_WITHOUT_FILE
+        ):
+            raise ValueError("an item marked missing or not_applicable holds no file")
+        return self

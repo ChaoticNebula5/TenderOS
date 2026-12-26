@@ -600,8 +600,26 @@ class RequirementRepository:
         return result.scalar_one_or_none()
 
     async def list_submission_items_for_tender(self, tender_id: uuid.UUID) -> list[SubmissionItem]:
+        """The bid's submission items in the order the tender asks for them:
+        by document (oldest first, the documents list's order), then by the
+        place in that document. An item with no place comes last. Name and
+        id settle what is left, so the order is one order.
+
+        Nothing here is changed by a PATCH of an item, so a PATCH never
+        moves one. Without an ORDER BY, Postgres may return an updated row
+        in another position."""
         result = await self._session.execute(
-            select(SubmissionItem).where(SubmissionItem.tender_id == tender_id)
+            select(SubmissionItem)
+            .outerjoin(DocumentChunk, DocumentChunk.id == SubmissionItem.source_chunk_id)
+            .outerjoin(Document, Document.id == DocumentChunk.document_id)
+            .where(SubmissionItem.tender_id == tender_id)
+            .order_by(
+                Document.created_at.asc().nulls_last(),
+                Document.id.asc().nulls_last(),
+                DocumentChunk.chunk_index.asc().nulls_last(),
+                SubmissionItem.name,
+                SubmissionItem.id,
+            )
         )
         return list(result.scalars().all())
 

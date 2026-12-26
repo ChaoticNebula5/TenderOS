@@ -47,9 +47,28 @@ def test_classify_prefers_filename_keywords_over_extension():
     """A PDF named "Addendum-3.pdf" is an amendment, not a generic RFP - the
     keyword pass must win over the extension default."""
     assert classify_document("Addendum-3.pdf", "application/pdf") == "amendment"
-    assert classify_document("Corrigendum.pdf", "application/pdf") == "rfp"
+    assert classify_document("Corrigendum.pdf", "application/pdf") == "amendment"
     assert classify_document("BOQ-final.pdf", "application/pdf") == "pricing_workbook"
     assert classify_document("Annexure-C.pdf", "application/pdf") == "annexure"
+
+
+def test_a_corrigendum_is_an_amendment_as_a_document_and_a_workbook_as_a_sheet():
+    """A corrigendum changes the tender, as an addendum does. Only a .pdf or
+    a .docx: a price workbook issued again is named one too, and it has to
+    stay a price workbook, which requirements are not taken from."""
+    for name in (
+        "Corrigendum_1.docx",
+        "corrigenda.pdf",
+        "Corrigenda 1 to 3.docx",
+        "CORRIGENDUM-2.PDF",
+        # As "Addendum to Annexure C.pdf" does: the change comes first.
+        "Corrigendum to Annexure C.pdf",
+    ):
+        assert classify_document(name, None) == "amendment", name
+    assert classify_document("Corrigendum_2_BOQ.xlsx", None) == "pricing_workbook"
+    assert classify_document("Corrigendum_2.xlsx", None) == "pricing_workbook"
+    # The defaults for a name that says nothing are as they were.
+    assert classify_document("Corrigendum.txt", None) == "unclassified"
 
 
 def test_classify_falls_back_to_extension():

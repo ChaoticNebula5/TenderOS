@@ -1500,6 +1500,7 @@ export const cancelRefused = (status: number | null) =>
 
 // What the start says when the api refuses it.
 export const START_NEEDS_FILES = "Every document has to be read before the run can start.";
+export const START_BID_CLOSED = "This bid is closed, so a run cannot start.";
 export const START_FAILED = "TenderOS could not start the run just now. Try again.";
 export const START_NOT_ALLOWED = "Your role cannot start a run.";
 

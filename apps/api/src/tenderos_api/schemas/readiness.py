@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-# The 16 blocker categories readiness_service.py actually produces
+# The 18 blocker categories readiness_service.py actually produces
 # (the constants atop readiness_service.py - the Build Guide's 7 required
 # categories plus this project's own red_team_review_incomplete, since plan
 # item 86 selected_employee_removed, since plan item 99
@@ -12,8 +12,9 @@ from pydantic import BaseModel, Field
 # plan item 121 reopened_compliance_decision, since plan item 124
 # reanalysis_not_applied, since plan item 127
 # compliance_decision_predates_edit, since plan item 131
-# mandatory_requirement_not_met, and since PR 57
-# requirement_source_needs_review). Restated
+# mandatory_requirement_not_met, since PR 57
+# requirement_source_needs_review, since PR 63 claims_not_regrounded, and
+# submission_item_needs_review). Restated
 # here as literal strings rather than imported, matching this schema
 # module's existing convention (schemas/gates.py's GateDecisionRequest.
 # decision does the same for its three values) - a new category added to that file without
@@ -47,6 +48,9 @@ _BlockerCategory = Literal[
     # PR 63: the bid's claims could not be grounded again after a compliance
     # change (its newest claim_regrounding operation failed). Not waivable.
     "claims_not_regrounded",
+    # A mandatory submission item in review, or whose file has a newer
+    # version.
+    "submission_item_needs_review",
 ]
 
 
@@ -155,6 +159,11 @@ class ReadinessCounts(BaseModel):
     # drafted, not checked since the edit" until a redraft. None on a report
     # stored before this count existed.
     proposal_claims_unchecked_since_edit: int | None = None
+    # Mandatory submission items that need another look: in review, or
+    # matched to a document that has a newer version. Apart from
+    # missing_submission_artefacts, which still counts only the missing ones.
+    # None on a report stored before this count existed.
+    submission_items_need_review: int | None = None
 
 
 class ReadinessReportResponse(BaseModel):
@@ -165,5 +174,12 @@ class ReadinessReportResponse(BaseModel):
     blockers: list[ReadinessBlocker]
     ready: bool
     generated_at: datetime
+    # Whether a complete final check has seen this version of the bid: the
+    # bid as it is when this is answered, not as it was when the report was
+    # generated. It says only that. It says nothing about what the check
+    # found: a bid with an open critical problem can have a current check.
+    # Worked out on every answer and stored nowhere, so a report's identity
+    # does not depend on it.
+    final_check_current: bool
 
     model_config = {"from_attributes": True}
