@@ -1,0 +1,158 @@
+/* What the tender asks for, on a sheet of paper (SendList.tsx; DESIGN.md, the
+   Paper Rule).
+
+   Paper is cream in both themes, so everything on this sheet takes the paper's
+   own colours: the shared parts inside it (buttons, choices, the upload's line,
+   the focus ring) read the names below, and here each stands for a paper
+   token. In the dark theme they would otherwise be pale on cream. */
+
+.send-list {
+  --ink: var(--paper-ink);
+  --ink-2: var(--paper-ink-2);
+  --ink-3: var(--paper-2);
+  --rule: var(--paper-line);
+  --rule-2: var(--paper-line);
+  --on-ink: var(--paper);
+  --sunk: var(--paper-line);
+  --control-border: var(--paper-2);
+  --amber: var(--paper-amber);
+  --slate: var(--paper-slate);
+  --alarm: var(--paper-alarm);
+
+  flex: 1 1 330px;
+  min-width: 0;
+  padding: 26px 26px 12px;
+  border-radius: var(--radius-paper);
+  background: var(--paper);
+  color: var(--ink);
+  color-scheme: light;
+}
+
+.send-list .send-list__line {
+  margin: 8px 0 18px;
+  color: var(--ink-2);
+  font-size: var(--text-lead);
+  text-wrap: pretty;
+}
+
+.send-list .send-list__gone {
+  margin: 0 0 18px;
+  color: var(--slate);
+  font-weight: 600;
+}
+
+/* Four lines with nothing on them: a sheet that is still to be written. */
+.send-list__empty {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 14px;
+}
+
+.send-list__empty span {
+  height: 45px;
+  border-top: 1px solid var(--rule);
+}
+
+.send-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 15px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.send-item__box {
+  flex: none;
+  margin-top: 1px;
+  stroke: var(--ink-3);
+  stroke-width: 1.5;
+}
+
+.send-item__box--alarm {
+  stroke: var(--alarm);
+  stroke-width: 2;
+}
+
+.send-item__box--slate {
+  stroke: var(--slate);
+  stroke-width: 2;
+}
+
+.send-item__box--done {
+  fill: var(--amber);
+  stroke: var(--amber);
+}
+
+.send-item__box--done path {
+  stroke: var(--on-ink);
+  stroke-width: 2;
+}
+
+.send-item__box--faint {
+  opacity: 0.6;
+}
+
+.send-item__parts {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.send-item__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
+.send-item__what {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+/* The tender's own words, in the face a document has. */
+.send-item__name {
+  font-family: var(--font-serif);
+  font-size: var(--text-subsection);
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.send-item__state {
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.send-item__strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.send-item__strong--alarm {
+  color: var(--alarm);
+}
+
+.send-item__strong--slate {
+  color: var(--slate);
+}
+
+.send-item__strong--done {
+  color: var(--amber);
+}
+
+.send-item__have {
+  align-self: flex-start;
+  margin: -6px 0 -12px;
+  text-align: left;
+}
+
+.send-item__question {
+  padding: 10px 0 4px;
+}

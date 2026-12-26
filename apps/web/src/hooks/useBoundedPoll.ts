@@ -18,6 +18,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 // The hook owns no data. `read` is the page's own re-read, which applies
 // its answer through the page's usual merge (useListReads.ts); its errors
 // are the page's to show, and the poll carries on after one.
+//
+// `firstDelay`: a longer first delay, for a page several people in one office
+// keep open while files are read (routes/Documents.tsx: 5 seconds).
 export const POLL_FIRST_DELAY_MS = 2_000;
 export const POLL_MAX_DELAY_MS = 30_000;
 export const POLL_IDLE_LIMIT_MS = 15 * 60_000;
@@ -26,10 +29,11 @@ export function useBoundedPoll(
   read: () => Promise<void>,
   active: boolean,
   fingerprint: string,
+  firstDelay: number = POLL_FIRST_DELAY_MS,
 ): { stopped: boolean; checkAgain: () => void } {
   const readRef = useRef(read);
   readRef.current = read;
-  const delay = useRef(POLL_FIRST_DELAY_MS);
+  const delay = useRef(firstDelay);
   const lastChangeAt = useRef(Date.now());
   const [stopped, setStopped] = useState(false);
   const [visible, setVisible] = useState(() => document.visibilityState !== "hidden");
@@ -40,24 +44,24 @@ export function useBoundedPoll(
   // this one resets the delay first. A change is progress: watch closely
   // again, and the idle clock starts over.
   useEffect(() => {
-    delay.current = POLL_FIRST_DELAY_MS;
+    delay.current = firstDelay;
     lastChangeAt.current = Date.now();
     setStopped(false);
-  }, [fingerprint]);
+  }, [fingerprint, firstDelay]);
 
   useEffect(() => {
     function onVisibilityChange() {
       const nowVisible = document.visibilityState !== "hidden";
       if (nowVisible) {
         // Time spent hidden is not time spent watching.
-        delay.current = POLL_FIRST_DELAY_MS;
+        delay.current = firstDelay;
         lastChangeAt.current = Date.now();
       }
       setVisible(nowVisible);
     }
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => document.removeEventListener("visibilitychange", onVisibilityChange);
-  }, []);
+  }, [firstDelay]);
 
   useEffect(() => {
     if (!active || stopped || !visible) return;
@@ -85,13 +89,13 @@ export function useBoundedPoll(
   }, [active, stopped, visible, readsDone, fingerprint]);
 
   const checkAgain = useCallback(() => {
-    delay.current = POLL_FIRST_DELAY_MS;
+    delay.current = firstDelay;
     lastChangeAt.current = Date.now();
     setStopped(false);
     void readRef.current().catch(() => {
       // As above: the page's read reports its own failure.
     });
-  }, []);
+  }, [firstDelay]);
 
   // Nothing unfinished: nothing to have stopped watching.
   return { stopped: stopped && active, checkAgain };

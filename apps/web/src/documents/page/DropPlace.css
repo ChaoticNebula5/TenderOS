@@ -1,0 +1,89 @@
+/* The one-line place to drop a file (DropPlace.tsx; DESIGN.md, "Drop zone").
+   Nothing here moves. */
+
+.drop-place {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 16px;
+  padding: 14px 18px;
+  border: 1.5px dashed var(--drop-line);
+  border-radius: var(--radius-card);
+  background: var(--sunk);
+}
+
+/* Both places take this while files are dragged over the window. */
+.drop-place--over {
+  border-style: solid;
+  border-color: var(--ink);
+  background: var(--amber-soft);
+}
+
+.drop-place__icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--ink-2);
+}
+
+.drop-place .drop-place__words {
+  min-width: 0;
+  color: var(--ink);
+}
+
+.drop-place__words b {
+  font-size: var(--text-lead);
+  font-weight: 600;
+}
+
+/* A button in the words, with a layer over it for the 44px a finger needs. */
+.drop-place__browse {
+  position: relative;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  line-height: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--ink-3);
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
+.drop-place__browse::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: calc(-1 * var(--space-2));
+  right: calc(-1 * var(--space-2));
+  height: 44px;
+  transform: translateY(-50%);
+}
+
+/* index.css tints a bare button on hover and press with (0,2,1) selectors. */
+.drop-place .drop-place__browse:hover,
+.drop-place .drop-place__browse:active {
+  background-image: none;
+  text-decoration-color: currentColor;
+}
+
+.drop-place__browse:focus-visible {
+  border-radius: var(--radius-sm);
+}
+
+.drop-place__by-touch {
+  display: none;
+}
+
+@media (hover: none) {
+  .drop-place__by-pointer {
+    display: none;
+  }
+
+  .drop-place__by-touch {
+    display: inline;
+  }
+}

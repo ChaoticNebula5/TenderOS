@@ -1,0 +1,56 @@
+/* "Which file is it?" (ItemQuestion.tsx), on the list's paper: the choices are
+   Question.css's, and every colour is the list's own (SendList.css). */
+
+/* A new version's or the price workbook's line under its name. */
+.item-question__all {
+  margin: 2px 0 6px;
+}
+
+/* Under "Add a file", in line with its words. */
+.item-question__choose {
+  margin: 0 0 10px 28px;
+}
+
+.item-question__prices {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+/* A whole sentence in a button: it wraps on a phone. */
+.item-question__answer.btn {
+  height: auto;
+  padding-block: 10px;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+}
+
+.item-question__cannot,
+.item-question__held,
+.item-question__line {
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.item-question__changed {
+  color: var(--slate);
+  font-weight: 600;
+}
+
+/* "Keep it to the pricing roles", and what a person reads beside it. */
+.item-question__keep {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.item-question__keep .item-question__cannot {
+  flex: 1 1 200px;
+}
+
+.item-question__held {
+  flex: 1 1 100%;
+}

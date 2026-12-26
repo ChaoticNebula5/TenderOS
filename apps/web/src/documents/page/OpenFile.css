@@ -1,0 +1,47 @@
+/* Words that open a file (OpenFile.tsx): a button with a link's look, in ink,
+   with a layer over it for the 44px a finger needs. */
+
+.open-file {
+  position: relative;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.open-file::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: max(100%, 44px);
+  transform: translateY(-50%);
+}
+
+/* index.css tints a bare button on hover and press with (0,2,1) selectors. */
+.docs .open-file:hover,
+.docs .open-file:active {
+  background-image: none;
+  text-decoration-color: currentColor;
+}
+
+.open-file:focus-visible {
+  border-radius: var(--radius-sm);
+}
+
+.open-file__problem {
+  display: block;
+  color: var(--alarm);
+  font-weight: 600;
+}

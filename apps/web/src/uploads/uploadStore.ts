@@ -5,7 +5,7 @@ import {
   replaceDocumentWithProgress,
   uploadDocumentWithProgress,
 } from "../api/client";
-import type { FileSending } from "../api/client";
+import type { BidDocumentKind, FileSending } from "../api/client";
 import { checkFile } from "./checkFile";
 import { settleUpload } from "./settleUpload";
 import type { Settled } from "./settleUpload";
@@ -71,6 +71,35 @@ export interface UploadFile {
   // The bid's document this file is a newer version of, and that document's
   // name. Absent for a file that is added.
   replaces?: { documentId: string; name: string };
+  // The list of the Documents page it was given to, where its line shows.
+  // Absent for a file given anywhere else.
+  list?: FileList;
+  // The kind it is sent as: the person said so, by where they put it. Absent:
+  // the api goes by the file's name.
+  kind?: BidDocumentKind;
+  // The paper the tender asks for that it was added for (its item's id).
+  forItem?: string;
+  // The bid's document it became, once it is added or was there already.
+  documentId?: string;
+}
+
+export type FileList = "client" | "ours";
+
+// How files are given to a bid, when the page knows more than the files.
+export interface GivenAs {
+  list: FileList;
+  // The person has said which kind. Left out, `list` decides (kindGiven).
+  kind?: BidDocumentKind;
+  forItem?: string;
+}
+
+// A file given as one of ours is sent as our own document, so a signed form is
+// never read as the client's. An .xlsx keeps the api's guess, the pricing
+// workbook: that is the kind few people can open, so a guess that is wrong
+// shows nobody a price.
+function kindGiven(as: GivenAs | undefined, filename: string): BidDocumentKind | undefined {
+  if (as?.kind !== undefined) return as.kind;
+  return as?.list === "ours" && !/\.xlsx$/i.test(filename) ? "bidder_document" : undefined;
 }
 
 // A bid's files, in the order given.
@@ -112,9 +141,16 @@ export interface LeftBehind {
 // (main.py); a design number, not measured.
 const BUSY_WAIT_DEFAULT_SECONDS = 30;
 
+type Taken = { existed: boolean; document: { id: string } };
+
 export interface StoreParts {
-  send: (tenderId: string, file: File, sending: FileSending) => Promise<{ existed: boolean }>;
-  replace: (documentId: string, file: File, sending: FileSending) => Promise<{ existed: boolean }>;
+  send: (
+    tenderId: string,
+    file: File,
+    sending: FileSending,
+    kind?: BidDocumentKind,
+  ) => Promise<Taken>;
+  replace: (documentId: string, file: File, sending: FileSending) => Promise<Taken>;
   settle: (tenderId: string, file: File) => Promise<Settled>;
   wait: (ms: number, signal: AbortSignal) => Promise<void>;
 }
@@ -222,17 +258,33 @@ export class UploadStore {
   // pass wait their turn. On a bid whose files have all ended, they replace
   // those files, not added or not: those were shown, and choosing new files
   // moves on. While the bid's files go, they join them.
-  add = (target: UploadTarget, chosen: readonly File[]) => this.take(target, chosen);
+  //
+  // `as`: where on the Documents page they were given. The kind that follows
+  // from it stays with the file, so it goes with every try: a retry, and the
+  // second send after a 429 or a refresh.
+  add = (target: UploadTarget, chosen: readonly File[], as?: GivenAs) =>
+    this.take(target, chosen, (file) => {
+      const kind = kindGiven(as, file.name);
+      return {
+        ...(as === undefined ? {} : { list: as.list }),
+        ...(as?.forItem === undefined ? {} : { forItem: as.forItem }),
+        ...(kind === undefined ? {} : { kind }),
+      };
+    });
 
   // A newer version of one of the bid's documents (the Bid page's "Replace
   // the file"). The file joins the bid's files exactly as an added one does.
   replace = (target: UploadTarget, document: { id: string; filename: string }, file: File) =>
-    this.take(target, [file], { documentId: document.id, name: document.filename });
+    this.take(target, [file], () => ({
+      replaces: { documentId: document.id, name: document.filename },
+    }));
 
+  // `more`: what is known of each file beyond its bytes. It is kept with the
+  // file for as long as the file is here.
   private take(
     target: UploadTarget,
     chosen: readonly File[],
-    replaces?: { documentId: string; name: string },
+    more: (file: File) => Pick<UploadFile, "replaces" | "list" | "kind" | "forItem">,
   ) {
     if (this.ended() || chosen.length === 0) return;
     const last = this.batches.find((batch) => batch.tenderId === target.tenderId);
@@ -250,7 +302,7 @@ export class UploadStore {
         // Refused here: sent again, it would be refused again.
         at: refusal === null ? { step: "waiting" } : failed(refusal, false),
         run,
-        ...(replaces === undefined ? {} : { replaces }),
+        ...more(file),
       };
     });
     if (last === undefined) {
@@ -351,7 +403,7 @@ export class UploadStore {
   private async sendOne(tenderId: string, id: string): Promise<void> {
     const file = this.files.get(id)!;
     const found = this.find(id)!;
-    const replaces = found.file.replaces;
+    const { replaces, kind } = found.file;
     this.say(saidAtStart(file.name, found.batch.bidName));
     let waitedOnce = false;
     for (;;) {
@@ -366,11 +418,11 @@ export class UploadStore {
             this.put(id, allSent ? { step: "checking" } : { step: "sending", sent, total });
           },
         };
-        const { existed } =
+        const { existed, document } =
           replaces === undefined
-            ? await this.parts.send(tenderId, file, sending)
+            ? await this.parts.send(tenderId, file, sending, kind)
             : await this.parts.replace(replaces.documentId, file, sending);
-        return this.end(id, { step: existed ? "already" : "added" });
+        return this.end(id, { step: existed ? "already" : "added" }, document.id);
       } catch (err) {
         // The session ended (sign out, somebody else, a refresh refused) or the
         // shell went. Nothing more is sent or said: stopAll() tells.
@@ -419,12 +471,12 @@ export class UploadStore {
     this.put(id, { step: "settling" });
     const settled = await this.parts.settle(tenderId, file);
     if (this.ended()) return;
-    if (settled === "on-the-bid") return this.end(id, { step: "added" });
-    this.end(id, failed(settled === "not-there" ? ifNot : NOT_KNOWN, true));
+    if (settled.on === "the-bid") return this.end(id, { step: "added" }, settled.documentId);
+    this.end(id, failed(settled.on === "not-there" ? ifNot : NOT_KNOWN, true));
   }
 
-  private end(id: string, at: FileStep): void {
-    this.put(id, at);
+  private end(id: string, at: FileStep, documentId?: string): void {
+    this.put(id, at, documentId);
     const found = this.find(id);
     if (found === null) return;
     const words = saidAtEnd(found.file, found.batch.bidName);
@@ -442,14 +494,15 @@ export class UploadStore {
     return null;
   }
 
-  private put(id: string, at: FileStep): void {
+  private put(id: string, at: FileStep, documentId?: string): void {
+    const became = documentId === undefined ? {} : { documentId };
     let changed = false;
     this.batches = this.batches.map((batch) => {
       if (!batch.files.some((file) => file.id === id)) return batch;
       changed = true;
       return {
         ...batch,
-        files: batch.files.map((file) => (file.id === id ? { ...file, at } : file)),
+        files: batch.files.map((file) => (file.id === id ? { ...file, at, ...became } : file)),
       };
     });
     if (changed) this.emit();

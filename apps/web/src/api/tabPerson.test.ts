@@ -15,7 +15,7 @@ import {
   setSessionExpiredHandler,
   signedOutForSomeoneElse,
   startSession,
-  uploadDocument,
+  uploadDocumentWithProgress,
 } from "./client";
 import { installFakeXhr } from "./testXhr";
 
@@ -100,7 +100,11 @@ describe("a refresh that brings another person's token", () => {
   it.each<[string, string, () => Promise<unknown>]>([
     ["a read", "/tenders/t1", () => getTender("t1")],
     ["a write", "/tenders/t1/workflow-runs", () => createWorkflowRun("t1", "key-1")],
-    ["an upload", "/tenders/t1/documents", () => uploadDocument("t1", new File(["x"], "rfp.pdf"))],
+    [
+      "an upload",
+      "/tenders/t1/documents",
+      () => uploadDocumentWithProgress("t1", new File(["x"], "rfp.pdf"), {}),
+    ],
     ["a file", "/documents/d1/file", () => fetchDocumentFile("d1")],
   ])("is not stored, and %s is not sent again", async (_what, path, request) => {
     expect(await status(request())).toBe(401);

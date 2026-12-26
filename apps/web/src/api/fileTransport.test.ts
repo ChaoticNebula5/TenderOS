@@ -11,7 +11,6 @@ import {
   setSessionExpiredHandler,
   signedOutForSomeoneElse,
   startSession,
-  uploadDocument,
   uploadDocumentWithProgress,
   uploadResumes,
 } from "./client";
@@ -328,8 +327,8 @@ describe("the end of the session", () => {
     expect(first.aborted).toBe(true);
   });
 
-  it("stops a file another screen sends too: every file goes the same way", async () => {
-    const sending = uploadDocument("t1", rfp());
+  it("stops one of our own files too: every file goes the same way", async () => {
+    const sending = uploadDocumentWithProgress("t1", rfp(), {}, "bidder_document");
     const first = await sentNow(1);
     clearTokens();
     await expect(sending).rejects.toMatchObject({ name: "AbortError" });

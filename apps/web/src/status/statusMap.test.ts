@@ -31,7 +31,6 @@ describe("DESIGN.md's list of words and colours", () => {
     "Review gate": family("gate"),
     Run: family("run"),
     Task: family("task"),
-    Document: family("parse"),
     Finding: [describeFinding(true, "critical"), ...family("severity")],
     Claim: family("grounding"),
     Compliance: family("compliance"),
@@ -345,16 +344,5 @@ describe("statusMap", () => {
       tone: "neutral",
       label: "Verification failed",
     });
-  });
-
-  // UploadAndProcessingStatus renders a parse badge whose DOM text is the
-  // backend word ("parsed"), capitalised by CSS, because full-flow.spec.ts
-  // :558-566 reads that cell's textContent and compares it to "parsed".
-  // That only shows the right words if every parse label IS the capitalised
-  // backend word - this test keeps the map and the screen from drifting.
-  it("keeps every parse label equal to its backend word, capitalised", () => {
-    for (const [value, descriptor] of Object.entries(STATUS_MAP.parse)) {
-      expect(descriptor.label).toBe(value.charAt(0).toUpperCase() + value.slice(1));
-    }
   });
 });

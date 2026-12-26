@@ -147,6 +147,34 @@ describe("useBoundedPoll", () => {
     expect(result.current.stopped).toBe(false);
   });
 
+  it("starts from a page's own first delay wherever it starts afresh", async () => {
+    const read = vi.fn().mockResolvedValue(undefined);
+    const { result, rerender } = renderHook(
+      ({ fingerprint }: { fingerprint: string }) => useBoundedPoll(read, true, fingerprint, 5_000),
+      { initialProps: { fingerprint: "a" } },
+    );
+    const firstAfterFive = async () => {
+      expect(await readsDuring(read, 4_999)).toBe(0);
+      expect(await readsDuring(read, 1)).toBe(1);
+    };
+    await firstAfterFive();
+    // Twice as long each time, and the same ceiling: 10, 20, 30, 30.
+    expect(await readsDuring(read, 10_000)).toBe(1);
+    expect(await readsDuring(read, 20_000)).toBe(1);
+    expect(await readsDuring(read, POLL_MAX_DELAY_MS)).toBe(1);
+    expect(await readsDuring(read, POLL_MAX_DELAY_MS)).toBe(1);
+
+    rerender({ fingerprint: "b" });
+    await firstAfterFive();
+    act(() => setVisibility("hidden"));
+    act(() => setVisibility("visible"));
+    await firstAfterFive();
+    await readsDuring(read, POLL_IDLE_LIMIT_MS + POLL_MAX_DELAY_MS);
+    expect(result.current.stopped).toBe(true);
+    act(() => result.current.checkAgain());
+    await firstAfterFive();
+  });
+
   it("carries on after a failed read", async () => {
     const read = vi.fn().mockRejectedValueOnce(new Error("503")).mockResolvedValue(undefined);
     renderPoll(read, { active: true, fingerprint: "a" });

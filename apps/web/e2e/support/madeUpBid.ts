@@ -917,8 +917,10 @@ type Me = {
   memberships: { organization_id: string; role: Role; actions: string[] }[];
 };
 
-// readsPrices: the role shown may read pricing, from the api's own table.
-type Seen = { me: { id: string }; organisation: string; today: Date; readsPrices: boolean };
+// readsPrices: the role shown may read pricing, from the api's own table. Who
+// is signed in is known once the page has asked, so it is read as each answer
+// is given.
+export type Seen = { me: { id: string }; organisation: string; today: Date; readsPrices: boolean };
 
 const personId = (person: Person, seen: Seen) =>
   person.me ? seen.me.id : `made-up-${person.name.toLowerCase().replaceAll(" ", "-")}`;
@@ -1312,6 +1314,9 @@ const ofRun = (rest: string) => (url: URL) =>
 // review as it then reads.
 // `status`: whether setting the bid's status works, or answers a 500 and does
 // nothing.
+// `also`: answers another page needs, put in after these and before the page
+// opens again. The browser asks the one put in last first
+// (madeUpDocuments.ts).
 //
 // Every read is answered from `made` as it is at that moment, so a test that
 // changes it afterwards is a bid that moved. A press that changes the bid
@@ -1325,6 +1330,7 @@ export async function showBid(
     sends,
     decide,
     status = "works",
+    also,
   }: {
     role?: Role;
     reads?:
@@ -1338,6 +1344,7 @@ export async function showBid(
     sends?: "first arrives";
     decide?: () => void;
     status?: "works" | "fails";
+    also?: (seen: Seen) => Promise<void>;
   } = {},
 ): Promise<void> {
   const today = made.today ?? LOOK_DAY;
@@ -1518,6 +1525,7 @@ export async function showBid(
     },
   );
 
+  await also?.(seen);
   await page.clock.setFixedTime(today);
   await page.reload();
 }

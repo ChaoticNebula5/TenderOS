@@ -1,0 +1,82 @@
+/* The Documents page's title and what is under it (DocsNow.tsx). */
+
+.docs-now {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 18px;
+  min-width: 0;
+}
+
+/* One of the titles that speak to a person (DESIGN.md, Title steps). It is
+   focused when a question under it closes and its button has gone, and needs
+   no ring. */
+.docs .docs-now__line {
+  font-size: var(--text-home-title);
+  line-height: 1.18;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.docs-now__line:focus {
+  outline: none;
+}
+
+/* The band on what needs this person (DESIGN.md, Emphasis). */
+.docs-now__marked {
+  margin: 0 -0.06em 0 0;
+  padding: 0 0.14em 0 0;
+  border-radius: var(--radius-sm);
+  background: var(--cited);
+  color: inherit;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.docs .docs-now__sentence {
+  max-width: 60ch;
+  color: var(--ink-2);
+  font-size: var(--text-subsection);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.docs-now__sentence b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.docs-now__by-touch {
+  display: none;
+}
+
+@media (hover: none) {
+  .docs-now__by-pointer {
+    display: none;
+  }
+
+  .docs-now__by-touch {
+    display: inline;
+  }
+}
+
+.docs-now__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 14px;
+}
+
+.docs-now__question {
+  width: 100%;
+  max-width: 640px;
+}
+
+/* A question in alarm has a fill of its own. */
+.docs-now__question:not(:has(> .docs-question--alarm)) {
+  padding: 20px 22px;
+  border-radius: 8px;
+  background: var(--sunk);
+}

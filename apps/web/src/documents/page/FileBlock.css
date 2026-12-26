@@ -1,0 +1,42 @@
+/* A file as a block of paper (FileBlock.tsx; DESIGN.md, "Paper"). Paper is
+   cream in both themes, so only the paper tokens are used, but for a file that
+   could not be read: it has no paper, and its outline is on the page. */
+
+.file-block {
+  display: block;
+  flex: none;
+  margin: 1px 0 -4px;
+}
+
+.file-block__sheets {
+  fill: var(--paper);
+  stroke: var(--paper-2);
+  stroke-width: 1.2;
+}
+
+.file-block__edges {
+  stroke: var(--paper-2);
+  stroke-width: 0.9;
+}
+
+.file-block__lines {
+  stroke: var(--paper-2);
+  stroke-width: 1.2;
+  opacity: 0.6;
+}
+
+.file-block__grid {
+  stroke: var(--paper-slate);
+  stroke-width: 1.4;
+}
+
+.file-block--locked .file-block__sheets {
+  fill: none;
+  stroke: var(--alarm);
+  stroke-dasharray: 3 3;
+}
+
+.file-block__lock {
+  stroke: var(--alarm);
+  stroke-width: 1.5;
+}

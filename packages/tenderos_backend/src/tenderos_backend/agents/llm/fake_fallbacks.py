@@ -21,6 +21,7 @@ from tenderos_backend.agents.schemas.proposal import (
 from tenderos_backend.agents.schemas.redteam import RedteamCritique
 from tenderos_backend.agents.schemas.requirements import (
     ExtractedRequirement,
+    ExtractedSubmissionItem,
     ExtractionOutput,
     VerificationOutput,
 )
@@ -78,6 +79,73 @@ def _without_reviewer_note(user_prompt: str) -> str:
         return user_prompt
     _, _, rest = user_prompt.partition(REVIEWER_NOTE_CLOSE)
     return rest.lstrip("\n")
+
+
+# One chunk of the tender in an extraction prompt, as extract.py::
+# _render_batch_prompt fences it (wrap_untrusted_content). The label is batch.
+# py's "chunk_N". A send-back's prompt has two more fences, the reviewer's note
+# and "already_extracted"; neither has such a label, so neither is read. Text
+# inside a fence cannot open or close one: every `<<<` and `>>>` in it is
+# neutralised.
+_CHUNK_FENCE = re.compile(
+    r"^<<<BEGIN_UNTRUSTED_CONTENT:(?P<label>chunk_\d+)>>>\n(?P<text>.*?)\n"
+    r"<<<END_UNTRUSTED_CONTENT>>>$",
+    re.MULTILINE | re.DOTALL,
+)
+
+# A paper the tender asks for, as a test's own file writes it: a whole line,
+# "Fake model paper, required: Bid security declaration". No real tender has
+# such a line, so nothing else ever gives a fake run a paper.
+_PAPER_LINE = re.compile(
+    r"^Fake model paper, (?P<need>required|optional): (?P<name>\S.*?)\s*$", re.MULTILINE
+)
+
+
+def _requirement_extraction_fallback(user_prompt: str) -> ExtractionOutput:
+    """Two requirements for every batch, as before, and a submission item for
+    each marker line in the batch's own chunks, citing the chunk the line
+    stands in. Without a marker line there are none: a fake run writes no
+    submission items unless a test's file asks for them.
+
+    A line in the overlap of two chunks is one paper, cited where it stands
+    first."""
+    papers: dict[str, ExtractedSubmissionItem] = {}
+    for chunk in _CHUNK_FENCE.finditer(user_prompt):
+        for line in _PAPER_LINE.finditer(chunk["text"]):
+            papers.setdefault(
+                line["name"],
+                ExtractedSubmissionItem(
+                    name=line["name"],
+                    mandatory=line["need"] == "required",
+                    source_chunk_ref=chunk["label"],
+                ),
+            )
+    return ExtractionOutput(
+        requirements=[
+            ExtractedRequirement(
+                requirement_text="The bidder shall provide the requested service.",
+                category="technical",
+                mandatory=True,
+                source_chunk_ref="chunk_1",
+                confidence=0.9,
+            ),
+            # B17 Phase 0, the sixth fake-harness error: role extraction
+            # only runs over category == "staffing" requirements
+            # (talent_service.extract_and_persist_roles), and this
+            # fallback used to return only a "technical" one - so no
+            # fake run ever had a role, and E2E step 7's candidate-
+            # selection loop ran zero times, passing vacuously until a
+            # Phase 0 count guard (full-flow.spec.ts) made it fail.
+            ExtractedRequirement(
+                requirement_text="The bidder shall name a qualified delivery lead.",
+                category="staffing",
+                mandatory=True,
+                source_chunk_ref="chunk_1",
+                confidence=0.9,
+            ),
+        ],
+        submission_items=list(papers.values()),
+    )
 
 
 def _first_label(user_prompt: str, kind: str, validity: str | None = None) -> str | None:
@@ -247,34 +315,12 @@ def install_fake_fallback_responses() -> None:
 
     client = fake_llm_client()
 
+    # A callable: a test's file can ask for papers - see
+    # _requirement_extraction_fallback.
     client.set_fallback(
         "requirement_extraction",
         ExtractionOutput,
-        ExtractionOutput(
-            requirements=[
-                ExtractedRequirement(
-                    requirement_text="The bidder shall provide the requested service.",
-                    category="technical",
-                    mandatory=True,
-                    source_chunk_ref="chunk_1",
-                    confidence=0.9,
-                ),
-                # B17 Phase 0, the sixth fake-harness error: role extraction
-                # only runs over category == "staffing" requirements
-                # (talent_service.extract_and_persist_roles), and this
-                # fallback used to return only a "technical" one - so no
-                # fake run ever had a role, and E2E step 7's candidate-
-                # selection loop ran zero times, passing vacuously until a
-                # Phase 0 count guard (full-flow.spec.ts) made it fail.
-                ExtractedRequirement(
-                    requirement_text="The bidder shall name a qualified delivery lead.",
-                    category="staffing",
-                    mandatory=True,
-                    source_chunk_ref="chunk_1",
-                    confidence=0.9,
-                ),
-            ],
-        ),
+        _requirement_extraction_fallback,
     )
     client.set_fallback(
         "requirement_verification",

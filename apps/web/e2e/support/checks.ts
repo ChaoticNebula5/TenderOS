@@ -310,7 +310,8 @@ async function nextStop(page: Page, before: string): Promise<Stop | null> {
       if (width < 2) return `Its focus ring is ${width} px, not 2.`;
 
       // Paper keeps its light colour in dark, where --amber is too pale on it.
-      const token = el.closest(".paper") ? "--paper-amber" : "--amber";
+      // The list of what to send is a sheet of it too (SendList.css).
+      const token = el.closest(".paper, .send-list") ? "--paper-amber" : "--amber";
       const sample = document.createElement("span");
       sample.style.color = `var(${token})`;
       document.body.append(sample);

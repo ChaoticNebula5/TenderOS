@@ -34,6 +34,7 @@ vi.mock("./api/client", async (importOriginal) => {
     listRolePermissions: vi.fn().mockResolvedValue([]),
     getTender: vi.fn(),
     listDocuments: vi.fn().mockResolvedValue([]),
+    listSubmissionItems: vi.fn().mockResolvedValue([]),
   };
 });
 
@@ -170,16 +171,31 @@ describe("AppRoutes: a bid's address", () => {
     expect(
       screen.getByRole("heading", { level: 2, name: "This bid is waiting for its documents." }),
     ).toBeVisible();
-    expect(screen.queryByRole("heading", { name: "Documents" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "What is ours" })).toBeNull();
     expect(screen.queryByRole("navigation", { name: "Tender workflow" })).toBeNull();
     expect(screen.getAllByRole("main")).toHaveLength(1);
   });
 
-  it("keeps the documents page one step under it, inside the workflow nav", async () => {
+  it("opens the documents page one step under it, with the way back and no workflow nav", async () => {
     await open("/tenders/t1/documents");
-    expect(await screen.findByRole("heading", { level: 1, name: "Documents" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "This bid has no documents yet." }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Harbour lighting" })).toHaveAttribute(
+      "href",
+      "/tenders/t1",
+    );
+    expect(screen.queryByRole("navigation", { name: "Tender workflow" })).toBeNull();
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+  });
+
+  it("keeps a page not yet rebuilt inside the workflow nav", async () => {
+    await open("/tenders/t1/compliance");
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Compliance matrix" }),
+    ).toBeInTheDocument();
     const workflow = screen.getByRole("navigation", { name: "Tender workflow" });
-    expect(workflow.querySelector('[aria-current="page"]')).toHaveTextContent("Documents");
+    expect(workflow.querySelector('[aria-current="page"]')).toHaveTextContent("Compliance");
     // The first link goes back to the bid, and is never the current page.
     const links = [...workflow.querySelectorAll("a")];
     expect(links[0]).toHaveTextContent("The bid");
@@ -197,9 +213,10 @@ describe("AppRoutes: how wide each page is", () => {
     ["/", "Welcome, Pat.", "frame frame--home"],
     ["/bids", "Bids", "frame"],
     ["/tenders/new", "New bid", "frame"],
-    // The Bid page is in the frame; the bid pages under it keep the old width.
+    // The Bid page and its documents are in the frame; the bid pages not yet
+    // rebuilt keep the old width.
     ["/tenders/t1", "Harbour lighting", "frame"],
-    ["/tenders/t1/documents", "Documents", "page page--bid"],
+    ["/tenders/t1/documents", "This bid has no documents yet.", "frame"],
     ["/tenders/t1/compliance", "Compliance matrix", "page page--bid"],
   ])("%s", async (path, heading, className) => {
     const user = userEvent.setup();

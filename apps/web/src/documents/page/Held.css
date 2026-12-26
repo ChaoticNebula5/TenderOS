@@ -1,0 +1,6 @@
+/* One piece of a line (Held.tsx). A no-break space would not do: a browser
+   still breaks "Anne-Marie" after its hyphen. */
+.held-word {
+  display: inline-block;
+  max-width: 100%;
+}

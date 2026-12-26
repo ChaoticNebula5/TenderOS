@@ -41,7 +41,7 @@ function renderShellAt(path: string) {
               <Route path="/tenders/:tenderId" element={<main>bid screen</main>} />
             </Route>
             <Route element={<TenderLayout />}>
-              <Route path="/tenders/:tenderId/documents" element={<main>documents screen</main>} />
+              <Route path="/tenders/:tenderId/team" element={<main>team screen</main>} />
               <Route
                 path="/tenders/:tenderId/requirements"
                 element={<main>requirements screen</main>}
@@ -126,15 +126,15 @@ describe("AppShell", () => {
     expect(screen.getByRole("link", { name: "TenderOS" })).toHaveAttribute("href", "/");
   });
 
-  it("marks only Documents current on the documents page, only Requirements on requirements", () => {
+  it("marks only Team current on the team page, only Requirements on requirements", () => {
     const current = () =>
       within(screen.getByRole("navigation", { name: "Tender workflow" }))
         .getAllByRole("link")
         .filter((link) => link.getAttribute("aria-current") === "page")
         .map((link) => link.textContent);
 
-    renderShellAt("/tenders/t1/documents");
-    expect(current()).toEqual(["Documents"]);
+    renderShellAt("/tenders/t1/team");
+    expect(current()).toEqual(["Team"]);
     cleanup();
 
     renderShellAt("/tenders/t1/requirements");
@@ -142,7 +142,7 @@ describe("AppShell", () => {
   });
 
   it("starts the strip with a link back to the bid's own page, never marked current", () => {
-    renderShellAt("/tenders/t1/documents");
+    renderShellAt("/tenders/t1/requirements");
     const links = within(screen.getByRole("navigation", { name: "Tender workflow" })).getAllByRole(
       "link",
     );
@@ -163,7 +163,7 @@ describe("AppShell", () => {
     expect(screen.queryByRole("navigation", { name: "Tender workflow" })).toBeNull();
     cleanup();
 
-    renderShellAt("/tenders/t1/documents");
+    renderShellAt("/tenders/t1/requirements");
     expect(screen.getByRole("navigation", { name: "Tender workflow" })).toBeInTheDocument();
   });
 

@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 import { isFinished } from "./uploadWords";
-import type { Batch, UploadTarget } from "./uploadStore";
+import type { Batch, GivenAs, UploadTarget } from "./uploadStore";
 import type { FileDrag } from "./useWindowFileDrag";
 
 // What a page reads of the tab's uploads (UploadsProvider.tsx holds them).
@@ -10,7 +10,8 @@ export interface Uploads {
   // The bids whose files a card on the page shows (show below). The line
   // under the header leaves them out.
   onCard: ReadonlySet<string>;
-  add: (target: UploadTarget, files: readonly File[]) => void;
+  // `as`: where on the Documents page they were given (uploadStore.ts).
+  add: (target: UploadTarget, files: readonly File[], as?: GivenAs) => void;
   // A newer version of one of the bid's documents, sent as a file is.
   replace: (target: UploadTarget, document: { id: string; filename: string }, file: File) => void;
   retry: (id: string) => void;

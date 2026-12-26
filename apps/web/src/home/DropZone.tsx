@@ -1,7 +1,7 @@
 import { useRef } from "react";
-import type { DragEvent } from "react";
 import { Button } from "../components/ui/Button";
 import { UploadIcon } from "../components/ui/icons";
+import { takesDrop } from "../uploads/takesDrop";
 import { ACCEPT } from "../uploads/uploadLimit";
 import { useUploads } from "../uploads/uploadsContext";
 import { CHOOSE, DROP_HERE, FORMATS, draggedCount, dropTo } from "../uploads/uploadWords";
@@ -36,11 +36,12 @@ interface DropZoneProps {
   // chooser (the Bid page: "Or drop them here"). The zone then has no "browse"
   // and no button of its own, so the page keeps one way to choose.
   beside?: string;
+  // Its words while files are dragged, for a page with two places to drop
+  // (the Documents page): each says whose files it takes. Without it, the bid.
+  over?: string;
 }
 
-const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes("Files");
-
-export function DropZone({ bidName, onFiles, note, beside }: DropZoneProps) {
+export function DropZone({ bidName, onFiles, note, beside, over }: DropZoneProps) {
   const drag = useUploads()?.drag ?? null;
   const input = useRef<HTMLInputElement>(null);
   const choose = () => input.current?.click();
@@ -48,23 +49,12 @@ export function DropZone({ bidName, onFiles, note, beside }: DropZoneProps) {
   return (
     <div
       className={drag === null ? "drop-zone" : "drop-zone drop-zone--over"}
-      onDragOver={(event) => {
-        if (!carriesFiles(event)) return;
-        // Says yes to the drop here; the window says no everywhere else
-        // (useWindowFileDrag.ts).
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "copy";
-      }}
-      onDrop={(event) => {
-        if (!carriesFiles(event)) return;
-        event.preventDefault();
-        onFiles([...event.dataTransfer.files]);
-      }}
+      {...takesDrop(onFiles)}
     >
       <UploadIcon className="drop-zone__icon" />
       {drag !== null ? (
         <>
-          <p className="drop-zone__first">{dropTo(bidName)}</p>
+          <p className="drop-zone__first">{over ?? dropTo(bidName)}</p>
           {drag.count !== null && <p className="drop-zone__second">{draggedCount(drag.count)}</p>}
         </>
       ) : beside !== undefined ? (

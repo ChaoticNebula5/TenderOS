@@ -19,7 +19,6 @@ const OLD_SCREENS = [
   "TalentImportReview.tsx",
   "TalentLibrary.tsx",
   "TeamWorkspace.tsx",
-  "UploadAndProcessingStatus.tsx",
 ];
 
 const ROUTES = join(process.cwd(), "src", "routes");

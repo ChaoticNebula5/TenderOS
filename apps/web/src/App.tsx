@@ -7,6 +7,7 @@ import { BidHistory } from "./routes/BidHistory";
 import { Bids } from "./routes/Bids";
 import { ComplianceMatrix } from "./routes/ComplianceMatrix";
 import { CommercialFindings } from "./routes/CommercialFindings";
+import { Documents } from "./routes/Documents";
 import { EmployeeProfile } from "./routes/EmployeeProfile";
 import { GraphExplorer } from "./routes/GraphExplorer";
 import { Home } from "./routes/Home";
@@ -20,7 +21,6 @@ import { RequirementRegister } from "./routes/RequirementRegister";
 import { TalentImportReview } from "./routes/TalentImportReview";
 import { TalentLibrary } from "./routes/TalentLibrary";
 import { TeamWorkspace } from "./routes/TeamWorkspace";
-import { UploadAndProcessingStatus } from "./routes/UploadAndProcessingStatus";
 import { AppShell, PageContent } from "./shell/AppShell";
 import { TenderLayout } from "./shell/TenderLayout";
 import { SignInScreens } from "./signin/SignInScreens";
@@ -33,13 +33,13 @@ import { SignInScreens } from "./signin/SignInScreens";
 // why. Their routes render nothing, and are here so the addresses are known.
 //
 // A bid's own page (/tenders/:tenderId) is the Bid page, in the frame like the
-// pages outside a bid, and so is Edit details. The bid pages not yet rebuilt
-// sit under TenderLayout,
-// which draws their tab strip. That layout has no path of its own and each
-// page under it carries its whole path, so only one route can match
-// /tenders/:tenderId. The layout and its pages still read tenderId from
-// useParams: a match's params are those of its whole branch. "/tenders/new"
-// is a static segment and still outranks ":tenderId".
+// pages outside a bid, and so are its documents, Edit details and its history.
+// The bid pages not yet rebuilt sit under TenderLayout, which draws their tab
+// strip. That layout has no path of its own and each page under it carries its
+// whole path, so only one route can match /tenders/:tenderId. The layout and
+// its pages still read tenderId from useParams: a match's params are those of
+// its whole branch. "/tenders/new" is a static segment and still outranks
+// ":tenderId".
 //
 const BID = "/tenders/:tenderId";
 
@@ -71,11 +71,11 @@ export function AppRoutes() {
             <Route path="/talent/import" element={<TalentImportReview />} />
             <Route path="/talent/employees/:knowledgeItemId" element={<EmployeeProfile />} />
             <Route path={BID} element={<Bid />} />
+            <Route path={`${BID}/documents`} element={<Documents />} />
             <Route path={`${BID}/edit`} element={<BidEdit />} />
             <Route path={`${BID}/history`} element={<BidHistory />} />
           </Route>
           <Route element={<TenderLayout />}>
-            <Route path={`${BID}/documents`} element={<UploadAndProcessingStatus />} />
             <Route path={`${BID}/requirements`} element={<RequirementRegister />} />
             <Route path={`${BID}/compliance`} element={<ComplianceMatrix />} />
             <Route path={`${BID}/team`} element={<TeamWorkspace />} />

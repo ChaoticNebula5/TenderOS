@@ -97,21 +97,26 @@ export function formatClock(
  * An instant as a sentence says it: the time when it is today in IST, the day
  * when it is not. After "since": "10:12 today", "19 Dec". As "at": "at 10:12
  * today", "on 19 Dec". The day has its year when that is not this year.
+ *
+ * Two more for the Documents page. "row", after a person's name in a file's
+ * row: "today at 10:40", "19 Dec". "day", the day alone: "today", "on 19 Dec".
  */
 export function formatWhen(
   value: string | Date | null | undefined,
-  as: "since" | "at",
+  as: "since" | "at" | "row" | "day",
   view: DateView = {},
 ): string {
   const date = parsed(value);
   if (date === null) return PLACEHOLDER;
   const now = view.now ?? new Date();
   if (istDayNumber(date) === istDayNumber(now)) {
+    if (as === "day") return "today";
+    if (as === "row") return `today at ${formatClock(date, view)}`;
     const time = `${formatClock(date, view)} today`;
     return as === "at" ? `at ${time}` : time;
   }
   const day = istDayText(date, now);
-  return as === "at" ? `on ${day}` : day;
+  return as === "at" || as === "day" ? `on ${day}` : day;
 }
 
 /** Today's date in IST as a letter carries it, always with its year: "22 Dec 2026". */
