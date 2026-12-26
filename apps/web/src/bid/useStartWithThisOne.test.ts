@@ -5,7 +5,6 @@ import * as apiClient from "../api/client";
 import type {
   BidOpenGate,
   ComplianceResponse,
-  FinalReadinessGateResponse,
   GateResponse,
   GateType,
   PricingFindingResponse,
@@ -16,6 +15,8 @@ import type {
   ResourceSelectionSummary,
   SourceCitation,
 } from "../api/client";
+import type { SignOffNow } from "./signOffNow";
+import { NO_COUNTS, blockers } from "./testSignOff";
 import {
   complianceStart,
   finalCheckStart,
@@ -585,26 +586,13 @@ const GATE = {
   decided_at: null,
 };
 
-// A sign-off whose blockers have these sentences, as the api wrote them.
-function signOff(messages: string[], requestedAt = WHEN): FinalReadinessGateResponse {
-  return {
-    ...GATE,
-    gate_id: `sign-off-${requestedAt}`,
-    gate_type: "final_readiness",
-    requested_at: requestedAt,
-    summary: {
-      ready: messages.length === 0,
-      blockers: messages.map((message, i) => ({
-        category: "unresolved_mandatory_requirement",
-        target_type: "requirement",
-        target_id: `req-${i + 1}`,
-        message,
-      })),
-      counts: null,
-      degraded_stages: [],
-    },
-  };
-}
+// An open sign-off whose blockers have these sentences, as the api wrote them.
+const signOff = (messages: string[]): SignOffNow => ({
+  kind: "current",
+  blockers: blockers(messages.length).map((one, i) => ({ ...one, message: messages[i] })),
+  counts: NO_COUNTS,
+  mayBeOld: false,
+});
 
 function teamReview(
   summary: ResourceSelectionSummary,
@@ -621,22 +609,22 @@ function teamReview(
 }
 
 describe("signOffStart", () => {
-  it("has nothing to show before a sign-off exists", () => {
-    expect(signOffStart([])).toBeNull();
-    expect(
-      signOffStart([teamReview({ role_count: 9, candidate_count: 20, unselected_count: 2 })]),
-    ).toBeNull();
+  it("has nothing to show while what blocks the sign-off now is not known", () => {
+    expect(signOffStart(null)).toBeNull();
+    expect(signOffStart({ kind: "reading" })).toBeNull();
+    expect(signOffStart({ kind: "changed" })).toBeNull();
+    expect(signOffStart({ kind: "opened", blocked: 0, failed: false })).toBeNull();
   });
 
   it("says nothing blocks the sign-off when it has no blockers", () => {
-    expect(signOffStart([signOff([])])).toEqual({
+    expect(signOffStart(signOff([]))).toEqual({
       kind: "clear",
       words: "Nothing blocks the sign-off.",
     });
   });
 
   it("gives the first blocker in the api's own words, alone when it is the only one", () => {
-    expect(signOffStart([signOff(["REQ-014 has no answer yet."])])).toEqual({
+    expect(signOffStart(signOff(["REQ-014 has no answer yet."]))).toEqual({
       kind: "blocker",
       heading: "Start with this one.",
       words: "REQ-014 has no answer yet.",
@@ -650,20 +638,12 @@ describe("signOffStart", () => {
       "REQ-020 is not met.",
       "A file is unread.",
     ]);
-    expect(signOffStart([three])).toMatchObject({
+    expect(signOffStart(three)).toMatchObject({
       words: "REQ-014 has no answer yet.",
       more: "And two more on the sign-off page",
     });
     const two = signOff(["REQ-014 has no answer yet.", "REQ-020 is not met."]);
-    expect(signOffStart([two])).toMatchObject({ more: "And one more on the sign-off page" });
-  });
-
-  it("reads the latest sign-off, not one opened before it", () => {
-    const first = signOff(["REQ-014 has no answer yet."], "2026-12-01T06:00:00Z");
-    const second = signOff([], "2026-12-05T06:00:00Z");
-    const clear = { kind: "clear", words: "Nothing blocks the sign-off." };
-    expect(signOffStart([first, second])).toEqual(clear);
-    expect(signOffStart([second, first])).toEqual(clear);
+    expect(signOffStart(two)).toMatchObject({ more: "And one more on the sign-off page" });
   });
 });
 
@@ -762,9 +742,11 @@ function renderStart(
   gateType: GateType,
   gates: readonly GateResponse[] | null = NO_GATES,
   open: BidOpenGate | null = null,
+  signOff: SignOffNow | null = null,
 ) {
   return renderHook(
-    ({ counts }: { counts: string }) => useStartWithThisOne("bid-1", gateType, gates, open, counts),
+    ({ counts }: { counts: string }) =>
+      useStartWithThisOne("bid-1", gateType, gates, open, counts, signOff),
     { initialProps: { counts: "first" } },
   );
 }
@@ -868,9 +850,9 @@ describe("useStartWithThisOne, the reads each review makes", () => {
     expect(reads()).toBe(1);
   });
 
-  it("the sign-off: none, from the review's own summary", async () => {
-    const gates = [signOff(["REQ-014 has no answer yet.", "REQ-020 is not met."])];
-    const { result } = renderStart("final_readiness", gates);
+  it("the sign-off: none, from what the page has read already", async () => {
+    const two = signOff(["REQ-014 has no answer yet.", "REQ-020 is not met."]);
+    const { result } = renderStart("final_readiness", NO_GATES, null, two);
 
     expect(result.current).toMatchObject({
       start: {
@@ -886,8 +868,8 @@ describe("useStartWithThisOne, the reads each review makes", () => {
     expect(reads()).toBe(0);
   });
 
-  it("the sign-off: nothing to show, and still no read, while the reviews are not read", async () => {
-    const { result } = renderStart("final_readiness", null);
+  it("the sign-off: nothing to show, and still no read, while that is not known", async () => {
+    const { result } = renderStart("final_readiness", NO_GATES, null, { kind: "changed" });
     await settle();
     expect(result.current).toMatchObject({ start: null, failed: false });
     expect(reads()).toBe(0);

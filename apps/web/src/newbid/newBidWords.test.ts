@@ -1,17 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client";
+import { readDue } from "../bidform/bidForm";
+import { STILL_SAVED, dueReadBack, readBackSaid, valueReadBack } from "../bidform/fieldWords";
 import { readBidValue } from "./bidValue";
-import { readDue } from "./draftBid";
 import { holdFiles } from "./heldFiles";
-import {
-  cannotCreate,
-  createButton,
-  createFailed,
-  dueReadBack,
-  heldSaid,
-  readBackSaid,
-  valueReadBack,
-} from "./newBidWords";
+import { cannotCreate, createButton, createFailed, heldSaid } from "./newBidWords";
 
 // Made-up bids, files and answers. Every case passes `now`, so no result
 // depends on the day the tests run.
@@ -51,6 +44,12 @@ describe("the date read back", () => {
     expect(due("2026-11-30", "13:59")?.figure).toBe("Already passed");
     expect(due("2026-11-30", "14:00")?.figure).toBe("Already passed");
     expect(due("2026-11-30", "14:01")?.figure).toBe("Due today");
+  });
+
+  it("says on Edit details that the bid can still be saved", () => {
+    expect(dueReadBack(readDue("2026-11-29", ""), NOW, STILL_SAVED)?.full).toBe(
+      "Sunday, 29 Nov 2026, time not set. It can still be saved.",
+    );
   });
 
   // Only a date already passed is marked: it is the one figure drawn in alarm.

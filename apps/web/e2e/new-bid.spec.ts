@@ -119,7 +119,10 @@ test("a bid with no files is created as it was read back, and its page opens in 
   await expect(page.getByLabel("Estimated value in rupees")).toHaveAccessibleDescription(
     "₹38,40,00,000 thirty-eight crore forty lakh rupees",
   );
-  await expect(page.locator(".new-bid__figure")).toHaveText(["12 days from now", "₹38,40,00,000"]);
+  await expect(page.locator(".bid-fields__figure")).toHaveText([
+    "12 days from now",
+    "₹38,40,00,000",
+  ]);
   // The bid as Home will show it, which is no link.
   const preview = page.getByRole("group", { name: "How it will look on Home" });
   await expect(preview).toContainText(name);

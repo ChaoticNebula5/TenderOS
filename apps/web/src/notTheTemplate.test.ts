@@ -34,11 +34,18 @@ const ALLOWED = {
     "web/src/routes/Bid.css .bid-head__days",
     "web/src/routes/Bid.css .bid-record__title",
     "web/src/routes/Bid.css .bid-record__quote",
-    // New bid. The bid's name is its title on every page after, so the field it is
-    // typed in is set as one. And the days left and the amount read back under their
-    // fields, as the row's days left are set: figures there to catch a slip.
-    "web/src/routes/NewBid.css .new-bid__name .form-field .form-field__control",
-    "web/src/routes/NewBid.css .new-bid__figure",
+    // A bid's fields, on New bid and Edit details. The bid's name is its title on every
+    // other page, so the field it is typed in is set as one. And the days left and the
+    // amount read back under their fields, as the row's days left are set: figures there
+    // to catch a slip.
+    "web/src/bidform/BidFields.css .bid-fields__name .form-field .form-field__control",
+    "web/src/bidform/BidFields.css .bid-fields__figure",
+    // Edit details: the new value of each detail being changed, which is what that page
+    // is there to check.
+    "web/src/routes/BidEdit.css .bid-edit .bid-edit__now",
+    // The full history: a decision, how the bid stands, and a run starting or ending
+    // stand out from everything else by size, as a title does.
+    "web/src/routes/BidHistory.css .bid-history__entry--large .bid-history__did",
     "landing/src/styles/chapters.css h1",
     "landing/src/styles/chapters.css h2",
     "landing/src/styles/chrome.css .mark",
@@ -73,7 +80,9 @@ const ALLOWED = {
   // The words marked in a heading, one set to a heading, each in the band of a cited line.
   emphasis: [
     // The Bid page's large line: what needs this person on this bid, and only when
-    // the move is theirs.
+    // the move is theirs. With one exception, a win: "Your team won this one." is
+    // marked for every member, though nothing is asked of them. This test sees the
+    // element and not the words, so bidWords.test.ts holds that rule over every case.
     "web/src/bid/WhatHappensNow.tsx mark.bid-now__marked",
     // What needs this person: an action needed is what Home is for, so its title
     // carries the screen's one emphasis. Only while something does.
@@ -107,6 +116,11 @@ const ALLOWED = {
     { file: "landing/src/data/tender.ts", text: "Net worth" },
     { file: "landing/src/data/tender.ts", text: "shall be named at bid stage" },
     { file: "landing/src/data/tender.ts", text: "Three named engineers" },
+    // The api's own words for a finding, which the sign-off page says too.
+    {
+      file: "web/src/bid/historyWords.ts",
+      text: "a person removed from the roster who is still named",
+    },
     // The stack, stated beside the link to the source for a reader who opens the code.
     {
       file: "landing/src/chapters/Submission.tsx",

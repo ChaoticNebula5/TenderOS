@@ -1,84 +1,13 @@
 import { ApiError } from "../api/client";
 import { formatErrorDetail, readEnvelopeCode } from "../api/formatErrorDetail";
-import { formatDaysLeft, formatDueInFull } from "../format/date";
-import { formatInr } from "../format/inr";
-import { rupeesInWords } from "../format/inrWords";
-import { MAX_BID_NAME_LENGTH } from "./bidName";
-import type { NameProblem } from "./bidName";
-import type { BidValue } from "./bidValue";
-import type { Due } from "./draftBid";
 import type { HeldFile } from "./heldFiles";
 
 // Every sentence New bid shows or says (DESIGN.md, Words), apart from the
+// fields' own, which Edit details has too (bidform/fieldWords.ts), and the
 // reasons a value is refused (bidValue.ts) and a file is (uploadWords.ts).
 // newBidWords.test.ts holds each one.
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
-
-// ------------------------------------------------------------ what stops the form
-
-const TAB_OR_BREAK = "Take out the tab or line break.";
-export const NAME_REFUSED: Readonly<Record<NameProblem, string>> = {
-  missing: "Give the bid a name.",
-  "too-long": `A bid's name can be up to ${MAX_BID_NAME_LENGTH} characters.`,
-  control: TAB_OR_BREAK,
-};
-// The client may be left out, so it is never missing.
-export const CLIENT_REFUSED: Readonly<Record<NameProblem, string | null>> = {
-  missing: null,
-  "too-long": `A client's name can be up to ${MAX_BID_NAME_LENGTH} characters.`,
-  control: TAB_OR_BREAK,
-};
-export const TIME_NEEDS_A_DATE = "Add the date for this time.";
-export const TIME_NEEDS_A_DATE_OR_NONE = "Add the date for this time, or clear the time.";
-export const DATE_UNFINISHED =
-  "This date is not complete. Give the day, the month and all four digits of the year, or clear it.";
-export const TIME_UNFINISHED =
-  "This time is not complete. Give the hour and the minutes, or clear it.";
-
-// ------------------------------------------------------------ the read-backs
-
-// What was understood, under the field: a figure to catch a slip by, and the
-// same thing said in full beside it.
-export interface ReadBack {
-  figure: string;
-  full: string;
-  // Only on a date already passed: its figure is the one drawn in alarm.
-  passed?: true;
-}
-
-// The days left and the date in full. Null with no date, and while a date is
-// still being typed. A date already passed is marked, so the page can draw
-// it in alarm: it is the likeliest slip in a date (last year's, or the wrong
-// month). It still does not stop the form, because a bid can be recorded
-// after its deadline, and the words say so.
-export function dueReadBack(due: Due, now: Date = new Date()): ReadBack | null {
-  if (due.kind !== "read") return null;
-  const left = formatDaysLeft(due.at, due.timeSet, now);
-  const full = formatDueInFull(due.at, due.timeSet);
-  if (left === null) return null;
-  if (left === "deadline passed") {
-    return {
-      figure: "Already passed",
-      full: `${full}. The bid can still be created.`,
-      passed: true,
-    };
-  }
-  if (left === "due today") return { figure: "Due today", full };
-  return { figure: `${left} from now`, full };
-}
-
-// The amount in figures and in words. Null with no value, and for one that is
-// refused: its reason is the field's own message.
-export function valueReadBack(value: BidValue): ReadBack | null {
-  if (value.kind !== "read") return null;
-  const words = rupeesInWords(value.sent);
-  return words === null ? null : { figure: formatInr(value.sent, "figures"), full: words };
-}
-
-// What a screen reader is told once the field is left.
-export const readBackSaid = (field: string, read: ReadBack) =>
-  `${field} read as ${read.figure}, ${read.full}${read.full.endsWith(".") ? "" : "."}`;
 
 // ------------------------------------------------------------ the documents
 

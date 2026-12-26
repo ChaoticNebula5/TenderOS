@@ -225,43 +225,79 @@ describe("useEventStream", () => {
     expect(FakeEventSource.instances[1]!.url).toContain("ticket=second-ticket");
   });
 
-  it("backs off exponentially on repeated terminal failures and resets after a real onopen", async () => {
-    vi.useFakeTimers();
-    try {
+  describe("how long it waits before it connects again", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
       mintWorkflowEventsTicket.mockResolvedValue({ ticket: "t", expires_in_seconds: 30 });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
 
+    async function connected() {
       renderHook(() => useEventStream(fetcher, "run-4", true));
       await vi.advanceTimersByTimeAsync(0);
       expect(FakeEventSource.instances).toHaveLength(1);
-
-      // First terminal failure: backoff is 1000ms (2^0), not instant.
-      FakeEventSource.instances[0]!.readyState = FakeEventSource.CLOSED;
-      FakeEventSource.instances[0]!.onerror?.();
-      await vi.advanceTimersByTimeAsync(999);
-      expect(FakeEventSource.instances).toHaveLength(1);
-      await vi.advanceTimersByTimeAsync(2);
-      expect(FakeEventSource.instances).toHaveLength(2);
-
-      // A second consecutive failure, with no onopen in between, doubles
-      // the backoff to ~2000ms (2^1) instead of resetting to ~1000ms.
-      FakeEventSource.instances[1]!.readyState = FakeEventSource.CLOSED;
-      FakeEventSource.instances[1]!.onerror?.();
-      await vi.advanceTimersByTimeAsync(1999);
-      expect(FakeEventSource.instances).toHaveLength(2);
-      await vi.advanceTimersByTimeAsync(2);
-      expect(FakeEventSource.instances).toHaveLength(3);
-
-      // A real onopen on the third connection resets the counter - the
-      // next failure backs off from ~1000ms again, not ~4000ms.
-      FakeEventSource.instances[2]!.onopen?.();
-      FakeEventSource.instances[2]!.readyState = FakeEventSource.CLOSED;
-      FakeEventSource.instances[2]!.onerror?.();
-      await vi.advanceTimersByTimeAsync(999);
-      expect(FakeEventSource.instances).toHaveLength(3);
-      await vi.advanceTimersByTimeAsync(2);
-      expect(FakeEventSource.instances).toHaveLength(4);
-    } finally {
-      vi.useRealTimers();
     }
+
+    // The newest connection drops: how long until there is another, in
+    // seconds. Null for `stood`: it never opened.
+    async function waitAfter(stood: number | null): Promise<number> {
+      const source = FakeEventSource.instances.at(-1)!;
+      const before = FakeEventSource.instances.length;
+      if (stood !== null) {
+        source.onopen?.();
+        await vi.advanceTimersByTimeAsync(stood);
+      }
+      source.readyState = FakeEventSource.CLOSED;
+      source.onerror?.();
+      let waited = 0;
+      while (FakeEventSource.instances.length === before) {
+        expect(waited).toBeLessThan(60_000);
+        await vi.advanceTimersByTimeAsync(500);
+        waited += 500;
+      }
+      return waited / 1000;
+    }
+
+    async function waits(stood: number | null, times: number): Promise<number[]> {
+      const all: number[] = [];
+      for (let drop = 0; drop < times; drop += 1) all.push(await waitAfter(stood));
+      return all;
+    }
+
+    const GROWING = [1, 2, 4, 8, 16, 30, 30, 30, 30, 30];
+
+    it("longer after each connection that never opens, up to 30 seconds", async () => {
+      await connected();
+      expect(await waits(null, 10)).toEqual(GROWING);
+    });
+
+    it("just as long when each one opens and drops at once", async () => {
+      await connected();
+      expect(await waits(0, 10)).toEqual(GROWING);
+    });
+
+    it("just as long when each one stands a little under 10 seconds", async () => {
+      await connected();
+      expect(await waits(9_999, 7)).toEqual(GROWING.slice(0, 7));
+    });
+
+    it("one second again after a connection that stood for 10 seconds", async () => {
+      await connected();
+      expect(await waits(null, 5)).toEqual(GROWING.slice(0, 5));
+      // One that something cuts every 10 or 20 seconds never waits longer.
+      expect(await waits(10_000, 3)).toEqual([1, 1, 1]);
+      expect(await waits(20_000, 3)).toEqual([1, 1, 1]);
+      // And from there it grows as before.
+      expect(await waits(0, 3)).toEqual([2, 4, 8]);
+    });
+
+    it("counts each connection's own time, not the one before it", async () => {
+      await connected();
+      await waitAfter(10_000);
+      // This one never opened: the one before it does not speak for it.
+      expect(await waits(null, 3)).toEqual([2, 4, 8]);
+    });
   });
 });

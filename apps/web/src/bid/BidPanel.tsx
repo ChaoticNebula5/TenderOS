@@ -13,8 +13,10 @@ import {
   uploadsTitle,
 } from "./bidWords";
 import type { Panel, Row, WordFacts } from "./bidWords";
+import { AGAINST_TITLE, againstWords } from "./packWords";
 import { StartWithThisOne } from "./StartWithThisOne";
 import { liveSummary } from "./trail";
+import { Whole } from "./Whole";
 
 // What the large line rests on, beside it: one panel, in the form bidWords.ts
 // chose for the moment. One place decides which form shows, so two can never
@@ -26,6 +28,7 @@ import { liveSummary } from "./trail";
 //   spend       what the run has spent against its cap
 //   standing    one row for each review so far
 //   record      the sign-off's record, or a reviewer's note, on paper
+//   against     each part of the pack against what was signed off
 //   start_with  the item to look at first in a review that is this person's
 //
 // A panel whose read failed says so in its own place and offers "Check
@@ -39,6 +42,9 @@ interface BidPanelProps {
   onFiles: (files: File[]) => void;
   onRetry: (id: string) => void;
   onCheckAgain: () => void;
+  // The panel redrew by itself, without the page: a button that had focus may
+  // have gone with it.
+  onRedrawn: () => void;
 }
 
 export function BidPanel(props: BidPanelProps) {
@@ -54,6 +60,7 @@ function PanelBody({
   onFiles,
   onRetry,
   onCheckAgain,
+  onRedrawn,
 }: BidPanelProps) {
   const { bid, docs, gates, batch } = facts;
   const failed = (
@@ -178,6 +185,29 @@ function PanelBody({
       );
     }
 
+    case "against": {
+      const pack = facts.pack.pack ?? null;
+      if (pack === null) return null;
+      const { rows, note } = againstWords(pack);
+      return (
+        <>
+          <h3>{AGAINST_TITLE}</h3>
+          <dl className="bid-panel__rows">
+            {rows.map((row) => (
+              <div
+                key={row.label}
+                className={`bid-panel__row${row.changed ? " bid-panel__row--changed" : ""}`}
+              >
+                <dt>{row.label}</dt>
+                <dd>{row.value}</dd>
+              </div>
+            ))}
+          </dl>
+          {note !== null && <p className="bid-panel__note">{note}</p>}
+        </>
+      );
+    }
+
     case "start_with": {
       // Not before the reviews are read: the panel reads again when the
       // review's counts move, and the counts it would start from (the bid's
@@ -200,6 +230,8 @@ function PanelBody({
           gates={gates}
           open={bid.open_gate}
           counts={counts}
+          signOff={facts.signOff}
+          onRedrawn={onRedrawn}
         />
       );
     }
@@ -211,8 +243,12 @@ function Rows({ rows }: { rows: readonly Row[] }) {
     <dl className="bid-panel__rows">
       {rows.map((row) => (
         <div key={row.label} className="bid-panel__row">
-          <dt>{row.label}</dt>
-          <dd>{row.value}</dd>
+          <dt>
+            <Whole words={row.label} />
+          </dt>
+          <dd>
+            <Whole words={row.value} />
+          </dd>
         </div>
       ))}
     </dl>

@@ -2,14 +2,16 @@ import { Link } from "react-router-dom";
 import { Button } from "../components/ui/Button";
 import { CHECK_AGAIN, REVIEWS_FAILED, TRAIL_TITLE } from "./bidWords";
 import type { StepState, TrailGroup, TrailStep } from "./trail";
+import { Whole } from "./Whole";
 
 // The bid, start to finish: eight steps in three groups, drawn from what
 // trail.ts worked out. Each step is a dot, its name and one line of words.
 //
-// - "Done: ", "Now: " or "Later: " comes before the name for a screen reader,
-//   and the step that is now has aria-current. The dot only repeats that: the
-//   current step's amber is under the contrast a graphic needs on the light
-//   ground, so it is never the only sign.
+// - "Done: ", "Now: " or "Later: " comes before the name for a screen reader
+//   ("Not done: " on a closed bid, where nothing comes later), and the step
+//   that is now has aria-current. The dot only repeats that: the current
+//   step's amber is under the contrast a graphic needs on the light ground, so
+//   it is never the only sign.
 // - A name is a link once the step's page has something to show (trail.ts
 //   says when); otherwise plain text.
 // - The line joining the dots is ink as far as the bid has got.
@@ -25,12 +27,13 @@ const SAID: Readonly<Record<StepState, string>> = {
 
 interface BidTrailProps {
   groups: readonly TrailGroup[];
+  closed: boolean;
   // The reviews could not be read: the steps say what the bid alone tells.
   reviewsFailed: boolean;
   onCheckAgain: () => void;
 }
 
-export function BidTrail({ groups, reviewsFailed, onCheckAgain }: BidTrailProps) {
+export function BidTrail({ groups, closed, reviewsFailed, onCheckAgain }: BidTrailProps) {
   const steps = groups.flatMap((group) => group.steps);
   return (
     <section className="bid-trail" aria-labelledby="bid-trail-title">
@@ -55,6 +58,7 @@ export function BidTrail({ groups, reviewsFailed, onCheckAgain }: BidTrailProps)
                 <Step
                   key={step.key}
                   step={step}
+                  said={closed && step.state === "later" ? "Not done: " : SAID[step.state]}
                   first={at === 0}
                   last={at === steps.length - 1}
                   afterDone={at > 0 && steps[at - 1].state === "done"}
@@ -78,12 +82,13 @@ export function BidTrail({ groups, reviewsFailed, onCheckAgain }: BidTrailProps)
 
 interface StepProps {
   step: TrailStep;
+  said: string;
   first: boolean;
   last: boolean;
   afterDone: boolean;
 }
 
-function Step({ step, first, last, afterDone }: StepProps) {
+function Step({ step, said, first, last, afterDone }: StepProps) {
   const classes = [
     "bid-trail__step",
     `bid-trail__step--${step.state}`,
@@ -108,7 +113,7 @@ function Step({ step, first, last, afterDone }: StepProps) {
         )}
       </span>
       <span className="bid-trail__said">
-        <span className="visually-hidden">{SAID[step.state]}</span>
+        <span className="visually-hidden">{said}</span>
         {step.to === null ? (
           <span className="bid-trail__name">{step.name}</span>
         ) : (
@@ -116,7 +121,9 @@ function Step({ step, first, last, afterDone }: StepProps) {
             {step.name}
           </Link>
         )}
-        <span className="bid-trail__words">{step.words}</span>
+        <span className="bid-trail__words">
+          <Whole words={step.words} />
+        </span>
       </span>
     </li>
   );

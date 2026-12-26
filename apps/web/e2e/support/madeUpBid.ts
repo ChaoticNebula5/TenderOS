@@ -2,14 +2,19 @@ import type { Page, Route } from "@playwright/test";
 
 import { bidItem, istAt } from "./madeUpBids.js";
 import type { MadeUpBid } from "./madeUpBids.js";
+import { historyPage } from "./madeUpHistory.js";
+import type { BidStatus, MadeUpEntry, MadeUpMark } from "./madeUpHistory.js";
 import type { Role } from "./people.js";
 
-// One bid's page, made up in this browser, so that a state of the Bid page
-// does not need a run and its reviews on the server. madeUpBids.ts answers the
-// list of bids; this answers every read the page makes of one bid: the bid,
-// its documents, its run's reviews and tasks, the background checks, and what
-// "Start with this one" reads. Who is signed in and the table of roles are
-// the real api's.
+// One bid's pages, made up in this browser, so that a state of the Bid page,
+// of Edit details or of the full history does not need a run and its reviews
+// on the server. madeUpBids.ts answers the list of bids; this answers every
+// read those pages make of one bid: the bid, its documents, its run's reviews
+// and tasks, the background checks, its pack, its history (madeUpHistory.ts),
+// the report of what blocks an open sign-off, and what "Start with this one"
+// reads. It also answers what they send about
+// it: its details and its status, the cancel of its run, and a pack to be
+// made. Who is signed in and the table of roles are the real api's.
 //
 // One review is written once. The one that is "pending" is the open review in
 // the reviews read and the bid read's open_gate, so the two cannot disagree.
@@ -53,6 +58,18 @@ export type MadeUpReview = {
   notes?: string;
   // The sign-off sent back: the step it went back to.
   sendBackTo?: "requirements" | "compliance" | "team" | "pricing" | "proposal";
+  // The run was cancelled while it was open: "rejected", and nobody decided it.
+  closedByCancel?: true;
+};
+
+export type MadeUpPack = {
+  // Who made it, and when: [days ago, "HH:MM" IST].
+  by: Person;
+  when: [number, string];
+  // The parts that changed after the sign-off, and it was made after that.
+  changed?: string[];
+  // A pack made now would be another one.
+  outOfDate?: true;
 };
 
 export type MadeUpFile = {
@@ -95,10 +112,28 @@ export type MadeUpBidPage = {
   files?: MadeUpFile[];
   // The run's reviews, oldest first.
   reviews?: MadeUpReview[];
-  // The run's times today, "HH:MM" IST, and its revisions so far.
+  // The run's times, "HH:MM" IST today, and its revisions so far. An end on
+  // another day: [days ago, "HH:MM"].
   startedAt?: string;
-  endedAt?: string;
+  endedAt?: string | [number, string];
   revisions?: number;
+  // Each time the bid was marked submitted, won, lost or withdrawn, or opened
+  // again. How it stands now is `bid.status`.
+  marked?: MadeUpMark[];
+  // What the history holds beside what this bid says itself.
+  history?: MadeUpEntry[];
+  // What the bid's own read answers in place of what is worked out here, as
+  // the api stored it: somebody's change to its details.
+  stored?: Record<string, unknown>;
+  // The bid has had a new name or another day since the report of what blocks
+  // its sign-off was made. Saving one here does it too.
+  changedSinceReport?: true;
+  // Left out: no pack has been made.
+  pack?: MadeUpPack;
+  // A pack is being made as the page opens, and does not finish.
+  making?: true;
+  // What a press on "Make the pack" ends in. Left out: it does not finish.
+  makes?: MadeUpPack | "fails";
   tasks?: MadeUpTask[];
   // A check after a change to the bid's knowledge.
   check?: "running" | "failed";
@@ -114,6 +149,7 @@ const VIKRAM: Person = { name: "Vikram Menon", role: "commercial_reviewer" };
 const MEERA: Person = { name: "Meera Iyer", role: "approver" };
 const DEV: Person = { name: "Dev Kapoor", role: "admin" };
 const KAVYA: Person = { name: "Kavya Nair", role: "bid_manager" };
+const RAHUL: Person = { name: "Rahul Sen", role: "proposal_writer" };
 
 const KMRC: MadeUpBid = {
   name: "Signalling and telecom works, Phase 2",
@@ -125,6 +161,9 @@ const NUMBER = "KMRC/S&T/2026/14";
 // Thirteen days on, three days before it is due; and the day after that.
 const JAN_5 = new Date("2027-01-05T14:00:00+05:30");
 const JAN_6 = new Date("2027-01-06T14:00:00+05:30");
+const JAN_7 = new Date("2027-01-07T14:00:00+05:30");
+// The day after the buyer decided.
+const FEB_3 = new Date("2027-02-03T14:00:00+05:30");
 
 const RFP: MadeUpFile = { name: "KMRC_RFP.pdf", pages: 240 };
 const ANNEXURE_A: MadeUpFile = { name: "Annexure_A_eligibility.pdf", pages: 7 };
@@ -308,9 +347,204 @@ const BLOCKED = {
   },
 };
 
-// One made-up bid for each state of the Bid page that screens.ts checks. The
-// thirteen the look shows carry its own data, so the built page can be set
-// beside it.
+// Signed off on 5 Jan and open, on the afternoon after it.
+const SIGNED: MadeUpBidPage = {
+  bid: {
+    ...KMRC,
+    due: [2, "15:00"],
+    phase: 3,
+    run: { status: "completed", step: "awaiting_final_approval" },
+    outcome: { kind: "signed_off", by: "Meera Iyer", daysAgo: 1 },
+  },
+  today: JAN_6,
+  number: NUMBER,
+  files: SIX_FILES,
+  reviews: [...upToTheSignOff(4), signedOff(1)],
+};
+
+// A person's press and what TenderOS made of it, a minute later.
+const packMade = (day: number, asked: string, built: string): MadeUpEntry[] => [
+  { by: "TenderOS", did: { submission_pack_built: 1 }, when: [day, built] },
+  { by: ASHA, did: { submission_pack_requested: 1 }, when: [day, asked] },
+];
+const RAHUL_EDITED: MadeUpEntry = {
+  by: RAHUL,
+  did: { proposal_section_edited: 2 },
+  when: [0, "11:31"],
+  labels: {
+    proposal_section_edited: [{ name: "Approach" }, { name: "Telecom works" }],
+  },
+};
+
+// The same bid the afternoon after it was sent in, and what came of it.
+const ended = (status: "won" | "lost"): MadeUpBidPage => ({
+  ...SIGNED,
+  bid: {
+    ...SIGNED.bid,
+    due: [-26, "15:00"],
+    status,
+    outcome: { kind: "signed_off", by: "Meera Iyer", daysAgo: 29 },
+  },
+  today: FEB_3,
+  reviews: [...upToTheSignOff(32), signedOff(29)],
+  marked: [
+    { as: status, by: ASHA, when: [1, "15:40"] },
+    { as: "submitted", by: ASHA, when: [28, "11:05"] },
+  ],
+  history: packMade(28, "10:58", "10:59"),
+  pack: { by: ASHA, when: [28, "10:59"] },
+});
+
+// What people and TenderOS did on the bid up to 7 Jan, beside its reviews: a
+// run that ran past its time limit and the one after it, work over midnight,
+// more rows than targets, a removed target, and one line for people who see
+// pricing. With what the bid says itself it is more than one page.
+const LONG_HISTORY: MadeUpEntry[] = [
+  ...packMade(1, "10:58", "10:59"),
+  {
+    by: RAHUL,
+    did: { proposal_section_edited: 7 },
+    when: [2, "10:31"],
+    from: [2, "10:02"],
+    labels: {
+      proposal_section_edited: [
+        { name: "Approach" },
+        { name: "Telecom works" },
+        { name: "Programme" },
+      ],
+    },
+  },
+  {
+    by: KAVYA,
+    did: { redteam_finding_resolved: 2 },
+    when: [5, "11:12"],
+    from: [5, "10:50"],
+    labels: {
+      redteam_finding_resolved: [{ name: "vague_claim" }, { name: "expired_certification" }],
+    },
+  },
+  {
+    by: VIKRAM,
+    did: { pricing_finding_resolved: 2 },
+    when: [8, "11:21"],
+    from: [8, "11:10"],
+    labels: {
+      pricing_finding_resolved: [
+        { name: "missing_cell", detail: "Labour" },
+        { name: "currency_mismatch", detail: "Telecom" },
+      ],
+    },
+    pricing: true,
+  },
+  {
+    by: ASHA,
+    did: { candidate_selected: 3 },
+    when: [10, "10:58"],
+    from: [10, "10:41"],
+    labels: {
+      candidate_selected: [
+        { name: "Project manager", detail: "Kavita Joshi" },
+        { name: "Signalling lead", detail: "Imran Shaikh" },
+        { name: "Safety officer", detail: "Neha Pillai" },
+      ],
+    },
+  },
+  {
+    by: ASHA,
+    did: { compliance_approved: 4 },
+    when: [15, "11:24"],
+    from: [15, "11:00"],
+    labels: {
+      compliance_approved: [{ code: "REQ-014" }, { code: "REQ-021" }, { code: "REQ-030" }],
+    },
+  },
+  {
+    by: RAHUL,
+    did: { document_added: 1 },
+    when: [15, "09:35"],
+    labels: { document_added: [{ name: "Subcontractor_consent.pdf" }] },
+  },
+  {
+    by: KAVYA,
+    did: { compliance_overridden: 5 },
+    when: [16, "17:05"],
+    from: [16, "16:20"],
+    labels: {
+      compliance_overridden: [{ code: "REQ-007" }, { code: "REQ-014" }, { code: "REQ-030" }],
+    },
+  },
+  // Worked past midnight; what it set aside has gone since.
+  {
+    by: KAVYA,
+    did: { requirement_edited: 1 },
+    when: [17, "00:04"],
+    from: [18, "23:55"],
+    labels: { requirement_edited: [{}] },
+  },
+  {
+    by: KAVYA,
+    did: { knowledge_deselected: 2 },
+    when: [18, "12:10"],
+    from: [18, "12:08"],
+    labels: {
+      knowledge_deselected: [
+        { name: "ISO 27001 certificate" },
+        { name: "Metro line 2 case study" },
+      ],
+    },
+  },
+  {
+    by: "TenderOS",
+    did: { work_finished: 3 },
+    when: [19, "11:58"],
+    from: [19, "11:52"],
+    labels: {
+      work_finished: [
+        { name: "compliance_analysis" },
+        { name: "talent_analysis" },
+        { name: "commercial_validation" },
+      ],
+    },
+  },
+  {
+    by: ASHA,
+    did: { requirement_confirmed: 12, requirement_edited: 2 },
+    when: [19, "11:05"],
+    from: [19, "10:20"],
+    labels: {
+      requirement_confirmed: [{ code: "REQ-001" }, { code: "REQ-002" }, { code: "REQ-003" }],
+      requirement_edited: [{ code: "REQ-009" }, { code: "REQ-011" }],
+    },
+  },
+  {
+    by: "TenderOS",
+    did: { work_finished: 1 },
+    when: [20, "16:10"],
+    labels: { work_finished: [{ name: "requirement_extraction" }] },
+  },
+  { by: DEV, did: { run_started: 1 }, when: [20, "11:36"] },
+  { by: "TenderOS", did: { run_stopped_timed_out: 1 }, when: [20, "11:30"] },
+  { by: KAVYA, did: { bid_details_edited: 2 }, when: [20, "09:24"], from: [20, "09:20"] },
+];
+
+// Sent in the day before, two days before its deadline.
+const SENT_IN: MadeUpBidPage = {
+  ...SIGNED,
+  bid: {
+    ...SIGNED.bid,
+    due: [1, "15:00"],
+    status: "submitted",
+    outcome: { kind: "signed_off", by: "Meera Iyer", daysAgo: 2 },
+  },
+  today: JAN_7,
+  reviews: [...upToTheSignOff(5), signedOff(2)],
+  marked: [{ as: "submitted", by: ASHA, when: [1, "11:05"] }],
+  history: LONG_HISTORY,
+};
+
+// One made-up bid for each state of the bid's three pages that screens.ts
+// checks. Those the looks show carry their own data, so the built page can be
+// set beside them.
 export const BID_PAGES = {
   // The three other reviews that are this person's and have something to
   // start with: a requirement that failed its check, a critical finding and
@@ -595,34 +829,86 @@ export const BID_PAGES = {
       },
     ],
   },
-  // 12 in the look.
-  signedOff: {
-    bid: {
-      ...KMRC,
-      due: [2, "15:00"],
-      phase: 3,
-      run: { status: "completed", step: "awaiting_final_approval" },
-      outcome: { kind: "signed_off", by: "Meera Iyer", daysAgo: 1 },
+  // 12 in the look: signed off, and no pack yet.
+  signedOff: SIGNED,
+  packMaking: { ...SIGNED, making: true },
+  packReady: {
+    ...SIGNED,
+    pack: { by: ASHA, when: [0, "11:42"] },
+    history: packMade(0, "11:41", "11:42"),
+  },
+  packOld: {
+    ...SIGNED,
+    pack: { by: ASHA, when: [0, "11:20"], outOfDate: true },
+    history: [RAHUL_EDITED, ...packMade(0, "11:19", "11:20")],
+  },
+  // A colleague edited the proposal and an answer after the sign-off, and the
+  // pack was made again.
+  packChanged: {
+    ...SIGNED,
+    pack: {
+      by: ASHA,
+      when: [0, "11:42"],
+      changed: ["proposal.docx", "compliance-statement.xlsx"],
     },
-    today: JAN_6,
-    number: NUMBER,
-    files: SIX_FILES,
-    reviews: [...upToTheSignOff(4), signedOff(1)],
+    history: [...packMade(0, "11:41", "11:42"), RAHUL_EDITED],
   },
   // 13 in the look.
-  closed: {
+  closed: SENT_IN,
+  won: ended("won"),
+  lost: ended("lost"),
+  // Withdrawn while its run waited at the pricing review.
+  withdrawn: {
     bid: {
       ...KMRC,
-      due: [2, "15:00"],
-      status: "submitted",
-      phase: 3,
-      run: { status: "completed", step: "awaiting_final_approval" },
-      outcome: { kind: "signed_off", by: "Meera Iyer", daysAgo: 1 },
+      due: [4, "15:00"],
+      status: "withdrawn",
+      phase: 2,
+      run: { status: "cancelled", step: "awaiting_commercial_approval" },
+      outcome: { kind: "cancelled" },
     },
-    today: JAN_6,
+    today: new Date("2027-01-04T14:00:00+05:30"),
     number: NUMBER,
     files: SIX_FILES,
-    reviews: [...upToTheSignOff(4), signedOff(1)],
+    reviews: [
+      decided("requirement_review", REQUIREMENTS, 16),
+      decided("compliance_review", COMPLIANCE, 12),
+      decided("resource_selection", TEAM, 7),
+      {
+        type: "commercial_approval",
+        status: "rejected",
+        summary: PRICING,
+        when: [1, "10:05"],
+        closedByCancel: true,
+      },
+    ],
+    endedAt: [1, "10:05"],
+    marked: [{ as: "withdrawn", by: ASHA, when: [1, "10:05"] }],
+  },
+  // Marked submitted through the api, which does not stop a run: it waits at
+  // the pricing review.
+  closedRunGoing: {
+    bid: {
+      ...KMRC,
+      status: "submitted",
+      phase: 2,
+      run: { status: "waiting_for_human", step: "awaiting_commercial_approval" },
+    },
+    number: NUMBER,
+    files: SIX_FILES,
+    reviews: [
+      decided("requirement_review", REQUIREMENTS, 6),
+      decided("compliance_review", COMPLIANCE, 3),
+      decided("resource_selection", TEAM, 1),
+      {
+        type: "commercial_approval",
+        status: "pending",
+        summary: PRICING,
+        deciders: [VIKRAM, MEERA],
+        since: [0, "10:12"],
+      },
+    ],
+    marked: [{ as: "submitted", by: KAVYA, when: [0, "11:05"] }],
   },
 } satisfies Record<string, MadeUpBidPage>;
 
@@ -650,6 +936,7 @@ function gateOf(review: MadeUpReview, n: number, seen: Seen) {
   const withheld = aboutPrices && review.notes !== undefined && !seen.readsPrices;
   const payload: Record<string, unknown> = { notes: withheld ? null : (review.notes ?? null) };
   if (review.sendBackTo) payload.send_back_to = review.sendBackTo;
+  if (review.closedByCancel) payload.closed_by = "run_cancelled";
   return {
     gate_id: `${BID_ID}-gate-${n}`,
     workflow_run_id: RUN_ID,
@@ -766,10 +1053,13 @@ function bidOf(made: MadeUpBidPage, gates: Gate[], seen: Seen) {
       id: RUN_ID,
       revision_count: made.revisions ?? 0,
       started_at: istAt(seen.today, 0, made.startedAt ?? "09:30"),
-      // Ended at a time today, or when the review that ended it was decided.
-      completed_at: made.endedAt
-        ? istAt(seen.today, 0, made.endedAt)
-        : (deciding?.decided_at ?? null),
+      // Ended at the time given, or when the review that ended it was decided.
+      completed_at:
+        made.endedAt === undefined
+          ? (deciding?.decided_at ?? null)
+          : typeof made.endedAt === "string"
+            ? istAt(seen.today, 0, made.endedAt)
+            : istAt(seen.today, -made.endedAt[0], made.endedAt[1]),
     },
     open_gate: openGateOf(gates),
     outcome:
@@ -782,7 +1072,122 @@ function bidOf(made: MadeUpBidPage, gates: Gate[], seen: Seen) {
             decided_at: deciding.decided_at,
           }
         : base.outcome,
+    state_version: made.changedSinceReport ? REPORT_VERSION + 1 : REPORT_VERSION,
+    ...made.stored,
   };
+}
+
+// The version of the bid that the report below is about.
+const REPORT_VERSION = 1;
+
+// The last report of what blocks the open sign-off: the review's own summary,
+// as the run stores both at once. Null when no sign-off is open.
+function reportOf(gates: Gate[]) {
+  const gate = gates.find((one) => one.gate_type === "final_readiness" && one.status === "pending");
+  if (gate === undefined) return null;
+  const { ready, blockers, counts } = gate.summary;
+  return {
+    id: `${BID_ID}-report`,
+    tender_id: BID_ID,
+    tender_state_version: REPORT_VERSION,
+    ready,
+    blockers,
+    counts,
+    generated_at: gate.requested_at,
+  };
+}
+
+// The parts of a pack that hold bytes, one of them the team's own.
+const PACK_FILES = [
+  "proposal.docx",
+  "compliance-statement.xlsx",
+  "team.xlsx",
+  "evidence-index.xlsx",
+  "submission-documents.xlsx",
+  "pricing/RateSchedule_2026.xlsx",
+  "internal-about-this-pack.txt",
+];
+
+function packOf(pack: MadeUpPack, gates: Gate[], seen: Seen) {
+  const signOff = gates.findLast(
+    (gate) => gate.gate_type === "final_readiness" && gate.status === "approved",
+  );
+  return {
+    built_at: istAt(seen.today, -pack.when[0], pack.when[1]),
+    built_by_name: pack.by.name,
+    file_size_bytes: 4096,
+    sha256: "made-up",
+    state:
+      signOff === undefined
+        ? "not_signed_off"
+        : pack.changed === undefined
+          ? "signed_off"
+          : "changed_since_sign_off",
+    changed_files: pack.changed ?? [],
+    sign_off: signOff
+      ? {
+          gate_id: signOff.gate_id,
+          decided_by_name: signOff.decided_by_name,
+          decided_at: signOff.decided_at,
+          waived: false,
+        }
+      : null,
+    entries: PACK_FILES.map((path) => ({ path, bytes: 512, sha256: "made-up" })),
+    up_to_date: pack.outOfDate !== true,
+  };
+}
+
+const BUILD_ID = `${BID_ID}-build`;
+
+// A pack being made. `ends`: what it comes to, once it has ended.
+function buildOf(ends: MadeUpPack | "fails" | undefined, seen: Seen) {
+  const at = istAt(seen.today, 0, "13:58");
+  return {
+    operation_id: BUILD_ID,
+    tender_id: BID_ID,
+    kind: "submission_pack",
+    target_id: null,
+    status: ends === undefined ? "running" : ends === "fails" ? "failed" : "succeeded",
+    error_code: ends === "fails" ? "TIMED_OUT" : null,
+    error_message: ends === "fails" ? "Making the pack took too long, so it was stopped." : null,
+    created_at: at,
+    started_at: at,
+    finished_at: ends === undefined ? null : at,
+  };
+}
+
+// The bid after a PATCH: what was sent is stored as it was sent, and a status
+// is also marked in its history.
+function patch(made: MadeUpBidPage, body: Record<string, unknown>, seen: Seen) {
+  const { status, ...details } = body;
+  const dayBefore = bidOf(made, [], seen).submission_due_date;
+  made.stored = { ...made.stored, ...details };
+  if ("submission_due_at" in details) {
+    const due = details.submission_due_at as string | null;
+    made.stored.submission_due_date = due?.slice(0, 10) ?? null;
+    made.stored.due_time_set = due !== null && due.length > 10;
+    if (made.stored.submission_due_date !== dayBefore) made.changedSinceReport = true;
+  }
+  if ("name" in details) made.changedSinceReport = true;
+  if (status === undefined) return;
+  made.bid = { ...made.bid, status: status as BidStatus };
+  const me = { ...ASHA, id: seen.me.id };
+  made.marked = [{ as: status as BidStatus, by: me, when: [0, "14:00"] }, ...(made.marked ?? [])];
+}
+
+// The bid after its run was cancelled: an open review is closed with it.
+function cancel(made: MadeUpBidPage) {
+  made.bid = {
+    ...made.bid,
+    run: { ...made.bid.run!, status: "cancelled" },
+    outcome: { kind: "cancelled" },
+  };
+  made.endedAt = "14:00";
+  made.reviews = made.reviews?.map((review) =>
+    review.status === "pending"
+      ? { ...review, status: "rejected", when: [0, "14:00"], closedByCancel: true }
+      : review,
+  );
 }
 
 function taskOf(task: MadeUpTask, n: number, seen: Seen) {
@@ -896,16 +1301,19 @@ const ofRun = (rest: string) => (url: URL) =>
 // `role` changes Asha's role in the organisation shown; what that role may do
 // is the api's own table's answer, not a list kept here.
 // `reads` says what a read comes to: the bid's "never" leaves the page
-// loading and "fails" is the first read failing; "documents" or "reviews"
-// names the one part that fails while the rest loads.
+// loading and "fails" is the first read failing; any other names the one part
+// that fails while the rest loads.
 // `sends`: this tab's first file arrives, and the others go to the api at the
 // speed the state set (madeUpUploads.ts, slowUploads).
 // `decide`: a decision on a made-up review is answered here. It changes
 // `made` to the bid as it is after the decision, and the answer is that
 // review as it then reads.
+// `status`: whether setting the bid's status works, or answers a 500 and does
+// nothing.
 //
 // Every read is answered from `made` as it is at that moment, so a test that
-// changes it afterwards is a bid that moved.
+// changes it afterwards is a bid that moved. A press that changes the bid
+// changes `made` too: such a test gives a copy of its own.
 export async function showBid(
   page: Page,
   made: MadeUpBidPage,
@@ -914,11 +1322,20 @@ export async function showBid(
     reads = "all",
     sends,
     decide,
+    status = "works",
   }: {
     role?: Role;
-    reads?: "all" | "never" | "fails" | "documents fail" | "reviews fail";
+    reads?:
+      | "all"
+      | "never"
+      | "fails"
+      | "documents fail"
+      | "reviews fail"
+      | "history fails"
+      | "report fails";
     sends?: "first arrives";
     decide?: () => void;
+    status?: "works" | "fails";
   } = {},
 ): Promise<void> {
   const today = made.today ?? LOOK_DAY;
@@ -950,11 +1367,66 @@ export async function showBid(
   });
 
   await page.route(under(""), async (route: Route) => {
-    if (route.request().method() !== "GET") return route.fallback();
+    const method = route.request().method();
+    if (method === "PATCH") {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      if (status === "fails" && "status" in body) return route.fulfill({ status: 500, json: {} });
+      patch(made, body, seen);
+      return route.fulfill({ json: bidOf(made, gates(), seen) });
+    }
+    if (method !== "GET") return route.fallback();
     if (reads === "never") return;
     if (reads === "fails") return route.fulfill({ status: 500, json: {} });
     await route.fulfill({ json: bidOf(made, gates(), seen) });
   });
+
+  await page.route(under("/history"), (route) =>
+    reads === "history fails"
+      ? route.fulfill({ status: 500, json: {} })
+      : route.fulfill({
+          json: historyPage(made, new URL(route.request().url()).searchParams.get("cursor"), {
+            today,
+            me: { ...ASHA, id: seen.me.id },
+            seesPrices: seen.readsPrices,
+          }),
+        }),
+  );
+
+  await page.route(under("/readiness"), (route) => {
+    const report = reportOf(gates());
+    if (reads === "report fails") return route.fulfill({ status: 500, json: {} });
+    return route.fulfill(report === null ? { status: 404, json: {} } : { json: report });
+  });
+
+  // The pack, and one being made: started by a press here, or going already.
+  // A press's build has ended by the time its own read asks.
+  let pressed = false;
+  await page.route(under("/submission-pack"), (route) => {
+    if (route.request().method() === "GET") {
+      return route.fulfill({ json: made.pack ? packOf(made.pack, gates(), seen) : null });
+    }
+    pressed = true;
+    return route.fulfill({ status: 202, json: buildOf(undefined, seen) });
+  });
+  await page.route(under("/operations/active"), (route) => {
+    const kind = new URL(route.request().url()).searchParams.get("kind");
+    const going = made.making === true && kind === "submission_pack";
+    return route.fulfill({ json: going ? buildOf(undefined, seen) : null });
+  });
+  await page.route(
+    (url) => url.pathname.startsWith(`/api/operations/${BUILD_ID}`),
+    (route) => {
+      const { pathname } = new URL(route.request().url());
+      if (pathname.endsWith("/events/ticket")) {
+        return route.fulfill({ json: { ticket: "made-up", expires_in_seconds: 60 } });
+      }
+      // As the run's own, below: the stream stays connecting.
+      if (pathname.endsWith("/events/stream")) return;
+      const ends = pressed ? made.makes : undefined;
+      if (ends !== undefined && ends !== "fails") made.pack = ends;
+      return route.fulfill({ json: buildOf(ends, seen) });
+    },
+  );
 
   let sent = 0;
   await page.route(under("/documents"), async (route: Route) => {
@@ -985,6 +1457,10 @@ export async function showBid(
   );
   // Never answered: the stream stays connecting.
   await page.route(ofRun("/events/stream"), () => {});
+  await page.route(ofRun("/cancel"), (route) => {
+    cancel(made);
+    return route.fulfill({ json: { id: RUN_ID, status: "cancelled" } });
+  });
   await page.route(
     (url) => url.pathname.startsWith(`/api/gates/${BID_ID}-gate-`),
     async (route) => {

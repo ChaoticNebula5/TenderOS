@@ -60,6 +60,26 @@ describe("Confirm", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("shows why it is asked again over the question, and keeps its name and description", () => {
+    const why = "Its run moved on while this was open, so this is a new question.";
+    render(
+      <Confirm
+        question="Remove Vikram Menon?"
+        why={why}
+        confirmLabel="Remove"
+        busyLabel="Removing..."
+        keepLabel="Keep them"
+        onConfirm={() => {}}
+        onKeep={() => {}}
+      >
+        They lose access on their next click.
+      </Confirm>,
+    );
+    expect(box()).toHaveTextContent(new RegExp(`^${why}`));
+    // The caller has it read out: here it would be heard twice.
+    expect(box()).toHaveAccessibleDescription("They lose access on their next click.");
+  });
+
   it("opens with focus on the safe button, and Tab goes on through it and out", async () => {
     const user = userEvent.setup();
     render(<Row />);

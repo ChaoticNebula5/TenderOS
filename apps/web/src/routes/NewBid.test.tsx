@@ -177,8 +177,8 @@ describe("New bid: the form", () => {
 
   it("sets the name's field apart as the bid's title", () => {
     renderNewBid();
-    expect(field("Bid name").closest(".new-bid__name")).not.toBeNull();
-    expect(field("Client (optional)").closest(".new-bid__name")).toBeNull();
+    expect(field("Bid name").closest(".bid-fields__name")).not.toBeNull();
+    expect(field("Client (optional)").closest(".bid-fields__name")).toBeNull();
   });
 
   it("refuses a blank name itself, beside the field, and sends nothing", async () => {
@@ -205,11 +205,11 @@ describe("New bid: the form", () => {
     expect(field("Bid name")).not.toHaveAttribute("aria-invalid");
     fireEvent.click(button("Create bid"));
     expect(field("Bid name")).toHaveAccessibleDescription(
-      "A bid's name can be up to 300 characters.",
+      "A bid's name can be up to 300 characters. This is 324.",
     );
     expect(field("Bid name")).toHaveFocus();
     expect(field("Client (optional)")).toHaveAccessibleDescription(
-      "A client's name can be up to 300 characters.",
+      "A client's name can be up to 300 characters. This is 324.",
     );
     expect(field("Bid name")).toHaveValue(long);
     expect(field("Client (optional)")).toHaveValue(long);
@@ -293,7 +293,7 @@ describe("New bid: what is read back", () => {
       "₹38,40,00,000 thirty-eight crore forty lakh rupees",
     );
     const figure = screen.getByText("₹38,40,00,000");
-    expect(figure).toHaveClass("new-bid__figure", { exact: true });
+    expect(figure).toHaveClass("bid-fields__figure", { exact: true });
     expect(field(VALUE)).not.toHaveAttribute("aria-invalid");
   });
 
@@ -316,19 +316,19 @@ describe("New bid: what is read back", () => {
   it("sets a near date and one due today in ink, and one already passed in alarm", async () => {
     const { container } = renderNewBid();
     // Under the fields: the preview's row says "Due today" too.
-    const details = within(container.querySelector<HTMLElement>(".new-bid__details")!);
+    const details = within(container.querySelector<HTMLElement>(".bid-fields")!);
     type(DATE, "2026-12-02");
-    expect(details.getByText("2 days from now")).toHaveClass("new-bid__figure", { exact: true });
+    expect(details.getByText("2 days from now")).toHaveClass("bid-fields__figure", { exact: true });
     type(DATE, "2026-11-30");
-    expect(details.getByText("Due today")).toHaveClass("new-bid__figure", { exact: true });
+    expect(details.getByText("Due today")).toHaveClass("bid-fields__figure", { exact: true });
     type(DATE, "2026-11-29");
     // The colour is the class's (newbid/newBidLook.test.ts).
     expect(details.getByText("Already passed")).toHaveClass(
-      "new-bid__figure new-bid__figure--passed",
+      "bid-fields__figure bid-fields__figure--passed",
       { exact: true },
     );
     // The date beside it is not in alarm, and the field is not marked wrong.
-    expect(details.getByText(/The bid can still be created\.$/)).toHaveClass("new-bid__full", {
+    expect(details.getByText(/The bid can still be created\.$/)).toHaveClass("bid-fields__full", {
       exact: true,
     });
     expect(field(DATE)).not.toHaveAttribute("aria-invalid");
@@ -359,7 +359,7 @@ describe("New bid: what is read back", () => {
 
   it("reads back what can be read so far, and keeps an empty line of the figure's height when it cannot", () => {
     const { container } = renderNewBid();
-    const kept = () => container.querySelector('.new-bid__said[aria-hidden="true"]');
+    const kept = () => container.querySelector('.bid-fields__said[aria-hidden="true"]');
     // No text, no line.
     expect(kept()).toBeNull();
 
@@ -374,7 +374,7 @@ describe("New bid: what is read back", () => {
     expect(kept()).not.toBeNull();
     expect(kept()).not.toHaveAttribute("id");
     expect(kept()!.textContent!.trim()).toBe("");
-    expect(kept()!.querySelector(".new-bid__figure")).not.toBeNull();
+    expect(kept()!.querySelector(".bid-fields__figure")).not.toBeNull();
 
     type(VALUE, "3,840");
     expect(field(VALUE)).toHaveAccessibleDescription(
@@ -398,7 +398,7 @@ describe("New bid: what is read back", () => {
     expect(screen.getByText(COMMAS).closest(".form-field__error")).not.toBeNull();
     expect(announce).toHaveBeenCalledExactlyOnceWith(COMMAS);
     // The error has the line: no empty one is kept under it.
-    expect(container.querySelector('.new-bid__said[aria-hidden="true"]')).toBeNull();
+    expect(container.querySelector('.bid-fields__said[aria-hidden="true"]')).toBeNull();
   });
 
   it("says what is wrong with a value still being typed when the form is sent", () => {
@@ -498,7 +498,7 @@ describe("New bid: what is read back", () => {
     renderNewBid();
     type("Bid name", "Port operations platform");
     type(TIME, "15:00");
-    expect(screen.getByText("Add the date for this time.")).toHaveClass("new-bid__said", {
+    expect(screen.getByText("Add the date for this time.")).toHaveClass("bid-fields__said", {
       exact: true,
     });
     fireEvent.click(button("Create bid"));

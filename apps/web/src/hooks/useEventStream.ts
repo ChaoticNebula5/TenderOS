@@ -4,6 +4,8 @@ import { ApiError, mintOperationEventsTicket, mintWorkflowEventsTicket } from ".
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
 const _MAX_MINT_RETRIES = 3;
+// How long a connection has to stand before a drop counts as the first one.
+const _STOOD_MS = 10_000;
 
 // B14. Same { data, error } contract usePolling.ts already promised this
 // swap would preserve - callers destructure the return value identically,
@@ -48,8 +50,8 @@ const _MAX_MINT_RETRIES = 3;
 // gemini_adapter.py's own _call_with_retry uses server-side. A terminal
 // EventSource failure AFTER a successful mint+open (source.onerror with
 // readyState CLOSED) gets the identical exponential-backoff treatment,
-// via its own streamFailures counter reset only on a real onopen - the
-// original version reconnected those with openStream(0) directly, no
+// via its own streamFailures counter reset only once a connection has
+// stood for a while (_STOOD_MS) - the original version reconnected those with openStream(0) directly, no
 // delay and no cap, which hammers the mint endpoint in a tight loop
 // whenever the stream itself (not just minting) keeps failing the same
 // way.
@@ -122,10 +124,17 @@ export function useEventStreamFor<T>(
     // server dropped the connection) used to call openStream(0) directly,
     // with zero delay and no cap. Every reconnect that failed the same way
     // immediately retried, hammering the ticket-mint endpoint in a tight
-    // loop. Reset only on a real onopen, so a connection that succeeds and
-    // later drops again still backs off from zero, not from wherever the
-    // last failure streak left off.
+    // loop.
+    //
+    // It goes back to zero after a connection that stood for _STOOD_MS, not
+    // when one opens: a stream that opens and drops at once (a proxy that
+    // cuts it, a server on its way down) would otherwise reconnect every
+    // second for as long as the page is open, with a ticket and the screen's
+    // own reads each time. One that stood and then drops, an api restart,
+    // connects again after a second.
     let streamFailures = 0;
+    // When the connection there is now opened. Null until it does.
+    let openedAt: number | null = null;
     const _MAX_STREAM_BACKOFF_MS = 30_000;
 
     // Plan item 56: reads overlap (one on mount, one each time a connection
@@ -187,10 +196,11 @@ export function useEventStreamFor<T>(
         window.location.href,
       );
       url.searchParams.set("ticket", ticket);
+      openedAt = null;
       source = new EventSource(url.toString());
 
       source.onopen = () => {
-        streamFailures = 0;
+        openedAt = performance.now();
         setStreamDown(false);
         // Plan item 54: read again once the stream is open. The server fixes
         // the stream's starting set of events before it answers, and from
@@ -207,6 +217,7 @@ export function useEventStreamFor<T>(
         if (cancelled || source === null) return;
         source.close();
         setStreamDown(true);
+        if (openedAt !== null && performance.now() - openedAt >= _STOOD_MS) streamFailures = 0;
         const delay = Math.min(1000 * 2 ** streamFailures, _MAX_STREAM_BACKOFF_MS);
         streamFailures += 1;
         retryTimeout = setTimeout(() => void openStream(0), delay);

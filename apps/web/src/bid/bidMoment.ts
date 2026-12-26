@@ -44,7 +44,7 @@ export type Moment =
   | { kind: "review"; gate: BidOpenGate; mine: boolean }
   // The run ended without a sign-off.
   | { kind: "ended"; how: EndedHow }
-  // Signed off, and still open. Mine: may make the pack.
+  // Signed off, and still open. Mine: may make the pack, and see it.
   | { kind: "signed"; mine: boolean }
   // A person marked it submitted, won, lost or withdrawn.
   | { kind: "closed" };
@@ -111,7 +111,10 @@ function momentOf(
     case "closed":
       return { kind: "closed" };
     case "signed_off":
-      return { kind: "signed", mine: actions.has("build_submission_pack") };
+      return {
+        kind: "signed",
+        mine: actions.has("build_submission_pack") && actions.has("view_submission_pack"),
+      };
     case "review":
       return { kind: "review", gate: bid.open_gate!, mine: hasCard };
     case "working": {

@@ -158,6 +158,12 @@ export function formatDueInFull(
   return timeSet === true ? `${day}, ${istTimeText(date)} IST` : `${day}, time not set`;
 }
 
+/** The IST weekday of an instant: "Thursday". Beside a day in a history. */
+export function formatWeekday(value: string | Date | null | undefined): string {
+  const date = parsed(value);
+  return date === null ? PLACEHOLDER : WEEKDAYS[inIst(date).getUTCDay()];
+}
+
 function istDayNumber(date: Date): number {
   return Math.floor(inIst(date).getTime() / DAY_MS);
 }

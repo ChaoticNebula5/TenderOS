@@ -4,8 +4,9 @@ import { CANCEL_QUESTION, cancelRefused } from "../bid/bidWords";
 import { Button } from "./ui/Button";
 import { Confirm } from "./ui/Confirm";
 
-// "Cancel this run", on the Bid page while TenderOS works: a quiet alarm
-// button, and the kit's question before anything is cancelled (DESIGN.md,
+// "Cancel this run", on the Bid page while TenderOS works, and on a closed bid
+// whose run is still going: a quiet alarm button, and the kit's question
+// before anything is cancelled (DESIGN.md,
 // "Confirm"). The page shows it only to a role that may cancel a run; the api
 // stays the judge, and a refusal is said in the question.
 //

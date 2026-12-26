@@ -349,10 +349,16 @@ describe("bidMoment: signed off", () => {
     outcome: outcome("signed_off"),
   });
 
-  it("is mine for a person who may make the pack", () => {
-    expect(bidMoment(signed, acts("build_submission_pack"), QUIET)).toEqual({
+  it("is mine for a person who may make the pack and see it", () => {
+    const both = acts("build_submission_pack", "view_submission_pack");
+    expect(bidMoment(signed, both, QUIET)).toEqual({
       holder: "signed_off",
       moment: { kind: "signed", mine: true },
+    });
+    // One without the other: the page could not say what the pack is.
+    expect(momentOf(signed, acts("build_submission_pack"))).toEqual({
+      kind: "signed",
+      mine: false,
     });
   });
 

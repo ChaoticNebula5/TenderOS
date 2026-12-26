@@ -1,46 +1,35 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import type { ChangeEvent, FormEvent } from "react";
-import { flushSync } from "react-dom";
+import type { FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { createTender } from "../api/client";
 import type { MeMembership, MeResponse } from "../api/client";
 import { useAuth } from "../auth/useAuth";
+import { EMPTY_FORM } from "../bidform/bidForm";
+import { BidFields } from "../bidform/BidFields";
+import { useBidFields } from "../bidform/useBidFields";
 import { Button } from "../components/ui/Button";
 import { buttonClassName } from "../components/ui/buttonClassName";
-import { TextField } from "../components/ui/FormFields";
 import { Notice } from "../components/ui/Notice";
 import type { Actions } from "../home/bidState";
 import { DropZone } from "../home/DropZone";
 import { attemptKeys } from "../newbid/attemptKeys";
 import { BidPreview } from "../newbid/BidPreview";
-import { VALUE_EXAMPLES, readBidValue } from "../newbid/bidValue";
-import { EMPTY_FORM, draftBid, readForm } from "../newbid/draftBid";
-import type { BidForm } from "../newbid/draftBid";
+import { draftBid } from "../newbid/draftBid";
 import { filesToSend, holdFiles, removeHeld } from "../newbid/heldFiles";
 import type { HeldFile } from "../newbid/heldFiles";
 import { HeldList } from "../newbid/HeldList";
 import {
   ALREADY_HELD,
-  CLIENT_REFUSED,
   CREATING,
-  DATE_UNFINISHED,
   HELD_TITLE,
-  NAME_REFUSED,
   NO_ORGANISATION,
   SENT_ONCE_CREATED,
-  TIME_NEEDS_A_DATE,
-  TIME_NEEDS_A_DATE_OR_NONE,
-  TIME_UNFINISHED,
   cannotCreate,
   createButton,
   createFailed,
-  dueReadBack,
   heldSaid,
-  readBackSaid,
   removedSaid,
-  valueReadBack,
 } from "../newbid/newBidWords";
-import type { ReadBack } from "../newbid/newBidWords";
 import { whoStartsABid } from "../organisation/roleFacts";
 import { useRoleTable } from "../organisation/useRoleTable";
 import { useAnnounce } from "../shell/announce";
@@ -52,10 +41,8 @@ import "./NewBid.css";
 // details on the left and its tender documents on the right, then the bid as
 // Home will show it, then the buttons.
 //
-// - The name is the bid's title, so its field is set as one. Under the date
-//   and the value, what was understood is read back large enough to catch a
-//   slip: the days left with the date in full, the amount in figures and in
-//   words.
+// - The fields, what each refuses and what is read back under them are shared
+//   with Edit details (bidform/).
 // - Only the name is needed. A date or a value that cannot be read stops the
 //   form too, beside its field, and so does a name or a client the api would
 //   refuse: none is ever sent as something else, cut short, or left out
@@ -70,8 +57,8 @@ import "./NewBid.css";
 //   lost and a second press make one bid.
 // - A person whose role may not create a bid sees who can, and no form.
 //
-// The words are in newbid/newBidWords.ts; what the fields mean is worked out
-// in newbid/draftBid.ts. This file holds what is typed and lays it out.
+// The words are in newbid/newBidWords.ts and, for the fields,
+// bidform/fieldWords.ts. This file holds the files and lays the page out.
 
 export function NewBid() {
   const { meResponse, organizationId } = useAuth();
@@ -122,23 +109,6 @@ function MayNotCreate({ here }: { here: MeMembership }) {
   );
 }
 
-// Which fields show what is wrong with them. A field is left alone while it
-// is first typed in; it says what is wrong once it is left, or once the form
-// is sent. The value is not here: its refusal is held as the sentence itself
-// (valueRefused, below).
-interface Shown {
-  // The bid's name and the client's, both only once the form is sent.
-  names: boolean;
-  due: boolean;
-}
-
-// A date or time field with only some of its parts typed gives no text at
-// all, so the browser is asked (validity.badInput).
-interface HalfTyped {
-  date: boolean;
-  time: boolean;
-}
-
 function NewBidForm({ me, here }: { me: MeResponse; here: MeMembership }) {
   const navigate = useNavigate();
   const uploads = useUploads();
@@ -146,16 +116,9 @@ function NewBidForm({ me, here }: { me: MeResponse; here: MeMembership }) {
   const actions: Actions = useMemo(() => new Set(here.actions), [here.actions]);
   const mayAddFiles = actions.has("upload_client_docs");
 
-  const [typed, setTyped] = useState<BidForm>(EMPTY_FORM);
+  const fields = useBidFields(EMPTY_FORM);
+  const { read } = fields;
   const [held, setHeld] = useState<readonly HeldFile[]>([]);
-  const [shown, setShown] = useState<Shown>({ names: false, due: false });
-  const [half, setHalf] = useState<HalfTyped>({ date: false, time: false });
-  // The refusal the value's field is showing. It is not worked out again at
-  // every key: "3,84,0" is on its way to "3,84,00,000", and a sentence that
-  // came and went as it was typed would move everything under it. It is set
-  // when the field is left or the form is sent, and goes once the amount can
-  // be read.
-  const [valueRefused, setValueRefused] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
@@ -169,13 +132,9 @@ function NewBidForm({ me, here }: { me: MeResponse; here: MeMembership }) {
   }
 
   const form = useRef<HTMLFormElement>(null);
-  const dateField = useRef<HTMLInputElement>(null);
-  const timeField = useRef<HTMLInputElement>(null);
   const docs = useRef<HTMLDivElement>(null);
   // One page's tries: the same details carry the same key (attemptKeys.ts).
   const [keys] = useState(attemptKeys);
-  // What was last said for each field, so leaving it twice says it once.
-  const said = useRef<Record<string, string>>({});
   // The page was left while the bid was being created: its answer then does
   // nothing here.
   const open = useRef(true);
@@ -186,82 +145,8 @@ function NewBidForm({ me, here }: { me: MeResponse; here: MeMembership }) {
     };
   }, []);
 
-  const dueSaid = useId();
-  const valueSaid = useId();
   const docsLabel = useId();
-
-  const read = readForm(typed);
   const sending = mayAddFiles ? filesToSend(held) : [];
-  const set = (field: keyof BidForm) => (event: ChangeEvent<HTMLInputElement>) => {
-    const { value, validity } = event.target;
-    setTyped((now) => ({ ...now, [field]: value }));
-    // A date or a time just finished is no longer half typed.
-    if (field === "date" || field === "time") {
-      setHalf((now) => ({ ...now, [field]: validity.badInput }));
-    }
-    // A refusal that is showing goes once the amount can be read, or is
-    // cleared. While it still cannot be read the sentence stays as it is.
-    if (field === "value" && readBidValue(value).kind !== "refused") setValueRefused(null);
-  };
-  const halfTypedNow = (): HalfTyped => ({
-    date: dateField.current?.validity.badInput ?? false,
-    time: timeField.current?.validity.badInput ?? false,
-  });
-
-  // ---- what is wrong with each field, and whether it says so yet
-  function dueProblems(at: HalfTyped): { date: string | null; time: string | null } {
-    const date =
-      at.date || read.due.kind === "unfinished"
-        ? DATE_UNFINISHED
-        : read.due.kind === "time-alone"
-          ? TIME_NEEDS_A_DATE_OR_NONE
-          : null;
-    return { date, time: at.time ? TIME_UNFINISHED : null };
-  }
-  const nameWrong = shown.names && read.nameProblem ? NAME_REFUSED[read.nameProblem] : null;
-  const clientWrong = shown.names && read.clientProblem ? CLIENT_REFUSED[read.clientProblem] : null;
-  const dueWrong = shown.due ? dueProblems(half) : { date: null, time: null };
-  const valueWrong = valueRefused;
-
-  // ---- what was understood, read back
-  const dueStands = dueWrong.date === null && dueWrong.time === null;
-  const dueRead = dueStands ? dueReadBack(read.due) : null;
-  // While a time is first typed in, what it still needs is said in plain ink.
-  const timeAlone = dueStands && read.due.kind === "time-alone" ? TIME_NEEDS_A_DATE : null;
-  const valueRead = valueReadBack(read.value);
-  // An amount that cannot be read yet, with no refusal showing: its line is
-  // kept, empty, so nothing under the field moves as it is typed.
-  const valueLineKept = read.value.kind === "refused" && valueWrong === null;
-
-  function sayOnce(field: string, words: string | null) {
-    if (words === null || said.current[field] === words) return;
-    said.current[field] = words;
-    announce(words);
-  }
-
-  // Leaving the date and the time together: going from one to the other is
-  // not leaving them.
-  function leaveDue() {
-    const at = halfTypedNow();
-    setHalf(at);
-    setShown((before) => ({ ...before, due: true }));
-    const wrong = dueProblems(at);
-    const back = dueReadBack(read.due);
-    sayOnce(
-      "due",
-      wrong.date ?? wrong.time ?? (back === null ? null : readBackSaid("Due date", back)),
-    );
-  }
-
-  // Leaving the value is when it is refused, or stops being.
-  function leaveValue() {
-    const refused = read.value.kind === "refused" ? read.value.reason : null;
-    setValueRefused(refused);
-    sayOnce(
-      "value",
-      refused ?? (valueRead === null ? null : readBackSaid("Estimated value", valueRead)),
-    );
-  }
 
   // ---- the documents
   function hold(files: File[]) {
@@ -289,18 +174,10 @@ function NewBidForm({ me, here }: { me: MeResponse; here: MeMembership }) {
   async function create(event: FormEvent) {
     event.preventDefault();
     if (creating) return;
-    const at = halfTypedNow();
     const { body } = read;
-    if (body === null || at.date || at.time) {
-      // Every field says what is wrong with it, and focus goes to the first.
-      flushSync(() => {
-        setHalf(at);
-        setShown({ names: true, due: true });
-        setValueRefused(read.value.kind === "refused" ? read.value.reason : null);
-      });
-      form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
-      return;
-    }
+    // `body` is null exactly when a field stops the form; both are asked so
+    // that nothing can be sent without one.
+    if (fields.refuse(form.current) || body === null) return;
 
     setFailure(null);
     setCreating(true);
@@ -344,90 +221,7 @@ function NewBidForm({ me, here }: { me: MeResponse; here: MeMembership }) {
         onSubmit={(event) => void create(event)}
       >
         <div className={mayAddFiles ? "new-bid__parts" : "new-bid__parts new-bid__parts--alone"}>
-          {/* While the bid is being created each field is read-only: what
-              was sent is what it shows, and nothing typed then is lost
-              without a word. Not disabled, which would drop the focus and
-              take the field out of the Tab order. */}
-          <div className="new-bid__details">
-            <div className="new-bid__name">
-              <TextField
-                label="Bid name"
-                placeholder="What your team will call it"
-                value={typed.name}
-                onChange={set("name")}
-                readOnly={creating}
-                error={nameWrong}
-              />
-            </div>
-            <div className="new-bid__pair">
-              <TextField
-                label="Client"
-                optional
-                placeholder="Who issued the tender"
-                value={typed.client}
-                onChange={set("client")}
-                readOnly={creating}
-                error={clientWrong}
-              />
-              <TextField
-                label="Tender number"
-                optional
-                placeholder="As on the notice"
-                // The api keeps at most 100 characters of it.
-                maxLength={100}
-                value={typed.tenderNumber}
-                onChange={set("tenderNumber")}
-                readOnly={creating}
-              />
-            </div>
-            <div>
-              <div
-                className="new-bid__pair"
-                onBlur={(event) => {
-                  if (!event.currentTarget.contains(event.relatedTarget)) leaveDue();
-                }}
-              >
-                <TextField
-                  ref={dateField}
-                  label="Due date"
-                  optional
-                  type="date"
-                  value={typed.date}
-                  onChange={set("date")}
-                  readOnly={creating}
-                  error={dueWrong.date}
-                  describedBy={dueRead !== null || timeAlone !== null ? dueSaid : undefined}
-                />
-                <TextField
-                  ref={timeField}
-                  label="Time, IST"
-                  optional
-                  type="time"
-                  value={typed.time}
-                  onChange={set("time")}
-                  readOnly={creating}
-                  error={dueWrong.time}
-                  describedBy={dueRead !== null || timeAlone !== null ? dueSaid : undefined}
-                />
-              </div>
-              <ReadBackLine id={dueSaid} read={dueRead} plain={timeAlone} />
-            </div>
-            <div>
-              <TextField
-                label="Estimated value in rupees"
-                optional
-                inputMode="text"
-                placeholder={VALUE_EXAMPLES}
-                value={typed.value}
-                onChange={set("value")}
-                onBlur={leaveValue}
-                readOnly={creating}
-                error={valueWrong}
-                describedBy={valueRead !== null ? valueSaid : undefined}
-              />
-              <ReadBackLine id={valueSaid} read={valueRead} kept={valueLineKept} />
-            </div>
-          </div>
+          <BidFields fields={fields} readOnly={creating} />
 
           {mayAddFiles && (
             <div ref={docs} className="new-bid__docs" role="group" aria-labelledby={docsLabel}>
@@ -468,51 +262,5 @@ function NewBidForm({ me, here }: { me: MeResponse; here: MeMembership }) {
         </div>
       </form>
     </main>
-  );
-}
-
-// What was understood of a field, under it: the figure in the title face at
-// the section step, and the same thing in full beside it. Or one plain
-// sentence. Nothing drawn when there is nothing to say, unless the line is
-// kept: then it is there and empty, as high as a figure's line, so what is
-// under the field does not move while the field is typed in. The empty line
-// is not the field's description, and a screen reader does not meet it.
-function ReadBackLine({
-  id,
-  read,
-  plain = null,
-  kept = false,
-}: {
-  id: string;
-  read: ReadBack | null;
-  plain?: string | null;
-  kept?: boolean;
-}) {
-  if (read === null && plain === null) {
-    if (!kept) return null;
-    return (
-      <p className="new-bid__said" aria-hidden="true">
-        {/* A read-back's two parts, each holding a space that does not
-            collapse: the line is laid out as a figure's is, to the pixel. */}
-        <span className="new-bid__figure">{"\u00a0"}</span>{" "}
-        <span className="new-bid__full">{"\u00a0"}</span>
-      </p>
-    );
-  }
-  return (
-    <p id={id} className="new-bid__said">
-      {read === null ? (
-        plain
-      ) : (
-        <>
-          <span
-            className={read.passed ? "new-bid__figure new-bid__figure--passed" : "new-bid__figure"}
-          >
-            {read.figure}
-          </span>{" "}
-          <span className="new-bid__full">{read.full}</span>
-        </>
-      )}
-    </p>
   );
 }

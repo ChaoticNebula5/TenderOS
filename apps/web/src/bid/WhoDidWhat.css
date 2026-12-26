@@ -1,0 +1,59 @@
+/* "Who did what" on the Bid page (bid/WhoDidWhat.tsx): the newest four
+   entries, in the column beside "Start to finish". */
+.who-did-what h2 {
+  margin: 0 0 16px;
+  font-size: var(--text-section);
+  line-height: 1.25;
+}
+
+.who-did-what__entries {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.who-did-what__entry {
+  display: flex;
+  gap: 12px;
+}
+
+.who-did-what__said {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.who-did-what__said b {
+  font-weight: 600;
+}
+
+.who-did-what__when {
+  display: block;
+  color: var(--ink-3);
+  font-size: var(--text-data);
+  font-variant-numeric: tabular-nums;
+}
+
+.who-did-what__trouble {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 14px;
+}
+
+.who-did-what__all {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 14px;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 4px;
+}
+
+.who-did-what__all:hover {
+  text-decoration-color: currentColor;
+}

@@ -137,8 +137,8 @@ function errorCode(err: ApiError): string | null {
 
 // The api answers 404 for a bid that is not there and 403 ORG_ACCESS_DENIED
 // for one in an organisation this person is not in. To the person both are
-// the same: this bid is not here.
-function isGone(err: unknown): boolean {
+// the same: this bid is not here. Edit details and the full history ask it too.
+export function isGone(err: unknown): boolean {
   if (!(err instanceof ApiError)) return false;
   return err.status === 404 || (err.status === 403 && errorCode(err) === "ORG_ACCESS_DENIED");
 }
