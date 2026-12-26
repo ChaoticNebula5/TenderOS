@@ -54,6 +54,8 @@ import {
   whoMay,
 } from "./bidWords";
 import type { WordFacts } from "./bidWords";
+import type { SignOffNow } from "./signOffNow";
+import { NO_COUNTS, blockers, unchanged } from "./testSignOff";
 import { trail } from "./trail";
 
 // Every word of the Bid page's second part, state by state, for a person
@@ -80,6 +82,7 @@ const TABLE = {
     "upload_client_docs",
     "view_personal_details",
     "view_pricing",
+    "view_submission_pack",
   ],
   solution_architect: ["upload_client_docs", "review_requirements", "view_personal_details"],
   proposal_writer: ["upload_client_docs", "review_requirements"],
@@ -94,6 +97,7 @@ const TABLE = {
     "upload_client_docs",
     "view_personal_details",
     "view_pricing",
+    "view_submission_pack",
   ],
 } satisfies Record<string, PermissionAction[]>;
 
@@ -123,6 +127,9 @@ interface Given {
   myId?: string | null;
   docs?: readonly DocumentResponse[] | null;
   gates?: readonly GateResponse[] | null;
+  pack?: WordFacts["pack"];
+  history?: WordFacts["history"];
+  signOff?: SignOffNow | null;
   batch?: Batch | null;
   roles?: readonly RolePermissionsResponse[] | null;
   // This tab has files on their way.
@@ -145,6 +152,11 @@ function factsOf(
     myId: "u1",
     docs: null,
     gates: null,
+    gatesFailed: false,
+    pack: { pack: undefined, failed: false, making: false },
+    history: { waiting: false, entries: null },
+    // An open sign-off on a bid that has not changed since it opened.
+    signOff: unchanged(item, rest.gates),
     batch: null,
     roles: ROLES,
     view: VIEW,
@@ -1245,6 +1257,137 @@ describe("a review this person can decide", () => {
     );
   });
 
+  // What the page knows of an open sign-off, against a review that said the
+  // opposite when it opened.
+  describe("the sign-off, as the page knows it now", () => {
+    const CHANGED =
+      "The bid has changed since TenderOS last worked out what blocks the sign-off. If the final check has not run since then, run it again first.";
+    const at = (blocker_count: number, overrides: Parameters<typeof open>[2] = {}) =>
+      atReview(
+        open(
+          "final_readiness",
+          { ready: blocker_count === 0, blocker_count, counts: null },
+          overrides,
+        ),
+      );
+    const opened = signOff;
+    const current = (blocked: number, mayBeOld = false): SignOffNow => ({
+      kind: "current",
+      blockers: blockers(blocked),
+      counts: NO_COUNTS,
+      mayBeOld,
+    });
+
+    it("the report says it is ready: so does the page, whatever blocked it before", () => {
+      const now = words(at(3), { signOff: current(0) });
+      expect(said(now.line)).toBe("Asha, the bid is ready to sign off.");
+      expect(plain(now.sentence)).toBe("Nothing blocks the sign-off.");
+      expect(now.panel).toEqual({ kind: "start_with", gateType: "final_readiness" });
+      expect(now.unread).toBeNull();
+    });
+
+    it("the report has blockers: the page counts those, not the review's", () => {
+      const now = words(at(0), { signOff: current(2) });
+      expect(said(now.line)).toBe("Asha, the sign-off needs you.");
+      expect(plain(now.sentence)).toBe(
+        "Two things block the sign-off. The sign-off page lists each.",
+      );
+    });
+
+    it("the bid has changed: it says so, claims neither, and offers the final check", () => {
+      const item = at(0);
+      const now = words(item, { signOff: { kind: "changed" } });
+      expect(now.line).toEqual({ before: "Asha, ", marked: "the sign-off needs you", after: "." });
+      expect(plain(now.sentence)).toBe(CHANGED);
+      expect(now.buttons).toEqual([
+        link("Open the sign-off", to(item, "readiness"), true),
+        link("See the final check", to(item, "redteam")),
+      ]);
+      expect(now.panel).toEqual(STANDS);
+      expect(now.unread).toBeNull();
+    });
+
+    it("the bid has changed, for a person who cannot sign off: the same, after theirs", () => {
+      const now = words(at(0, { can_decide: false, deciders: [MEERA] }), {
+        actions: TALENT,
+        signOff: { kind: "changed" },
+      });
+      expect(said(now.line)).toBe("Meera Iyer has the next move.");
+      expect(plain(now.sentence)).toBe(
+        `Nothing for you to do now, Asha. It is theirs to sign the bid off, or to send it back with a note. Waiting since 10:12 today. ${CHANGED}`,
+      );
+    });
+
+    it.each([
+      [0, "nothing blocked the sign-off."],
+      [1, "one thing blocked the sign-off."],
+      [3, "three things blocked the sign-off."],
+    ])("no report to go by: what blocked it when it opened, %i", (blocked, what) => {
+      const none = words(at(blocked), { signOff: { kind: "opened", blocked, failed: false } });
+      expect(said(none.line)).toBe("Asha, the sign-off needs you.");
+      expect(plain(none.sentence)).toBe(`When it opened, ${what}`);
+      expect(none.panel).toEqual(STANDS);
+      expect(none.unread).toBeNull();
+      const failed = words(at(blocked), { signOff: { kind: "opened", blocked, failed: true } });
+      expect(plain(failed.sentence)).toBe(`When it opened, ${what}`);
+      expect(failed.unread).toBe("What blocks the sign-off now could not be read.");
+    });
+
+    it("a report that could not be read again: it stays, and may be out of date", () => {
+      for (const can_decide of [true, false]) {
+        const now = words(at(0, { can_decide }), { signOff: current(1, true) });
+        expect(now.unread).toBe(
+          "This may be out of date. What blocks the sign-off could not be read again just now.",
+        );
+      }
+    });
+
+    it("says nothing before it is read", () => {
+      expect(words(at(0), { signOff: { kind: "reading" } }).waiting).toBe(true);
+      expect(words(at(0)).waiting).toBe(false);
+    });
+
+    it("the rows beside it say the same as its sentence", () => {
+      const rows = (signOff: SignOffNow) =>
+        Object.fromEntries(
+          standingRows(
+            factsOf(at(3), {
+              signOff,
+              gates: [
+                review(
+                  "final_readiness",
+                  opened([blocker("One."), blocker("Two."), blocker("Three.")], {
+                    requirements_total: 38,
+                    requirements_completed: 30,
+                    resource_gaps: 2,
+                  }),
+                ),
+              ],
+            }),
+          ).map(({ label, value }) => [label, value]),
+        );
+      const counts = {
+        ...NO_COUNTS,
+        requirements_total: 40,
+        requirements_completed: 40,
+        resource_gaps: 1,
+      };
+      expect(rows({ kind: "current", blockers: blockers(1), counts, mayBeOld: false })).toEqual({
+        Answers: "40 requirements, 40 answered",
+        "Roles with nobody": "1",
+        "Blocking the sign-off": "1 thing",
+      });
+      expect(rows({ kind: "changed" })).toEqual({
+        "Blocking the sign-off": "Not known since the bid changed",
+      });
+      expect(rows({ kind: "opened", blocked: 3, failed: true })).toEqual({
+        Answers: "38 requirements, 30 answered when it opened",
+        "Roles with nobody": "2 when it opened",
+        "Blocking the sign-off": "3 things when it opened",
+      });
+    });
+  });
+
   it("the spend cap: decided here, with what it has spent beside it", () => {
     const item = atReview(open("cost_budget", SPEND));
     const now = words(item);
@@ -1597,7 +1740,6 @@ describe("the mark and the name are in the large line only when the move is this
     ["a run sent back", ended("completed", "changes_requested"), {}],
     ["a run with no outcome", bid({ documents: READ, run: run({ status: "completed" }) }), {}],
     ["signed off", signed, { actions: WRITER }],
-    ["closed", bid({ status: "won" }), {}],
     ...everyReview({ can_decide: false, deciders: [MEERA] }).map(
       (gate): [string, BidListItemResponse, Given] => [
         `a review of ${gate.gate_type} with one decider`,
@@ -1637,6 +1779,18 @@ describe("the mark and the name are in the large line only when the move is this
     expect(line.marked).toBeNull();
     expect(said(line)).not.toContain("Asha");
   });
+
+  // The one place where the band asks nothing (DESIGN.md, What matters looks
+  // it, rule 4).
+  it.each<TenderStatus>(["submitted", "won", "lost", "withdrawn"])(
+    "closed as %s: only a win is marked, for everybody",
+    (status) => {
+      for (const actions of [MANAGER, TALENT]) {
+        const { marked } = words(bid({ status }), { actions }).line;
+        expect(marked).toBe(status === "won" ? "won this one" : null);
+      }
+    },
+  );
 });
 
 // ------------------------------------------------------------ the run ended
@@ -1953,53 +2107,23 @@ describe("signed off", () => {
       ...overrides,
     });
 
-  it("asks a person who may make the pack to send it in, before a deadline that ends in IST", () => {
-    const item = signed();
-    const now = words(item);
+  // What is said to the person who sends it in is packWords.test.ts's. Here:
+  // that this page's words take it, and which panel goes with it.
+  it("asks the person who sends it in, beside the sign-off's record", () => {
+    const now = words(signed(), { pack: { pack: null, failed: false, making: false } });
+    expect(now.waiting).toBe(false);
     expect(now.line).toEqual({
       before: "It is signed off, Asha. ",
       marked: "Now send it in",
       after: ".",
     });
-    expect(now.sentence).toEqual([
-      "TenderOS does not submit bids. Make the pack and upload its files on the buyer's portal before ",
-      { b: "8 Jan 2027, 15:00 IST" },
-      ".",
-    ]);
-    expect(now.buttons).toEqual([
-      link("Open the pack", to(item, "readiness"), true),
-      link("Read the proposal", to(item, "proposal")),
-    ]);
+    expect(now.buttons.map((one) => one.words)).toEqual(["Make the pack", "Mark as submitted"]);
     expect(now.panel).toEqual({ kind: "record" });
   });
 
-  it("drops the name and keeps the mark when the person has no first name", () => {
-    expect(words(signed(), { name: null }).line).toEqual({
-      before: "It is signed off. ",
-      marked: "Now send it in",
-      after: ".",
-    });
-  });
-
-  it("ends at the portal with no deadline, or one that has passed", () => {
-    const atPortal =
-      "TenderOS does not submit bids. Make the pack and upload its files on the buyer's portal.";
-    expect(sentenceOf(signed({ submission_due_at: null, due_time_set: false }))).toBe(atPortal);
-    expect(sentenceOf(signed({ submission_due_at: dueOn(17), due_time_set: false }))).toBe(
-      atPortal,
-    );
-    // Earlier today, with a time: the time has come.
-    const thisMorning = signed({ submission_due_at: "2026-12-18T10:00:00+05:30" });
-    expect(sentenceOf(thisMorning)).toBe(atPortal);
-  });
-
-  it("gives the end of the day for a deadline with no time", () => {
-    const item = signed({ submission_due_at: "2027-01-08T23:59:59+05:30", due_time_set: false });
-    expect(words(item).sentence).toEqual([
-      "TenderOS does not submit bids. Make the pack and upload its files on the buyer's portal before ",
-      { b: "the end of 8 Jan 2027" },
-      ".",
-    ]);
+  it("waits while the pack has not been read, for the person who sends it in and nobody else", () => {
+    expect(words(signed()).waiting).toBe(true);
+    expect(words(signed(), { actions: WRITER }).waiting).toBe(false);
   });
 
   it("tells anyone else who makes the pack", () => {
@@ -2018,50 +2142,28 @@ describe("signed off", () => {
 });
 
 describe("closed", () => {
-  it.each<[TenderStatus, string]>([
-    ["submitted", "This bid is marked submitted."],
-    ["won", "This bid was won."],
-    ["lost", "This bid was lost."],
-    ["withdrawn", "This bid was withdrawn."],
-  ])("says how it closed: %s", (status, line) => {
+  // Its line, sentence and buttons are closedWords.test.ts's.
+  const CLOSED = ["submitted", "won", "lost", "withdrawn"] as const;
+
+  it.each(CLOSED)("%s: the sign-off's record, when it was signed off first", (status) => {
     const item = bid({
       status,
       phase: SUBMISSION,
       run: run({ status: "completed" }),
       outcome: outcome("signed_off"),
     });
-    const now = words(item);
-    expect(now.line).toEqual({ before: line, marked: null, after: "" });
-    expect(plain(now.sentence)).toBe("It is closed. Its pages can still be read.");
-    expect(now.buttons).toEqual([link("Read the proposal", to(item, "proposal"))]);
-    // Signed off before it closed: the sign-off's record.
-    expect(now.panel).toEqual({ kind: "record" });
-    // The same for a person with no action at all.
-    expect(words(item, { actions: acts() })).toEqual(now);
+    expect(words(item).panel).toEqual({ kind: "record" });
+    expect(words(item, { actions: acts() }).panel).toEqual({ kind: "record" });
   });
 
-  it("shows where the bid stands when it closed without a sign-off", () => {
-    const item = bid({ status: "withdrawn", phase: RESPONSE, run: run() });
-    const now = words(item);
-    expect(said(now.line)).toBe("This bid was withdrawn.");
-    expect(now.buttons).toEqual([]);
-    expect(now.panel).toEqual(STANDS);
+  it.each(CLOSED)("%s: where the bid stood, when it was not", (status) => {
+    const item = bid({ status, phase: RESPONSE, run: run({ status: "cancelled" }) });
+    expect(words(item).panel).toEqual({ kind: "standing", title: "Where the bid stood" });
   });
 
-  it("offers the proposal once the run was past drafting it", () => {
-    const item = bid({ status: "lost", phase: SUBMISSION, run: run({ status: "failed" }) });
-    expect(words(item).buttons).toEqual([link("Read the proposal", to(item, "proposal"))]);
-  });
-
-  it("offers it too when the bid closed in a sign-off redo, where the phase went back", () => {
-    // The phase follows the step in a redo, so it says "Our response" though
-    // a draft was written and signed off once: the reviews say so.
-    const item = bid({ status: "withdrawn", phase: RESPONSE, run: run() });
-    const gates = [review("final_readiness", signOff([]), { requested_at: AT_1012 })];
-    expect(words(item, { gates }).buttons).toEqual([
-      link("Read the proposal", to(item, "proposal")),
-    ]);
-    expect(words(item, { gates: [] }).buttons).toEqual([]);
+  it("has nothing of an open bid: no held start, no progress, no pack to read", () => {
+    const item = bid({ status: "lost", phase: RESPONSE, run: run() });
+    expect(words(item)).toMatchObject({ held: null, progress: null, tally: null, unread: null });
   });
 });
 
@@ -2162,11 +2264,15 @@ describe("headWords: how long is left", () => {
     ["lost", "Lost"],
     ["withdrawn", "Withdrawn"],
   ])("shows how a closed bid closed: %s", (status, word) => {
+    // A bid can be sent in early: its deadline is still to come, until it is not.
     const item = bid({ status, submission_due_at: DUE, due_time_set: true });
-    expect(headWords(item, "closed", NOW)).toEqual({
+    const on = "Friday, 8 Jan 2027, 15:00 IST";
+    const at = (now: string) => headWords(item, "closed", new Date(now));
+    expect(at("2027-01-08T09:29:59Z")).toEqual({ days: word, tone: "figure", due: `Due ${on}` });
+    expect(at("2027-01-08T09:30:01Z")).toEqual({
       days: word,
       tone: "figure",
-      due: "Was due Friday, 8 Jan 2027, 15:00 IST",
+      due: `Was due ${on}`,
     });
     // Never in alarm, however close the date.
     const close = bid({ status, submission_due_at: dueOn(19) });
@@ -2322,6 +2428,24 @@ describe("standingRows: one row for each review so far", () => {
     ]);
   });
 
+  it("says that a review its run's cancel closed was never decided", () => {
+    const gates = [
+      confirmed,
+      review("compliance_review", compliance(4), {
+        status: "rejected",
+        requested_at: AT_1012,
+        decision_payload: { closed_by: "run_cancelled" },
+      }),
+    ];
+    for (const status of ["withdrawn", "created"] as const) {
+      const item = bid({ status, phase: RESPONSE, run: run({ status: "cancelled" }) });
+      expect(standingRows(factsOf(item, { gates }))).toEqual([
+        { label: "Requirements", value: "Confirmed by Kiran Rao" },
+        { label: "Compliance", value: "Never decided" },
+      ]);
+    }
+  });
+
   it("gives no pricing number to a role that may not see pricing", () => {
     const item = atReview(open("commercial_approval", PRICING, { can_decide: false }));
     const gates = [confirmed, review("commercial_approval", PRICING, { requested_at: AT_1012 })];
@@ -2355,7 +2479,7 @@ describe("standingRows: one row for each review so far", () => {
     ).toEqual([{ label: "Final check", value: "3 open findings" }]);
   });
 
-  it("at the sign-off, adds the sign-off's own counts from when it opened", () => {
+  it("at the sign-off, adds the sign-off's own counts", () => {
     const item = atReview(open("final_readiness", READY, { can_decide: false }));
     const gates = [
       review(

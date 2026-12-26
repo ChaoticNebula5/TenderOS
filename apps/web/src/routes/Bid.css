@@ -1,8 +1,8 @@
 /* The Bid page (routes/Bid.tsx; DESIGN.md, "Bid page"): which bid and how long
    is left, whose move it is, what that rests on, the bid from start to
-   finish, and two links. One column of parts, each a row that wraps, so the
-   page has no breakpoints of its own. Colours and type come from tokens only;
-   nothing here moves. */
+   finish, who did what, and two links. One column of parts, each a row that
+   wraps, so the page has no breakpoints of its own. Colours and type come from
+   tokens only; nothing here moves. */
 
 .bid {
   display: flex;
@@ -61,6 +61,25 @@
 .bid-head__meta {
   color: var(--ink-2);
   overflow-wrap: anywhere;
+}
+
+/* "Edit details": 44px to press, without the lines above moving apart. */
+.bid-head__edit {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: 44px;
+  margin: -8px 0;
+  color: var(--ink);
+  font-size: var(--text-data);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 4px;
+}
+
+.bid-head__edit:hover {
+  text-decoration-color: currentColor;
 }
 
 .bid-head__when {
@@ -131,6 +150,13 @@
 
 .bid-now__line:focus {
   outline: none;
+}
+
+/* "sign-off", never broken after its hyphen. */
+.bid-now__whole {
+  /* Moves nothing: without it, axe cannot tell the word's contrast beside the steps' line. */
+  padding: 4px 0;
+  white-space: nowrap;
 }
 
 /* The band on what needs this person (DESIGN.md, Emphasis): as Home's, flush
@@ -226,6 +252,24 @@
   color: var(--ink-2);
 }
 
+/* "What should it say instead?", opened under a won or a lost bid's buttons
+   (bid/StatusChoices.tsx). */
+.bid-instead {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 18px;
+  border-top: 1px solid var(--rule);
+}
+
+.bid-instead h3:focus {
+  outline: none;
+}
+
+.bid-instead__buttons {
+  margin-top: 0;
+}
+
 .bid-now__cancel {
   display: flex;
   flex-wrap: wrap;
@@ -315,6 +359,16 @@
   font-weight: 600;
   text-align: right;
   overflow-wrap: anywhere;
+}
+
+/* A part of the pack that is not as it was signed off. */
+.bid-panel__row--changed dt {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.bid-panel__row--changed dd {
+  color: var(--alarm);
 }
 
 /* The drop zone here stands alone, not in a card: no space above it, and the
@@ -585,12 +639,19 @@ a.bid-trail__name:hover {
 
 /* ------------------------------------------------ the two links */
 
+/* Who did what (bid/WhoDidWhat.css), then the two links under a line. */
+.bid-side {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
 .bid-links {
   display: flex;
-  flex: 1 1 280px;
   flex-direction: column;
   gap: 14px;
-  min-width: 0;
+  margin-top: 14px;
+  padding-top: 18px;
+  border-top: 1px solid var(--rule);
 }
 
 .bid-links__link {

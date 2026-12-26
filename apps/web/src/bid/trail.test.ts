@@ -17,6 +17,8 @@ import type { Actions } from "../home/bidState";
 import { bid, can, complianceGate, DECIDER, outcome, requirementGate, run } from "../home/testBids";
 import { bidMoment } from "./bidMoment";
 import { REDO_ALWAYS_REOPENS, REDO_REOPENS, redoReopens } from "./redoReopens";
+import type { SignOffNow } from "./signOffNow";
+import { NO_COUNTS, blockers, unchanged } from "./testSignOff";
 import { checkedOnce, latest, liveSummary, redoSentence, STEP_PATH, trail } from "./trail";
 import type { StepKey, StepState, TrailFacts, TrailStep } from "./trail";
 
@@ -343,6 +345,7 @@ interface Given {
   myId?: string | null;
   sending?: TrailFacts["sending"];
   signers?: string | null;
+  signOff?: SignOffNow | null;
   tasks?: readonly WorkflowTaskResponse[] | null;
 }
 
@@ -355,10 +358,13 @@ function factsOf(item: BidListItemResponse, given: Given = {}): TrailFacts {
     myId = ME.user_id,
     sending = null,
     signers = SIGNERS,
+    // An open sign-off on a bid that has not changed since it opened.
+    signOff = unchanged(item, gates),
     tasks = null,
   } = given;
   const { moment, holder } = bidMoment(item, actions, { sending: sending !== null, tasks });
-  return { bid: item, holder, moment, gates, docs, actions, myId, sending, signers, view: VIEW };
+  const facts = { bid: item, holder, moment, gates, docs, actions, myId, sending, signers };
+  return { ...facts, signOff, view: VIEW };
 }
 
 type Line = Record<StepKey, TrailStep>;
@@ -893,12 +899,45 @@ describe("trail: Final check", () => {
     const steps = line(item, { gates: [...HISTORY, signOff] });
     expect(steps.final_check).toMatchObject({ state: "done", words });
   });
+
+  it.each<[string, SignOffNow, string]>([
+    [
+      "the report's count, not the review's",
+      {
+        kind: "current",
+        blockers: [],
+        counts: { ...NO_COUNTS, critical_major_redteam_findings: 1 },
+        mayBeOld: false,
+      },
+      "1 critical or major finding left open.",
+    ],
+    ["no count once the bid has changed", { kind: "changed" }, "Checked."],
+    [
+      "the review's own, as it opened, with no report",
+      { kind: "opened", blocked: 0, failed: true },
+      "2 critical or major findings left open when the sign-off opened.",
+    ],
+  ])("at an open sign-off: %s", (_, signOff, words) => {
+    const item = waiting(open("final_readiness"), "awaiting_final_approval", 3);
+    const gates = [...HISTORY, pending("final_readiness", {}, signOffCounts(2))];
+    // With no review of the check to speak of, only what is known now is said.
+    const alone = gates.filter((one) => one.gate_type !== "finding_resolution");
+    expect(line(item, { gates: alone, signOff }).final_check.words).toBe(words);
+  });
+
+  it("a decided sign-off keeps its own count", () => {
+    const decided = { ...SIGN_OFF, ...signOffCounts(2) } as GateResponse;
+    expect(line(signedOff(), { gates: [...HISTORY, decided] }).final_check.words).toBe(
+      "2 critical or major findings left open.",
+    );
+  });
 });
 
 describe("trail: Sign-off", () => {
-  const atReview = (openGate: BidOpenGate) =>
+  const atReview = (openGate: BidOpenGate, signOff?: SignOffNow) =>
     line(waiting(openGate, "awaiting_final_approval", 3), {
       gates: [...HISTORY, pending("final_readiness")],
+      signOff,
     }).sign_off;
 
   it("before the sign-off exists: the roles that have the last word", () => {
@@ -917,6 +956,19 @@ describe("trail: Sign-off", () => {
     expect(atReview(open("final_readiness")).words).toBe("Waiting for you.");
     const blocked = open("final_readiness", {}, { ready: false, blocker_count: 3, counts: null });
     expect(atReview(blocked).words).toBe("3 blockers. Waiting for you.");
+  });
+
+  it("now, and mine: what the page knows, whatever the review said as it opened", () => {
+    const opened = open("final_readiness", {}, { ready: false, blocker_count: 3, counts: null });
+    const now = (signOff: SignOffNow) => atReview(opened, signOff).words;
+    const current = { kind: "current", counts: NO_COUNTS, mayBeOld: false } as const;
+    expect(now({ ...current, blockers: [] })).toBe("Waiting for you.");
+    expect(now({ ...current, blockers: blockers(1) })).toBe("1 blocker. Waiting for you.");
+    expect(now({ kind: "changed" })).toBe("The bid has changed. Waiting for you.");
+    expect(now({ kind: "opened", blocked: 3, failed: true })).toBe(
+      "3 blockers when it opened. Waiting for you.",
+    );
+    expect(now({ kind: "opened", blocked: 0, failed: false })).toBe("Waiting for you.");
   });
 
   it("now, with the review open and theirs: their names", () => {
@@ -1497,6 +1549,95 @@ describe("trail: what the line must not promise", () => {
     });
     expect(steps.team).toMatchObject({ state: "later", words: "Proposed." });
     expect(steps.pricing).toMatchObject({ state: "later", words: "Checked." });
+  });
+});
+
+// Nothing comes later on a closed bid, so a step that was not done says that,
+// and never what will happen.
+describe("trail: a closed bid", () => {
+  const closed = (phase: PhaseNumber, last: Partial<BidRunSummary> | null) =>
+    bid({
+      status: "withdrawn",
+      documents: READ,
+      phase: PHASE[phase],
+      run: last === null ? null : run({ status: "cancelled", completed_at: on(17), ...last }),
+      outcome: last === null ? null : outcome("cancelled"),
+    });
+  const wordsOf = (steps: Line) => ORDER.slice(1).map((key) => steps[key].words);
+
+  it("says what was not done, when it never got past its documents", () => {
+    for (const item of [closed(1, null), closed(1, { step: "extracting_requirements" })]) {
+      const steps = line(item, { gates: [] });
+      expect(nowIn(steps)).toEqual([]);
+      expect(wordsOf(steps)).toEqual([
+        "Not confirmed.",
+        "Not checked.",
+        "Not filled.",
+        "Not decided.",
+        "Not written.",
+        "Not checked.",
+        "Not signed off.",
+      ]);
+    }
+  });
+
+  it("says what TenderOS had done by the compliance review the cancel closed", () => {
+    const item = closed(2, { step: "awaiting_compliance_review" });
+    const gates = [
+      REQUIREMENTS,
+      gate("compliance_review", {
+        status: "rejected",
+        ...decidedOn(17, null),
+        decision_payload: { closed_by: "run_cancelled" },
+      }),
+    ];
+    const steps = line(item, { gates });
+    expect(steps.requirements.state).toBe("done");
+    expect(wordsOf(steps).slice(1)).toEqual([
+      "Checked, not confirmed.",
+      "Proposed, not confirmed.",
+      "Checked, not approved.",
+      "Not written.",
+      "Not checked.",
+      "Not signed off.",
+    ]);
+  });
+
+  it("says that the final check ran, when it did and nobody settled it", () => {
+    const item = closed(2, { step: "drafting", revision_count: 1 });
+    const steps = line(item, { gates: [REQUIREMENTS, COMPLIANCE, TEAM, PRICING] });
+    expect(steps.final_check.words).toBe("Checked, not settled.");
+    expect(steps.sign_off.words).toBe("Not signed off.");
+  });
+
+  it("says of a step in a redo that it was done once", () => {
+    const item = closed(2, { step: "awaiting_compliance_review", send_back_count: 1 });
+    const gates = [...HISTORY, signOffSentBack("compliance")];
+    const steps = line(item, { gates });
+    expect(steps.compliance.words).toMatch(/^Done once, .+\.$/);
+    expect(steps.proposal.words).toBe("Drafted once.");
+    expect(steps.sign_off.words).toMatch(
+      /^Sent back from the sign-off by Meera .* Not signed off\.$/,
+    );
+  });
+
+  it("promises nothing whatever step its run ended at, and has no step that is now", () => {
+    const every: [RunStep, PhaseNumber][] = [
+      ["extracting_requirements", 1],
+      ["awaiting_requirement_review", 1],
+      ["running_specialists", 2],
+      ["awaiting_compliance_review", 2],
+      ["drafting", 2],
+      ["red_teaming", 3],
+      ["awaiting_final_approval", 3],
+    ];
+    for (const [step, phase] of every) {
+      const steps = line(closed(phase, { step }), { gates: [REQUIREMENTS] });
+      expect(nowIn(steps)).toEqual([]);
+      for (const words of wordsOf(steps)) {
+        expect(words).not.toMatch(/\b(will|opens|once|after|next|later|until)\b|You confirm/i);
+      }
+    }
   });
 });
 

@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { clientRefused, nameRefused } from "../bidform/fieldWords";
 import { MAX_BID_NAME_LENGTH, clientProblem, nameProblem } from "./bidName";
-import { CLIENT_REFUSED, NAME_REFUSED } from "./newBidWords";
 
 // The rule for a bid's name and its client's, which the api holds too
 // (tests/unit/test_bid_name.py). Every name is made up.
@@ -35,13 +35,23 @@ describe("a bid's name", () => {
   });
 
   it("is refused in its own words, and the client in the client's", () => {
-    expect(NAME_REFUSED).toEqual({
-      missing: "Give the bid a name.",
-      "too-long": "A bid's name can be up to 300 characters.",
-      control: "Take out the tab or line break.",
-    });
-    expect(CLIENT_REFUSED["too-long"]).toBe("A client's name can be up to 300 characters.");
+    expect(nameRefused("Port")).toBeNull();
+    expect(nameRefused("")).toBe("Give the bid a name.");
+    expect(nameRefused("Port\toperations")).toBe("Take out the tab or line break.");
+    expect(nameRefused("B".repeat(352))).toBe(
+      "A bid's name can be up to 300 characters. This is 352.",
+    );
+    expect(clientRefused(null)).toBeNull();
+    expect(clientRefused("Kaveri\nPort")).toBe("Take out the tab or line break.");
+    expect(clientRefused("K".repeat(301))).toBe(
+      "A client's name can be up to 300 characters. This is 301.",
+    );
     expect(clientProblem("K".repeat(300))).toBeNull();
     expect(clientProblem("K".repeat(301))).toBe("too-long");
+  });
+
+  it("says how long it is as the api counts, so an emoji is one", () => {
+    expect(nameRefused("🚢".repeat(301))).toMatch(/This is 301\.$/);
+    expect(clientRefused("🚢".repeat(310))).toMatch(/This is 310\.$/);
   });
 });

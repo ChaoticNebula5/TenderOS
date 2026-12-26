@@ -1,0 +1,33 @@
+/* The mark beside a history entry (bid/HistoryMark.tsx). A person's is a
+   circle and TenderOS's a square with round corners. Filled in the full
+   history, for a decision and for how the bid stands. */
+.history-mark {
+  display: grid;
+  flex: none;
+  box-sizing: border-box;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--rule);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-label);
+  font-weight: 600;
+  line-height: 1;
+  place-items: center;
+}
+
+.history-mark--large {
+  width: 34px;
+  height: 34px;
+}
+
+.history-mark--tenderos {
+  border-radius: 7px;
+}
+
+.history-mark--filled {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--on-ink);
+}

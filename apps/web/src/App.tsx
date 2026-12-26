@@ -2,6 +2,8 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-route
 import { AuthProvider } from "./auth/AuthContext";
 import { RequireAuth } from "./auth/RequireAuth";
 import { Bid } from "./routes/Bid";
+import { BidEdit } from "./routes/BidEdit";
+import { BidHistory } from "./routes/BidHistory";
 import { Bids } from "./routes/Bids";
 import { ComplianceMatrix } from "./routes/ComplianceMatrix";
 import { CommercialFindings } from "./routes/CommercialFindings";
@@ -31,7 +33,8 @@ import { SignInScreens } from "./signin/SignInScreens";
 // why. Their routes render nothing, and are here so the addresses are known.
 //
 // A bid's own page (/tenders/:tenderId) is the Bid page, in the frame like the
-// pages outside a bid. The bid pages not yet rebuilt sit under TenderLayout,
+// pages outside a bid, and so is Edit details. The bid pages not yet rebuilt
+// sit under TenderLayout,
 // which draws their tab strip. That layout has no path of its own and each
 // page under it carries its whole path, so only one route can match
 // /tenders/:tenderId. The layout and its pages still read tenderId from
@@ -67,7 +70,9 @@ export function AppRoutes() {
             <Route path="/talent" element={<TalentLibrary />} />
             <Route path="/talent/import" element={<TalentImportReview />} />
             <Route path="/talent/employees/:knowledgeItemId" element={<EmployeeProfile />} />
-            <Route path="/tenders/:tenderId" element={<Bid />} />
+            <Route path={BID} element={<Bid />} />
+            <Route path={`${BID}/edit`} element={<BidEdit />} />
+            <Route path={`${BID}/history`} element={<BidHistory />} />
           </Route>
           <Route element={<TenderLayout />}>
             <Route path={`${BID}/documents`} element={<UploadAndProcessingStatus />} />

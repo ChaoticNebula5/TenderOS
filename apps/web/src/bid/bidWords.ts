@@ -38,42 +38,36 @@ import {
   thisRun,
 } from "../uploads/uploadWords";
 import type { Moment } from "./bidMoment";
+import { closedWords } from "./closedWords";
+import type { HistoryFacts } from "./closedWords";
+import { packWords } from "./packWords";
+import type { PackFacts } from "./packWords";
+import { RUN_ENDING } from "./runEndings";
+import type { SignOffNow } from "./signOffNow";
 import { STEP_PATH, latest, liveSummary, openAgainIn, redoSentence } from "./trail";
 import type { StepKey } from "./trail";
+import { act, link, mine, nothing, plain, recordTime, said, theirs } from "./wordParts";
+import type { Act, BidButton, LargeLine, Rich } from "./wordParts";
 
 // Every word of the Bid page's second part: the large line, the sentence, the
 // buttons, the line under them, and which panel sits beside them with its
 // rows. bidMoment.ts decides the case; this file says it, and decides nothing
-// about layout. bidWords.test.ts holds each sentence.
+// about layout. A signed-off bid that this person sends in is said by
+// packWords.ts, and a closed one by closedWords.ts. bidWords.test.ts holds
+// each sentence.
 //
 // Three rules run through all of it:
 // - the person's first name and the marked words are in the large line only
-//   when the move is theirs;
+//   when the move is theirs (a closed bid asks nothing: its line may have the
+//   name, and a win has the mark, for everybody);
 // - a count up to nine is a word, as in Home's title;
 // - nothing is said that some case makes false: a sentence that needs a fact
 //   the page does not have is left out, not guessed.
 
-// A sentence with bold runs in it.
-export type Rich = readonly (string | { b: string })[];
-
-export const plain = (rich: Rich): string =>
-  rich.map((part) => (typeof part === "string" ? part : part.b)).join("");
-
-// The large line. `marked` is the run in the band; null when the move is not
-// this person's.
-export interface LargeLine {
-  before: string;
-  marked: string | null;
-  after: string;
-}
-
-export const said = (line: LargeLine): string => `${line.before}${line.marked ?? ""}${line.after}`;
-
-export type Act = "choose" | "add" | "start" | "replace" | "remove" | "approve_spend" | "stop_bid";
-
-export type BidButton =
-  | { kind: "link"; words: string; primary: boolean; to: string }
-  | { kind: "act"; words: string; primary: boolean; act: Act };
+// What the words are made of is in wordParts.ts. The parts of the page take it
+// from here, with the words.
+export { plain, said };
+export type { Act, BidButton, LargeLine, Rich };
 
 export type Panel =
   // Where files are dropped.
@@ -87,11 +81,17 @@ export type Panel =
   | { kind: "standing"; title: string }
   // The sign-off's record, or the note of the reviewer who ended the run.
   | { kind: "record" }
+  // Each part of the pack against what was signed off, for a pack that differs.
+  | { kind: "against" }
   // "Start with this one", for a review that is this person's.
   | { kind: "start_with"; gateType: GateType }
   | { kind: "none" };
 
 export interface NowWords {
+  // What the words rest on has not been read yet (the pack, a closed bid's
+  // history, or an open sign-off's report): the page shows its loading lines,
+  // so the large line does not change under the reader.
+  waiting: boolean;
   line: LargeLine;
   // A pill that starts the sentence: "Run failed".
   pill: { tone: PillTone; words: string } | null;
@@ -106,6 +106,11 @@ export interface NowWords {
   // This tab's files that were not added: they do not hold the start.
   notAdded: string | null;
   under: string | null;
+  // The pack, or what blocks the sign-off, could not be read: said beside
+  // "Check again".
+  unread: string | null;
+  // A closed bid's run that is still going, over "Cancel this run".
+  still: string | null;
   // "Cancel this run", and "Started at 14:19 today." beside it.
   cancel: { started: string | null } | null;
   panel: Panel;
@@ -123,6 +128,14 @@ export interface WordFacts {
   // Null when not read yet, and when the read failed.
   docs: readonly DocumentResponse[] | null;
   gates: readonly GateResponse[] | null;
+  gatesFailed: boolean;
+  // The submission pack: read for a signed-off bid that is this person's, and
+  // for a won one.
+  pack: PackFacts;
+  // The bid's newest history, for who closed it and when.
+  history: HistoryFacts;
+  // What the page knows of an open sign-off; null when none is open.
+  signOff: SignOffNow | null;
   // This tab's files to this bid.
   batch: Batch | null;
   // The api's role table; null when not to hand.
@@ -134,20 +147,6 @@ export interface WordFacts {
 
 const word = countWord;
 const Word = (count: number) => capital(countWord(count));
-
-// "Nothing for you to do now, Asha."
-const nothing = (name: string | null) =>
-  name === null ? "Nothing for you to do now." : `Nothing for you to do now, ${name}.`;
-
-// "Asha, four answers need you." With no name the line starts with a capital.
-function mine(name: string | null, before: string, marked: string, after = "."): LargeLine {
-  if (name !== null) return { before: `${name}, ${before}`, marked, after };
-  return before === ""
-    ? { before: "", marked: capital(marked), after }
-    : { before: capital(before), marked, after };
-}
-
-const theirs = (words: string): LargeLine => ({ before: words, marked: null, after: "" });
 
 // "the document", "both documents", "all three documents".
 function allOf(count: number, one: string, many: string): string {
@@ -175,20 +174,6 @@ export function whoMay(
 }
 
 const page = (bid: BidListItemResponse, step: StepKey) => `/tenders/${bid.id}/${STEP_PATH[step]}`;
-
-const link = (words: string, to: string, primary = false): BidButton => ({
-  kind: "link",
-  words,
-  primary,
-  to,
-});
-
-const act = (words: string, what: Act, primary = false): BidButton => ({
-  kind: "act",
-  words,
-  primary,
-  act: what,
-});
 
 const at = (value: string | null | undefined, facts: WordFacts) =>
   formatWhen(value, "at", facts.view ?? {});
@@ -343,6 +328,21 @@ const THEIRS_TO: Readonly<Record<GateType, string>> = {
   final_readiness: "sign the bid off",
 };
 
+// At an open sign-off, when the last readiness report is about the bid as it
+// was before a change. Running the final check again writes no report, so this
+// never says that it has to run.
+export const SIGN_OFF_CHANGED =
+  "The bid has changed since TenderOS last worked out what blocks the sign-off. If the final check has not run since then, run it again first.";
+
+const BLOCKERS_NOT_READ = "What blocks the sign-off now could not be read.";
+const BLOCKERS_OLD =
+  "This may be out of date. What blocks the sign-off could not be read again just now.";
+
+function signOffUnread(signOff: SignOffNow | null): string | null {
+  if (signOff?.kind === "current") return signOff.mayBeOld ? BLOCKERS_OLD : null;
+  return signOff?.kind === "opened" && signOff.failed ? BLOCKERS_NOT_READ : null;
+}
+
 interface ReviewWords {
   line: LargeLine;
   sentence: string;
@@ -426,22 +426,39 @@ function myReview(gate: BidOpenGate, facts: WordFacts): ReviewWords {
       };
     }
     case "final_readiness": {
-      const blockers = gate.summary.ready ? 0 : gate.summary.blocker_count;
-      const sentence =
-        blockers === 0
-          ? "Nothing blocks the sign-off."
-          : blockers === 1
-            ? "One thing blocks the sign-off. The sign-off page says what."
-            : `${Word(blockers)} things block the sign-off. The sign-off page lists each.`;
-      return {
-        line:
-          blockers === 0
-            ? mine(name, "", "the bid is ready to sign off")
-            : mine(name, "", "the sign-off needs you"),
-        sentence,
-        tally: null,
-        buttons: [link("Open the sign-off", to("sign_off"), true), proposal],
-      };
+      const { signOff } = facts;
+      const needsYou = mine(name, "", "the sign-off needs you");
+      const openIt = link("Open the sign-off", to("sign_off"), true);
+      if (signOff?.kind === "changed") {
+        return {
+          line: needsYou,
+          sentence: SIGN_OFF_CHANGED,
+          tally: null,
+          buttons: [openIt, link("See the final check", to("final_check"))],
+        };
+      }
+      if (signOff?.kind === "current") {
+        const blockers = signOff.blockers.length;
+        return {
+          line: blockers === 0 ? mine(name, "", "the bid is ready to sign off") : needsYou,
+          sentence:
+            blockers === 0
+              ? "Nothing blocks the sign-off."
+              : blockers === 1
+                ? "One thing blocks the sign-off. The sign-off page says what."
+                : `${Word(blockers)} things block the sign-off. The sign-off page lists each.`,
+          tally: null,
+          buttons: [openIt, proposal],
+        };
+      }
+      const blocked = signOff?.kind === "opened" ? signOff.blocked : null;
+      const what =
+        blocked === null
+          ? ""
+          : blocked === 0
+            ? "When it opened, nothing blocked the sign-off."
+            : `When it opened, ${countOf(blocked, "thing", "things")} blocked the sign-off.`;
+      return { line: needsYou, sentence: what, tally: null, buttons: [openIt, proposal] };
     }
     case "cost_budget":
       return {
@@ -613,9 +630,9 @@ function failedBecause(reason: RunFailureReason | null, when: string | null): st
   const then = when === null ? "" : ` ${when}`;
   switch (reason?.code) {
     case "TIMED_OUT":
-      return `It ran past its time limit${then}.`;
+      return `${RUN_ENDING.timed_out}${then}.`;
     case "WORKER_LOST":
-      return `The machine running it was lost${then}.`;
+      return `${RUN_ENDING.worker_lost}${then}.`;
     case "NEXT_STEP_NOT_STARTED":
       return "Its next step did not start.";
     case "AI_PROVIDER_FAILED":
@@ -637,13 +654,6 @@ const FRESH = "A new run starts from the beginning.";
 const isGateType = (value: string | null | undefined): value is GateType =>
   value != null && value in REVIEW_PLACE;
 
-const CLOSED_LINE: Readonly<Record<Exclude<TenderStatus, "created">, string>> = {
-  submitted: "This bid is marked submitted.",
-  won: "This bid was won.",
-  lost: "This bid was lost.",
-  withdrawn: "This bid was withdrawn.",
-};
-
 // ------------------------------------------------------------ the whole of it
 
 export function nowWords(facts: WordFacts): NowWords {
@@ -658,6 +668,7 @@ export function nowWords(facts: WordFacts): NowWords {
   const add = act("Add another document", "add");
 
   const base: NowWords = {
+    waiting: false,
     line: theirs(""),
     pill: null,
     progress: null,
@@ -667,6 +678,8 @@ export function nowWords(facts: WordFacts): NowWords {
     held: null,
     notAdded: null,
     under: null,
+    unread: null,
+    still: null,
     cancel: null,
     panel: { kind: "none" },
   };
@@ -793,6 +806,9 @@ export function nowWords(facts: WordFacts): NowWords {
 
     case "review": {
       const gate = moment.gate;
+      const signOff = gate.gate_type === "final_readiness" ? facts.signOff : null;
+      if (signOff?.kind === "reading") return { ...base, waiting: true };
+      const unread = signOffUnread(signOff);
       const redo = redoSentence(bid, holder, facts.gates, facts.view);
       const first = redo === null ? "" : `${redo} `;
       if (moment.mine) {
@@ -804,18 +820,25 @@ export function nowWords(facts: WordFacts): NowWords {
           tally: review.tally,
           buttons: review.buttons,
           under: alsoCan(gate, facts),
+          unread,
           panel:
             gate.gate_type === "cost_budget"
               ? { kind: "spend" }
-              : { kind: "start_with", gateType: gate.gate_type },
+              : // What blocks the sign-off is not known: there is nothing to
+                // start with, and the rows say so.
+                gate.gate_type === "final_readiness" && signOff?.kind !== "current"
+                ? { kind: "standing", title: "Where the bid stands" }
+                : { kind: "start_with", gateType: gate.gate_type },
         };
       }
       const review = theirReview(gate, facts);
+      const changed = signOff?.kind === "changed" ? ` ${SIGN_OFF_CHANGED}` : "";
       return {
         ...base,
         line: review.line,
-        sentence: [`${first}${review.sentence}`],
+        sentence: [`${first}${review.sentence}${changed}`],
         buttons: seeButtons(gate, facts),
+        unread,
         panel: review.panel,
       };
     }
@@ -836,42 +859,23 @@ export function nowWords(facts: WordFacts): NowWords {
           panel: record,
         };
       }
-      const before = dueBefore(bid, facts.view?.now ?? new Date());
-      const send =
-        "TenderOS does not submit bids. Make the pack and upload its files on the buyer's portal";
-      return {
-        ...base,
-        line: {
-          before: name === null ? "It is signed off. " : `It is signed off, ${name}. `,
-          marked: "Now send it in",
-          after: ".",
-        },
-        sentence: before === null ? [`${send}.`] : [`${send} before `, { b: before }, "."],
-        buttons: [link("Open the pack", page(bid, "sign_off"), true), proposal],
-        panel: record,
-      };
+      const { against, ...pack } = packWords(facts);
+      return { ...base, ...pack, panel: against ? { kind: "against" } : record };
     }
 
     case "closed": {
-      const signedOff = bid.outcome?.kind === "signed_off";
-      // A draft exists once the run reached its final check. In a sign-off
-      // redo the phase goes back with the step, so the reviews say it too.
-      const drafted =
-        signedOff ||
-        bid.phase.number === 3 ||
-        (facts.gates ?? []).some(
-          (gate) => gate.gate_type === "finding_resolution" || gate.gate_type === "final_readiness",
-        );
+      // A closed bid's status is never "created" (bidState.ts); this is for
+      // the types.
+      if (bid.status === "created") return base;
       return {
         ...base,
-        line: theirs(bid.status === "created" ? "This bid is closed." : CLOSED_LINE[bid.status]),
-        sentence: ["It is closed. Its pages can still be read."],
-        buttons: drafted ? [proposal] : [],
-        panel: signedOff
-          ? { kind: "record" }
-          : bid.run === null
-            ? onBid
-            : { kind: "standing", title: "Where the bid stands" },
+        ...closedWords(bid.status, facts),
+        panel:
+          bid.outcome?.kind === "signed_off"
+            ? { kind: "record" }
+            : bid.run === null
+              ? onBid
+              : { kind: "standing", title: "Where the bid stood" },
       };
     }
   }
@@ -1168,19 +1172,6 @@ export function nowWords(facts: WordFacts): NowWords {
   }
 }
 
-// "8 Jan 2027, 15:00 IST": the deadline a signed-off bid is sent in before.
-// Always the year and always "IST". Null with no deadline, and once it has
-// passed: the sentence then ends at the portal.
-function dueBefore(bid: BidListItemResponse, now: Date): string | null {
-  const due = bid.submission_due_at ?? null;
-  const left = formatDaysLeft(due, bid.due_time_set, now);
-  if (due === null || left === null || left === "deadline passed") return null;
-  // formatDueInFull starts with the weekday: "Friday, 8 Jan 2027, 15:00 IST".
-  const full = formatDueInFull(due, bid.due_time_set);
-  const day = full.slice(full.indexOf(", ") + 2);
-  return bid.due_time_set === true ? day : `the end of ${day.replace(", time not set", "")}`;
-}
-
 // ------------------------------------------------------------ the panels' rows
 
 export interface Row {
@@ -1223,7 +1214,8 @@ export const PRIVATE_PRICING = "Private to the people who decide it";
 // decided a decided one, the open one's counts as they are now. A review the
 // sign-off has opened again is not decided any more, whatever its last answer
 // was: trail.ts says which those are, so this panel and the start-to-finish
-// line cannot disagree. At the sign-off, its own counts from when it opened.
+// line cannot disagree. At an open sign-off, the page's one answer about it
+// (signOffNow.ts).
 export function standingRows(facts: WordFacts): Row[] {
   const { bid, actions } = facts;
   const gates = facts.gates ?? [];
@@ -1239,13 +1231,26 @@ export function standingRows(facts: WordFacts): Row[] {
       rows.push({ label, value: gate.decided_by_name ? `${did} by ${gate.decided_by_name}` : did });
     } else if (gate.status === "pending") {
       rows.push({ label, value: openCounts(type, facts) });
+    } else if (gate.decision_payload?.closed_by === "run_cancelled") {
+      // Cancelling a run closes its open review, stored as rejected although
+      // nobody decided it (db/repositories/gates.py).
+      rows.push({ label, value: "Never decided" });
     } else {
       rows.push({ label, value: gate.status === "rejected" ? "Stopped here" : "Sent back" });
     }
   }
-  const signOff = latest(gates, "final_readiness");
-  if (signOff !== null && signOff.status === "pending") {
-    const counts = signOff.summary.counts ?? null;
+  const { signOff } = facts;
+  if (signOff?.kind === "changed") {
+    rows.push({ label: "Blocking the sign-off", value: "Not known since the bid changed" });
+  } else if (signOff?.kind === "current" || signOff?.kind === "opened") {
+    const now = signOff.kind === "current";
+    const pending = latest(gates, "final_readiness");
+    const counts = now
+      ? signOff.counts
+      : pending?.status === "pending"
+        ? (pending.summary.counts ?? null)
+        : null;
+    const then = now ? "" : " when it opened";
     if (counts !== null) {
       const all = counts.requirements_total;
       const answered = counts.requirements_completed;
@@ -1254,19 +1259,20 @@ export function standingRows(facts: WordFacts): Row[] {
         // a label is said once in a panel.
         rows.push({
           label: "Answers",
-          value: `${all} ${all === 1 ? "requirement" : "requirements"}, ${answered} answered`,
+          value: `${all} ${all === 1 ? "requirement" : "requirements"}, ${answered} answered${then}`,
         });
       }
       const gaps = counts.resource_gaps;
       if (gaps !== undefined) {
-        rows.push({ label: "Roles with nobody", value: gaps === 0 ? "None" : String(gaps) });
+        rows.push({
+          label: "Roles with nobody",
+          value: `${gaps === 0 ? "None" : gaps}${then}`,
+        });
       }
     }
-    const blockers = signOff.summary.blockers.length;
-    rows.push({
-      label: "Blocking the sign-off",
-      value: blockers === 0 ? "Nothing" : blockers === 1 ? "1 thing" : `${blockers} things`,
-    });
+    const blockers = now ? signOff.blockers.length : signOff.blocked;
+    const what = blockers === 0 ? "Nothing" : blockers === 1 ? "1 thing" : `${blockers} things`;
+    rows.push({ label: "Blocking the sign-off", value: `${what}${then}` });
   }
   return rows;
 
@@ -1324,13 +1330,6 @@ export interface RecordWords {
   by: string | null;
   // "When it opened, two things blocked it."
   more: string | null;
-}
-
-// "5 Jan 2027, 16:20 IST": a record's own time, with its year whoever looks.
-function recordTime(value: string | null | undefined): string | null {
-  if (value == null) return null;
-  const full = formatDueInFull(value, true);
-  return full === "-" ? null : full.slice(full.indexOf(", ") + 2);
 }
 
 function byLine(role: string | null | undefined, when: string | null | undefined): string | null {
@@ -1526,7 +1525,13 @@ export function headWords(bid: BidListItemResponse, holder: Holder, now = new Da
   const full = due === null ? null : formatDueInFull(due, bid.due_time_set);
   if (holder === "closed") {
     const how = bid.status === "created" ? "Closed" : STATUS_WORD[bid.status];
-    return { days: how, tone: "figure", due: full === null ? null : `Was due ${full}` };
+    // A bid sent in early is still due: only a deadline that has passed "was".
+    const passed = formatDaysLeft(due, bid.due_time_set, now) === "deadline passed";
+    return {
+      days: how,
+      tone: "figure",
+      due: full === null ? null : `${passed ? "Was due" : "Due"} ${full}`,
+    };
   }
   if (due === null || full === null) return { days: "No deadline set", tone: "none", due: null };
   const left = formatDaysLeft(due, bid.due_time_set, now);

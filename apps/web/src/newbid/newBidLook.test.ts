@@ -29,19 +29,21 @@ function said(start: string): string {
     .replace(/\s+/g, " ");
 }
 
+// The fields are Edit details' too, in one stylesheet (bidform/BidFields.css).
 describe("what New bid reads back", () => {
-  const sheet = css("routes/NewBid.css");
+  const sheet = css("bidform/BidFields.css");
 
   it("is in ink, and a date already passed alone is in alarm", () => {
-    expect(colourOf(sheet, ".new-bid__figure")).toBe("var(--ink)");
-    expect(colourOf(sheet, ".new-bid__figure--passed")).toBe("var(--alarm)");
+    expect(colourOf(sheet, ".bid-fields__figure")).toBe("var(--ink)");
+    expect(colourOf(sheet, ".bid-fields__figure--passed")).toBe("var(--alarm)");
     // No other rule of the page is in alarm: a field's error is FormFields'.
-    expect(sheet.replace(/\/\*[\s\S]*?\*\//g, "").match(/var\(--alarm\)/g)).toHaveLength(1);
+    const rules = (sheet + css("routes/NewBid.css")).replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(rules.match(/var\(--alarm\)/g)).toHaveLength(1);
   });
 
   it("is said so in DESIGN.md: the serif, the New bid pattern and decision 33", () => {
     for (const start of [
-      "And for **what New bid reads back**",
+      "And for **what a bid's fields read back**",
       "- **What was understood is read back under the field,**",
       "33. **New bid reads a date and an amount back in the title face",
     ]) {

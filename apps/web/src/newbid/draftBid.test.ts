@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { EMPTY_FORM, readDue, readForm } from "../bidform/bidForm";
+import type { BidForm } from "../bidform/bidForm";
 import { formatDue, formatDueInFull } from "../format/date";
-import { EMPTY_FORM, draftBid, readDue, readForm } from "./draftBid";
-import type { BidForm } from "./draftBid";
+import { draftBid } from "./draftBid";
 
 // Made-up bids. The date and time are the texts a browser's date and time
 // fields give.

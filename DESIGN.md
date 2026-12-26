@@ -185,10 +185,12 @@ rebuilt.
    Beside its form is the one thing they are here for, a bid that goes out
    under their own name: a letter of bid with their organisation at its head
    and their name under its signature line (Screen patterns).
-4. **The band marks words in three places only:** what needs the person, in
-   Home's title and in the Bid page's large line, and the cited line on the
-   landing page. Every other screen shows importance by size, order and state
-   colours (Emphasis).
+4. **The band marks words in three places only:** in Home's title and in the
+   Bid page's large line, what needs the person; and the cited line on the
+   landing page. **One exception, on the Bid page: a win.** "Your team won
+   this one." has "won this one" in the band, for every member, though nothing
+   is asked of them. It is the one piece of news a team works weeks for. Every
+   other screen shows importance by size, order and state colours (Emphasis).
 
 ## Not the template
 
@@ -222,7 +224,7 @@ matches anything fails. **Review** is a person: no test can see it.
 | An icon above every heading | None. An icon is in a button, a notice or a state | Review |
 | One radius and one space for everything | A radius for each kind of box; more space between two things than inside one | Review |
 | Inter or Roboto; a mono face "for code" | Archivo and Newsreader, and nothing else. One exception: the signature on the sign-in letter (Typography) | Review |
-| A heading with one word italic or in colour | One face, one colour, no italic anywhere. Three headings mark words, each in the band a cited line has: Home's and the Bid page's, what needs the person; the landing page's first, what names a citation (Emphasis) | Test |
+| A heading with one word italic or in colour | One face, one colour, no italic anywhere. Three headings mark words, each in the band a cited line has: Home's, what needs the person; the Bid page's, what needs the person, or a win; the landing page's first, what names a citation (Emphasis) | Test |
 | A large thin serif for a calm, edited look | The serif is never under 400, and a title is 32px at most in the app, 42px for the three that speak to a person (Title steps), and 48px on the landing page | Test for the weight and where the serif is, review for the size |
 | Tracked capitals, a small label above a heading | No capitals and no tracking; the heading stands alone. One exception: the two rubber stamps on the sign-in letter, "SIGNATURE DIFFERS" and the organisation's name round the seal's ring, in capitals in the text itself and not tracked | Test for the type, review for the label |
 | Text too small to read | 12px is the smallest. The documents in the landing page's world are pictures of pages, and what a reader needs from them is in the text too | Review |
@@ -474,16 +476,23 @@ section step, the first in `--ink` and the second in `--ink-2` (Screen
 patterns, Bid page). On the Bid page the sign-off's record is set in the serif
 too: its title and the approver's words (`.bid-record`).
 
-And for **what New bid reads back** (decision 33). The bid's name as it is
-typed (`.new-bid__name`), at 26px and 400: it is the bid's title being
+And for **what a bid's fields read back** (decision 33), on New bid and on
+Edit details. The bid's name as it is typed
+(`.bid-fields__name`), at 26px and 400: it is the bid's title being
 written, and the one field whose own text is in the serif. And under the due
-date and the value, the figure that was understood (`.new-bid__figure`): "12
+date and the value, the figure that was understood (`.bid-fields__figure`): "12
 days from now", "₹38,40,00,000", at the section step and 400. A slip in a
 date or an amount costs a bid, so what was understood is what a person sees
 before the button. These figures are in `--ink`: a date two days off, or one
 due today, is read back as plainly as any other. One alone is in `--alarm`,
-"Already passed" (`.new-bid__figure--passed`): a date just typed that is
-behind today is more often a slip than meant.
+"Already passed" (`.bid-fields__figure--passed`): a date just typed that is
+behind today is more often a slip than meant. On Edit details each new value
+is set the same way (`.bid-edit__now`): it is what that page is there to check.
+
+And for **the large entries of a bid's full history**
+(`.bid-history__entry--large`), at the section step and 400: a review decided,
+how the bid stands, a run that starts or ends. They are the bid's own story,
+and the rest is detail (Screen patterns, Full history).
 
 **A heading can also be a label,** and a label stays in Archivo. A title names a
 part of the page, or the thing that is shown. A label names the list or the panel
@@ -547,6 +556,7 @@ At most one thing on a screen is emphasised, and only if it is one of these:
 - **a state:** its pill or its word, in its colour (Meaning colours);
 - **an action needed:** what is waiting for this person, the "Needs you" pill,
   or the band in Home's title and in the Bid page's large line;
+- **a win:** "won this one" in the Bid page's large line, and nowhere else;
 - **a deadline** that is near;
 - **a citation:** the line an answer rests on, in the amber band.
 
@@ -561,8 +571,8 @@ list is one, and so is a near deadline in a bid's row on Home and Bids: the
 days left in `--alarm`, only on an open bid that is not signed off, due today
 or within 3 IST calendar days. A signed-off bid never takes alarm, however
 close its deadline. Once the deadline has passed, the row reads "Deadline
-passed" in `--ink-3`, never alarm and never "overdue": TenderOS cannot know
-whether the bid was submitted outside it, and nothing marks it submitted yet.
+passed" in `--ink-3`, never alarm and never "overdue": a bid sent in outside
+TenderOS is open until somebody marks it submitted.
 `homeWords.test.ts` holds each case.
 
 **Home's title** marks what needs the person: "Two things need you" in "Two
@@ -583,6 +593,11 @@ decide, documents they can add or put right, a run they can start, a
 signed-off bid they can send in. Then the line also has their first name.
 When the move is someone else's or TenderOS's, the line has no mark and no
 first name. The mark starts flush left where it starts a line, as on Home.
+A closed bid asks nothing, so its line has no mark, with one exception: a won
+bid marks "won this one", for everybody who opens it. A lost, submitted or
+withdrawn bid has none. A closed bid's line may still have the person's first
+name ("This bid is in, Asha."): it tells them how their bid ended. "You stepped
+back from this one" is only for the person who withdrew it.
 
 **The landing page's first heading** marks "against its source". It is the
 band a cited line has on a document, from one token (`--cited`, the amber fill
@@ -1173,10 +1188,14 @@ ended, on `--sunk` with a primary one when not. 10px radius.
 
 - **Not a dialog.** The page stays in reach, so it is a `group` named by the
   question and described by the consequence, and Tab may leave it.
-- **Focus** goes to the safe button when it opens, and back to the button
-  that opened it when it closes. Escape closes it, except while the action
-  is running.
+- **The safe button is first,** in every question, and has the focus when it
+  opens. Focus goes back to the button that opened it when it closes. Escape
+  closes it, except while the action is running.
 - **A refusal** shows inside it as an alert, and both buttons work again.
+- **Asked again,** because what it said is not so any more, it is a new
+  question: it says why over the question, the focus goes to the safe button,
+  and the reason is read out. For half a second it takes no answer, so that
+  the second press of a double click never gives one.
 - **In a review's finish bar** the question is flat (Finish bar).
 
 ### Tally and phase bar
@@ -1589,8 +1608,8 @@ the value (The serif).
   field's error. "Create bid" is always enabled (decision 29): a press shows
   every error and puts focus in the first field that has one.
 - **A name or a client the api would refuse stops it too,** once the form is
-  sent: "A bid's name can be up to 300 characters.", "A client's name can be
-  up to 300 characters.", or "Take out the tab or line break." What was typed
+  sent: "A bid's name can be up to 300 characters. This is 352.", the same for
+  a client's name, or "Take out the tab or line break." What was typed
   or pasted is never cut (`newbid/bidName.ts`).
 - **The tender documents** are held in the tab, checked as they are added
   (File lines, held files) and sent once the bid exists. Only a role that
@@ -1625,26 +1644,47 @@ the value (The serif).
   "Start the run" until they are in and read.
 
 **Bid page** (built, `routes/Bid.tsx`, the parts in `bid/`, at
-`/tenders/:id`): the page every bid opens on. Five parts, in this order.
+`/tenders/:id`): the page every bid opens on. Six parts, in this order.
 
 - **Which bid, and how long is left.** The name, then client, value and
-  number in `--ink-2`. At the right the days left, in `--alarm` on an open
-  bid due within 3 IST days that is not signed off. "Deadline passed" is in
+  number in `--ink-2`, and "Edit details" for a person who may. At the right
+  the days left, in `--alarm` on an open bid due within 3 IST days that is not
+  signed off. "Deadline passed" is in
   `--ink` here, never in alarm: on this page it is the bid's own top line,
-  not one row among many. A due time always ends in "IST".
+  not one row among many. A closed bid has how it ended there, and "Due" until
+  the deadline has passed, because a bid can go in early. A due time always
+  ends in "IST".
 - **Whose move it is.** The large line, one sentence, the buttons, and under
   them who else can decide and since when. One or two people who can decide
   are in the line by name; three or more, the line is about the review, and
   the people are in the sentence.
 - **What that rests on,** beside it: the tender's own sentence on a paper
-  figure, or the bid's files, or the spend, or the sign-off's record.
+  figure, or the bid's files, or the spend, or the sign-off's record, or each
+  part of the pack against what was signed off.
 - **The bid, start to finish:** eight steps in three groups. A step is done,
   now or later, and says so in words a screen reader has before its name;
   the dot repeats it. A step's name is a link once its page has something to
   show: from the moment it is now, and the team and pricing as soon as the
   run has checked them with compliance. Pricing is never a link for a role
-  that may not see pricing.
+  that may not see pricing. On a closed bid nothing comes later, so a step
+  that was not done says that ("Not written."), and never what will happen.
+- **Who did what:** the newest four entries of the bid's history, in one
+  size, and the way to all of it (Full history).
 - **Knowledge for this bid** and **How it links up.**
+
+**The pack** is made and downloaded here once the bid is signed off, by a
+role that may. The line says "Now send it in" for a pack that is ready or
+not made yet, "Make the pack again" for one that is out of date, with the
+reason, and "read these two again" for one whose parts changed after the
+sign-off. TenderOS does not submit bids, and the page says so. One file in
+the pack is for the team and must not be sent; the sentence names it.
+
+**How a bid ends.** "Mark as submitted", "We won" and "We lost" are one press
+with no question, because each can be put right from the same place: "Marked by
+mistake? Change it" opens the choices under the buttons, with "Leave it" first.
+The page then says how it ended, who said so and when, from the bid's history.
+When the history does not have it, the page says less and never guesses. A run
+that is still going on a closed bid is said in a notice, with "Cancel this run".
 
 "Start the run" is held while this tab's files are on their way or still
 being read: it stays enabled, says why beside it, and a press says it in the
@@ -1662,8 +1702,73 @@ It says one thing in the status region when the large line changes, and
 nothing for a count that moves. When a button leaves because of what the
 person pressed, or while focus is on it, focus goes to the large line.
 
-A count from a review is what TenderOS found when that review opened, and is
-worded that way. What a person did has their name and the day, and no count.
+**At an open sign-off** everything the page says of what blocks it comes from
+one place, the last readiness report: the large line, the sentence, "Start
+with this one", the steps and "What they are deciding on" (`bid/signOffNow.ts`).
+When the bid has changed since that report, the page claims nothing. It says
+that the bid has changed, and to run the final check again if it has not run
+since: running it writes no report, so the page cannot know. With no report to
+go by, it says what blocked the sign-off "when it opened".
+
+**After a save that undoes the final check** the page says so in a notice at
+the top, with the way to the check. It is read out once, as the page opens,
+and goes when a report counts the change, or on a reload.
+
+A changed bid is shown once what its words rest on is read too: its history on
+a closed bid, its pack on a signed-off one, the report at an open sign-off.
+Until then the page keeps what it had, whole, with the pressed button at work.
+Loading lines are only for a page that has shown nothing yet. A read made again
+that fails takes nothing away either: what is there stays, and says that it may
+be out of date.
+
+Any other count from a review is what TenderOS found when that review opened,
+and is worded that way. What a person did has their name and the day, and no
+count.
+
+**Edit details** (built, `routes/BidEdit.tsx`, at `/tenders/:id/edit`): New
+bid's six fields on the left, drawn by the same parts (`bidform/`), and beside
+them what is about to change. Narrow, it is one column in that order.
+
+- **What is changing** is counted in words, and each change has its old value
+  struck through and the new one in the serif, larger. A screen reader has
+  "Was" and "Now" before them. A field that is refused is not counted: its
+  error is beside it. A name stored before the rule for names is judged only
+  once it is changed, and a date or a value that is only passed through is
+  not read out.
+- **What the change does** is said in a filled box with a title of its own:
+  that the final check has to run again and blocks the sign-off until it has,
+  or that the pack will differ from what was signed off. Only when it is so.
+  It has no link: leaving the form would lose the change, and a check run
+  before the save would not count it. The Bid page has the link, after.
+- **Saving sends only what changed,** and reads the bid first. When somebody
+  else has changed the same detail meanwhile, nothing is saved: both values
+  are shown, with a button to keep theirs, and a second Save puts this
+  person's in place. When the bid has moved on, so that the save would do
+  something the form had not said, nothing is saved either: the new warning is
+  shown and has the focus, and a second Save saves. Both can be so at once,
+  and are then one stop.
+- **"Finished with this bid?"** is under the form of an open bid. "We already
+  sent it in" is one press, unless a run is going or something typed would be
+  lost. "Withdraw the bid" always asks (Confirm). Either cancels a run that is
+  going first, and says so before it does.
+- **Leaving loses what was typed,** without asking, as New bid does.
+- **A role that may not edit** sees who can, and no form.
+
+**Full history** (built, `routes/BidHistory.tsx`, at `/tenders/:id/history`):
+who did what on a bid, newest first, under India's days.
+
+- **Large entries** are a review decided or sent back, the bid created,
+  marked, withdrawn or opened again, and a run started, cancelled or stopped.
+  Every other entry is at the lead step in the interface's face.
+- **A person's mark is a circle with their initials,** TenderOS's a square
+  with round corners. It is hidden from a screen reader: the sentence says who.
+- **A sentence says only what the api's rows can bear out:** "several" where
+  the number is not known, a day where the time is not, and nothing for the
+  name of something that has been removed. `bid/historyWords.ts` has words for
+  every kind of entry, and a new kind does not build without them.
+- **"Show earlier"** adds the next ones, under the same day's heading when the
+  day goes on, and says how many came and how far back they go. Focus stays on
+  the button; when it goes with the last part, on that part's first entry.
 
 **Documents** (`/tenders/:id/documents`, not yet rebuilt): the list, the
 upload and Retry. It starts nothing and decides nothing.
@@ -2081,6 +2186,12 @@ in force are restated here with their numbers, because code cites them.
     It still does not stop the form and its field is not marked wrong: a bid
     can be recorded after its deadline. The cost is two more rules that may
     use the serif, each listed in `notTheTemplate.test.ts`.
+34. **A win is in the band, for everybody.** The band means "this needs you",
+    and a win asks nothing, so it is an exception and is written as one (What
+    matters looks it, rule 4). Won is the news the whole product is for, and
+    a page that said it as quietly as "withdrawn" would be wrong. A lost bid
+    has no mark and no colour. The cost is that the band no longer always
+    means a task: on a closed bid it never does.
 
 ## History
 

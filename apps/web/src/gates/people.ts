@@ -6,6 +6,14 @@ import type { GateDecider } from "../api/client";
 
 const MOST = 3;
 
+// Two people at most, both of them: "Meera Iyer and Dev Kapoor", "you and Dev
+// Kapoor". For the middle of a sentence, so "you" has no capital.
+export function nameTogether(deciders: readonly GateDecider[], myId: string | null): string {
+  const others = deciders.filter((one) => one.user_id !== myId).map((one) => one.display_name);
+  const me = deciders.some((one) => one.user_id === myId);
+  return (me ? ["you", ...others] : others).join(" and ");
+}
+
 export function nameDeciders(deciders: readonly GateDecider[], myId: string | null): string {
   const me = deciders.some((one) => one.user_id === myId);
   const others = deciders.filter((one) => one.user_id !== myId).map((one) => one.display_name);

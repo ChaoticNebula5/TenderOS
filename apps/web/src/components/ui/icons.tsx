@@ -126,6 +126,15 @@ export function ArrowIcon(props: IconProps) {
   );
 }
 
+// Before the name of the page a link goes back to.
+export function BackIcon(props: IconProps) {
+  return (
+    <Svg {...props} grid={14} strokeWidth={1.8}>
+      <path d="M12 7H2M6 3 2 7l4 4" />
+    </Svg>
+  );
+}
+
 // Done, beside the words that say what.
 export function CheckIcon(props: IconProps) {
   return (

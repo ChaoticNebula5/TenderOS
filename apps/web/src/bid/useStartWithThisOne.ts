@@ -19,7 +19,8 @@ import type { PillTone } from "../components/ui/Pill";
 import { capital, countWord } from "../home/homeWords";
 import { TONE_COLOUR, describeStatus } from "../status/statusMap";
 import type { Row } from "./bidWords";
-import { latest, liveSummary } from "./trail";
+import type { SignOffNow } from "./signOffNow";
+import { liveSummary } from "./trail";
 
 // "Start with this one": the item a person who can decide the open review
 // should look at first. Which item, and what is said of it, is worked out by
@@ -229,11 +230,11 @@ export function finalCheckStart(findings: readonly RedteamFindingResponse[]): St
   };
 }
 
-// From the sign-off's own summary: no read.
-export function signOffStart(gates: readonly GateResponse[]): StartWith | null {
-  const gate = latest(gates, "final_readiness");
-  if (gate === null) return null;
-  const { blockers } = gate.summary;
+// From the page's own answer about the sign-off: no read here. The panel is
+// shown only for a report about the bid as it is (bidWords.ts).
+export function signOffStart(signOff: SignOffNow | null): StartWith | null {
+  if (signOff?.kind !== "current") return null;
+  const { blockers } = signOff;
   if (blockers.length === 0) return { kind: "clear", words: "Nothing blocks the sign-off." };
   const others = blockers.length - 1;
   return {
@@ -310,15 +311,14 @@ export function useStartWithThisOne(
   gates: readonly GateResponse[] | null,
   open: Parameters<typeof liveSummary>[2],
   counts: string,
+  signOff: SignOffNow | null,
 ): StartWithNow {
   const [read, setRead] = useState<Read>(WAITING);
   const [again, setAgain] = useState(0);
   // The two that need no read are worked out as the page draws.
   const local =
     gateType === "final_readiness"
-      ? gates === null
-        ? null
-        : signOffStart(gates)
+      ? signOffStart(signOff)
       : gateType === "resource_selection"
         ? teamStart(gates ?? [], open)
         : undefined;

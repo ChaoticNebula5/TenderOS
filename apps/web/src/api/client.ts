@@ -1002,8 +1002,8 @@ export interface TenderCreateRequest {
 }
 
 // PATCH /tenders/{id}: a field not sent is left alone; null clears
-// client_name, tender_number, estimated_value and submission_due_at. No
-// screen sends it yet.
+// client_name, tender_number, estimated_value and submission_due_at. There is
+// no version check: the last write wins (bid/saveDetails.ts reads first).
 export interface TenderUpdateRequest {
   name?: string;
   client_name?: string | null;
@@ -1164,6 +1164,11 @@ export function createTender(
 // PR 51: the bid list's item for this one bid.
 export function getTender(tenderId: string): Promise<BidListItemResponse> {
   return apiFetch<BidListItemResponse>(`/tenders/${tenderId}`);
+}
+
+// Changes a bid's details, or its status. Bid managers and admins (create_bid).
+export function updateTender(tenderId: string, body: TenderUpdateRequest): Promise<TenderResponse> {
+  return apiFetch<TenderResponse>(`/tenders/${tenderId}`, { method: "PATCH", body });
 }
 
 // PR 52: a bid's history (GET /tenders/{tender_id}/history), mirrors

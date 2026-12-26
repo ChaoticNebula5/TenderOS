@@ -6,10 +6,14 @@ import { Button } from "../components/ui/Button";
 import { buttonClassName } from "../components/ui/buttonClassName";
 import { Notice } from "../components/ui/Notice";
 import { Pill } from "../components/ui/Pill";
+import { SkeletonLines } from "../components/ui/SkeletonLines";
 import { Tally } from "../components/ui/Tally";
 import { CHECK_AGAIN, CHECK_FAILED, CHECK_RUNNING, KNOWLEDGE_LINK, PART_FAILED } from "./bidWords";
 import type { Act, BidButton, NowWords, Rich } from "./bidWords";
+import { END_ACT } from "./closeWords";
+import { DOWNLOADING, MAKING } from "./packWords";
 import { SpendDecision } from "./SpendDecision";
+import { Whole } from "./Whole";
 
 // The Bid page's second part: whose move it is, and what it is. The large
 // line, the sentence, the progress or the tally, the buttons, and what is
@@ -26,23 +30,35 @@ import { SpendDecision } from "./SpendDecision";
 
 const BUSY: Partial<Record<Act, string>> = {
   start: "Starting the run",
+  make_pack: MAKING,
+  download_pack: DOWNLOADING,
+  mark_submitted: END_ACT.mark_submitted.busy,
+  mark_won: END_ACT.mark_won.busy,
+  mark_lost: END_ACT.mark_lost.busy,
+  reopen: END_ACT.reopen.busy,
 };
 
 interface WhatHappensNowProps {
   words: NowWords;
   // The large line, for the page to focus and to describe.
   line: RefObject<HTMLHeadingElement | null>;
-  // The button the page is working on.
-  busy: Act | null;
+  // The buttons the page is working on: a pack can be on its way while a
+  // person presses another.
+  busy: readonly Act[];
   onAct: (act: Act) => void;
   // Why the last press did nothing; read out when it appears.
   trouble: string | null;
-  // The question a button asked ("Remove ...?"), under the buttons.
+  // The question a button asked ("Remove ...?"), or a closed bid's choices
+  // (StatusChoices.tsx), under the buttons.
   question: ReactNode;
+  // Those choices are open: their button says so.
+  choosing: boolean;
   // The open spend cap review. Null until the reviews are read.
   spendGate: GateResponse | null;
   reviewsFailed: boolean;
   onCheckAgain: () => void;
+  // Reads again what could not be read: the pack, or what blocks the sign-off.
+  onReadUnread: () => void;
   onDecided: () => void;
   // The run "Cancel this run" would cancel.
   runId: string | null;
@@ -55,7 +71,15 @@ interface WhatHappensNowProps {
 }
 
 const rich = (parts: Rich) =>
-  parts.map((part, at) => (typeof part === "string" ? part : <b key={at}>{part.b}</b>));
+  parts.map((part, at) =>
+    typeof part === "string" ? (
+      <Whole key={at} words={part} />
+    ) : (
+      <b key={at}>
+        <Whole words={part.b} />
+      </b>
+    ),
+  );
 
 const isSpend = (button: BidButton) =>
   button.kind === "act" && (button.act === "approve_spend" || button.act === "stop_bid");
@@ -67,9 +91,11 @@ export function WhatHappensNow({
   onAct,
   trouble,
   question,
+  choosing,
   spendGate,
   reviewsFailed,
   onCheckAgain,
+  onReadUnread,
   onDecided,
   runId,
   onCancelled,
@@ -90,15 +116,29 @@ export function WhatHappensNow({
       .filter((id) => id !== null)
       .join(" ") || undefined;
 
+  // What the large line rests on is still being read. It has no line yet, so
+  // no heading and nothing to focus.
+  if (words.waiting) {
+    return (
+      <div className="bid-now" aria-busy="true">
+        <div className="bid-now__say">
+          <SkeletonLines lines={4} />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <section className="bid-now" aria-labelledby="bid-now-line">
       <div className="bid-now__say">
         <h2 id="bid-now-line" ref={line} tabIndex={-1} className="bid-now__line">
-          {words.line.before}
+          <Whole words={words.line.before} />
           {words.line.marked !== null && (
-            <mark className="bid-now__marked">{words.line.marked}</mark>
+            <mark className="bid-now__marked">
+              <Whole words={words.line.marked} />
+            </mark>
           )}
-          {words.line.after}
+          <Whole words={words.line.after} />
         </h2>
 
         {progress !== null && (
@@ -176,10 +216,11 @@ export function WhatHappensNow({
               ) : (
                 <Button
                   key={button.words}
-                  variant={button.primary ? "primary" : "secondary"}
-                  busy={busy === button.act}
+                  variant={button.text ? "text" : button.primary ? "primary" : "secondary"}
+                  busy={busy.includes(button.act)}
                   busyLabel={BUSY[button.act]}
                   aria-describedby={button.act === "start" ? startSaid : undefined}
+                  aria-expanded={button.act === "change_status" ? choosing : undefined}
                   onClick={() => onAct(button.act)}
                 >
                   {button.words}
@@ -239,7 +280,22 @@ export function WhatHappensNow({
           </p>
         )}
         {words.under !== null && <p className="bid-now__under">{words.under}</p>}
+        {words.unread !== null && (
+          <div className="bid-now__trouble">
+            <Notice variant="warning" status>
+              {words.unread}
+            </Notice>
+            <Button variant="text" onClick={onReadUnread}>
+              {CHECK_AGAIN}
+            </Button>
+          </div>
+        )}
 
+        {words.still !== null && (
+          <div className="bid-now__trouble">
+            <Notice variant="warning">{words.still}</Notice>
+          </div>
+        )}
         {words.cancel !== null && runId !== null && (
           <CancelRunControl
             runId={runId}

@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as apiClient from "../api/client";
@@ -11,12 +11,18 @@ import type {
   GateResponse,
   GateType,
   MeResponse,
+  OperationResponse,
   PermissionAction,
   RolePermissionsResponse,
+  TenderStatus,
 } from "../api/client";
 import { AuthContext } from "../auth/authContextValue";
 import { membership, person } from "../auth/testPeople";
+import { arriving } from "../bid/arrival";
 import { ROUND_GAP_MS } from "../bid/bidReader";
+import { ASHA, MEERA, TENDEROS, entry, label } from "../bid/testHistory";
+import { SIGNED_AT, approvedSignOff, pack } from "../bid/testPack";
+import { report } from "../bid/testSignOff";
 import { DECIDER, bid, complianceGate, outcome, requirementGate, run } from "../home/testBids";
 import { POLL_FIRST_DELAY_MS } from "../hooks/useBoundedPoll";
 import { forgetRoleTable } from "../organisation/roleTableOnce";
@@ -75,6 +81,16 @@ vi.mock("../api/client", async (importOriginal) => {
     listRedteamFindings: vi.fn(),
     decideGate: vi.fn(),
     getGate: vi.fn(),
+    getBidHistory: vi.fn(),
+    getReadiness: vi.fn(),
+    getSubmissionPack: vi.fn(),
+    requestSubmissionPack: vi.fn(),
+    fetchSubmissionPackFile: vi.fn(),
+    presentDocumentFile: vi.fn(),
+    getActiveOperation: vi.fn(),
+    getOperation: vi.fn(),
+    mintOperationEventsTicket: vi.fn(),
+    updateTender: vi.fn(),
   };
 });
 
@@ -88,6 +104,7 @@ const MANAGER: PermissionAction[] = [
   "review_requirements",
   "view_pricing",
   "build_submission_pack",
+  "view_submission_pack",
 ];
 const WRITER: PermissionAction[] = ["upload_client_docs"];
 const APPROVER: PermissionAction[] = [
@@ -185,6 +202,17 @@ const atTheirReview = () =>
     open_gate: complianceGate(undefined, { can_decide: false }),
   });
 
+const signedOff = (overrides: Partial<BidListItemResponse> = {}) =>
+  bid({
+    id: "b1",
+    name: "Port operations platform",
+    documents: THREE_READ,
+    phase: { number: 3, label: "Submission" },
+    run: run({ status: "completed", step: null, completed_at: "2026-12-16T10:50:00Z" }),
+    outcome: outcome("signed_off", { decided_by_name: "Meera Iyer", decided_at: SIGNED_AT }),
+    ...overrides,
+  });
+
 const COST = { accumulated_cost_usd: 25.62, budget_usd: 25, overage_usd: 0.62 };
 const atTheSpendCap = (can_decide: boolean) =>
   bid({
@@ -234,9 +262,21 @@ interface Shown {
   uploads?: Uploads | null;
   // The organisation the shell has selected.
   selected?: string;
+  // What another page put in the address's state as it opened this one.
+  given?: unknown;
 }
 
-function tree({ me = asha("bid_manager", MANAGER), uploads = null, selected = "org-1" }: Shown) {
+// What the address's state is now.
+function StateNow() {
+  return <p data-testid="state">{JSON.stringify(useLocation().state)}</p>;
+}
+
+function tree({
+  me = asha("bid_manager", MANAGER),
+  uploads = null,
+  selected = "org-1",
+  given = null,
+}: Shown) {
   return (
     <AuthContext.Provider
       value={{
@@ -250,7 +290,8 @@ function tree({ me = asha("bid_manager", MANAGER), uploads = null, selected = "o
     >
       <AnnounceContext.Provider value={announce}>
         <UploadsContext.Provider value={uploads}>
-          <MemoryRouter initialEntries={["/tenders/b1"]}>
+          <MemoryRouter initialEntries={[{ pathname: "/tenders/b1", state: given }]}>
+            <StateNow />
             <Routes>
               <Route path="/tenders/:tenderId" element={<Bid />} />
               <Route path="*" element={<main>another page</main>} />
@@ -309,6 +350,12 @@ beforeEach(() => {
   api.listCompliance.mockResolvedValue([]);
   api.listPricingFindings.mockResolvedValue([]);
   api.listRedteamFindings.mockResolvedValue([]);
+  api.getBidHistory.mockResolvedValue({ entries: [], next_cursor: null });
+  api.getReadiness.mockRejectedValue(new ApiError(404, {}));
+  api.getSubmissionPack.mockResolvedValue(null);
+  api.getActiveOperation.mockResolvedValue(null);
+  // No stream for a build: it is followed by asking every three seconds.
+  api.mintOperationEventsTicket.mockRejectedValue(new ApiError(503, {}));
 });
 
 afterEach(() => {
@@ -333,15 +380,6 @@ describe("the Bid page's headings", () => {
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     expect(document.title).toBe("Port operations platform, TenderOS");
   });
-
-  const signedOff = () =>
-    bid({
-      id: "b1",
-      documents: THREE_READ,
-      phase: { number: 3, label: "Submission" },
-      run: run({ status: "completed", step: null, completed_at: "2026-12-17T10:50:00Z" }),
-      outcome: outcome("signed_off", { decided_by_name: "Meera Iyer" }),
-    });
 
   it.each<[string, () => BidListItemResponse, PermissionAction[], string | null]>([
     ["no documents, mine to add", () => bid({ id: "b1" }), MANAGER, "needs its documents"],
@@ -1191,6 +1229,42 @@ describe("the Bid page when a read fails after it has shown", () => {
     expect(largeLine()).toHaveFocus();
   });
 
+  // This panel reads for itself, so it redraws while the page does not.
+  it("moves focus to the large line when Check again goes from Start with this one", async () => {
+    served = { ...atTheirReview(), open_gate: complianceGate() };
+    gates = [gate("compliance_review", "pending", { summary: complianceGate().summary })];
+    api.listCompliance.mockRejectedValueOnce(new ApiError(500, {}));
+    await show();
+    let answer = () => {};
+    api.listCompliance.mockImplementation(
+      () => new Promise((resolve) => (answer = () => resolve([]))),
+    );
+    // At once, while it reads, and still when it has answered.
+    await pressOnKeyboard(".bid-panel");
+    expect(largeLine()).toHaveFocus();
+    await act(async () => answer());
+    await settle();
+    expect(document.querySelector(".bid-panel")).not.toHaveTextContent("could not be read");
+    expect(largeLine()).toHaveFocus();
+  });
+
+  it("keeps the word sign-off whole in the large line, and its text as it was", async () => {
+    served = bid({
+      id: "b1",
+      documents: THREE_READ,
+      phase: { number: 3, label: "Submission" },
+      run: run({ status: "waiting_for_human", step: "awaiting_final_approval" }),
+      open_gate: open(
+        "final_readiness",
+        { ready: false, blocker_count: 2, counts: null },
+        { can_decide: true },
+      ),
+    });
+    await show({ me: asha("approver", APPROVER) });
+    expect(largeLine().textContent).toBe("Asha, the sign-off needs you.");
+    expect(largeLine().querySelector("mark .bid-now__whole")).toHaveTextContent(/^sign-off$/);
+  });
+
   it("leaves focus where the person has moved it", async () => {
     served = atTheirReview();
     api.listGates.mockRejectedValueOnce(new ApiError(500, {}));
@@ -1297,62 +1371,808 @@ describe("the start-to-finish line on the page", () => {
   });
 });
 
+describe("opened by another page", () => {
+  it("puts focus on the large line and says the one thing it was given, once", async () => {
+    await show({ given: arriving("Saved.") });
+    expect(largeLine()).toHaveFocus();
+    expect(announce.mock.calls).toEqual([["Saved."]]);
+    // Taken: a reload is an ordinary visit.
+    expect(screen.getByTestId("state")).toHaveTextContent("null");
+    await wait(60_000);
+    expect(announce).toHaveBeenCalledTimes(1);
+  });
+
+  it("says the large line when it was given nothing to say", async () => {
+    await show({ given: arriving(null) });
+    expect(largeLine()).toHaveFocus();
+    expect(announce.mock.calls).toEqual([["Ready when you are, Asha."]]);
+  });
+
+  it("does neither on a plain visit, or for a state that is not its own", async () => {
+    await show({ given: { from: "/bids" } });
+    expect(document.body).toHaveFocus();
+    expect(announce).not.toHaveBeenCalled();
+    expect(screen.getByTestId("state")).toHaveTextContent("/bids");
+  });
+});
+
+// Its words are bidWords.test.ts's, and what counts as known signOffNow's. Here:
+// every place on the page says the same, and says it from the newest report.
+describe("an open sign-off", () => {
+  const CHANGED = /The bid has changed since TenderOS last worked out what blocks the sign-off\./;
+  const NOTICE = "Saved. The final check has to run again before the sign-off.";
+  // The review itself said that nothing blocked it, when it opened.
+  const atTheSignOff = (state_version = 1, overrides: object = {}) =>
+    bid({
+      id: "b1",
+      name: "Port operations platform",
+      state_version,
+      documents: THREE_READ,
+      phase: { number: 3, label: "Submission" },
+      run: run({ status: "waiting_for_human", step: "awaiting_final_approval" }),
+      open_gate: open(
+        "final_readiness",
+        { ready: true, blocker_count: 0, counts: null },
+        { can_decide: true, ...overrides },
+      ),
+    });
+  const about = (tender_state_version: number, blocked = 0) =>
+    report(blocked, { tender_state_version });
+  const me = asha("approver", APPROVER);
+  const panel = () => document.querySelector(".bid-panel") as HTMLElement;
+  const step = () => document.querySelector('.bid-trail [aria-current="step"]') as HTMLElement;
+
+  beforeEach(() => {
+    served = atTheSignOff();
+    gates = [
+      gate("final_readiness", "pending", {
+        gate_id: "gate-1",
+        summary: { ready: true, blockers: [], counts: null, degraded_stages: [] },
+      }),
+    ];
+    api.getReadiness.mockResolvedValue(about(1));
+  });
+
+  it("says what blocks it from the report, in every place at once", async () => {
+    api.getReadiness.mockResolvedValue(about(1, 2));
+    await show({ me });
+    expect(largeLine()).toHaveTextContent("Asha, the sign-off needs you.");
+    expect(now()).toHaveTextContent("Two things block the sign-off.");
+    expect(panel()).toHaveTextContent("REQ-001 has no answer yet.");
+    expect(panel()).toHaveTextContent("And one more on the sign-off page");
+    expect(step()).toHaveTextContent("2 blockers. Waiting for you.");
+  });
+
+  it("claims nothing in any place once the bid has changed since the report", async () => {
+    served = atTheSignOff(2);
+    await show({ me });
+    expect(largeLine()).toHaveTextContent("Asha, the sign-off needs you.");
+    expect(now()).toHaveTextContent(CHANGED);
+    expect(screen.getByRole("link", { name: "Open the sign-off" })).toBeInTheDocument();
+    expect(within(now()).getByRole("link", { name: "See the final check" })).toBeInTheDocument();
+    expect(panel()).toHaveTextContent("Not known since the bid changed");
+    expect(step()).toHaveTextContent("The bid has changed. Waiting for you.");
+    expect(document.body).not.toHaveTextContent(/Nothing blocks|ready to sign off/);
+  });
+
+  it("says the same to a person who cannot decide it, after whose move it is", async () => {
+    served = atTheSignOff(2, { can_decide: false });
+    await show({ me: asha("talent_reviewer", TALENT) });
+    expect(largeLine()).toHaveTextContent("Meera Iyer has the next move.");
+    expect(now()).toHaveTextContent(/Waiting since 10:12 IST today\. The bid has changed since/);
+  });
+
+  it("shows loading lines until the report is read, and no large line that changes", async () => {
+    let answer: (one: ReturnType<typeof report>) => void = () => {};
+    api.getReadiness.mockImplementation(() => new Promise((give) => (answer = give)));
+    await show({ me });
+    expect(largeLine()).toBeNull();
+    expect(document.body).not.toHaveTextContent(/blocks the sign-off/);
+    await act(async () => answer(about(1)));
+    await settle();
+    expect(largeLine()).toHaveTextContent("Asha, the bid is ready to sign off.");
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it("keeps the whole page while a changed bid's report is read, then moves on at once", async () => {
+    await show({ me });
+    expect(now()).toHaveTextContent("Nothing blocks the sign-off.");
+    let answer: (one: ReturnType<typeof report>) => void = () => {};
+    api.getReadiness.mockImplementation(() => new Promise((give) => (answer = give)));
+    served = atTheSignOff(2);
+    await wait(10_000);
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await settle();
+    expect(now()).toHaveTextContent("Nothing blocks the sign-off.");
+    await act(async () => answer(about(1)));
+    await settle();
+    expect(now()).toHaveTextContent(CHANGED);
+  });
+
+  it("reads the bid again when the report is about a newer one", async () => {
+    api.getTender.mockResolvedValueOnce(atTheSignOff(1));
+    served = atTheSignOff(2);
+    api.getReadiness.mockResolvedValue(about(2, 1));
+    await show({ me });
+    expect(largeLine()).toBeNull();
+    await wait(ROUND_GAP_MS);
+    expect(now()).toHaveTextContent("One thing blocks the sign-off.");
+  });
+
+  it("says when it opened, and offers to read it, when the report cannot be read", async () => {
+    api.getReadiness.mockRejectedValueOnce(new ApiError(500, {}));
+    await show({ me });
+    expect(now()).toHaveTextContent("When it opened, nothing blocked the sign-off.");
+    expect(panel()).toHaveTextContent("Nothing when it opened");
+    const unread = screen.getByText("What blocks the sign-off now could not be read.");
+    expect(unread).toBeInTheDocument();
+    const again = within(now()).getByRole("button", { name: "Check again" });
+    again.focus();
+    await press(again);
+    expect(unread).not.toBeInTheDocument();
+    expect(now()).toHaveTextContent("Nothing blocks the sign-off.");
+    expect(largeLine()).toHaveFocus();
+  });
+
+  it("keeps the page when a later read fails, and says it may be out of date", async () => {
+    await show({ me });
+    api.getReadiness.mockRejectedValueOnce(new ApiError(500, {}));
+    await wait(10_000);
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await settle();
+    expect(now()).toHaveTextContent("Nothing blocks the sign-off.");
+    expect(now()).toHaveTextContent("This may be out of date.");
+  });
+
+  it("is read when the page opens and on coming back, and never in the page's rounds", async () => {
+    await show({ me });
+    await act(async () => stream().onopen?.());
+    await settle();
+    await act(async () => stream().onmessage?.(new MessageEvent("message", { data: "{}" })));
+    await wait(60_000);
+    expect(api.getTender.mock.calls.length).toBeGreaterThan(1);
+    expect(api.getReadiness).toHaveBeenCalledTimes(1);
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await settle();
+    expect(api.getReadiness).toHaveBeenCalledTimes(2);
+  });
+
+  it("is read by every Check again, also one that is there for another read", async () => {
+    await show({ me });
+    api.getTender.mockRejectedValueOnce(new ApiError(500, {}));
+    await act(async () => stream().onopen?.());
+    await settle();
+    expect(api.getReadiness).toHaveBeenCalledTimes(1);
+    api.getReadiness.mockResolvedValue(about(1, 1));
+    const notice = document.querySelector(".bid-notice") as HTMLElement;
+    await press(within(notice).getByRole("button", { name: "Check again" }));
+    expect(api.getReadiness).toHaveBeenCalledTimes(2);
+    expect(now()).toHaveTextContent("One thing blocks the sign-off.");
+  });
+
+  it("is never read at another review", async () => {
+    served = atTheirReview();
+    await show();
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await settle();
+    expect(api.getReadiness).not.toHaveBeenCalled();
+  });
+
+  it("keeps what a save did to the check on the page, said once, until it is known", async () => {
+    served = atTheSignOff(2);
+    await show({ me, given: arriving(NOTICE, true) });
+    expect(screen.getByText(NOTICE).closest("[role]")).toBeNull();
+    const link = screen.getByRole("link", { name: "Open the final check" });
+    expect(link).toHaveAttribute("href", "/tenders/b1/redteam");
+    expect(announce.mock.calls).toEqual([[NOTICE]]);
+    expect(largeLine()).toHaveFocus();
+    // Taken from the address: a reload is an ordinary visit.
+    expect(screen.getByTestId("state")).toHaveTextContent("null");
+
+    // A new report counts the change: the notice is over.
+    api.getReadiness.mockResolvedValue(about(2));
+    await wait(10_000);
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await settle();
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    expect(now()).toHaveTextContent("Nothing blocks the sign-off.");
+  });
+
+  it("shows no notice for a save that did nothing to the check", async () => {
+    await show({ me, given: arriving("Saved.") });
+    expect(announce.mock.calls).toEqual([["Saved."]]);
+    expect(screen.queryByText("Saved.")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open the final check" })).toBeNull();
+  });
+
+  it("asks nine requests of the api on opening", async () => {
+    await show({ me });
+    await act(async () => stream().onopen?.());
+    await settle();
+    await wait(60_000);
+    // The bid twice (again once the stream is open), its documents, its
+    // history, its reviews, a ticket, the stream, the background checks and
+    // the report. The role table is read once a session.
+    expect({
+      bid: api.getTender.mock.calls.length,
+      rest: [
+        api.listDocuments,
+        api.getBidHistory,
+        api.listGates,
+        api.mintWorkflowEventsTicket,
+        api.getReadiness,
+      ].map((one) => one.mock.calls.length),
+      streams: FakeEventSource.instances.length,
+    }).toEqual({ bid: 2, rest: [1, 1, 1, 1, 1], streams: 1 });
+  });
+});
+
+describe("Edit details, at the top", () => {
+  it("is there for a person who may edit a bid, and for nobody else", async () => {
+    await show();
+    expect(screen.getByRole("link", { name: "Edit details" })).toHaveAttribute(
+      "href",
+      "/tenders/b1/edit",
+    );
+    cleanup();
+    await show({ me: asha("proposal_writer", WRITER) });
+    expect(screen.queryByRole("link", { name: "Edit details" })).toBeNull();
+  });
+});
+
+describe("the pack, on a bid that is signed off", () => {
+  const LINE = "It is signed off, Asha. Now send it in.";
+  const build = (status: "running" | "succeeded" | "failed", error_message: string | null = null) =>
+    ({ operation_id: "op-1", tender_id: "b1", status, error_message }) as OperationResponse;
+  // The next answer to a build that is being followed.
+  const nextAnswer = async () => {
+    await wait(3_000);
+    await settle();
+  };
+
+  beforeEach(() => {
+    served = signedOff();
+    gates = [approvedSignOff()];
+    api.requestSubmissionPack.mockResolvedValue(build("running"));
+    api.getOperation.mockResolvedValue(build("running"));
+  });
+
+  it("is made here, stays said once, and keeps focus on the page all the way", async () => {
+    await show();
+    expect(largeLine()).toHaveTextContent(LINE);
+    const make = button("Make the pack");
+    make.focus();
+    await press(make);
+    // The same element, at work: focus has not moved.
+    expect(make).toHaveFocus();
+    expect(make).toHaveTextContent("Making the pack");
+    expect(now()).toHaveTextContent("You can leave this page.");
+    expect(announce).not.toHaveBeenCalled();
+
+    api.getOperation.mockResolvedValue(build("succeeded"));
+    api.getSubmissionPack.mockResolvedValue(pack());
+    await nextAnswer();
+    expect(largeLine()).toHaveTextContent(LINE);
+    expect(button("Download the pack")).toBeEnabled();
+    expect(now()).toHaveTextContent(/The pack is ready\. Asha Rao made it at 11:42 (IST )?today\./);
+    expect(largeLine()).toHaveFocus();
+    expect(announce.mock.calls).toEqual([["The pack is ready."]]);
+    // The build is a row of the history.
+    expect(api.getBidHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it("says the new large line, and only that, when the pack changes it", async () => {
+    await show();
+    await press(button("Make the pack"));
+    api.getOperation.mockResolvedValue(build("succeeded"));
+    api.getSubmissionPack.mockResolvedValue(
+      pack({ state: "changed_since_sign_off", changed_files: ["proposal.docx", "team.xlsx"] }),
+    );
+    await nextAnswer();
+    const line = "Asha, read these two again before you send it in.";
+    expect(largeLine()).toHaveTextContent(line);
+    expect(announce.mock.calls).toEqual([[line]]);
+
+    const panel = document.querySelector(".bid-panel") as HTMLElement;
+    expect(within(panel).getByRole("heading")).toHaveTextContent("Against what was signed off");
+    const changed = [...panel.querySelectorAll(".bid-panel__row--changed")];
+    expect(changed.map((row) => row.textContent)).toEqual([
+      "ProposalChanged since",
+      "TeamChanged since",
+    ]);
+  });
+
+  it("says why it was not made, and the button is there to try again", async () => {
+    await show();
+    await press(button("Make the pack"));
+    api.getOperation.mockResolvedValue(build("failed", "The storage could not be reached."));
+    await nextAnswer();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The pack was not made. The storage could not be reached.",
+    );
+    expect(button("Make the pack")).toBeEnabled();
+    // The alert says it: nothing else does.
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it("shows loading lines and no large line until the pack is read, and says nothing then", async () => {
+    let answer: (one: null) => void = () => {};
+    api.getSubmissionPack.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await show({ given: arriving("Saved.") });
+    expect(largeLine()).toBeNull();
+    expect(now()).toHaveAttribute("aria-busy", "true");
+    expect(announce).not.toHaveBeenCalled();
+    await act(async () => answer(null));
+    await settle();
+    expect(largeLine()).toHaveTextContent(LINE);
+    // What the page was opened with waits for the line too.
+    expect(largeLine()).toHaveFocus();
+    expect(announce.mock.calls).toEqual([["Saved."]]);
+  });
+
+  it("keeps the review until the pack is read as the bid is signed off, then finds focus a place", async () => {
+    // The sign-off happens while the page is open, on another screen.
+    served = atTheirReview();
+    api.getTender.mockImplementation(async () => served);
+    await show();
+    await act(async () => stream().onopen?.());
+    const see = screen.getByRole("link", { name: "See the answers" });
+    see.focus();
+    let answer: (one: null) => void = () => {};
+    api.getSubmissionPack.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    served = signedOff();
+    await act(async () => stream().onmessage?.(new MessageEvent("message")));
+    await wait(ROUND_GAP_MS);
+    // The page is never emptied: what it showed stays, whole, until then.
+    expect(api.getSubmissionPack).toHaveBeenCalledTimes(1);
+    expect(see).toHaveFocus();
+    expect(largeLine()).not.toHaveTextContent(LINE);
+    expect(announce).not.toHaveBeenCalled();
+    await act(async () => answer(null));
+    await settle();
+    expect(see).not.toBeInTheDocument();
+    expect(largeLine()).toHaveFocus();
+    expect(announce.mock.calls).toEqual([[LINE]]);
+  });
+
+  it("keeps what it shows when the pack cannot be read again, and says so", async () => {
+    api.getSubmissionPack.mockResolvedValueOnce(pack());
+    await show();
+    api.getSubmissionPack.mockRejectedValueOnce(new ApiError(500, {}));
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await settle();
+    expect(button("Download the pack")).toBeEnabled();
+    expect(now()).toHaveTextContent("The pack may have changed.");
+    api.getSubmissionPack.mockResolvedValue(pack());
+    const again = within(now()).getByRole("button", { name: "Check again" });
+    again.focus();
+    await press(again);
+    expect(now()).not.toHaveTextContent("The pack may have changed.");
+    expect(largeLine()).toHaveFocus();
+  });
+
+  it("is never asked for by a role that may not see it", async () => {
+    await show({ me: asha("proposal_writer", WRITER) });
+    expect(largeLine()).toHaveTextContent("This bid is signed off.");
+    expect(api.getSubmissionPack).not.toHaveBeenCalled();
+    expect(api.getActiveOperation).not.toHaveBeenCalled();
+  });
+
+  it("is not asked for on a bid that is not signed off", async () => {
+    served = working();
+    await show();
+    expect(api.getSubmissionPack).not.toHaveBeenCalled();
+    expect(api.getActiveOperation).not.toHaveBeenCalled();
+  });
+});
+
+// How a bid ends, from the page itself. closeBid.test.ts has every failure and
+// closedWords.test.ts every sentence; here they are on the page, with focus,
+// what is said aloud, and what is shown while the reads are out. The made-up
+// api keeps the status it is given, and writes the history's row for it.
+describe("marking the bid", () => {
+  const KEY = {
+    submitted: "bid_marked_submitted",
+    won: "bid_marked_won",
+    lost: "bid_marked_lost",
+    withdrawn: "bid_marked_withdrawn",
+    created: "bid_reopened",
+  } as const;
+  let rows: ReturnType<typeof entry>[];
+  const mark = (status: TenderStatus, by = ASHA) => {
+    served = { ...served, status, state_version: served.state_version + 1 };
+    rows = [entry({ [KEY[status]]: 1 }, { at: new Date().toISOString(), actor: by }), ...rows];
+  };
+
+  beforeEach(() => {
+    rows = [];
+    served = signedOff({ submission_due_at: "2026-12-20T15:00:00+05:30", due_time_set: true });
+    gates = [approvedSignOff()];
+    api.getBidHistory.mockImplementation(async () => ({ entries: rows, next_cursor: null }));
+    api.updateTender.mockImplementation(async (_id, body) => {
+      mark(body.status!);
+      return served;
+    });
+  });
+
+  const shownAs = (status: TenderStatus, by = ASHA) => {
+    mark(status, by);
+    return show();
+  };
+  const choices = () => screen.queryByRole("group", { name: "What should it say instead?" });
+  const CHANGE = "Marked by mistake? Change it";
+
+  it("marks it submitted with one press, moves focus to the new line and says it once", async () => {
+    await show();
+    const sent = button("Mark as submitted");
+    sent.focus();
+    await press(sent);
+    expect(api.updateTender.mock.calls).toEqual([["b1", { status: "submitted" }]]);
+    expect(largeLine()).toHaveTextContent("This bid is in, Asha.");
+    expect(largeLine()).toHaveFocus();
+    expect(now()).toHaveTextContent(
+      /You marked it submitted at 12:00 (IST )?today, two days before the deadline\./,
+    );
+    expect(announce.mock.calls).toEqual([["This bid is in, Asha."]]);
+    // A signed-off bid's run has ended: nothing to cancel.
+    expect(api.cancelWorkflowRun).not.toHaveBeenCalled();
+  });
+
+  it("asks six requests of the api for it", async () => {
+    await show();
+    const all = () =>
+      [
+        api.getTender,
+        api.listDocuments,
+        api.listGates,
+        api.getBidHistory,
+        api.updateTender,
+        api.getSubmissionPack,
+        api.getActiveOperation,
+      ].reduce((sum, one) => sum + one.mock.calls.length, 0);
+    const before = all();
+    await press(button("Mark as submitted"));
+    await wait(60_000);
+    expect(all() - before).toBe(6);
+  });
+
+  it("keeps the whole page, with its button at work, until the new history is in", async () => {
+    await show();
+    let answer = () => {};
+    api.getBidHistory.mockImplementation(
+      () =>
+        new Promise((resolve) => (answer = () => resolve({ entries: rows, next_cursor: null }))),
+    );
+    const sent = button("Mark as submitted");
+    sent.focus();
+    await press(sent);
+    expect(served.status).toBe("submitted");
+    expect(largeLine()).toHaveTextContent("It is signed off, Asha. Now send it in.");
+    expect(sent).toHaveTextContent("Marking it submitted");
+    expect(sent).toHaveFocus();
+    // A second press sends nothing.
+    await press(sent);
+    expect(api.updateTender).toHaveBeenCalledTimes(1);
+    await act(async () => answer());
+    await settle();
+    expect(largeLine()).toHaveTextContent("This bid is in, Asha.");
+    expect(largeLine()).toHaveFocus();
+    expect(announce.mock.calls).toEqual([["This bid is in, Asha."]]);
+  });
+
+  it("goes from submitted to won, with the win in the band and the pack to download", async () => {
+    api.getSubmissionPack.mockResolvedValue(pack());
+    await shownAs("submitted");
+    expect(api.getSubmissionPack).not.toHaveBeenCalled();
+    await press(button("We won"));
+    expect(largeLine()).toHaveTextContent("Your team won this one.");
+    expect(largeLine().querySelector("mark")).toHaveTextContent("won this one");
+    expect(button("Download the pack")).toBeEnabled();
+    expect(api.getSubmissionPack).toHaveBeenCalledTimes(1);
+    expect(announce.mock.calls).toEqual([["Your team won this one."]]);
+  });
+
+  it("goes from submitted to lost, and opens it again", async () => {
+    await shownAs("submitted");
+    await press(button("We lost"));
+    expect(largeLine()).toHaveTextContent("Not this time, Asha.");
+    expect(document.querySelector("mark")).toBeNull();
+    cleanup();
+
+    served = signedOff({ status: "submitted" });
+    await show();
+    await press(button("Marked by mistake? Reopen it"));
+    expect(api.updateTender).toHaveBeenLastCalledWith("b1", { status: "created" });
+    expect(largeLine()).toHaveTextContent("It is signed off, Asha. Now send it in.");
+    expect(largeLine()).toHaveFocus();
+  });
+
+  it("opens the choices in place, and Escape and Leave it give focus back", async () => {
+    await shownAs("won");
+    const change = button(CHANGE);
+    expect(change).toHaveAttribute("aria-expanded", "false");
+    for (const leave of [
+      () => fireEvent.keyDown(document.activeElement!, { key: "Escape" }),
+      () => {
+        // Pressed with focus on it, as a person presses it.
+        button("Leave it").focus();
+        fireEvent.click(button("Leave it"));
+      },
+    ]) {
+      change.focus();
+      await press(change);
+      expect(change).toHaveAttribute("aria-expanded", "true");
+      expect(screen.getByRole("heading", { name: "What should it say instead?" })).toHaveFocus();
+      expect(
+        within(choices()!)
+          .getAllByRole("button")
+          .map((one) => one.textContent),
+      ).toEqual(["Leave it", "Submitted, no answer yet", "Lost", "Open the bid again"]);
+      await act(async () => leave());
+      expect(choices()).toBeNull();
+      expect(change).toHaveFocus();
+    }
+    expect(api.updateTender).not.toHaveBeenCalled();
+  });
+
+  it("makes a choice with one press, closes the choices and goes to the new line", async () => {
+    await shownAs("won");
+    await press(button(CHANGE));
+    const lost = within(choices()!).getByRole("button", { name: "Lost" });
+    lost.focus();
+    await press(lost);
+    expect(api.updateTender.mock.calls).toEqual([["b1", { status: "lost" }]]);
+    expect(choices()).toBeNull();
+    // The button that opened them is still here, and focus is not on it.
+    expect(button(CHANGE)).toHaveAttribute("aria-expanded", "false");
+    expect(largeLine()).toHaveTextContent("Not this time, Asha.");
+    expect(largeLine()).toHaveFocus();
+    expect(announce.mock.calls).toEqual([["Not this time, Asha."]]);
+  });
+
+  it("overwrites nothing that somebody else marked, and says so in one breath", async () => {
+    await show();
+    mark("withdrawn", MEERA);
+    const sent = button("Mark as submitted");
+    sent.focus();
+    await press(sent);
+    expect(api.updateTender).not.toHaveBeenCalled();
+    expect(screen.getByText("This bid was changed while you were here.")).toBeVisible();
+    expect(largeLine()).toHaveTextContent("This bid was withdrawn.");
+    expect(now()).toHaveTextContent("Meera Iyer withdrew it");
+    expect(largeLine()).toHaveFocus();
+    expect(announce.mock.calls).toEqual([
+      ["This bid was changed while you were here. This bid was withdrawn."],
+    ]);
+  });
+
+  it("says why it was not marked, and the button is there to try again", async () => {
+    await show();
+    api.updateTender.mockRejectedValueOnce(new ApiError(500, {}));
+    const sent = button("Mark as submitted");
+    sent.focus();
+    await press(sent);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "TenderOS could not do this just now, so the bid is not marked submitted. Try again.",
+    );
+    expect(sent).toHaveFocus();
+    expect(announce).not.toHaveBeenCalled();
+    await press(sent);
+    expect(largeLine()).toHaveTextContent("This bid is in, Asha.");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("opens a closed bid with loading lines until its history is read, and says nothing", async () => {
+    mark("withdrawn");
+    let answer = () => {};
+    api.getBidHistory.mockImplementation(
+      () =>
+        new Promise((resolve) => (answer = () => resolve({ entries: rows, next_cursor: null }))),
+    );
+    await show();
+    expect(largeLine()).toBeNull();
+    expect(now()).toHaveAttribute("aria-busy", "true");
+    await act(async () => answer());
+    await settle();
+    expect(largeLine()).toHaveTextContent("You stepped back from this one, Asha.");
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it("says less, and still opens, when the history cannot be read", async () => {
+    mark("withdrawn");
+    api.getBidHistory.mockRejectedValue(new ApiError(500, {}));
+    await show();
+    expect(largeLine()).toHaveTextContent("This bid was withdrawn.");
+    expect(now()).toHaveTextContent("Everything on it is still here.");
+    expect(button("Open the bid again")).toBeEnabled();
+  });
+
+  it("reads a won bid's pack only for a role that may see it", async () => {
+    api.getSubmissionPack.mockResolvedValue(pack());
+    mark("won");
+    await show({ me: asha("proposal_writer", WRITER) });
+    expect(api.getSubmissionPack).not.toHaveBeenCalled();
+    expect(largeLine().querySelector("mark")).toHaveTextContent("won this one");
+    noButton("Download the pack");
+    noButton(CHANGE);
+    expect(screen.getByRole("link", { name: "Read the proposal" })).toBeVisible();
+    cleanup();
+    await show();
+    expect(api.getSubmissionPack).toHaveBeenCalledTimes(1);
+    expect(button("Download the pack")).toBeEnabled();
+  });
+
+  it("shows a run that is still going on a closed bid, and cancels it there", async () => {
+    served = working();
+    mark("withdrawn");
+    await show();
+    expect(now()).toHaveTextContent("Its run is still going.");
+    api.cancelWorkflowRun.mockImplementation(async () => {
+      served = { ...served, run: { ...served.run!, status: "cancelled" } };
+      return {} as never;
+    });
+    await press(button("Cancel this run"));
+    await press(button("Cancel the run"));
+    expect(api.cancelWorkflowRun).toHaveBeenCalledTimes(1);
+    expect(now()).not.toHaveTextContent("Its run is still going.");
+    noButton("Cancel this run");
+    expect(largeLine()).toHaveTextContent("You stepped back from this one, Asha.");
+    expect(largeLine()).toHaveFocus();
+  });
+
+  it("says 'Not done' of the steps a closed bid never reached", async () => {
+    served = cancelled();
+    gates = [];
+    mark("withdrawn");
+    await show();
+    const steps = document.querySelectorAll(".bid-trail__step .visually-hidden");
+    const said = [...steps].map((step) => step.textContent);
+    expect(said).toHaveLength(8);
+    expect(said).not.toContain("Later: ");
+    expect(said.at(-1)).toBe("Not done: ");
+  });
+});
+
+describe("who did what", () => {
+  const column = () => screen.getByRole("region", { name: "Who did what" });
+  const answer = (...entries: ReturnType<typeof entry>[]) => ({ entries, next_cursor: null });
+
+  it("shows the newest four, and the way to the rest", async () => {
+    const at = "2026-12-18T04:42:00Z";
+    api.getBidHistory.mockResolvedValue(
+      answer(
+        entry({ submission_pack_built: 1 }, { actor: TENDEROS, at }),
+        entry(
+          { review_decided: 1 },
+          {
+            actor: MEERA,
+            at: "2026-12-17T10:50:00Z",
+            labels: {
+              review_decided: [
+                label({ kind: "approval_gate", name: "final_readiness", detail: "approved" }),
+              ],
+            },
+          },
+        ),
+        entry({ run_stopped_worker_lost: 1 }, { actor: TENDEROS, at: "2026-12-16T04:42:00Z" }),
+        entry({ run_started: 1 }, { at: "2026-12-16T04:32:00Z" }),
+        entry({ bid_created: 1 }, { at: "2026-12-15T04:32:00Z" }),
+      ),
+    );
+    await show();
+    const said = within(column())
+      .getAllByRole("listitem")
+      .map((one) => one.querySelector(".who-did-what__said")!.textContent);
+    expect(said).toEqual([
+      "TenderOS built the pack.Today, 10:12 IST",
+      "Meera Iyer signed the bid off.17 Dec, 16:20 IST",
+      "The run stopped. The machine running it was lost.16 Dec, 10:12 IST",
+      "You started a run.16 Dec, 10:02 IST",
+    ]);
+    expect(within(column()).getByRole("link", { name: "Full history" })).toHaveAttribute(
+      "href",
+      "/tenders/b1/history",
+    );
+  });
+
+  it("is not read in a round that changes nothing it shows, and is when a review opens", async () => {
+    served = working(12);
+    await show();
+    await act(async () => stream().onopen?.());
+    served = working(13);
+    await wait(60_000);
+    expect(api.getTender.mock.calls.length).toBeGreaterThan(2);
+    expect(api.getBidHistory).toHaveBeenCalledTimes(1);
+
+    served = atTheirReview();
+    await act(async () => stream().onmessage?.(new MessageEvent("message")));
+    await wait(ROUND_GAP_MS);
+    expect(api.getBidHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps what it shows when it cannot be read again, and says so", async () => {
+    served = working();
+    api.getBidHistory.mockResolvedValueOnce(answer(entry({ run_started: 1 })));
+    await show();
+    await act(async () => stream().onopen?.());
+    api.getBidHistory.mockRejectedValueOnce(new ApiError(500, {}));
+    served = atTheirReview();
+    await act(async () => stream().onmessage?.(new MessageEvent("message")));
+    await wait(ROUND_GAP_MS);
+    expect(column()).toHaveTextContent("You started a run.");
+    expect(within(column()).getByRole("status")).toHaveTextContent(
+      "This may be out of date. It could not be read again just now.",
+    );
+    const again = within(column()).getByRole("button", { name: "Check again" });
+    again.focus();
+    await press(again);
+    expect(within(column()).queryByRole("status")).toBeNull();
+    expect(largeLine()).toHaveFocus();
+  });
+});
+
 describe("what the Bid page asks the api for on opening", () => {
   const counts = () => ({
     bid: api.getTender.mock.calls.length,
     documents: api.listDocuments.mock.calls.length,
+    history: api.getBidHistory.mock.calls.length,
     reviews: api.listGates.mock.calls.length,
     tasks: api.listWorkflowTasks.mock.calls.length,
     tickets: api.mintWorkflowEventsTicket.mock.calls.length,
     streams: FakeEventSource.instances.length,
     checks: api.listReanalysisClaims.mock.calls.length,
+    packs: api.getSubmissionPack.mock.calls.length + api.getActiveOperation.mock.calls.length,
+    reports: api.getReadiness.mock.calls.length,
     roles: api.listRolePermissions.mock.calls.length,
   });
 
-  it("two reads with no run", async () => {
+  it("three reads with no run", async () => {
     await show();
     await wait(60_000);
     expect(counts()).toEqual({
       bid: 1,
       documents: 1,
+      history: 1,
       reviews: 0,
       tasks: 0,
       tickets: 0,
       streams: 0,
       checks: 0,
+      packs: 0,
+      reports: 0,
       roles: 1,
     });
   });
 
-  it("three for a bid that is signed off, with no stream and no background check", async () => {
-    served = bid({
-      id: "b1",
-      documents: THREE_READ,
-      phase: { number: 3, label: "Submission" },
-      run: run({ status: "completed", step: null, completed_at: "2026-12-17T10:50:00Z" }),
-      outcome: outcome("signed_off", { decided_by_name: "Meera Iyer" }),
-    });
-    gates = [
-      gate("compliance_review", "approved", { summary: complianceGate().summary }),
-      gate("final_readiness", "approved", {
-        summary: { ready: true, blockers: [], counts: null, degraded_stages: [] },
-        decided_by_name: "Meera Iyer",
-        decided_by_role: "approver",
-      }),
-    ];
-    await show();
-    await wait(60_000);
-    expect(counts()).toEqual({
-      bid: 1,
-      documents: 1,
-      reviews: 1,
-      tasks: 0,
-      tickets: 0,
-      streams: 0,
-      checks: 0,
-      roles: 1,
-    });
-  });
+  // The person who sends it in: the pack too, and whether one is being made.
+  it.each([
+    ["six", "bid_manager", MANAGER, 2],
+    ["four", "proposal_writer", WRITER, 0],
+  ] as const)(
+    "%s for a bid that is signed off, for a %s, with no stream and no background check",
+    async (_count, role, actions, packs) => {
+      served = signedOff();
+      gates = [
+        gate("compliance_review", "approved", { summary: complianceGate().summary }),
+        approvedSignOff(),
+      ];
+      await show({ me: asha(role, [...actions]) });
+      await wait(60_000);
+      expect(counts()).toEqual({
+        bid: 1,
+        documents: 1,
+        history: 1,
+        reviews: 1,
+        tasks: 0,
+        tickets: 0,
+        streams: 0,
+        checks: 0,
+        packs,
+        reports: 0,
+        roles: 1,
+      });
+    },
+  );
 
   it("seven at a review that is someone else's, once compliance has been checked", async () => {
     served = atTheirReview();
@@ -1366,16 +2186,19 @@ describe("what the Bid page asks the api for on opening", () => {
     await act(async () => stream().onopen?.());
     await settle();
     await wait(60_000);
-    // The bid, its documents, its reviews, a ticket, the stream, the bid
-    // again once the stream is open, and the background checks.
+    // The bid, its documents, its history, its reviews, a ticket, the stream,
+    // the bid again once the stream is open, and the background checks.
     expect(counts()).toEqual({
       bid: 2,
       documents: 1,
+      history: 1,
       reviews: 1,
       tasks: 0,
       tickets: 1,
       streams: 1,
       checks: 1,
+      packs: 0,
+      reports: 0,
       roles: 1,
     });
     expect(api.listReanalysisClaims).toHaveBeenCalledWith("b1", undefined, 5);
@@ -1420,11 +2243,14 @@ describe("what the Bid page asks the api for on opening", () => {
     expect(counts()).toEqual({
       bid: 2,
       documents: 1,
+      history: 1,
       reviews: 1,
       tasks: 0,
       tickets: 1,
       streams: 1,
       checks: 1,
+      packs: 0,
+      reports: 0,
       roles: 1,
     });
     expect(api.listRequirements).toHaveBeenCalledTimes(1);

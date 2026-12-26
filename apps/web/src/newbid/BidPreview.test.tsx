@@ -3,11 +3,12 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { BidListItemResponse } from "../api/client";
+import { EMPTY_FORM, readForm } from "../bidform/bidForm";
 import { BidRow } from "../home/BidRow";
 import { bidState } from "../home/bidState";
 import { bid, can } from "../home/testBids";
 import { BidPreview } from "./BidPreview";
-import { EMPTY_FORM, draftBid, readForm } from "./draftBid";
+import { draftBid } from "./draftBid";
 
 // The preview is Home's row: for the same bid, what the box holds is what the
 // row's link holds, element for element. A change to the row that did not

@@ -18,6 +18,10 @@ interface ConfirmProps {
   question: string;
   // What happens on yes. It is the group's description.
   children: ReactNode;
+  // Asked again, because what it said is not so any more: why, over the
+  // question. The caller gives the question a new key, so that focus goes to
+  // the safe button again, and reads this out.
+  why?: string;
   // "alarm" for something that takes away or ends; its button is filled red.
   tone?: "alarm" | "neutral";
   confirmLabel: string;
@@ -34,6 +38,7 @@ interface ConfirmProps {
 export function Confirm({
   question,
   children,
+  why,
   tone = "alarm",
   confirmLabel,
   busyLabel,
@@ -73,6 +78,7 @@ export function Confirm({
       aria-describedby={`${id}-consequence`}
       onKeyDown={handleKeyDown}
     >
+      {why !== undefined && <p className="confirm__words">{why}</p>}
       <p className="confirm__words">
         <b id={`${id}-question`}>{question}</b> <span id={`${id}-consequence`}>{children}</span>
       </p>

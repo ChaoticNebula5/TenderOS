@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react";
 import { Link } from "react-router-dom";
 import type { BidOpenGate, GateResponse, GateType, SourceCitation } from "../api/client";
 import { Button } from "../components/ui/Button";
@@ -6,7 +7,9 @@ import { Pill } from "../components/ui/Pill";
 import { SkeletonLines } from "../components/ui/SkeletonLines";
 import { useOpenDocument } from "../documents/useOpenDocument";
 import { CHECK_AGAIN, PART_FAILED } from "./bidWords";
+import type { SignOffNow } from "./signOffNow";
 import { useStartWithThisOne } from "./useStartWithThisOne";
+import { Whole } from "./Whole";
 
 // The panel beside a review that is this person's: the one item to look at
 // first, with the tender's own sentence on a paper figure where the review is
@@ -20,16 +23,32 @@ interface StartWithThisOneProps {
   open: BidOpenGate | null;
   // The review's live counts as text: the panel reads again when they change.
   counts: string;
+  // What the page knows of an open sign-off; null at any other review.
+  signOff: SignOffNow | null;
+  // This panel reads for itself and redraws without the page. "Check again"
+  // goes as it does, so the page is told, and finds focus a place.
+  onRedrawn: () => void;
 }
 
-export function StartWithThisOne({ bidId, gateType, gates, open, counts }: StartWithThisOneProps) {
+export function StartWithThisOne({
+  bidId,
+  gateType,
+  gates,
+  open,
+  counts,
+  signOff,
+  onRedrawn,
+}: StartWithThisOneProps) {
   const { start, citation, failed, readAgain } = useStartWithThisOne(
     bidId,
     gateType,
     gates,
     open,
     counts,
+    signOff,
   );
+  // With no list of values: after every commit of the panel.
+  useLayoutEffect(onRedrawn);
 
   if (failed) {
     return (
@@ -55,7 +74,9 @@ export function StartWithThisOne({ bidId, gateType, gates, open, counts }: Start
     case "counts":
       return (
         <>
-          <h3>{start.heading}</h3>
+          <h3>
+            <Whole words={start.heading} />
+          </h3>
           <dl className="bid-panel__rows">
             {start.rows.map((row) => (
               <div key={row.label} className="bid-panel__row">
@@ -69,7 +90,9 @@ export function StartWithThisOne({ bidId, gateType, gates, open, counts }: Start
     case "blocker":
       return (
         <>
-          <h3>{start.heading}</h3>
+          <h3>
+            <Whole words={start.heading} />
+          </h3>
           <p className="bid-start__finding">{start.words}</p>
           {start.more !== null && (
             <p className="bid-panel__note">
@@ -81,7 +104,9 @@ export function StartWithThisOne({ bidId, gateType, gates, open, counts }: Start
     case "finding":
       return (
         <>
-          <h3>{start.heading}</h3>
+          <h3>
+            <Whole words={start.heading} />
+          </h3>
           <p className="bid-start__answer">
             {start.pill !== null && <Pill tone={start.pill.tone}>{start.pill.label}</Pill>}
             <span className="bid-start__finding">{start.words}</span>
@@ -91,7 +116,9 @@ export function StartWithThisOne({ bidId, gateType, gates, open, counts }: Start
     case "requirement":
       return (
         <>
-          <h3>{start.heading}</h3>
+          <h3>
+            <Whole words={start.heading} />
+          </h3>
           {citation !== null && <Sentence citation={citation} />}
           <p className="bid-start__answer">
             {start.pill !== null && <Pill tone={start.pill.tone}>{start.pill.label}</Pill>}

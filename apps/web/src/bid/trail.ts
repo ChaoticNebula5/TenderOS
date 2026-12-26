@@ -20,6 +20,7 @@ import { capital, countWord, plural } from "../home/homeWords";
 import { isRevising } from "./bidMoment";
 import type { Moment } from "./bidMoment";
 import { redoReopens } from "./redoReopens";
+import type { SignOffNow } from "./signOffNow";
 
 // The bid, start to finish: eight steps in three groups, each done, now or
 // later, with one line of words. Worked out from the three reads the page
@@ -86,6 +87,8 @@ export interface TrailFacts {
   sending: { arrived: number; of: number } | null;
   // "An approver or an admin", from the role table; null when not to hand.
   signers: string | null;
+  // What the page knows of an open sign-off; null when none is open.
+  signOff: SignOffNow | null;
   view?: DateView;
 }
 
@@ -213,14 +216,14 @@ const PAST_THE_CHECKS: ReadonlySet<RunStep> = new Set([
   "red_teaming",
 ]);
 
-// A run that is over: no review of it will open.
+// A run that is over: no review of it will open. A closed bid's steps have
+// words of their own (notDoneWords).
 const RUN_OVER: ReadonlySet<Holder> = new Set([
   "failed",
   "cancelled",
   "stopped",
   "sent_back",
   "other",
-  "closed",
 ]);
 
 type Gate = GateResponse;
@@ -441,6 +444,11 @@ export function openAgainIn(
   return reviews;
 }
 
+// The steps that are done, for a closed bid's sentence: what of the bid there
+// is to keep (closedWords.ts).
+export const doneSteps = (facts: Omit<TrailFacts, "sending" | "signers">): ReadonlySet<StepKey> =>
+  work({ ...facts, sending: null, signers: null }).done;
+
 function stepOf(key: StepKey, worked: Worked): TrailStep {
   const { facts, now, done } = worked;
   const { bid, holder } = facts;
@@ -449,7 +457,10 @@ function stepOf(key: StepKey, worked: Worked): TrailStep {
   const ended = holder === "failed" || holder === "stopped" || holder === "sent_back";
   const alarm =
     state === "now" && (ended || (key === "documents" && facts.moment.kind === "file_failed"));
-  const words = WORDS[key](state, worked);
+  const words =
+    state === "later" && holder === "closed" && key !== "documents"
+      ? notDoneWords(key, worked)
+      : WORDS[key](state, worked);
   return { key, name: NAME[key], state, alarm, words, to: linkOf(key, state, worked, bid.id) };
 }
 
@@ -654,6 +665,39 @@ function openAgainWords(key: StepKey, worked: Worked): string | null {
 
 const stands = (key: StepKey, worked: Worked) => (worked.stands.has(key) ? " It stands." : "");
 
+// A step a closed bid never finished. On an open bid a later step says what
+// will happen; nothing will on a closed one, so it says how far this step got.
+function notDoneWords(key: Exclude<StepKey, "documents">, worked: Worked): string {
+  const type = GATE_OF[key];
+  const own = type === undefined ? null : latest(worked.gates, type);
+  if (worked.openAgain.has(key)) {
+    if (own?.decided_at != null) return `Done once, ${at(own.decided_at, worked)}.`;
+    return key === "proposal" ? "Drafted once." : "Done once.";
+  }
+  const checked = specialistsRan(worked);
+  switch (key) {
+    case "requirements":
+      return "Not confirmed.";
+    case "compliance":
+      return checked ? "Checked, not confirmed." : "Not checked.";
+    case "team":
+      return checked ? "Proposed, not confirmed." : "Not filled.";
+    case "pricing":
+      return checked ? "Checked, not approved." : "Not decided.";
+    case "proposal":
+      return "Not written.";
+    case "final_check": {
+      // It had its review, or its first pass sent the draft back to be revised.
+      const passed = own !== null || (worked.facts.bid.run?.revision_count ?? 0) > 0;
+      return passed ? "Checked, not settled." : "Not checked.";
+    }
+    case "sign_off":
+      return worked.redo === null
+        ? "Not signed off."
+        : `${sentBackFromSignOff(worked.redo, worked)} Not signed off.`;
+  }
+}
+
 const WORDS: Readonly<Record<StepKey, WordsOf>> = {
   documents(state, worked) {
     const { bid, docs, sending, moment } = worked.facts;
@@ -846,14 +890,16 @@ const WORDS: Readonly<Record<StepKey, WordsOf>> = {
       // The sign-off's own count, once this pass has a sign-off: one that
       // sent the bid back counted the draft before it was done again.
       const signOff = latest(worked.gates, "final_readiness");
-      const left =
+      const { left, asOpened } =
         signOff === null || signOff.status === "changes_requested"
-          ? null
-          : signOff.summary.counts?.critical_major_redteam_findings;
-      if (left !== undefined && left !== null) {
-        return left === 0
-          ? "Nothing critical or major left open."
-          : `${plural(left, "critical or major finding", "critical or major findings")} left open.`;
+          ? { left: null, asOpened: false }
+          : findingsAtSignOff(signOff, worked.facts.signOff);
+      if (left !== null) {
+        const words =
+          left === 0
+            ? "Nothing critical or major left open"
+            : `${plural(left, "critical or major finding", "critical or major findings")} left open`;
+        return `${words}${asOpened ? " when the sign-off opened" : ""}.`;
       }
       // A person reviewed it in this pass. With no such review the run went
       // on by itself, which it does only when nothing critical is left open.
@@ -864,7 +910,10 @@ const WORDS: Readonly<Record<StepKey, WordsOf>> = {
         (redo === null || Date.parse(own.requested_at) >= redo.at)
           ? own
           : null;
-      if (gate === null) return worked.known ? "Checked. Nothing critical left open." : "Checked.";
+      // At an open sign-off the bid may have changed since: no such claim.
+      if (gate === null) {
+        return worked.known && !asOpened ? "Checked. Nothing critical left open." : "Checked.";
+      }
       const mine = gate.decided_by !== null && gate.decided_by === worked.facts.myId;
       const when = at(gate.decided_at, worked);
       if (mine) return `You reviewed it ${when}.`;
@@ -927,17 +976,46 @@ const WORDS: Readonly<Record<StepKey, WordsOf>> = {
     if (open !== null) {
       const again = sentBackBefore("sign_off", worked);
       if (!open.can_decide) return `${withThem(open, worked)}${again}`;
-      const blockers =
-        open.gate_type === "final_readiness" && !open.summary.ready
-          ? `${plural(open.summary.blocker_count, "blocker", "blockers")}. `
-          : "";
-      return `${blockers}Waiting for you.${again}`;
+      return `${blockersNow(facts.signOff)}Waiting for you.${again}`;
     }
     const first = beforeReview("sign_off", worked);
     if (first !== null) return first;
     return redo === null ? "Being prepared now." : "Being prepared again now.";
   },
 };
+
+// Before "Waiting for you.", at a sign-off that is this person's.
+function blockersNow(signOff: SignOffNow | null): string {
+  switch (signOff?.kind) {
+    case "current": {
+      const count = signOff.blockers.length;
+      return count === 0 ? "" : `${plural(count, "blocker", "blockers")}. `;
+    }
+    case "changed":
+      return "The bid has changed. ";
+    case "opened":
+      return signOff.blocked === 0
+        ? ""
+        : `${plural(signOff.blocked, "blocker", "blockers")} when it opened. `;
+    default:
+      return "";
+  }
+}
+
+// How many critical or major findings the sign-off has open; null when that is
+// not known. A sign-off that was decided keeps its own count. An open one's is
+// the page's one answer, and `asOpened` when that is from before a change.
+function findingsAtSignOff(
+  signOff: GateOf<"final_readiness">,
+  now: SignOffNow | null,
+): { left: number | null; asOpened: boolean } {
+  const own = signOff.summary.counts?.critical_major_redteam_findings ?? null;
+  if (signOff.status !== "pending") return { left: own, asOpened: false };
+  if (now?.kind === "current") {
+    return { left: now.counts.critical_major_redteam_findings, asOpened: false };
+  }
+  return { left: now?.kind === "opened" ? own : null, asOpened: true };
+}
 
 // "5 Jan at 16:20", or "today at 16:20".
 function dayAndTime(value: string, worked: Worked): string {

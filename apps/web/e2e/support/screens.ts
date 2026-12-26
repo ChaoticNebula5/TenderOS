@@ -468,8 +468,11 @@ const THREE_DOCUMENTS = [
 ];
 const SEND_THREE = 'button "Create bid and send 3 documents"';
 
-// The Bid page. A step of the start-to-finish line is a link once its page
-// has something to show; the two links under it are always there.
+// The Bid page. "Edit details" is at its top, for a role that may edit a bid.
+// A step of the start-to-finish line is a link once its page has something to
+// show; after it, the way to the full history and the two links under that
+// are always there.
+const EDIT_DETAILS = 'link "Edit details"';
 const steps = (...names: string[]) => names.map((name) => `link "${name}"`);
 // From the first compliance review on, the team is proposed and pricing is
 // checked, so both are links though their own reviews have not opened.
@@ -489,18 +492,61 @@ const EVERY_STEP = [
 // For a role that does not see pricing, its step is never a link.
 const NOT_PRICING = EVERY_STEP.filter((name) => name !== "Pricing");
 const bidLinks = (complianceChecked: boolean) => [
+  'link "Full history"',
   'link "Knowledge for this bid Your whole library. Leave out anything this bid should not use."',
   complianceChecked
     ? 'link "How it links up Each answer, its proof and the page it rests on, as a map."'
     : 'link "How it links up A map of each answer and its proof. It fills in once compliance is checked."',
 ];
 
-const bidState = (id: string, reach: ScreenState["reach"], page: string[]): ScreenState => ({
+const bidState = (
+  id: string,
+  reach: ScreenState["reach"],
+  page: string[],
+  // "cannot edit": a role that may not, or a page with no bid to edit.
+  who: "can edit" | "cannot edit" = "can edit",
+): ScreenState => ({
   id,
   checkedBy: HARNESS_SPEC,
   reach,
-  stops: [...HEADER, ACCOUNT, ...page],
+  stops: [...HEADER, ACCOUNT, ...(who === "can edit" ? [EDIT_DETAILS] : []), ...page],
 });
+
+// Edit details and the full history start with the way back to the bid.
+const underBid = (id: string, reach: ScreenState["reach"], page: string[]): ScreenState => ({
+  id,
+  checkedBy: HARNESS_SPEC,
+  reach,
+  stops: [...HEADER, ACCOUNT, 'link "Signalling and telecom works, Phase 2"', ...page],
+});
+
+// Edit details: the six fields, then what the panel beside them offers
+// (`more`), Save and the way out, and the two ways to end the bid.
+const editStops = ({ name = "", more = [] }: { name?: string; more?: string[] } = {}) => [
+  `textbox "Bid name"${name}`,
+  'textbox "Client (optional)"',
+  'textbox "Tender number (optional)"',
+  'textbox "Due date (optional)"',
+  'textbox "Time, IST (optional)"',
+  'textbox "Estimated value in rupees (optional)"',
+  ...more,
+  'button "Save the change"',
+  'link "Leave it as it was"',
+  'button "We already sent it in"',
+  'button "Withdraw the bid"',
+];
+
+// The made-up bid's Edit details or full history, read.
+async function bidsOwnPage(
+  page: Page,
+  heading: string,
+  made: MadeUpBidPage,
+  options?: Parameters<typeof showBid>[2],
+): Promise<void> {
+  await showBid(page, made, options);
+  await page.getByRole("heading", { level: 1, name: heading }).waitFor();
+  await page.waitForFunction(() => document.querySelector('[aria-busy="true"]') === null);
+}
 
 // The made-up bid, read in full: its name at the top, and no part still
 // waiting for its read.
@@ -865,7 +911,9 @@ export const SCREENS: Screen[] = [
         "value-part-typed",
         async (page) => {
           await page.getByLabel("Estimated value in rupees").pressSequentially("3,84,0");
-          await page.locator('.new-bid__said[aria-hidden="true"]').waitFor({ state: "attached" });
+          await page
+            .locator('.bid-fields__said[aria-hidden="true"]')
+            .waitFor({ state: "attached" });
           await page.locator(".form-field__error").waitFor({ state: "detached" });
         },
         newBidStops({ wrong: ["value"] }),
@@ -987,7 +1035,7 @@ export const SCREENS: Screen[] = [
     skipLink: SKIP_LINK,
     signedInAs: "one organisation",
     states: [
-      bidState("not-found", undefined, ['link "See your bids"']),
+      bidState("not-found", undefined, ['link "See your bids"'], "cannot edit"),
       // A compliance review that is this person's, with the tender's sentence
       // for the answer to start with.
       bidState(
@@ -1054,6 +1102,69 @@ export const SCREENS: Screen[] = [
           ...bidLinks(true),
         ],
       ),
+      // The bid has changed since the last report of what blocks the sign-off:
+      // nothing is claimed of it, to a person who decides it and to one who
+      // does not.
+      bidState(
+        "sign-off-yours-changed",
+        async (page) => {
+          await bidWith(page, { ...BID_PAGES.signOffYours, changedSinceReport: true });
+          await page.getByText("The bid has changed since TenderOS last worked out").waitFor();
+        },
+        [
+          'link "Open the sign-off"',
+          'link "See the final check"',
+          ...steps(...EVERY_STEP),
+          ...bidLinks(true),
+        ],
+      ),
+      bidState(
+        "theirs-changed",
+        async (page) => {
+          const made = { ...BID_PAGES.theirs, changedSinceReport: true as const };
+          await bidWith(page, made, { role: "bid_manager" });
+          await page.getByText("The bid has changed since TenderOS last worked out").waitFor();
+        },
+        [
+          'link "Read the proposal"',
+          'link "See the final check"',
+          ...steps(...EVERY_STEP),
+          ...bidLinks(true),
+        ],
+      ),
+      // That report cannot be read: what blocked it when it opened.
+      bidState(
+        "sign-off-unread",
+        async (page) => {
+          await bidWith(page, BID_PAGES.signOffYours, { reads: "report fails" });
+          await page.getByText("When it opened, three things blocked the sign-off.").waitFor();
+        },
+        [
+          'link "Open the sign-off"',
+          'link "Read the proposal"',
+          'button "Check again"',
+          ...steps(...EVERY_STEP),
+          ...bidLinks(true),
+        ],
+      ),
+      // A new deadline saved while the sign-off is open.
+      bidState(
+        "saved-check-again",
+        async (page) => {
+          await bidWith(page, structuredClone(BID_PAGES.signOffYours));
+          await page.getByRole("link", { name: "Edit details" }).click();
+          await page.getByLabel("Due date").fill("2027-01-15");
+          await page.getByRole("button", { name: "Save the change" }).click();
+          await page.getByRole("link", { name: "Open the final check" }).waitFor();
+        },
+        [
+          'link "Open the final check"',
+          'link "Open the sign-off"',
+          'link "See the final check"',
+          ...steps(...EVERY_STEP),
+          ...bidLinks(true),
+        ],
+      ),
       // The reviews cannot be read while the rest loads: the line says so, and
       // goes by the run's own step.
       bidState(
@@ -1100,6 +1211,7 @@ export const SCREENS: Screen[] = [
           ...steps("Documents", "Requirements", "Compliance", "Team"),
           ...bidLinks(true),
         ],
+        "cannot edit",
       ),
       bidState(
         "empty",
@@ -1118,6 +1230,7 @@ export const SCREENS: Screen[] = [
             .waitFor();
         },
         [...steps("Documents"), ...bidLinks(false)],
+        "cannot edit",
       ),
       // Three files from this tab: the first in, the second part sent at a
       // slow upload speed, the third waiting.
@@ -1191,6 +1304,7 @@ export const SCREENS: Screen[] = [
           await page.getByText("A bid manager or an admin starts the run.").waitFor();
         },
         ['button "Add another document"', ...steps("Documents"), ...bidLinks(false)],
+        "cannot edit",
       ),
       bidState(
         "deadline-passed",
@@ -1243,6 +1357,7 @@ export const SCREENS: Screen[] = [
           await page.getByRole("heading", { name: "has the next move" }).waitFor();
         },
         [...steps("Documents", "Requirements", "Compliance"), ...bidLinks(false)],
+        "cannot edit",
       ),
       bidState(
         "failed",
@@ -1295,6 +1410,7 @@ export const SCREENS: Screen[] = [
           await page.getByText("The reason is private to the people who decide pricing.").waitFor();
         },
         [...steps("Documents", "Requirements", "Compliance", "Team"), ...bidLinks(true)],
+        "cannot edit",
       ),
       bidState(
         "sent-back",
@@ -1317,15 +1433,89 @@ export const SCREENS: Screen[] = [
         },
         ['button "Cancel this run"', ...steps(...EVERY_STEP), ...bidLinks(true)],
       ),
+      // Signed off, and this person sends it in: no pack yet, one being made,
+      // one that is ready, two that are not what was signed off, and one that
+      // could not be made.
       bidState(
         "signed-off",
         async (page) => {
           await bidWith(page, BID_PAGES.signedOff);
           await page.getByText("Approved for submission").waitFor();
+          await page.getByText("One zip: the proposal").waitFor();
         },
         [
-          'link "Open the pack"',
-          'link "Read the proposal"',
+          'button "Make the pack"',
+          'button "Mark as submitted"',
+          ...steps(...EVERY_STEP),
+          ...bidLinks(true),
+        ],
+      ),
+      bidState(
+        "pack-being-made",
+        async (page) => {
+          // Its button is busy, so this does not wait for nothing to be.
+          await showBid(page, BID_PAGES.packMaking);
+          await page.getByText("You can leave this page.").waitFor();
+          await page.getByText("Approved for submission").waitFor();
+          await page.locator(".who-did-what li").first().waitFor();
+        },
+        [
+          'button "Making the pack" [disabled]',
+          'button "Mark as submitted"',
+          ...steps(...EVERY_STEP),
+          ...bidLinks(true),
+        ],
+      ),
+      bidState(
+        "pack-ready",
+        async (page) => {
+          await bidWith(page, BID_PAGES.packReady);
+          await page.getByText("The pack is ready.").waitFor();
+        },
+        [
+          'button "Download the pack"',
+          'button "Mark as submitted"',
+          ...steps(...EVERY_STEP),
+          ...bidLinks(true),
+        ],
+      ),
+      bidState(
+        "pack-out-of-date",
+        async (page) => {
+          await bidWith(page, BID_PAGES.packOld);
+          await page.getByText("so that one is out of date.").waitFor();
+        },
+        [
+          'button "Make it again"',
+          'button "Mark as submitted"',
+          'button "Download the old one"',
+          ...steps(...EVERY_STEP),
+          ...bidLinks(true),
+        ],
+      ),
+      bidState(
+        "pack-changed-since",
+        async (page) => {
+          await bidWith(page, BID_PAGES.packChanged);
+          await page.getByRole("heading", { name: "Against what was signed off" }).waitFor();
+        },
+        [
+          'button "Download the pack"',
+          'button "Mark as submitted"',
+          ...steps(...EVERY_STEP),
+          ...bidLinks(true),
+        ],
+      ),
+      bidState(
+        "pack-not-made",
+        async (page) => {
+          await bidWith(page, { ...BID_PAGES.signedOff, makes: "fails" });
+          await page.getByRole("button", { name: "Make the pack" }).click();
+          await page.getByText("The pack was not made.").waitFor();
+        },
+        [
+          'button "Make the pack"',
+          'button "Mark as submitted"',
           ...steps(...EVERY_STEP),
           ...bidLinks(true),
         ],
@@ -1337,14 +1527,107 @@ export const SCREENS: Screen[] = [
           await page.getByRole("heading", { name: "This bid is signed off." }).waitFor();
         },
         ['link "Read the proposal"', ...steps(...NOT_PRICING), ...bidLinks(true)],
+        "cannot edit",
       ),
+      // How a bid ends: sent in, won, lost, stepped back from, and one that
+      // was closed while its run still goes.
       bidState(
-        "closed",
+        "submitted",
         async (page) => {
           await bidWith(page, BID_PAGES.closed);
-          await page.getByRole("heading", { name: "This bid is marked submitted." }).waitFor();
+          await page.getByRole("heading", { name: "This bid is in, Asha." }).waitFor();
         },
-        ['link "Read the proposal"', ...steps(...EVERY_STEP), ...bidLinks(true)],
+        [
+          'button "We won"',
+          'button "We lost"',
+          'button "Marked by mistake? Reopen it"',
+          ...steps(...EVERY_STEP),
+          ...bidLinks(true),
+        ],
+      ),
+      bidState(
+        "submitted-others",
+        async (page) => {
+          await bidWith(page, BID_PAGES.closed, { role: "proposal_writer" });
+          await page.getByRole("heading", { name: "This bid is in, Asha." }).waitFor();
+        },
+        [...steps(...NOT_PRICING), ...bidLinks(true)],
+        "cannot edit",
+      ),
+      bidState(
+        "won",
+        async (page) => {
+          await bidWith(page, BID_PAGES.won);
+          await page.getByRole("heading", { name: "Your team won this one." }).waitFor();
+        },
+        [
+          'link "Read the proposal"',
+          'button "Download the pack"',
+          'button "Marked by mistake? Change it"',
+          ...steps(...EVERY_STEP),
+          ...bidLinks(true),
+        ],
+      ),
+      bidState(
+        "won-change-it",
+        async (page) => {
+          await bidWith(page, BID_PAGES.won);
+          await page.getByRole("button", { name: "Marked by mistake? Change it" }).click();
+          await page.getByRole("group", { name: "What should it say instead?" }).waitFor();
+        },
+        [
+          'link "Read the proposal"',
+          'button "Download the pack"',
+          'button "Marked by mistake? Change it" [expanded]',
+          'button "Leave it"',
+          'button "Submitted, no answer yet"',
+          'button "Lost"',
+          'button "Open the bid again"',
+          ...steps(...EVERY_STEP),
+          ...bidLinks(true),
+        ],
+      ),
+      bidState(
+        "lost",
+        async (page) => {
+          await bidWith(page, BID_PAGES.lost);
+          await page.getByRole("heading", { name: "Not this time, Asha." }).waitFor();
+        },
+        [
+          'link "Read the proposal"',
+          'link "See the answers"',
+          'button "Marked by mistake? Change it"',
+          ...steps(...EVERY_STEP),
+          ...bidLinks(true),
+        ],
+      ),
+      bidState(
+        "withdrawn",
+        async (page) => {
+          await bidWith(page, BID_PAGES.withdrawn);
+          await page.getByRole("heading", { name: "You stepped back from this one" }).waitFor();
+        },
+        [
+          'button "Open the bid again"',
+          'link "See the answers"',
+          ...steps(...CHECKED_STEPS),
+          ...bidLinks(true),
+        ],
+      ),
+      bidState(
+        "closed-run-going",
+        async (page) => {
+          await bidWith(page, BID_PAGES.closedRunGoing);
+          await page.getByText("Its run is still open").waitFor();
+        },
+        [
+          'button "We won"',
+          'button "We lost"',
+          'button "Marked by mistake? Reopen it"',
+          'button "Cancel this run"',
+          ...steps(...CHECKED_STEPS),
+          ...bidLinks(true),
+        ],
       ),
       bidState(
         "loading",
@@ -1353,12 +1636,180 @@ export const SCREENS: Screen[] = [
           await page.locator('main[aria-busy="true"]').waitFor();
         },
         [],
+        "cannot edit",
       ),
       bidState(
         "not-opened",
         async (page) => {
           await showBid(page, BID_PAGES.yours, { reads: "fails" });
           await page.getByRole("heading", { name: "This bid could not be opened" }).waitFor();
+        },
+        ['button "Check again"'],
+        "cannot edit",
+      ),
+    ],
+    exceptions: [],
+  },
+  // A bid's details. As the Bid page, it opens on a bid that is not here; what
+  // it does against the real api is in bid-ending.spec.ts.
+  {
+    id: "bid-edit",
+    name: "Edit details",
+    path: `${BID_PATH}/edit`,
+    heading: "This bid is not here",
+    skipLink: SKIP_LINK,
+    signedInAs: "one organisation",
+    states: [
+      underBid("open", (page) => bidsOwnPage(page, "Edit details", BID_PAGES.theirs), editStops()),
+      // A new deadline while two people have the sign-off open: the final
+      // check has to run again.
+      underBid(
+        "date-changed",
+        async (page) => {
+          await bidsOwnPage(page, "Edit details", BID_PAGES.theirs);
+          await page.getByLabel("Due date").fill("2027-01-15");
+          await page.getByText("Seven days more.").waitFor();
+          await page.getByRole("heading", { name: "The final check has to run again" }).waitFor();
+        },
+        // No link in the warning: leaving would lose the change.
+        editStops(),
+      ),
+      underBid(
+        "name-refused",
+        async (page) => {
+          await bidsOwnPage(page, "Edit details", BID_PAGES.theirs);
+          await page.getByLabel("Bid name").fill("Signalling ".repeat(32));
+          await page.getByRole("button", { name: "Save the change" }).click();
+          await page.getByText("This is 351.").waitFor();
+        },
+        editStops({ name: " [invalid]" }),
+      ),
+      // Somebody else moved the deadline while this person was moving it.
+      underBid(
+        "changed-meanwhile",
+        async (page) => {
+          const made: MadeUpBidPage = structuredClone(BID_PAGES.theirs);
+          await bidsOwnPage(page, "Edit details", made);
+          await page.getByLabel("Due date").fill("2027-01-15");
+          made.stored = {
+            submission_due_at: "2027-01-12T15:00:00+05:30",
+            submission_due_date: "2027-01-12",
+          };
+          await page.getByRole("button", { name: "Save the change" }).click();
+          await page.getByText("Nothing is saved yet.").waitFor();
+        },
+        editStops({ more: ['button "Keep 12 Jan 2027"'] }),
+      ),
+      // The run reached the sign-off while the form was open, so the save would
+      // do something that the form had not said.
+      underBid(
+        "moved-on",
+        async (page) => {
+          const made: MadeUpBidPage = structuredClone(BID_PAGES.yours);
+          await bidsOwnPage(page, "Edit details", made);
+          await page.getByLabel("Due date").fill("2027-01-15");
+          made.bid.run = { ...BID_PAGES.theirs.bid.run };
+          made.reviews = structuredClone(BID_PAGES.theirs.reviews);
+          await page.getByRole("button", { name: "Save the change" }).click();
+          await page
+            .getByText("The bid moved on while you were here. Nothing is saved yet.")
+            .waitFor();
+        },
+        editStops(),
+      ),
+      // As above, and somebody else moved the deadline as well.
+      underBid(
+        "moved-on-and-changed",
+        async (page) => {
+          const made: MadeUpBidPage = structuredClone(BID_PAGES.yours);
+          await bidsOwnPage(page, "Edit details", made);
+          await page.getByLabel("Due date").fill("2027-01-15");
+          made.bid.run = { ...BID_PAGES.theirs.bid.run };
+          made.reviews = structuredClone(BID_PAGES.theirs.reviews);
+          made.stored = {
+            submission_due_at: "2027-01-12T15:00:00+05:30",
+            submission_due_date: "2027-01-12",
+          };
+          await page.getByRole("button", { name: "Save the change" }).click();
+          await page.getByText("The bid has moved on too. Nothing is saved yet.").waitFor();
+        },
+        editStops({ more: ['button "Keep 12 Jan 2027"'] }),
+      ),
+      underBid(
+        "withdraw-asked",
+        async (page) => {
+          await bidsOwnPage(page, "Edit details", BID_PAGES.yours);
+          await page.getByRole("button", { name: "Withdraw the bid" }).click();
+          await page.getByRole("group", { name: "Withdraw this bid?" }).waitFor();
+        },
+        [...editStops(), 'button "Keep going"', 'button "Withdraw it and cancel the run"'],
+      ),
+      // The run went on to the sign-off while the question was open.
+      underBid(
+        "withdraw-asked-again",
+        async (page) => {
+          const made: MadeUpBidPage = structuredClone(BID_PAGES.yours);
+          await bidsOwnPage(page, "Edit details", made);
+          await page.getByRole("button", { name: "Withdraw the bid" }).click();
+          made.bid.run = { ...BID_PAGES.theirs.bid.run };
+          made.reviews = structuredClone(BID_PAGES.theirs.reviews);
+          await page.getByRole("button", { name: "Withdraw it and cancel the run" }).click();
+          await page
+            .getByRole("group", { name: "Withdraw this bid?" })
+            .getByText("so this is a new question.")
+            .waitFor();
+        },
+        [...editStops(), 'button "Keep going"', 'button "Withdraw it and cancel the run"'],
+      ),
+      // The run was cancelled and the status was not set: the question stays.
+      underBid(
+        "half-withdrawn",
+        async (page) => {
+          const made: MadeUpBidPage = structuredClone(BID_PAGES.yours);
+          await bidsOwnPage(page, "Edit details", made, { status: "fails" });
+          await page.getByRole("button", { name: "Withdraw the bid" }).click();
+          await page.getByRole("button", { name: "Withdraw it and cancel the run" }).click();
+          await page.getByText("The run is cancelled, but the bid is not withdrawn yet.").waitFor();
+        },
+        [...editStops(), 'button "Keep it open"', 'button "Withdraw it"'],
+      ),
+      underBid(
+        "may-not-edit",
+        async (page) => {
+          await bidsOwnPage(page, "Edit details", BID_PAGES.theirs, { role: "approver" });
+          await page.getByText("Only a bid manager or an admin can.").waitFor();
+        },
+        [],
+      ),
+    ],
+    exceptions: [],
+  },
+  // Everything people and TenderOS did on a bid.
+  {
+    id: "bid-history",
+    name: "Full history",
+    path: `${BID_PATH}/history`,
+    heading: "This bid is not here",
+    skipLink: SKIP_LINK,
+    signedInAs: "one organisation",
+    states: [
+      underBid("first-page", (page) => bidsOwnPage(page, "Who did what", BID_PAGES.closed), [
+        'button "Show earlier"',
+      ]),
+      underBid(
+        "last-page",
+        async (page) => {
+          await bidsOwnPage(page, "Who did what", BID_PAGES.closed);
+          await page.getByRole("button", { name: "Show earlier" }).click();
+          await page.getByText("created the bid").waitFor();
+        },
+        [],
+      ),
+      underBid(
+        "not-read",
+        async (page) => {
+          await bidsOwnPage(page, "Who did what", BID_PAGES.closed, { reads: "history fails" });
+          await page.getByText("This could not be read just now.").waitFor();
         },
         ['button "Check again"'],
       ),
