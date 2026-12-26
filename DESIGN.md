@@ -1740,10 +1740,11 @@ person pressed, or while focus is on it, focus goes to the large line.
 **At an open sign-off** everything the page says of what blocks it comes from
 one place, the last readiness report: the large line, the sentence, "Start
 with this one", the steps and "What they are deciding on" (`bid/signOffNow.ts`).
-When the bid has changed since that report, the page claims nothing. It says
-that the bid has changed, and to run the final check again if it has not run
-since: running it writes no report, so the page cannot know. With no report to
-go by, it says what blocked the sign-off "when it opened".
+When the bid has changed since that report, the page claims nothing of it. It
+says that the bid has changed, and whether a complete final check has seen the
+bid as it is now, from the report's `final_check_current`. Until one has, it
+reads the report again every 30 seconds. With no report to go by, it says what
+blocked the sign-off "when it opened".
 
 **After a save that undoes the final check** the page says so in a notice at
 the top, with the way to the check. It is read out once, as the page opens,

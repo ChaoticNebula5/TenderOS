@@ -612,7 +612,7 @@ describe("signOffStart", () => {
   it("has nothing to show while what blocks the sign-off now is not known", () => {
     expect(signOffStart(null)).toBeNull();
     expect(signOffStart({ kind: "reading" })).toBeNull();
-    expect(signOffStart({ kind: "changed" })).toBeNull();
+    expect(signOffStart({ kind: "changed", checked: true })).toBeNull();
     expect(signOffStart({ kind: "opened", blocked: 0, failed: false })).toBeNull();
   });
 
@@ -869,7 +869,10 @@ describe("useStartWithThisOne, the reads each review makes", () => {
   });
 
   it("the sign-off: nothing to show, and still no read, while that is not known", async () => {
-    const { result } = renderStart("final_readiness", NO_GATES, null, { kind: "changed" });
+    const { result } = renderStart("final_readiness", NO_GATES, null, {
+      kind: "changed",
+      checked: true,
+    });
     await settle();
     expect(result.current).toMatchObject({ start: null, failed: false });
     expect(reads()).toBe(0);
