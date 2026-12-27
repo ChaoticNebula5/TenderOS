@@ -539,15 +539,33 @@ async def _refuse_while_in_use(
 
 
 async def _close_earlier_versions(
-    uow: UnitOfWork, document: Document, kind: str, actor_user_id: uuid.UUID
+    uow: UnitOfWork,
+    document: Document,
+    kind: str,
+    actor_user_id: uuid.UUID,
+    *,
+    old_kind: str,
+    may_leave: Callable[[str], bool],
 ) -> int:
     """Closes the older versions of a file whose kind not every member can
     open. Each version is opened by its own kind, so without this the older
-    ones stay open to everyone. Returns how many were closed.
+    ones stay open to everyone. Returns how many were given `kind`: those
+    that were open, and those that followed the file.
 
-    - Only a version every member can open is given `kind`. One that is
-      closed already keeps its own: an old price workbook given a CV's kind
-      would open to the people who read CVs.
+    - A version every member can open is given `kind`, whoever makes the
+      change.
+    - A version that closed with the file before (_closed_with_its_file)
+      follows it when the file goes from `old_kind` to another closed kind,
+      also when the file was open in between: a file called a CV by mistake
+      and then the price workbook would leave its older versions to the
+      people who read CVs. It follows only when the caller may open it as it
+      is now (`may_leave`, asked about the version's own kind as it is about
+      the file's). Without that, somebody who cannot see prices could call
+      an opened file a CV, and its old prices would open to those who read
+      CVs.
+    - Any other closed version keeps its kind. One that was called a CV
+      itself, while it was the current file, may be a real CV. So does a
+      version of a kind the code does not know.
     - The kind is written as it is, not judged against the file. A person
       cannot call a PDF the price workbook, because the pricing reader opens
       .xlsx only, but an older PDF of a price workbook has to close with it.
@@ -563,10 +581,33 @@ async def _close_earlier_versions(
         return 0
     closed = 0
     for earlier in await uow.documents.earlier_versions_for_update(document):
-        if opens_to_every_member(earlier.doc_type):
+        follows = (
+            kind not in (old_kind, earlier.doc_type)
+            and _closed_with_its_file(earlier)
+            and may_leave(earlier.doc_type)
+        )
+        if opens_to_every_member(earlier.doc_type) or follows:
             await uow.documents.set_kind(earlier, kind, actor_user_id)
             closed += 1
     return closed
+
+
+def _closed_with_its_file(earlier: Document) -> bool:
+    """Whether an older version got its closed kind from
+    _close_earlier_versions, and not while it was the current file.
+
+    Nobody can give a superseded version a kind, so a kind set at or after
+    the moment it was superseded came with the file. The two writers keep
+    the times in that order whatever the clock does
+    (DocumentRepository.set_kind and mark_superseded). A kind guessed from
+    the name has no time, and a kind the code does not know is not one that
+    was given here."""
+    return (
+        earlier.doc_type in CLOSED_KINDS
+        and earlier.superseded_at is not None
+        and earlier.kind_set_at is not None
+        and earlier.kind_set_at >= earlier.superseded_at
+    )
 
 
 async def set_document_kind(
@@ -598,15 +639,16 @@ async def set_document_kind(
     - the kind, who set it and when; a workbook's unit is cleared with it
       (DocumentRepository.set_kind);
     - a change to a kind not every member can open closes the older versions
-      with it (_close_earlier_versions). A change that opens the document
-      leaves them closed;
+      with it, and those that closed with it before follow it to that kind
+      (_close_earlier_versions). A change that opens the document leaves
+      them closed;
     - the requirements whose primary source is on the document are settled
       (requirement_service.settle_source_marks): a change away from a kind
       that holds requirements begins the cause not_a_source for them; any
       other change begins nothing, and a mark goes only when no cause holds;
     - one audit row, document_kind_change, with the two kinds, how many
       requirements were marked and cleared, and how many older versions
-      were closed.
+      were closed or followed (older_versions_closed).
 
     Nothing is written to chunks, and no state version moves: neither a
     document's kind nor a requirement's source mark is in the graph. A
@@ -643,7 +685,9 @@ async def set_document_kind(
 
         unit_cleared = document.amount_unit is not None
         await uow.documents.set_kind(document, doc_type, actor_user_id)
-        older_closed = await _close_earlier_versions(uow, document, doc_type, actor_user_id)
+        older_closed = await _close_earlier_versions(
+            uow, document, doc_type, actor_user_id, old_kind=old_kind, may_leave=may_leave
+        )
         left_the_sources = old_kind in REQUIREMENT_SOURCES and doc_type not in REQUIREMENT_SOURCES
         settled = await requirement_service.settle_source_marks(
             uow,
@@ -797,7 +841,9 @@ async def replace_document(
        kind (with who set it and when) or `kind` set by the caller now. No
        unit (D13): a new workbook's figures are read again. When the new
        row's kind is not one every member can open, given or carried, the
-       versions before it close too (_close_earlier_versions);
+       versions before it close too, and those that closed with the file
+       before follow it to a kind that is new to it
+       (_close_earlier_versions);
     3. the outbox event that parses the new row, as any upload;
     4. the requirements whose primary source is on the old version are
        settled with the cause `replaced` beginning;
@@ -885,7 +931,9 @@ async def replace_document(
             # The kind carried, with who chose it and when (null for
             # TenderOS's guess from the file name).
             await uow.documents.carry_kind_setter(replacement, document)
-        older_closed = await _close_earlier_versions(uow, replacement, new_kind, actor_user_id)
+        older_closed = await _close_earlier_versions(
+            uow, replacement, new_kind, actor_user_id, old_kind=old_kind, may_leave=may_leave
+        )
 
         await uow.outbox.create(
             aggregate_type=AGGREGATE_DOCUMENT,

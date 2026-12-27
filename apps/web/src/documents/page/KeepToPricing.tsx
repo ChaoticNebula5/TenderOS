@@ -72,7 +72,7 @@ export function KeepToPricing({
     organisation,
   });
   const notes = [
-    whatOlderDo(file, "pricing_workbook"),
+    whatOlderDo(file, "pricing_workbook", actions),
     does,
     actions.has("view_pricing") ? null : holdsPrices.cannotOpen,
   ].filter((words) => words !== null);

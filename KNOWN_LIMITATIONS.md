@@ -14471,6 +14471,11 @@ Ways an Excel file of our prices can still be open to everyone in the organisati
 - **Chosen to replace one file when the bid has it already as another.** The api refuses that, and the other file stays as open as it was, also after "Yes" to our prices.
 - **An older version's file added again as a new file.** It is a new document, open or closed by its own kind.
 
+Two ways an older version stays a CV, open to the roles that read CVs, after its file is made the price workbook:
+
+- **It was called a CV by mistake while it was itself the current file.** It keeps that kind after it is replaced, also when the newer file is corrected.
+- **A commercial reviewer or a proposal writer corrects a wrong CV by way of "Our own document".** They may not open CVs, so the older versions that closed with the file do not move. A direct correction, and one by somebody who may open CVs, moves them.
+
 And two that no kind closes:
 
 - **Prices in a .pdf or a .docx.** A person cannot make one the price workbook, because TenderOS reads prices from .xlsx only.

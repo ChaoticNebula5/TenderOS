@@ -13,7 +13,7 @@ import type { Actions } from "../../home/bidState";
 import { capital, countWord } from "../../home/homeWords";
 import { hasFailed, hasNoText, isWorkbook } from "./fileWords";
 import type { Held } from "./fileWords";
-import { everyoneOpens, listOfKind } from "./versions";
+import { closedWithItsFile, everyoneOpens, listOfKind } from "./versions";
 import type { PageFile } from "./versions";
 
 // The words of what a file's row asks: replace it, remove it, say what it is;
@@ -430,18 +430,34 @@ export function whatKindDoes(facts: KindFacts): string | null {
 }
 
 // What the change does to the older versions. A kind not everybody may open
-// closes those that are open; a kind that opens the file leaves them closed.
-export function whatOlderDo({ doc, older }: PageFile, chosen: BidDocumentKind): string | null {
+// closes those that are open, and those that closed with the file before follow
+// it to that kind, if this person may open them as they are. The others stay as
+// they are, and a kind that opens the file leaves them all closed.
+export function whatOlderDo(
+  { doc, older }: PageFile,
+  chosen: BidDocumentKind,
+  actions: Actions,
+): string | null {
   if (chosen === doc.doc_type) return null;
   const open = older.filter((one) => everyoneOpens(one.doc_type)).length;
   const shut = older.length - open;
   if (!everyoneOpens(chosen)) {
-    if (open === 0) return null;
-    return open === 1
-      ? "Its older version closes with it, and stays closed."
-      : "Its older versions close with it, and stay closed.";
-  }
-  if (everyoneOpens(doc.doc_type) || shut === 0) return null;
+    if (open > 0) {
+      return open === 1
+        ? "Its older version closes with it, and stays closed."
+        : "Its older versions close with it, and stay closed.";
+    }
+    const follow = older.filter(
+      (one) =>
+        one.doc_type !== chosen && closedWithItsFile(one) && restrictedBy(one, actions) === null,
+    ).length;
+    if (follow > 0) {
+      return follow === 1
+        ? "Its older version changes with it, and stays closed."
+        : "Its older versions change with it, and stay closed.";
+    }
+  } else if (everyoneOpens(doc.doc_type)) return null;
+  if (shut === 0) return null;
   return shut === 1 ? "Its older version stays closed." : "Its older versions stay closed.";
 }
 

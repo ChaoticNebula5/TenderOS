@@ -11,6 +11,8 @@
 - The requirements: a mark on an older version stays `replaced`, one a person
   has confirmed is not put in question again, and a version that a remove
   brings back closed is `not_a_source`.
+- The clock: which versions closed with their file is told by two times, and
+  they stay in order when the clock steps back between them.
 - An older version still being read when it closes: its reading ends, its kind
   stays, and nothing prices it.
 
@@ -19,6 +21,7 @@ Real Postgres. Every value is fake.
 
 import asyncio
 import uuid
+from datetime import datetime, timedelta
 
 import pytest
 import review_world
@@ -32,6 +35,7 @@ from document_versions import (
     remove,
     replace,
 )
+from tenderos_backend.db.repositories import documents as document_repository
 from tenderos_backend.db.repositories.audit import AuditRepository
 from tenderos_backend.db.repositories.documents import DocumentRepository
 from tenderos_backend.db.unit_of_work import UnitOfWork
@@ -88,6 +92,72 @@ async def test_a_write_that_fails_leaves_every_version_as_it_was(monkeypatch, by
     assert await _kinds(line) == [OURS, OURS, OURS]
     current = await document(line[-1])
     assert current is not None and current.superseded_at is None
+
+
+async def test_a_kind_the_code_does_not_know_never_follows(monkeypatch):
+    """Here the caller may open every kind, so nothing but the kind itself
+    keeps the version where it is: its times say that it closed with its
+    file."""
+    world = await review_world.bid()
+    install_parser(monkeypatch)
+    line = await _line(world, versions=3)
+    await _set_kind(world, line[-1], "resume")
+    async with UnitOfWork() as uow:
+        first = await uow.documents.get(line[0])
+        assert first is not None
+        first.doc_type = "site_photographs"
+        await uow.commit()
+
+    await _set_kind(world, line[-1], PRICES)
+    assert await _kinds(line) == ["site_photographs", PRICES, PRICES]
+
+
+def _clock(monkeypatch, *, back: timedelta) -> None:
+    """The clock both writers read, stepped back by this much from now on."""
+
+    class _Stepped(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) - back
+
+    monkeypatch.setattr(document_repository, "datetime", _Stepped)
+    monkeypatch.setattr(document_service, "datetime", _Stepped)
+
+
+async def test_a_clock_that_steps_back_before_the_close_hides_no_follower(monkeypatch):
+    """The older version closed with its file, by a clock that says it was
+    before it was replaced. It still follows the file."""
+    world = await review_world.bid()
+    install_parser(monkeypatch)
+    line = await _line(world)
+
+    _clock(monkeypatch, back=timedelta(hours=1))
+    await _set_kind(world, line[-1], "resume")
+    first = await document(line[0])
+    assert first is not None and first.superseded_at is not None
+    assert first.kind_set_at == first.superseded_at
+
+    await _set_kind(world, line[-1], PRICES)
+    assert await _kinds(line) == [PRICES, PRICES]
+
+
+async def test_a_clock_that_steps_back_before_a_replace_opens_no_cv(monkeypatch):
+    """A version called a CV while it was the current file, then replaced by
+    a clock that says it was before that. It is still a CV of its own."""
+    world = await review_world.bid()
+    install_parser(monkeypatch)
+    (cv,) = await _line(world, versions=1)
+    await _set_kind(world, cv, "resume")
+
+    _clock(monkeypatch, back=timedelta(hours=1))
+    new, _ = await replace(world, cv, uuid.uuid4().hex, filename="rates.xlsx")
+    first = await document(cv)
+    assert first is not None and first.kind_set_at is not None
+    # The page reads the two times to the millisecond.
+    assert first.superseded_at == first.kind_set_at + timedelta(milliseconds=1)
+
+    await _set_kind(world, new.id, PRICES)
+    assert await _kinds([cv, new.id]) == ["resume", PRICES]
 
 
 @pytest.mark.parametrize("by", ["kind change", "replace"])

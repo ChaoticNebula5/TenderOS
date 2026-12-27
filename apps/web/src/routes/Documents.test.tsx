@@ -712,6 +712,25 @@ describe("the offer to keep a file to the pricing roles", () => {
     );
   });
 
+  it.each([
+    ["admin", "Its older version changes with it, and stays closed."],
+    ["commercial_reviewer", "Its older version stays closed."],
+  ])("says whether the press moves an older version that is closed (%s)", async (role, words) => {
+    const [was, now] = replacedBy(ours("rates v1.xlsx", { doc_type: "resume" }), "rates.xlsx", {
+      doc_type: "bidder_document",
+    });
+    const older = {
+      ...was,
+      superseded_at: "2026-12-18T04:00:00Z",
+      kind_set_at: "2026-12-18T05:00:00Z",
+    };
+    served.docs = [doc("rfp.pdf"), older, now];
+    await show({ role });
+    await choose(inputIn(section(OURS)), aFile("rates.xlsx"));
+    await sent[0].arrive(now, true);
+    expect(button(KEEP)).toHaveAccessibleDescription(words);
+  });
+
   it("says why it could not, stays, and looks again when the file has changed", async () => {
     await givenAgain();
     api.setDocumentKind.mockRejectedValue(refusal(409, "PRICING_CHECK_RUNNING"));
@@ -934,6 +953,27 @@ describe("What is this file?", () => {
       "TenderOS is checking the pricing. Say what it is once that ends.",
     );
     expect(radio("Certificates")).toBeChecked();
+  });
+
+  it.each([
+    ["admin", "Its older version changes with it, and stays closed."],
+    ["commercial_reviewer", "Its older version stays closed."],
+  ])("says whether this person's change moves the older version (%s)", async (role, words) => {
+    // Called a CV by mistake, which closed both, and opened again.
+    const [was, now] = replacedBy(ours("rates v1.xlsx", { doc_type: "resume" }), "rates.xlsx", {
+      doc_type: "bidder_document",
+    });
+    const older = {
+      ...was,
+      superseded_at: "2026-12-18T04:00:00Z",
+      kind_set_at: "2026-12-18T05:00:00Z",
+    };
+    served.docs = [doc("rfp.pdf"), older, now];
+    await show({ role });
+    await press("Change rates.xlsx");
+    await press("Say what it is");
+    await press(radio("Price workbook (Excel only)"));
+    expect(within(questions()[0]).getByText(words)).toBeInTheDocument();
   });
 
   it("is asked in the row of a second tender nobody has named, and comes back there", async () => {

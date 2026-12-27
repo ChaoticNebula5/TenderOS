@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import type { BidDocumentKind, DocumentResponse } from "../../api/client";
+import type { BidDocumentKind, DocumentResponse, PermissionAction } from "../../api/client";
+import type { Actions } from "../../home/bidState";
 import { heldText } from "./fileWords";
 import {
   KIND_GROUPS,
@@ -424,7 +425,18 @@ describe("What is this file?", () => {
       "pricing_workbook",
       "Its older version closes with it, and stays closed.",
     ],
-    ["finds them closed", ["resume", "bidder_document"], "pricing_workbook", null],
+    [
+      "leaves one that was closed itself",
+      ["resume", "bidder_document"],
+      "pricing_workbook",
+      "Its older version stays closed.",
+    ],
+    [
+      "leaves several that were closed themselves",
+      ["resume", "pricing_workbook", "resume"],
+      "employee_master",
+      "Its older versions stay closed.",
+    ],
     [
       "leaves one closed when the file opens",
       ["pricing_workbook", "pricing_workbook"],
@@ -441,7 +453,85 @@ describe("What is this file?", () => {
     ["is none", ["bidder_document", "pricing_workbook"], "pricing_workbook", null],
     ["has no older version", ["bidder_document"], "pricing_workbook", null],
   ])("says what the older versions do: the change %s", (_case, kinds, chosen, words) => {
-    expect(whatOlderDo(filesOf(...versions(...kinds))[0], chosen)).toBe(words);
+    expect(whatOlderDo(filesOf(...versions(...kinds))[0], chosen, EVERYTHING)).toBe(words);
+  });
+
+  describe("an older version that closed with the file", () => {
+    const REPLACED = "2026-12-18T04:00:00.123456Z";
+    const CLOSED_LATER = "2026-12-18T05:00:00Z";
+    // The older versions, each closed with the file at the time given.
+    const closedAt = (at: string | null, ...kinds: BidDocumentKind[]) =>
+      filesOf(
+        ...versions(...kinds).map((one) =>
+          one.is_current === false ? { ...one, kind_set_at: at, superseded_at: REPLACED } : one,
+        ),
+      )[0];
+    const only = (...actions: PermissionAction[]): Actions => new Set(actions);
+    const PRICES = only("upload_client_docs", "view_pricing");
+    const PEOPLE = only("upload_client_docs", "view_personal_details");
+    const NEITHER = only("upload_client_docs");
+    const ONE_GOES = "Its older version changes with it, and stays closed.";
+    const ALL_GO = "Its older versions change with it, and stay closed.";
+    const ONE_STAYS = "Its older version stays closed.";
+    const ALL_STAY = "Its older versions stay closed.";
+
+    it.each<[string, BidDocumentKind[], BidDocumentKind, Actions, string | null]>([
+      ["goes with it", ["resume", "resume"], "pricing_workbook", PEOPLE, ONE_GOES],
+      [
+        "goes with it, and so does the other",
+        ["resume", "resume", "resume"],
+        "pricing_workbook",
+        PEOPLE,
+        ALL_GO,
+      ],
+      [
+        "goes with it when the file was opened in between",
+        ["resume", "bidder_document"],
+        "pricing_workbook",
+        PEOPLE,
+        ONE_GOES,
+      ],
+      [
+        "stays for somebody who may not open it",
+        ["resume", "bidder_document"],
+        "pricing_workbook",
+        PRICES,
+        ONE_STAYS,
+      ],
+      [
+        "stays for somebody who may open neither kind",
+        ["pricing_workbook", "pricing_workbook", "bidder_document"],
+        "resume",
+        NEITHER,
+        ALL_STAY,
+      ],
+      [
+        "stays when it has that kind already",
+        ["resume", "bidder_document"],
+        "resume",
+        PEOPLE,
+        ONE_STAYS,
+      ],
+      [
+        "is left out of the words when an open one closes",
+        ["resume", "bidder_document", "bidder_document"],
+        "pricing_workbook",
+        PEOPLE,
+        "Its older version closes with it, and stays closed.",
+      ],
+      ["stays when the file opens", ["resume", "resume"], "bidder_document", PEOPLE, ONE_STAYS],
+    ])("%s", (_case, kinds, chosen, actions, words) => {
+      expect(whatOlderDo(closedAt(CLOSED_LATER, ...kinds), chosen, actions)).toBe(words);
+    });
+
+    it.each<[string, string | null, string]>([
+      ["at the moment it was replaced", REPLACED, ONE_GOES],
+      ["a millisecond before it was replaced", "2026-12-18T04:00:00.122456Z", ONE_STAYS],
+      ["by its name", null, ONE_STAYS],
+    ])("is told by the two times: its kind came %s", (_case, at, words) => {
+      const file = closedAt(at, "resume", "resume");
+      expect(whatOlderDo(file, "pricing_workbook", EVERYTHING)).toBe(words);
+    });
   });
 
   it("reads out what it is now", () => {

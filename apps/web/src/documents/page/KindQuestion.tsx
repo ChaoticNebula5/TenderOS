@@ -59,7 +59,7 @@ export function KindQuestion({
   const kindFacts =
     kind === null ? null : { ...facts, doc, chosen: kind, actions, roles, organisation };
   const does = kindFacts === null ? null : whatKindDoes(kindFacts);
-  const olderDo = kind === null ? null : whatOlderDo(facts.file, kind);
+  const olderDo = kind === null ? null : whatOlderDo(facts.file, kind, actions);
 
   async function save() {
     // As it was: nothing to send.
