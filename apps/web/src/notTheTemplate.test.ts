@@ -46,6 +46,8 @@ const ALLOWED = {
     // The full history: a decision, how the bid stands, and a run starting or ending
     // stand out from everything else by size, as a title does.
     "web/src/routes/BidHistory.css .bid-history__entry--large .bid-history__did",
+    // What the tender asks the bidder to send: the tender's own words, on paper.
+    "web/src/documents/page/SendList.css .send-item__name",
     "landing/src/styles/chapters.css h1",
     "landing/src/styles/chapters.css h2",
     "landing/src/styles/chrome.css .mark",
@@ -84,6 +86,9 @@ const ALLOWED = {
     // marked for every member, though nothing is asked of them. This test sees the
     // element and not the words, so bidWords.test.ts holds that rule over every case.
     "web/src/bid/WhatHappensNow.tsx mark.bid-now__marked",
+    // The Documents page's title: what needs this person among the bid's files and the
+    // papers to send, and only when they can do it now.
+    "web/src/documents/page/DocsNow.tsx mark.docs-now__marked",
     // What needs this person: an action needed is what Home is for, so its title
     // carries the screen's one emphasis. Only while something does.
     "web/src/routes/Home.tsx mark.home__marked",

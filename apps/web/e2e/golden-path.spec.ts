@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { addDocuments } from "./support/documents.js";
 import {
   isLiveProviderRun,
   newestRun,
@@ -601,22 +602,6 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
     "pricing_schedule_1.xlsx",
     "pricing_schedule_2.xlsx",
   ];
-  // New bid and the Bid page have file inputs of their own: wait for the
-  // documents page before taking its input.
-  await expect(page.getByRole("heading", { name: "Documents" })).toBeVisible();
-  const fileInput = page.locator('input[type="file"]').first();
-  let expectedDocCount = 0;
-  for (const filename of tenderDocs) {
-    await fileInput.setInputFiles(path.resolve(SYNTHETIC_DIR, filename));
-    expectedDocCount += 1;
-    // Real state, not a fixed wait: the documents table gains exactly
-    // one row per successful upload, and the input is disabled while
-    // uploading (UploadAndProcessingStatus.tsx) - toHaveCount polls the
-    // real DOM until the row appears rather than assuming a duration.
-    await expect(page.locator("table").first().locator("tbody tr")).toHaveCount(expectedDocCount, {
-      timeout: 30_000,
-    });
-  }
 
   // create_workflow_run requires every document's parse_status == "parsed"
   // (workflow_service.py's own all_parsed_for_tender - "failed" does NOT
@@ -624,37 +609,25 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
   // waiting forever rather than silently starting a run that extracts
   // nothing). Uploaded != parsed - parsing is real, async, per-document
   // work the worker picks up after upload; clicking "Start the run"
-  // right after the upload loop above risked the documented 409 this
-  // route returns for exactly this precondition.
-  await expect
-    .poll(
-      async () => {
-        tick("poll:documents-parsed");
-        await reloadAndSettleOnRoute(page, `/tenders/${tenderId}/documents`);
-        const statuses = await page
-          .locator("table")
-          .first()
-          .locator("tbody tr td:nth-child(3)")
-          .allTextContents();
-        // Order isn't guaranteed to match tenderDocs' own upload order -
-        // checked as a set condition (every row parsed, right count),
-        // not a positional array comparison.
-        return { count: statuses.length, allParsed: statuses.every((s) => s === "parsed") };
-      },
-      {
-        // B16: 300_000 left unchanged, checked rather than skipped -
-        // different risk category from every other timeout touched in
-        // this pass, not just unmeasured-but-probably-fine. parse_and_
-        // embed_document (apps/worker/jobs/ingestion.py) makes zero LLM
-        // calls - confirmed directly (grepped the file) - it's local
-        // chunking/embedding only. No Gemini latency variance to budget
-        // for here at all.
-        timeout: 300_000,
-        intervals: [2_000],
-        message: "waiting for every uploaded document to reach parse_status=parsed",
-      },
-    )
-    .toEqual({ count: tenderDocs.length, allParsed: true });
+  // right after the upload risked the documented 409 this route returns for
+  // exactly this precondition. So addDocuments waits until the page says of
+  // each file that it is read.
+  //
+  // B16: its 300_000 left unchanged, checked rather than skipped -
+  // different risk category from every other timeout touched in
+  // this pass, not just unmeasured-but-probably-fine. parse_and_
+  // embed_document (apps/worker/jobs/ingestion.py) makes zero LLM
+  // calls - confirmed directly (grepped the file) - it's local
+  // chunking/embedding only. No Gemini latency variance to budget
+  // for here at all.
+  await addDocuments(
+    page,
+    tenderDocs.map((filename) => path.resolve(SYNTHETIC_DIR, filename)),
+    async () => {
+      tick("poll:documents-parsed");
+      await reloadAndSettleOnRoute(page, `/tenders/${tenderId}/documents`);
+    },
+  );
 
   // ------------------------------------------------------------------
   // 4. Wait for extraction

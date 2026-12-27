@@ -1261,8 +1261,17 @@ describe("a review this person can decide", () => {
   // What the page knows of an open sign-off, against a review that said the
   // opposite when it opened.
   describe("the sign-off, as the page knows it now", () => {
-    const CHANGED =
-      "The bid has changed since TenderOS last worked out what blocks the sign-off. If the final check has not run since then, run it again first.";
+    const CHANGED = "The bid has changed since TenderOS last worked out what blocks the sign-off.";
+    const SINCE: readonly [boolean, string][] = [
+      [
+        true,
+        `${CHANGED} The final check has run on the bid as it is now. A new readiness report, on the sign-off page, says what blocks it.`,
+      ],
+      [
+        false,
+        `${CHANGED} No complete final check has seen the bid as it is now, and that blocks the sign-off.`,
+      ],
+    ];
     const at = (blocker_count: number, overrides: Parameters<typeof open>[2] = {}) =>
       atReview(
         open(
@@ -1295,11 +1304,11 @@ describe("a review this person can decide", () => {
       );
     });
 
-    it("the bid has changed: it says so, claims neither, and offers the final check", () => {
+    it.each(SINCE)("the bid has changed, checked since: %s. It says which", (checked, says) => {
       const item = at(0);
-      const now = words(item, { signOff: { kind: "changed" } });
+      const now = words(item, { signOff: { kind: "changed", checked } });
       expect(now.line).toEqual({ before: "Asha, ", marked: "the sign-off needs you", after: "." });
-      expect(plain(now.sentence)).toBe(CHANGED);
+      expect(plain(now.sentence)).toBe(says);
       expect(now.buttons).toEqual([
         link("Open the sign-off", to(item, "readiness"), true),
         link("See the final check", to(item, "redteam")),
@@ -1308,14 +1317,14 @@ describe("a review this person can decide", () => {
       expect(now.unread).toBeNull();
     });
 
-    it("the bid has changed, for a person who cannot sign off: the same, after theirs", () => {
+    it.each(SINCE)("the same to a person who cannot sign off, checked: %s", (checked, says) => {
       const now = words(at(0, { can_decide: false, deciders: [MEERA] }), {
         actions: TALENT,
-        signOff: { kind: "changed" },
+        signOff: { kind: "changed", checked },
       });
       expect(said(now.line)).toBe("Meera Iyer has the next move.");
       expect(plain(now.sentence)).toBe(
-        `Nothing for you to do now, Asha. It is theirs to sign the bid off, or to send it back with a note. Waiting since 10:12 today. ${CHANGED}`,
+        `Nothing for you to do now, Asha. It is theirs to sign the bid off, or to send it back with a note. Waiting since 10:12 today. ${says}`,
       );
     });
 
@@ -1378,7 +1387,7 @@ describe("a review this person can decide", () => {
         "Roles with nobody": "1",
         "Blocking the sign-off": "1 thing",
       });
-      expect(rows({ kind: "changed" })).toEqual({
+      expect(rows({ kind: "changed", checked: false })).toEqual({
         "Blocking the sign-off": "Not known since the bid changed",
       });
       expect(rows({ kind: "opened", blocked: 3, failed: true })).toEqual({

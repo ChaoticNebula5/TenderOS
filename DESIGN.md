@@ -185,12 +185,13 @@ rebuilt.
    Beside its form is the one thing they are here for, a bid that goes out
    under their own name: a letter of bid with their organisation at its head
    and their name under its signature line (Screen patterns).
-4. **The band marks words in three places only:** in Home's title and in the
-   Bid page's large line, what needs the person; and the cited line on the
-   landing page. **One exception, on the Bid page: a win.** "Your team won
-   this one." has "won this one" in the band, for every member, though nothing
-   is asked of them. It is the one piece of news a team works weeks for. Every
-   other screen shows importance by size, order and state colours (Emphasis).
+4. **The band marks words in four places only:** in Home's title, in the Bid
+   page's large line and in the Documents page's title, what needs the person;
+   and the cited line on the landing page. **One exception, on the Bid page: a
+   win.** "Your team won this one." has "won this one" in the band, for every
+   member, though nothing is asked of them. It is the one piece of news a team
+   works weeks for. Every other screen shows importance by size, order and
+   state colours (Emphasis).
 
 ## Not the template
 
@@ -224,8 +225,8 @@ matches anything fails. **Review** is a person: no test can see it.
 | An icon above every heading | None. An icon is in a button, a notice or a state | Review |
 | One radius and one space for everything | A radius for each kind of box; more space between two things than inside one | Review |
 | Inter or Roboto; a mono face "for code" | Archivo and Newsreader, and nothing else. One exception: the signature on the sign-in letter (Typography) | Review |
-| A heading with one word italic or in colour | One face, one colour, no italic anywhere. Three headings mark words, each in the band a cited line has: Home's, what needs the person; the Bid page's, what needs the person, or a win; the landing page's first, what names a citation (Emphasis) | Test |
-| A large thin serif for a calm, edited look | The serif is never under 400, and a title is 32px at most in the app, 42px for the three that speak to a person (Title steps), and 48px on the landing page | Test for the weight and where the serif is, review for the size |
+| A heading with one word italic or in colour | One face, one colour, no italic anywhere. Four headings mark words, each in the band a cited line has: Home's and the Documents page's, what needs the person; the Bid page's, what needs the person, or a win; the landing page's first, what names a citation (Emphasis) | Test |
+| A large thin serif for a calm, edited look | The serif is never under 400, and a title is 32px at most in the app, 42px for the four that speak to a person (Title steps), and 48px on the landing page | Test for the weight and where the serif is, review for the size |
 | Tracked capitals, a small label above a heading | No capitals and no tracking; the heading stands alone. One exception: the two rubber stamps on the sign-in letter, "SIGNATURE DIFFERS" and the organisation's name round the seal's ring, in capitals in the text itself and not tracked | Test for the type, review for the label |
 | Text too small to read | 12px is the smallest. The documents in the landing page's world are pictures of pages, and what a reader needs from them is in the text too | Review |
 | A centred hero over three cards; a row of big numbers; a pill above the headline | None. The landing page's first screen is a sentence, what the product does, and one button | Review |
@@ -348,11 +349,15 @@ kind are never shown as-is; the one shared map turns them into words
 (Label map).
 
 **The Paper Rule.** Paper shows source material only: the tender's words,
-an evidence excerpt. TenderOS's own text never sits on paper. **One
-exception:** the letter of bid on the sign-in pages. It is a picture of the
+an evidence excerpt. TenderOS's own text never sits on paper. **Two
+exceptions.** The letter of bid on the sign-in pages: it is a picture of the
 document a bidder signs, made up but for the person's own name and
 organisation, and it is hidden from a screen reader because it says nothing
-the form does not.
+the form does not. **And the list on the Documents page of what the tender asks
+the bidder to send:** the papers' names are the tender's words, in Newsreader,
+and TenderOS's word for how each stands is beside them, as a person ticks off a
+printed list by hand. Paper stays light in the dark theme, so everything on this
+sheet takes the paper tokens, its buttons, its choices and its focus ring too.
 
 ### Status mapping
 
@@ -374,7 +379,6 @@ has no hue. Today's screens also show the tone as an icon
 | Review gate | Approved | Changes requested, Awaiting decision | Rejected | |
 | Run | Done | Queued, Running, Waiting for review, Changes requested | Failed | Cancelled |
 | Task | Done | Queued, Running, Blocked, Retrying | Failed | Skipped |
-| Document | Parsed | Uploaded, Queued, Parsing | Failed | |
 | Finding | Resolved | | Critical, Major | Minor |
 | Claim | Grounded | Needs review | Unsupported | Not required |
 | Compliance | Met | Partly met | Not met, No evidence | Clarification needed, Not reviewed |
@@ -506,6 +510,7 @@ And it is for **what is a document**:
 - the tender's words in a paper figure (Paper figure);
 - an evidence slip's title and its excerpt (Evidence slip);
 - the proposal's text, when its screen is rebuilt;
+- the names of the papers the tender asks for, in the list on the Documents page;
 - the sign-off's record on the Bid page, and a reviewer's note there: its
   title and the person's own words;
 - the documents in the landing page's world, and the statements on its draft
@@ -518,7 +523,7 @@ weight under 400. A new rule is added there with the component.
 
 | Step | Size | Leading | Tracking | Weight | For |
 |---|---|---|---|---|---|
-| `--text-home-title` | 30 to 42px | 1.2 | -0.01em | 400 | Home's title, First time's and the Bid page's large line, and no other |
+| `--text-home-title` | 30 to 42px | 1.2 | -0.01em | 400 | Home's title, First time's, the Documents page's and the Bid page's large line, and no other |
 | `--text-page-title` | 2rem (32px) | 1.15 | -0.01em | 400 | A page's title, an outcome |
 | `--text-section` | 1.375rem (22px) | 1.25 | 0 | 400 | A section's heading, the wordmark |
 | `--text-subsection` | 1.0625rem (17px) | 1.35 | 0 | 500 | A card's title, an empty state's |
@@ -529,13 +534,15 @@ that is a label is not one of them (The serif). The weights are
 Archivo 600 labels round it. A title on the canvas, whatever its size there,
 takes the step for what it is.
 
-**The two titles that greet a person** are larger than the 32px a title in the
-app is held to: Home's ("Good afternoon, Asha. Two things need you today.")
-and First time's ("Welcome, Asha."). They are what a person lands on, and what
-needs them is the most important thing the app has to say, so it has to look
-it. They go from 30px on a phone to 42px from 1240px up
-(`clamp(1.875rem, 1.54rem + 1.4vw, 2.625rem)`), in the same face at 400,
-upright, with a leading that suits two lines.
+**The three titles that speak to a person** are larger than the 32px a title in
+the app is held to: Home's ("Good afternoon, Asha. Two things need you today."),
+First time's ("Welcome, Asha.") and the Documents page's ("Asha, three things are
+still missing."). They say what needs the person, and that is the most important
+thing the app has to say, so it has to look it. The Documents page's is its
+`<h1>` and changes as the bid moves; the way back over it has the bid's name, and
+the browser's tab says "Documents". They go from 30px on a phone to 42px from
+1240px up (`clamp(1.875rem, 1.54rem + 1.4vw, 2.625rem)`), in the same face at
+400, upright, with a leading that suits two lines.
 
 **The Bid page** has two titles. Its `<h1>` is the bid's name at the section
 step (22px): it is the page's name, in the browser's tab and at the top, and
@@ -555,16 +562,17 @@ At most one thing on a screen is emphasised, and only if it is one of these:
 
 - **a state:** its pill or its word, in its colour (Meaning colours);
 - **an action needed:** what is waiting for this person, the "Needs you" pill,
-  or the band in Home's title and in the Bid page's large line;
+  or the band in Home's title, in the Bid page's large line and in the Documents
+  page's title;
 - **a win:** "won this one" in the Bid page's large line, and nowhere else;
 - **a deadline** that is near;
 - **a citation:** the line an answer rests on, in the amber band.
 
 It is never decoration, and never a word made to look better. In the app a
-title is plain, but for Home's and the Bid page's large line: if a word in it
-matters most, the sentence is written so that it says so. No italic,
-anywhere, and no italic face is loaded; a quotation has its quotation marks
-and its paper.
+title is plain, but for Home's, the Documents page's and the Bid page's large
+line: if a word in it matters most, the sentence is written so that it says so.
+No italic, anywhere, and no italic face is loaded; a quotation has its quotation
+marks and its paper.
 
 **A row's own state is not the screen's emphasis.** A `Pill` in every row of a
 list is one, and so is a near deadline in a bid's row on Home and Bids: the
@@ -599,6 +607,17 @@ withdrawn bid has none. A closed bid's line may still have the person's first
 name ("This bid is in, Asha."): it tells them how their bid ended. "You stepped
 back from this one" is only for the person who withdrew it.
 
+**The Documents page's title** marks what needs the person, in
+`mark.docs-now__marked`, and only when they can do it now: a file that could not
+be read or has no text in it, the documents or the tender itself where the bid
+has none, a file no run has read, papers that are missing or need another look.
+One thing at a time, the first of those in that order. Where the move is someone
+else's, or a run has to end first, the title has no mark and no first name before
+it. On a signed-off bid the papers that are missing are not marked either,
+because the sign-off may have waived them; a late file and a paper whose file was
+replaced still are. A closed bid's title has no mark.
+`titleWords.test.ts` holds it over every case.
+
 **The landing page's first heading** marks "against its source". It is the
 band a cited line has on a document, from one token (`--cited`, the amber fill
 at 32%), with the text in `--ink` (10.75 in light, 9.33 in dark, computed). It
@@ -607,8 +626,8 @@ it ends the same band appears on one document's cited line: a statement and its
 source, which is what TenderOS does. It does not run again on scrolling back.
 With reduced motion both are there from the start.
 
-No other heading may mark words, and none of these three more than one set;
-the test lists the three classes.
+No other heading may mark words, and none of these four more than one set;
+the test lists the four classes.
 
 ### Text steps
 
@@ -720,7 +739,8 @@ for nothing else. It is never italic and never under 400.
 - **Wordmark** (built, `components/Wordmark.tsx`): "TenderOS" in
   Newsreader 400 at `--text-section`, "OS" in `--amber`. It links to Home.
 - **Page widths:** 1120px for a page (`--width-page`, the `.frame` class):
-  the five pages outside a bid, and the Bid page. 1360px for a review page
+  the five pages outside a bid, and inside one the Bid page, Edit details, the
+  full history and the Documents page. 1360px for a review page
   (`--width-review`), which the review layout brings itself.
 - **Space around a page** (built): `--page-top` 36px above the title, 56px
   on Home (`--page-top-home`), and `--page-bottom` 96px below.
@@ -737,8 +757,8 @@ for nothing else. It is never italic and never under 400.
   `<table>` markup and scroll inside their own region.
 
 **Today's screens (built).** Under the new header, the pages themselves are
-still the old ones. Inside a bid, on every page but the Bid page itself
-(which sits in the frame and has no strip), the content column keeps its
+still the old ones. Inside a bid, on every page not yet rebuilt (the rebuilt
+ones sit in the frame and have no strip), the content column keeps its
 1440px (`--width-table`), and the workflow nav is a horizontal tab strip in
 pipeline order (`apps/web/src/shell/TenderLayout.tsx`, decision 7), with the
 latest run's status badge where the screen already fetches the run. The
@@ -973,6 +993,13 @@ quote.
 Text a role may not read is replaced by who can ("Only pricing roles can
 read this text."), and there is then no button, because the file is refused
 to the same people. The words are in `src/documents/sourceWords.ts`.
+
+**A file's block** (built, `documents/page/FileBlock.tsx`): a file drawn as a
+block of paper, 46px by 50px, with one more sheet behind for every 25 pages, 8 at
+most. A 212-page tender looks heavier than a 4-page corrigendum. It stands beside
+the page count and never in place of it, and is hidden from a screen reader. A
+file with no page count has one sheet, a workbook a grid in place of lines, and a
+file that could not be read a dashed outline and a padlock, with no paper.
 
 ### Paper figure
 
@@ -1255,6 +1282,13 @@ Created" line, and on New bid. Only a person who may add documents has it.
 - **A note of the page's own** (`note`) is one more line under the types, at
   the same step, for what this page does with the files. New bid's is "They
   are sent once the bid is created." It is not shown while files are dragged.
+- **Two on one page** (the Documents page, `documents/page/DropPlace.tsx`): one
+  for what the client sent, one for what is ours. Each has its own words, and
+  while files are dragged each says whose files it takes, "Drop here if the
+  client sent it" and "Drop here if it is ours". Both are one line, dashed as the
+  box is, on `--sunk`: "Something new from the client? Drop the corrigendum here,
+  or browse". Only a bid with nothing from the client has the whole box, in the
+  client's place.
 
 ### File lines
 
@@ -1320,7 +1354,8 @@ below. It is in the flow, and scrolls away with the header.
 - **A bid whose card is on the page is left to the card.** On Home the "Add
   the tender documents" card alone shows that bid's files, on their way or
   not added, so the page does not grow and shrink as sending starts and ends,
-  and a file not added is never shown twice. On every other page, and once
+  and a file not added is never shown twice. The Documents page shows its own
+  bid's files in its two lists in the same way. On every other page, and once
   the card has gone, the line shows them.
 - **Nothing to say, nothing drawn.** It never takes focus.
 - **What a screen reader hears:** the shell's status region says when each
@@ -1352,8 +1387,8 @@ radius, Archivo 500 14px in `--ink-2`; hover and current take `--ink` on
 `--sunk`. A page joins it when it is rebuilt. The workflow nav inside a bid,
 `<nav aria-label="Tender workflow">`, is still the old strip, with its
 current link underlined, on the bid pages not yet rebuilt; its first link,
-"The bid", goes to the Bid page, which has no strip (decision 7). In both,
-plain links sit directly in `<nav>` and
+"The bid", goes to the Bid page. The rebuilt pages of a bid have no strip
+(decision 7). In both, plain links sit directly in `<nav>` and
 the current one carries `aria-current="page"`. A skip link to `#content` is
 the first Tab stop.
 
@@ -1705,10 +1740,11 @@ person pressed, or while focus is on it, focus goes to the large line.
 **At an open sign-off** everything the page says of what blocks it comes from
 one place, the last readiness report: the large line, the sentence, "Start
 with this one", the steps and "What they are deciding on" (`bid/signOffNow.ts`).
-When the bid has changed since that report, the page claims nothing. It says
-that the bid has changed, and to run the final check again if it has not run
-since: running it writes no report, so the page cannot know. With no report to
-go by, it says what blocked the sign-off "when it opened".
+When the bid has changed since that report, the page claims nothing of it. It
+says that the bid has changed, and whether a complete final check has seen the
+bid as it is now, from the report's `final_check_current`. Until one has, it
+reads the report again every 30 seconds. With no report to go by, it says what
+blocked the sign-off "when it opened".
 
 **After a save that undoes the final check** the page says so in a notice at
 the top, with the way to the check. It is read out once, as the page opens,
@@ -1770,8 +1806,45 @@ who did what on a bid, newest first, under India's days.
   day goes on, and says how many came and how far back they go. Focus stays on
   the button; when it goes with the last part, on that part's first entry.
 
-**Documents** (`/tenders/:id/documents`, not yet rebuilt): the list, the
-upload and Retry. It starts nothing and decides nothing.
+**Documents** (built, `routes/Documents.tsx`, the parts in `documents/page/`, at
+`/tenders/:id/documents`): what the client sent, what is ours, and what this
+tender asks the bidder to send. It starts no run and decides no review. Under the
+title, two columns that wrap: the files, and the list on paper.
+
+- **The title says the first of these that is true:** a file could not be read or
+  has no text in it; before a run has read the tender, files on their way, no
+  documents, or none from the client; a file no run has read; a required paper is
+  missing; one needs another look; nothing is left. Under it are what follows from
+  that and the buttons for it. `documents/page/titleWords.ts` has every line. Once
+  a run has read the tender, a file on its way changes neither the title nor its
+  buttons.
+- **A file is in the list of its kind,** wherever it was dropped. Its row has the
+  file's block, its name, one word for how it stands, "Change", and its kind,
+  pages, version, who and when. Where the row is 520px wide or more the details run
+  under that word up to "Change". A person's name and a time never break inside
+  (`Held.tsx`).
+- **How it stands:** "Read" until a run has read the tender. After that "In the
+  bid", "Partly in the bid", "Not in the bid yet", or for one of ours "Goes in the
+  pack" or "Not in the pack yet". A pill only where somebody has to do something:
+  alarm for "Could not be read" and "No text in it", slate for what a new run has
+  to read.
+- **One question at a time,** on the whole page. It opens where its button was,
+  and opening another closes it. Focus goes to the safe answer, or to the choice
+  that stands, and comes back to the button when it closes; to the row's "Change"
+  if the button has gone, and to the title if that has too. "Replace it", "Remove
+  it" and "Say what it is" each say what will follow on this bid before anything is
+  sent.
+- **What this tender asks you to send:** each paper with a box, its name, how it
+  stands and where the tender asks for it. Only required ones are counted, and only
+  a required one that is missing is in alarm. "We have it" and "Change" ask "Which
+  file is it?".
+- **"Go through them"** opens the first paper that is missing. Each save opens the
+  next, then those to look at again, and after the last focus goes to the title.
+- **The lists keep still.** Each is put in order as the page opens: a file with a
+  problem or a missing paper first. After that nothing moves while the person
+  works, and what is new joins at the end.
+- **A role that may only look** has the same words, who can do each thing, and no
+  button.
 
 Today's screens keep their patterns until rebuilt:
 
@@ -2067,8 +2140,11 @@ in force are restated here with their numbers, because code cites them.
    disagrees with its run.
 7. **Workflow nav (in force on the bid pages not yet rebuilt):** a
    horizontal tab strip under the header, scrolling at 390px. Its first
-   link, "The bid", goes to the Bid page. The Bid page has no strip: each
-   step of its start-to-finish line links to that step's page.
+   link, "The bid", goes to the Bid page. The rebuilt pages of a bid have no
+   strip. The Bid page links to each step from its start-to-finish line;
+   Documents, Edit details and the full history have an arrow and the bid's
+   name above their title. The strip's "Documents" link stays on the pages not yet
+   rebuilt, and leads to a page without one.
 8. **Money inside backend prose (in force):** only structured amounts are
    formatted; an amount the backend wrote into a sentence stays as written,
    and this file says so rather than hide it.

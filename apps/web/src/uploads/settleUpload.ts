@@ -7,8 +7,11 @@ import { listDocuments } from "../api/client";
 // either was called. The rule DESIGN.md gives every change (Screen patterns):
 // when no answer comes, the list read again says whether it was made.
 //
+// On the bid, it also says which document the file became: the Documents page
+// chooses it for the paper it was added for.
+//
 // "unknown" when the list cannot be read: nothing is guessed.
-export type Settled = "on-the-bid" | "not-there" | "unknown";
+export type Settled = { on: "the-bid"; documentId: string } | { on: "not-there" | "unknown" };
 
 async function sha256Of(file: File): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
@@ -18,8 +21,9 @@ async function sha256Of(file: File): Promise<string> {
 export async function settleUpload(tenderId: string, file: File): Promise<Settled> {
   try {
     const [hash, documents] = await Promise.all([sha256Of(file), listDocuments(tenderId)]);
-    return documents.some((document) => document.sha256 === hash) ? "on-the-bid" : "not-there";
+    const found = documents.find((document) => document.sha256 === hash);
+    return found === undefined ? { on: "not-there" } : { on: "the-bid", documentId: found.id };
   } catch {
-    return "unknown";
+    return { on: "unknown" };
   }
 }

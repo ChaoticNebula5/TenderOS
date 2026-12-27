@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, getReadiness } from "../api/client";
+import { useBoundedPoll } from "../hooks/useBoundedPoll";
 import type { SignOffRead } from "./signOffNow";
 
 // The readiness report of a bid whose sign-off is open, for the Bid page.
@@ -10,6 +11,9 @@ import type { SignOffRead } from "./signOffNow";
 // and when the person comes back to the window: a report made on the sign-off
 // page in another tab moves nothing in the bid's own read. Never in a round of
 // the page's own reads, and never without an open sign-off.
+//
+// It is also read every 30 seconds while the page says that no complete final
+// check has seen the bid as it is (routes/Bid.tsx, useCheckWatch below).
 //
 // Reading it again takes nothing away: the last report stays until an answer
 // comes, and stays when none does (`failed`).
@@ -24,6 +28,21 @@ const WAITING: SignOffRead = { report: null, failed: false, endedFor: null };
 
 // A window coming back can fire both "focus" and "visibilitychange".
 const ONE_RETURN_MS = 1000;
+
+export const CHECK_WATCH_MS = 30_000;
+
+// Reads the report again every 30 seconds while `waits` (signOffNow.ts,
+// waitsForCheck), so that a colleague's final check is seen by a page left
+// open. Not while the tab is hidden, and for 15 minutes at most without a
+// change: useBoundedPoll's own rules. It then rests with nothing said, because
+// coming back to the window reads the report anyway.
+export function useCheckWatch(
+  waits: boolean,
+  shows: string | null,
+  readAgain: () => Promise<void>,
+): void {
+  useBoundedPoll(readAgain, waits, shows ?? "", CHECK_WATCH_MS);
+}
 
 // `shows`: signOffShows of the bid as last read; null reads nothing.
 export function useSignOffReport(bidId: string, shows: string | null): SignOffReport {

@@ -10,7 +10,6 @@ import {
   NOT_SENT_EMPTY,
   NOT_SENT_TYPE,
   allReplacements,
-  arrivingSoon,
   batchShare,
   cardTitle,
   doneSentence,
@@ -307,7 +306,7 @@ describe("why the api did not add a file", () => {
       "This file's contents are not a PDF, Word or Excel file, or the file is damaged. It was not added.",
     ],
     [408, "The file took too long to reach TenderOS. It was not added."],
-    [422, "TenderOS could not add this file (422)."],
+    [422, "TenderOS could not take this file as one of ours. It was not added."],
     [429, "TenderOS was busy and is still busy. Try again in a minute."],
     [409, "TenderOS could not add this file (409)."],
     // A 5xx, once the bid's documents show the file is not on it. No code.
@@ -319,15 +318,6 @@ describe("why the api did not add a file", () => {
 });
 
 describe("the bid's own page, for this tab's files to it", () => {
-  it("says files are on their way where the list will be", () => {
-    expect(arrivingSoon(1)).toBe(
-      "No documents have arrived yet. 1 file is on its way, and shows here once it is added.",
-    );
-    expect(arrivingSoon(3)).toBe(
-      "No documents have arrived yet. 3 files are on their way, and each shows here once it is added.",
-    );
-  });
-
   it("names the files that were not added, and what a run started now will miss", () => {
     expect(startWithout(["a.pdf"])).toBe(
       "a.pdf was not added to this bid. A run started now will not read it.",

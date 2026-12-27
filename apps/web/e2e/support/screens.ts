@@ -12,6 +12,8 @@ import {
   showBids,
 } from "./madeUpBids.js";
 import type { MadeUpBid } from "./madeUpBids.js";
+import { DOCUMENTS_PAGES, isClients, showDocuments } from "./madeUpDocuments.js";
+import type { DocumentsPage } from "./madeUpDocuments.js";
 import { LONG_NAMES, showMembers, WITH_ANOTHER_ADMIN } from "./madeUpMembers.js";
 import {
   answerSends,
@@ -558,6 +560,88 @@ async function bidWith(
   await showBid(page, made, options);
   await page.getByRole("heading", { level: 1, name: made.bid.name }).waitFor();
   await page.waitForFunction(() => document.querySelector('[aria-busy="true"]') === null);
+}
+
+// The Documents page. A file's row has its name, which opens it, and Change. A
+// paper the tender asks for has where it asks, or the file it is sent with, and
+// one button. After each list of files is the way to add one.
+const LOOK_TENDER = "Tender_KMRC_ST_2026_14.pdf";
+const fileStops = (...names: string[]) =>
+  names.flatMap((name) => [`button "${name}"`, `button "Change ${name}"`]);
+const asksStop = (at: number, file = LOOK_TENDER) => `button "asked for on p. ${at}, in ${file}"`;
+const paperStops = (at: number, name: string) => [asksStop(at), `button "We have it: ${name}"`];
+const changeStop = (name: string) => `button "Change: ${name}"`;
+const BROWSE = 'button "or browse"';
+
+const GUARANTEE = "Bank guarantee for the bid security";
+const SIGNED_FORMS = "Signed tender forms, Annexure B";
+const INCORPORATION = "Certificate of incorporation";
+const ATTORNEY = "Power of attorney for whoever signs";
+const ACCOUNTS = "Audited accounts for three years";
+const MSME = "MSME certificate, for the fee exemption";
+
+const CLIENT_FILES = [
+  LOOK_TENDER,
+  "Annexure_A_technical.pdf",
+  "Annexure_B_forms.docx",
+  "Corrigendum_1.pdf",
+];
+const OUR_FILES = ["Price_schedule.xlsx", "Bid_forms_signed.pdf", "Power_of_attorney.pdf"];
+const TWO_MISSING = [...paperStops(31, SIGNED_FORMS), ...paperStops(12, INCORPORATION)];
+const ATTORNEY_STOPS = ['button "Power_of_attorney.pdf"', changeStop(ATTORNEY)];
+const PAPERS_AFTER = [...ATTORNEY_STOPS, changeStop(ACCOUNTS), changeStop(MSME)];
+const LOOK_PAPERS = [...paperStops(14, GUARANTEE), ...TWO_MISSING, ...PAPERS_AFTER];
+
+const docsStops = ({
+  title = ['button "Go through them"'],
+  client = fileStops(...CLIENT_FILES),
+  ours = fileStops(...OUR_FILES),
+  papers = LOOK_PAPERS,
+  browse = [BROWSE],
+}: Partial<Record<"title" | "client" | "ours" | "papers" | "browse", string[]>> = {}) => [
+  ...title,
+  ...client,
+  ...browse,
+  ...ours,
+  ...browse,
+  ...papers,
+];
+// Corrigendum_2.pdf stands first: it has a problem, or no run has read it.
+const WITH_LATE = fileStops("Corrigendum_2.pdf", ...CLIENT_FILES);
+
+async function documentsWith(
+  page: Page,
+  made: DocumentsPage,
+  options?: Parameters<typeof showDocuments>[2],
+): Promise<void> {
+  await showDocuments(page, made, options);
+  await page.waitForFunction(() => document.querySelector('[aria-busy="true"]') === null);
+}
+
+// A press on one of the choices that a file's Change opens.
+async function changeFile(page: Page, name: string, press?: string): Promise<void> {
+  await page.getByRole("button", { name: `Change ${name}` }).click();
+  const menu = page.getByRole("group", { name: `Change ${name}` });
+  await menu.waitFor();
+  if (press !== undefined) await menu.getByRole("button", { name: press }).click();
+}
+
+const whichFile = (page: Page, name: string) =>
+  page.getByRole("group", { name: `${name} Which file is it?` });
+
+// An Excel file given to the question of the bank guarantee, which then asks
+// about our prices.
+async function giveWorkbook(page: Page, name: string): Promise<void> {
+  await page.getByRole("button", { name: `We have it: ${GUARANTEE}` }).click();
+  const choosing = page.waitForEvent("filechooser");
+  await whichFile(page, GUARANTEE).getByText("Add a file", { exact: true }).click();
+  const chooser = await choosing;
+  await chooser.setFiles({
+    name,
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.from("PK"),
+  });
+  await page.getByText(`Does ${name} hold our prices?`).waitFor();
 }
 
 // Creating a bid, answered here and never by the api.
@@ -1812,6 +1896,440 @@ export const SCREENS: Screen[] = [
           await page.getByText("This could not be read just now.").waitFor();
         },
         ['button "Check again"'],
+      ),
+    ],
+    exceptions: [],
+  },
+  // A bid's documents, and what its tender asks the bidder to send. As the Bid
+  // page, it opens on a bid that is not here; what it does against the real api
+  // is in documents-page.spec.ts.
+  {
+    id: "documents",
+    name: "Documents",
+    path: `${BID_PATH}/documents`,
+    heading: "This bid is not here",
+    skipLink: SKIP_LINK,
+    signedInAs: "one organisation",
+    states: [
+      // Three papers are missing, two are in hand and one is not needed.
+      underBid("missing", (page) => documentsWith(page, DOCUMENTS_PAGES.missing), docsStops()),
+      underBid(
+        "unreadable",
+        (page) => documentsWith(page, DOCUMENTS_PAGES.unreadable),
+        docsStops({
+          title: ['button "Replace the file"', 'button "Remove it"'],
+          client: WITH_LATE,
+        }),
+      ),
+      underBid(
+        "remove-asked",
+        async (page) => {
+          await documentsWith(page, DOCUMENTS_PAGES.unreadable);
+          await page.getByRole("button", { name: "Remove it" }).click();
+          await page.getByText("Nothing on the bid came from it.").waitFor();
+        },
+        docsStops({
+          title: [
+            'button "Replace the file"',
+            'button "Remove it"',
+            'button "Keep it"',
+            'button "Remove it"',
+          ],
+          client: WITH_LATE,
+        }),
+      ),
+      // A corrigendum that came in after the run had started, and the run is over.
+      underBid(
+        "late",
+        (page) => documentsWith(page, DOCUMENTS_PAGES.late),
+        docsStops({
+          title: ['link "Start a new run on the bid\'s page"', 'button "Open the corrigendum"'],
+          client: WITH_LATE,
+        }),
+      ),
+      underBid(
+        "two-late",
+        (page) => documentsWith(page, DOCUMENTS_PAGES.twoLate),
+        docsStops({
+          title: ['link "Start a new run on the bid\'s page"'],
+          client: fileStops("Corrigendum_2.pdf", "Integrity_pact.pdf", ...CLIENT_FILES),
+        }),
+      ),
+      underBid(
+        "late-at-a-review",
+        (page) => documentsWith(page, DOCUMENTS_PAGES.lateAtReview),
+        docsStops({
+          title: ['link "See the review"', 'button "Open the corrigendum"'],
+          client: WITH_LATE,
+        }),
+      ),
+      underBid(
+        "no-text",
+        (page) => documentsWith(page, DOCUMENTS_PAGES.noText),
+        docsStops({
+          title: ['button "Replace the file"', 'button "Say what it is"'],
+          client: WITH_LATE,
+        }),
+      ),
+      underBid(
+        "partly-read",
+        (page) => documentsWith(page, DOCUMENTS_PAGES.partlyRead),
+        docsStops({
+          title: ['link "Start a new run on the bid\'s page"', 'button "Open the corrigendum"'],
+          client: WITH_LATE,
+        }),
+      ),
+      // What Change offers, for a file with an older version.
+      underBid(
+        "change-open",
+        async (page) => {
+          await documentsWith(page, DOCUMENTS_PAGES.missing);
+          await changeFile(page, "Annexure_A_technical.pdf");
+        },
+        docsStops({
+          client: [
+            ...fileStops(LOOK_TENDER),
+            'button "Annexure_A_technical.pdf"',
+            'button "Close Annexure_A_technical.pdf" [expanded]',
+            'button "Replace it"',
+            'button "Remove it"',
+            'button "Say what it is"',
+            'button "Open version 1"',
+            ...fileStops("Annexure_B_forms.docx", "Corrigendum_1.pdf"),
+          ],
+        }),
+      ),
+      underBid(
+        "replace-asked",
+        async (page) => {
+          await documentsWith(page, DOCUMENTS_PAGES.missing);
+          const choosing = page.waitForEvent("filechooser");
+          await changeFile(page, LOOK_TENDER, "Replace it");
+          await (await choosing).setFiles(smallPdf("Tender_KMRC_ST_2026_14_revised.pdf"));
+          await page.getByText("The 23 requirements TenderOS took from it").waitFor();
+        },
+        docsStops({
+          client: [
+            `button "${LOOK_TENDER}"`,
+            `button "Close ${LOOK_TENDER}" [expanded]`,
+            'button "Keep the old file"',
+            'button "Replace it"',
+            ...fileStops(...CLIENT_FILES.slice(1)),
+          ],
+        }),
+      ),
+      underBid(
+        "in-use",
+        async (page) => {
+          await documentsWith(page, DOCUMENTS_PAGES.inUse);
+          await changeFile(page, LOOK_TENDER, "Remove it");
+          const question = page.getByRole("group", { name: `Remove ${LOOK_TENDER}?` });
+          await question.getByRole("button", { name: "Remove it" }).click();
+          await page.getByRole("heading", { name: "This file has to stay." }).waitFor();
+        },
+        docsStops({
+          client: [
+            `button "${LOOK_TENDER}"`,
+            `button "Close ${LOOK_TENDER}" [expanded]`,
+            'button "Leave it"',
+            'button "Replace it"',
+            ...fileStops(...CLIENT_FILES.slice(1)),
+          ],
+        }),
+      ),
+      // One of the client's files said to be ours: who can open it then, and
+      // what becomes of its requirements. The ten kinds are one Tab stop.
+      underBid(
+        "kind-asked",
+        async (page) => {
+          await documentsWith(page, DOCUMENTS_PAGES.missing);
+          await changeFile(page, "Annexure_A_technical.pdf", "Say what it is");
+          await page.getByRole("radio", { name: "Another document of ours" }).check();
+          await page.getByText("The nine requirements TenderOS took from it").waitFor();
+        },
+        docsStops({
+          client: [
+            ...fileStops(LOOK_TENDER),
+            'button "Annexure_A_technical.pdf"',
+            'button "Close Annexure_A_technical.pdf" [expanded]',
+            'radio "Another document of ours" [checked]',
+            'button "Save"',
+            'button "Leave it as it was"',
+            ...fileStops("Annexure_B_forms.docx", "Corrigendum_1.pdf"),
+          ],
+        }),
+      ),
+      // Nothing is chosen for a paper that is missing.
+      underBid(
+        "which-file",
+        async (page) => {
+          await documentsWith(page, DOCUMENTS_PAGES.missing);
+          await page.getByRole("button", { name: "Go through them" }).click();
+          await whichFile(page, GUARANTEE).waitFor();
+        },
+        docsStops({
+          papers: [
+            asksStop(14),
+            // The one that no other paper has comes first.
+            'radio "Bid_forms_signed.pdf"',
+            'button "It is in hand"',
+            'button "Not yet"',
+            ...TWO_MISSING,
+            ...PAPERS_AFTER,
+          ],
+        }),
+      ),
+      underBid(
+        "prices-asked",
+        async (page) => {
+          await documentsWith(page, DOCUMENTS_PAGES.missing);
+          await giveWorkbook(page, "Rates_2026.xlsx");
+        },
+        docsStops({
+          papers: [
+            asksStop(14),
+            'button "Yes. Only pricing roles can open it."',
+            'button "No. Everyone in Konark Infra Systems can open it."',
+            'button "Do not add it"',
+            ...TWO_MISSING,
+            ...PAPERS_AFTER,
+          ],
+        }),
+      ),
+      // It was on the bid already, and everyone can open it.
+      underBid(
+        "keep-to-pricing",
+        async (page) => {
+          await documentsWith(page, DOCUMENTS_PAGES.openWorkbook, { sends: "Rates_2026.xlsx" });
+          await giveWorkbook(page, "Rates_2026.xlsx");
+          await page.getByRole("button", { name: "Yes. Only pricing roles" }).click();
+          await page.getByRole("button", { name: "Keep it to the pricing roles" }).waitFor();
+        },
+        docsStops({
+          ours: fileStops(OUR_FILES[0], "Rates_2026.xlsx", ...OUR_FILES.slice(1)),
+          papers: [
+            asksStop(14),
+            'radio "Rates_2026.xlsx" [checked]',
+            'button "Keep it to the pricing roles"',
+            'button "It is in hand"',
+            'button "Not yet"',
+            ...TWO_MISSING,
+            ...PAPERS_AFTER,
+          ],
+        }),
+      ),
+      underBid(
+        "untick",
+        async (page) => {
+          await documentsWith(page, DOCUMENTS_PAGES.missing);
+          await page.getByRole("button", { name: changeStop(ATTORNEY).slice(8, -1) }).click();
+          await page.getByRole("radio", { name: "It is still missing" }).check();
+          await page.getByText("It blocks the sign-off again.").waitFor();
+        },
+        docsStops({
+          papers: [
+            ...paperStops(14, GUARANTEE),
+            ...TWO_MISSING,
+            'button "Power_of_attorney.pdf"',
+            'radio "It is still missing" [checked]',
+            'button "Save"',
+            'button "Leave it as it was"',
+            changeStop(ACCOUNTS),
+            changeStop(MSME),
+          ],
+        }),
+      ),
+      // Its file has a newer version, which is chosen as the question opens.
+      underBid(
+        "replaced",
+        async (page) => {
+          await documentsWith(page, DOCUMENTS_PAGES.replaced);
+          await page.getByRole("button", { name: "Choose its file", exact: true }).click();
+          await page.getByText("The new version, added today").waitFor();
+        },
+        docsStops({
+          title: ['button "Choose its file"'],
+          ours: fileStops(...OUR_FILES.slice(0, 2), "Power_of_attorney_stamped.pdf"),
+          papers: [
+            'radio "Power_of_attorney_stamped.pdf The new version, added today" [checked]',
+            'button "It is in hand"',
+            'button "Leave it as it was"',
+            changeStop(GUARANTEE),
+            'button "Bid_forms_signed.pdf"',
+            changeStop(SIGNED_FORMS),
+            changeStop(INCORPORATION),
+            changeStop(ACCOUNTS),
+            changeStop(MSME),
+          ],
+        }),
+      ),
+      underBid(
+        "all-in-hand",
+        (page) => documentsWith(page, DOCUMENTS_PAGES.allInHand),
+        docsStops({
+          title: [],
+          papers: [
+            changeStop(GUARANTEE),
+            'button "Bid_forms_signed.pdf"',
+            changeStop(SIGNED_FORMS),
+            changeStop(INCORPORATION),
+            ...PAPERS_AFTER,
+          ],
+        }),
+      ),
+      underBid(
+        "optional-missing",
+        (page) => documentsWith(page, DOCUMENTS_PAGES.optionalMissing),
+        docsStops({
+          title: [],
+          papers: [
+            changeStop(GUARANTEE),
+            'button "Bid_forms_signed.pdf"',
+            changeStop(SIGNED_FORMS),
+            changeStop(INCORPORATION),
+            ...ATTORNEY_STOPS,
+            changeStop(ACCOUNTS),
+            ...paperStops(18, MSME),
+          ],
+        }),
+      ),
+      underBid("empty", (page) => documentsWith(page, DOCUMENTS_PAGES.empty), [
+        'button "browse"',
+        BROWSE,
+      ]),
+      // One being sent at a slow upload speed, and one waiting.
+      underBid(
+        "sending",
+        async (page) => {
+          await documentsWith(page, DOCUMENTS_PAGES.empty);
+          await slowUploads(page, 64 * 1024);
+          await page
+            .getByRole("region", { name: "What the client sent" })
+            .locator('input[type="file"]')
+            .setInputFiles([
+              smallPdf("Annexure_A_technical.pdf", 19_084_083),
+              smallPdf("Corrigendum_1.pdf"),
+            ]);
+          await page.getByText(/^[1-9]\d?% of 18\.2 MB$/).waitFor({ timeout: 30_000 });
+        },
+        [BROWSE, BROWSE],
+      ),
+      // Not taken: the api did not answer, and the bid's files do not have it.
+      underBid(
+        "not-added",
+        async (page) => {
+          await documentsWith(page, DOCUMENTS_PAGES.missing);
+          await answerSends(page, 503, "SERVICE_UNAVAILABLE");
+          await page
+            .getByRole("region", { name: "What is ours" })
+            .locator('input[type="file"]')
+            .setInputFiles(smallPdf("GST_certificate.pdf"));
+          await page.getByRole("button", { name: "Try again" }).waitFor({ timeout: 30_000 });
+        },
+        docsStops({
+          ours: [
+            ...fileStops(...OUR_FILES),
+            'button "Try again"',
+            'button "Dismiss GST_certificate.pdf"',
+          ],
+        }),
+      ),
+      // One of the client's files given to our list.
+      underBid(
+        "already-there",
+        async (page) => {
+          await documentsWith(page, DOCUMENTS_PAGES.missing, { sends: "Corrigendum_1.pdf" });
+          await page
+            .getByRole("region", { name: "What is ours" })
+            .locator('input[type="file"]')
+            .setInputFiles(smallPdf("Corrigendum_1.pdf"));
+          await page.getByText("Already on this bid, under What the client sent").waitFor();
+        },
+        docsStops({
+          ours: [...fileStops(...OUR_FILES), 'button "Dismiss Corrigendum_1.pdf"'],
+        }),
+      ),
+      // Files held over the window: neither place has a button then.
+      underBid(
+        "dragging",
+        async (page) => {
+          await documentsWith(page, DOCUMENTS_PAGES.missing);
+          await dragFilesOver(page, 2);
+          await page.getByText("Drop here if it is ours.").waitFor();
+        },
+        docsStops({ browse: [] }),
+      ),
+      underBid(
+        "before-the-run",
+        (page) => documentsWith(page, DOCUMENTS_PAGES.beforeRun),
+        docsStops({ title: ['link "Go to the bid and start"'], papers: [] }),
+      ),
+      underBid(
+        "run-reading",
+        (page) => documentsWith(page, DOCUMENTS_PAGES.runReading),
+        docsStops({ title: [], papers: [] }),
+      ),
+      underBid(
+        "signed-off",
+        (page) => documentsWith(page, DOCUMENTS_PAGES.signedOff),
+        docsStops({
+          title: ['link "Start a new run on the bid\'s page"', 'button "Open the corrigendum"'],
+          client: WITH_LATE,
+        }),
+      ),
+      // Files can still be added; the list can be read and not ticked.
+      underBid(
+        "closed",
+        (page) => documentsWith(page, DOCUMENTS_PAGES.closed),
+        docsStops({
+          title: [],
+          client: WITH_LATE,
+          papers: [asksStop(14), asksStop(31), asksStop(12), ATTORNEY_STOPS[0]],
+        }),
+      ),
+      // A role that only reads, and does not see pricing.
+      underBid(
+        "reads-only",
+        async (page) => {
+          await documentsWith(page, DOCUMENTS_PAGES.missing, { role: "talent_reviewer" });
+          await page.getByText("can tick them off.").waitFor();
+        },
+        docsStops({
+          title: [],
+          client: CLIENT_FILES.map((name) => `button "${name}"`),
+          ours: OUR_FILES.slice(1).map((name) => `button "${name}"`),
+          papers: [asksStop(14), asksStop(31), asksStop(12), ATTORNEY_STOPS[0]],
+          browse: [],
+        }),
+      ),
+      // One that adds files and ticks, and does not see pricing either.
+      underBid(
+        "locked-to-some",
+        (page) => documentsWith(page, DOCUMENTS_PAGES.missing, { role: "proposal_writer" }),
+        docsStops({ ours: fileStops(...OUR_FILES.slice(1)) }),
+      ),
+      underBid(
+        "list-not-read",
+        (page) => documentsWith(page, DOCUMENTS_PAGES.missing, { list: "fails" }),
+        docsStops({ title: ['button "Check again"'], papers: ['button "Check again"'] }),
+      ),
+      // 60 files, and names as long as people give them.
+      underBid(
+        "sixty-files",
+        (page) => documentsWith(page, DOCUMENTS_PAGES.sixtyFiles),
+        docsStops({
+          client: DOCUMENTS_PAGES.sixtyFiles.files
+            .filter(isClients)
+            .flatMap(({ name }) => fileStops(name)),
+          ours: DOCUMENTS_PAGES.sixtyFiles.files
+            .filter((one) => !isClients(one))
+            .flatMap(({ name }) => fileStops(name)),
+          papers: DOCUMENTS_PAGES.sixtyFiles.papers.flatMap((paper) =>
+            paper.file === undefined
+              ? [asksStop(paper.asked[1], paper.asked[0]), `button "We have it: ${paper.name}"`]
+              : [`button "${paper.file}"`, changeStop(paper.name)],
+          ),
+        }),
       ),
     ],
     exceptions: [],

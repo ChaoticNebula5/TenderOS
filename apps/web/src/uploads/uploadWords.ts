@@ -87,6 +87,10 @@ export function notAddedFor(status: number): string {
       return `This file is larger than ${UPLOAD_LIMIT_MB} MB. It was not added.`;
     case 415:
       return "This file's contents are not a PDF, Word or Excel file, or the file is damaged. It was not added.";
+    // The kind it was sent as does not fit it. The pages send none that could
+    // be refused; without this the line would show a bare number.
+    case 422:
+      return "TenderOS could not take this file as one of ours. It was not added.";
     case 429:
       return "TenderOS was busy and is still busy. Try again in a minute.";
     default:
@@ -299,19 +303,6 @@ export function saidAtEnd(file: UploadFile, bid: string): string | null {
 }
 
 // ------------------------------------------------------------ the bid's own page
-
-// On the bid's documents page, for this tab's files to that bid. The line
-// under the header shows each file's progress, and why one was not added;
-// these say what it means for the page's list and for starting a run.
-
-// Where the list will be, while nothing has arrived and files are coming.
-export function arrivingSoon(count: number): string {
-  const coming =
-    count === 1
-      ? "1 file is on its way, and shows"
-      : `${count} files are on their way, and each shows`;
-  return `No documents have arrived yet. ${coming} here once it is added.`;
-}
 
 // On the Bid page, beside "Start the run", for files that were not added.
 // They do not hold the run: it may be that the bid does not need them. (Why

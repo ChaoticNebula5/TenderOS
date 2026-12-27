@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { addDocuments } from "./support/documents.js";
 import { signUpOn } from "./support/people.js";
 import {
   isLiveProviderRun,
@@ -156,31 +157,10 @@ test("send-back (PR 59): a Compliance review sent back with a note runs again an
     "pricing_schedule_1.xlsx",
     "pricing_schedule_2.xlsx",
   ];
-  // New bid and the Bid page have file inputs of their own: wait for the
-  // documents page before taking its input.
-  await expect(page.getByRole("heading", { name: "Documents" })).toBeVisible();
-  const fileInput = page.locator('input[type="file"]').first();
-  for (const [i, filename] of tenderDocs.entries()) {
-    await fileInput.setInputFiles(path.resolve(SYNTHETIC_DIR, filename));
-    await expect(page.locator("table").first().locator("tbody tr")).toHaveCount(i + 1, {
-      timeout: 30_000,
-    });
-  }
-  await expect
-    .poll(
-      async () => {
-        await page.reload();
-        await page.waitForLoadState("networkidle");
-        const statuses = await page
-          .locator("table")
-          .first()
-          .locator("tbody tr td:nth-child(3)")
-          .allTextContents();
-        return { count: statuses.length, allParsed: statuses.every((s) => s === "parsed") };
-      },
-      { timeout: 300_000, intervals: [2_000], message: "every document parsed" },
-    )
-    .toEqual({ count: tenderDocs.length, allParsed: true });
+  await addDocuments(
+    page,
+    tenderDocs.map((filename) => path.resolve(SYNTHETIC_DIR, filename)),
+  );
 
   // Start the run; wait for the server's answer before navigating away.
   const runCreated = page.waitForResponse(

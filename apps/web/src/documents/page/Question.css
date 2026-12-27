@@ -1,0 +1,96 @@
+/* A question of the Documents page (Question.tsx), and the choices two of them
+   have: "What is this file?" and "Which file is it?". */
+
+.docs-question {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.docs-question--alarm {
+  gap: 12px;
+  max-width: 640px;
+  padding: 18px 20px;
+  border-radius: 8px;
+  background: var(--alarm-soft);
+}
+
+.docs-question__ask {
+  font-weight: 600;
+}
+
+.docs-question__says {
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.docs-question--alarm .docs-question__says {
+  color: var(--ink);
+}
+
+.docs-question__error {
+  display: flex;
+  gap: var(--space-2);
+  color: var(--alarm);
+  font-weight: 600;
+}
+
+/* Centred on the first line of the words. */
+.docs-question__icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: calc((1.5em - 16px) / 2);
+}
+
+.docs-question__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+/* A text button that starts the line: its words begin where the lines above do. */
+.docs-question__buttons > .btn--text:first-child {
+  margin-left: calc(-1 * var(--space-1));
+}
+
+/* A choice: the whole line is the target. */
+.docs-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 11px 0;
+  cursor: pointer;
+}
+
+.docs-choice:has(input:disabled) {
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+
+.docs-choice input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--ink);
+}
+
+.docs-choice:has(input:checked) .docs-choice__words {
+  font-weight: 600;
+}
+
+.docs-choice__words {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.docs-choice__note {
+  display: block;
+  color: var(--ink-2);
+  font-weight: 400;
+}

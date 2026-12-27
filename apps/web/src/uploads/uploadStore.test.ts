@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Mock } from "vitest";
 
 import { ApiError, clearTokens, setSessionExpiredHandler, startSession } from "../api/client";
-import type { FileSending } from "../api/client";
+import type { DocumentResponse, FileSending } from "../api/client";
 import { installFakeXhr } from "../api/testXhr";
 import type { SentRequest } from "../api/testXhr";
 import { accessTokenOf } from "../auth/testPeople";
@@ -112,6 +112,16 @@ describe("files sent", () => {
     const third = await sentNow(3);
     expect(nameOf(third)).toBe("scada.pdf");
     expect(new URL(third.url).pathname).toBe("/tenders/t2/documents");
+  });
+
+  it("carry the kind they were given as in the form, and no field when none was", async () => {
+    store.add(PORT, [pdf("form.pdf")], { list: "ours" });
+    store.add(PORT, [pdf("rfp.pdf")], { list: "client" });
+    const kindOf = (request: SentRequest) => (request.body as FormData).get("kind");
+    const first = await sentNow(1);
+    expect(kindOf(first)).toBe("bidder_document");
+    first.answer(202, DOC);
+    expect(kindOf(await sentNow(2))).toBeNull();
   });
 
   it("show their bytes as they go, then that the file is being checked, then added", async () => {
@@ -587,12 +597,13 @@ describe("a replacement of one of the bid's documents", () => {
     let heard: string[];
 
     const record = (list: Going[]) => (to: string, file: File, sending: FileSending) =>
-      new Promise<{ existed: boolean }>((resolve, reject) => {
+      new Promise<{ existed: boolean; document: DocumentResponse }>((resolve, reject) => {
         list.push({
           to,
           file,
           sending,
-          answer: (existed = false) => resolve({ existed }),
+          answer: (existed = false) =>
+            resolve({ existed, document: { id: `now-${file.name}` } as DocumentResponse }),
           fail: reject,
         });
       });
@@ -614,7 +625,7 @@ describe("a replacement of one of the bid's documents", () => {
       replacements = [];
       waits = [];
       heard = [];
-      settled = "not-there";
+      settled = { on: "not-there" };
       parts = {
         send: vi.fn(record(uploads)),
         replace: vi.fn(record(replacements)),
@@ -797,10 +808,11 @@ describe("a replacement of one of the bid's documents", () => {
     });
 
     it("after a 5xx, is replaced when the bid's documents have its bytes", async () => {
-      settled = "on-the-bid";
+      settled = { on: "the-bid", documentId: "doc-2" };
       own.replace(PORT, OLD, pdf(NEWER));
       (await replacing()).fail(refusal(502));
       await vi.waitFor(() => expect(atOf(NEWER)).toEqual({ step: "added" }));
+      expect(fileOf(NEWER)?.documentId).toBe("doc-2");
       expect(heard.at(-1)).toBe(
         "Annexure B v2.pdf replaced Annexure B.pdf on Port operations platform.",
       );
@@ -818,7 +830,7 @@ describe("a replacement of one of the bid's documents", () => {
     });
 
     it("says nobody can tell yet when the bid's documents cannot be read either", async () => {
-      settled = "unknown";
+      settled = { on: "unknown" };
       own.replace(PORT, OLD, pdf(NEWER));
       const sent = await replacing();
       sent.sending.onSent?.(20, 20);
@@ -837,6 +849,105 @@ describe("a replacement of one of the bid's documents", () => {
         expect(atOf(NEWER)).toEqual({ step: "failed", reason: DROPPED_WHILE_SENDING, again: true }),
       );
       expect(parts.settle).not.toHaveBeenCalled();
+    });
+
+    // Where on the Documents page a file was given decides the kind it is sent
+    // as, and the kind goes with every try.
+    describe("an added file's kind", () => {
+      const FORM = "Signed form.pdf";
+      const kinds = () => parts.send.mock.calls.map((call) => call[3]);
+      async function sending(count = 1): Promise<Going> {
+        await vi.waitFor(() => expect(uploads).toHaveLength(count));
+        return uploads[count - 1];
+      }
+
+      it.each<[string, string, Parameters<UploadStore["add"]>[2], string | undefined]>([
+        // Home, New bid and the Bid page say nothing, and neither does the store.
+        ["given with nothing said", FORM, undefined, undefined],
+        ["given as the client's", FORM, { list: "client" }, undefined],
+        ["given as ours", FORM, { list: "ours" }, "bidder_document"],
+        // The guess for an Excel file is the kind few people can open.
+        ["an Excel file given as ours", "Rates.XLSX", { list: "ours" }, undefined],
+        [
+          "an Excel file somebody answered for",
+          "Rates.xlsx",
+          { list: "ours", kind: "bidder_document", forItem: "i1" },
+          "bidder_document",
+        ],
+        [
+          "an Excel file that holds our prices",
+          "Rates.xlsx",
+          { list: "ours", kind: "pricing_workbook", forItem: "i1" },
+          "pricing_workbook",
+        ],
+      ])("%s", async (_case, name, as, kind) => {
+        own.add(PORT, [pdf(name)], as);
+        await sending();
+        expect(kinds()).toEqual([kind]);
+        expect(fileOf(name)?.list).toBe(as?.list);
+        expect(fileOf(name)?.forItem).toBe(as?.forItem);
+        if (kind === undefined) expect(fileOf(name)).not.toHaveProperty("kind");
+      });
+
+      it("goes with Try again", async () => {
+        own.add(PORT, [pdf(FORM)], { list: "ours" });
+        (await sending()).fail(refusal(408));
+        await vi.waitFor(() => expect(atOf(FORM)).toMatchObject({ step: "failed", again: true }));
+        own.retry(fileOf(FORM)!.id);
+        await sending(2);
+        expect(kinds()).toEqual(["bidder_document", "bidder_document"]);
+      });
+
+      it("goes with the send after a 429", async () => {
+        own.add(PORT, [pdf(FORM)], { list: "ours" });
+        (await sending()).fail(new ApiError(429, {}, 1));
+        await vi.waitFor(() => expect(waits).toHaveLength(1));
+        waits[0]();
+        await sending(2);
+        expect(kinds()).toEqual(["bidder_document", "bidder_document"]);
+      });
+
+      it("goes with Try again after an answer that never came", async () => {
+        own.add(PORT, [pdf(FORM)], { list: "ours", forItem: "i1" });
+        const sent = await sending();
+        sent.sending.onSent?.(20, 20);
+        sent.fail(new TypeError("Failed to fetch"));
+        await vi.waitFor(() => expect(atOf(FORM)).toMatchObject({ step: "failed", again: true }));
+        own.retry(fileOf(FORM)!.id);
+        await sending(2);
+        expect(kinds()).toEqual(["bidder_document", "bidder_document"]);
+        expect(fileOf(FORM)?.forItem).toBe("i1");
+      });
+    });
+
+    describe("the bid's document a file became", () => {
+      it("is known from the answer, for a new file and one already there", async () => {
+        own.add(PORT, [pdf("a.pdf"), pdf("b.pdf")]);
+        await vi.waitFor(() => expect(uploads).toHaveLength(1));
+        expect(fileOf("a.pdf")).not.toHaveProperty("documentId");
+        uploads[0].answer();
+        await vi.waitFor(() => expect(uploads).toHaveLength(2));
+        uploads[1].answer(true);
+        await vi.waitFor(() => expect(atOf("b.pdf")).toEqual({ step: "already" }));
+        expect(fileOf("a.pdf")?.documentId).toBe("now-a.pdf");
+        expect(fileOf("b.pdf")?.documentId).toBe("now-b.pdf");
+      });
+
+      it("is found among the bid's files when the answer was lost, and not made up", async () => {
+        settled = { on: "the-bid", documentId: "doc-9" };
+        own.add(PORT, [pdf("a.pdf")]);
+        await vi.waitFor(() => expect(uploads).toHaveLength(1));
+        uploads[0].fail(refusal(503));
+        await vi.waitFor(() => expect(atOf("a.pdf")).toEqual({ step: "added" }));
+        expect(fileOf("a.pdf")?.documentId).toBe("doc-9");
+
+        settled = { on: "not-there" };
+        own.add(PORT, [pdf("b.pdf")]);
+        await vi.waitFor(() => expect(uploads).toHaveLength(2));
+        uploads[1].fail(refusal(503));
+        await vi.waitFor(() => expect(atOf("b.pdf")).toMatchObject({ step: "failed" }));
+        expect(fileOf("b.pdf")).not.toHaveProperty("documentId");
+      });
     });
 
     it("joins the bid's files that are going, and waits its turn", async () => {

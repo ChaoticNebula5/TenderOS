@@ -31,7 +31,7 @@ import { closeBid } from "../bid/closeBid";
 import { CHANGED_MEANWHILE, END_ACT, closeFailed, isEndAct } from "../bid/closeWords";
 import { OPEN_FINAL_CHECK } from "../bid/editWords";
 import { PACK_READY } from "../bid/packWords";
-import { isAhead, signOffNow, signOffRead, signOffShows } from "../bid/signOffNow";
+import { isAhead, signOffNow, signOffRead, signOffShows, waitsForCheck } from "../bid/signOffNow";
 import { StatusChoices } from "../bid/StatusChoices";
 import { STEP_PATH, checkedOnce, latest, trail } from "../bid/trail";
 import { useBackgroundCheck } from "../bid/useBackgroundCheck";
@@ -41,7 +41,7 @@ import { packShows, useBidPack } from "../bid/useBidPack";
 import { useBidReads } from "../bid/useBidReads";
 import type { BidReads } from "../bid/useBidReads";
 import { useFocusKept } from "../bid/useFocusKept";
-import { useSignOffReport } from "../bid/useSignOffReport";
+import { useCheckWatch, useSignOffReport } from "../bid/useSignOffReport";
 import { useWholeBid } from "../bid/useWholeBid";
 import { WhatHappensNow } from "../bid/WhatHappensNow";
 import { WhoDidWhat } from "../bid/WhoDidWhat";
@@ -166,6 +166,11 @@ function BidPage({ asRead, reads }: { asRead: BidListItemResponse; reads: BidRea
   useEffect(() => {
     if (ahead) void readSoon();
   }, [ahead, readSoon]);
+  useCheckWatch(
+    waitsForCheck(signOffNow(asRead, signOffReport.read)),
+    signOffShows(asRead),
+    signOffReport.readAgain,
+  );
 
   const historyRead = !closed || history.endedOf === status;
   const packRead = !readsPack || pack.pack !== undefined || pack.failed;

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 
+import { addDocuments } from "./documents.js";
 import {
   isLiveProviderRun,
   newestRun,
@@ -81,24 +82,10 @@ export async function readyBid(page: Page): Promise<{ name: string; tenderId: st
   const tenderId = page.url().split("/tenders/")[1];
   await page.goto(`/tenders/${tenderId}/documents`);
 
-  // New bid and the Bid page have file inputs of their own: wait for the
-  // documents page before using its input.
-  await expect(page.getByRole("heading", { name: "Documents" })).toBeVisible();
-  const rows = page.locator("table").first().locator("tbody tr");
-  for (const [i, file] of DOCUMENTS.entries()) {
-    await page.locator('input[type="file"]').first().setInputFiles(path.join(SYNTHETIC_DIR, file));
-    await expect(rows).toHaveCount(i + 1, { timeout: 30_000 });
-  }
-  await expect
-    .poll(
-      async () => {
-        await page.reload();
-        await page.waitForLoadState("networkidle");
-        return rows.locator("td:nth-child(3)").allTextContents();
-      },
-      { timeout: 300_000, intervals: [2_000], message: "every document parsed" },
-    )
-    .toEqual(DOCUMENTS.map(() => "parsed"));
+  await addDocuments(
+    page,
+    DOCUMENTS.map((file) => path.join(SYNTHETIC_DIR, file)),
+  );
   return { name, tenderId };
 }
 

@@ -1468,6 +1468,50 @@ describe("an open sign-off", () => {
     expect(now()).toHaveTextContent(/Waiting since 10:12 IST today\. The bid has changed since/);
   });
 
+  it("sees a colleague's final check end, by reading the report every 30 seconds", async () => {
+    served = atTheSignOff(2);
+    const older = (final_check_current: boolean) =>
+      report(0, { tender_state_version: 1, final_check_current });
+    api.getReadiness.mockResolvedValue(older(false));
+    await show({ me });
+    expect(now()).toHaveTextContent("No complete final check has seen the bid as it is now");
+    expect(api.getReadiness).toHaveBeenCalledTimes(1);
+    await wait(29_000);
+    expect(api.getReadiness).toHaveBeenCalledTimes(1);
+    await wait(1_000);
+    expect(api.getReadiness).toHaveBeenCalledTimes(2);
+
+    // Out of sight it rests.
+    const seen = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    await wait(120_000);
+    expect(api.getReadiness).toHaveBeenCalledTimes(2);
+    seen.mockRestore();
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+    await settle();
+    expect(api.getReadiness).toHaveBeenCalledTimes(3);
+
+    api.getReadiness.mockResolvedValue(older(true));
+    await wait(30_000);
+    expect(now()).toHaveTextContent("The final check has run on the bid as it is now.");
+    const reads = api.getReadiness.mock.calls.length;
+    await wait(300_000);
+    expect(api.getReadiness).toHaveBeenCalledTimes(reads);
+  });
+
+  it("stops after 15 minutes in which no check has ended", async () => {
+    served = atTheSignOff(2);
+    api.getReadiness.mockResolvedValue(
+      report(0, { tender_state_version: 1, final_check_current: false }),
+    );
+    await show({ me });
+    await wait(16 * 60_000);
+    const reads = api.getReadiness.mock.calls.length;
+    expect(reads).toBeLessThanOrEqual(31);
+    await wait(10 * 60_000);
+    expect(api.getReadiness).toHaveBeenCalledTimes(reads);
+  });
+
   it("shows loading lines until the report is read, and no large line that changes", async () => {
     let answer: (one: ReturnType<typeof report>) => void = () => {};
     api.getReadiness.mockImplementation(() => new Promise((give) => (answer = give)));

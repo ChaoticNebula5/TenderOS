@@ -911,7 +911,7 @@ describe("trail: Final check", () => {
       },
       "1 critical or major finding left open.",
     ],
-    ["no count once the bid has changed", { kind: "changed" }, "Checked."],
+    ["no count once the bid has changed", { kind: "changed", checked: false }, "Checked."],
     [
       "the review's own, as it opened, with no report",
       { kind: "opened", blocked: 0, failed: true },
@@ -964,7 +964,7 @@ describe("trail: Sign-off", () => {
     const current = { kind: "current", counts: NO_COUNTS, mayBeOld: false } as const;
     expect(now({ ...current, blockers: [] })).toBe("Waiting for you.");
     expect(now({ ...current, blockers: blockers(1) })).toBe("1 blocker. Waiting for you.");
-    expect(now({ kind: "changed" })).toBe("The bid has changed. Waiting for you.");
+    expect(now({ kind: "changed", checked: true })).toBe("The bid has changed. Waiting for you.");
     expect(now({ kind: "opened", blocked: 3, failed: true })).toBe(
       "3 blockers when it opened. Waiting for you.",
     );

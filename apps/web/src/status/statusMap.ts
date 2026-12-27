@@ -33,7 +33,6 @@ export type StatusFamily =
   | "gate"
   | "run"
   | "task"
-  | "parse"
   | "severity"
   | "grounding"
   | "compliance"
@@ -82,16 +81,6 @@ const task: FamilyMap = {
   // task whose scheduled retry is waiting (migration 049's retry_due_at).
   // Warning, not Failed: the run carries on.
   retrying: { tone: "warning", label: "Retrying" },
-};
-
-// Document parse - db/models/document.py:25. Every label is the backend word
-// capitalised: UploadAndProcessingStatus.tsx keeps that word in the page.
-const parse: FamilyMap = {
-  uploaded: { tone: "running", label: "Uploaded" },
-  queued: { tone: "running", label: "Queued" },
-  parsing: { tone: "running", label: "Parsing" },
-  parsed: { tone: "ready", label: "Parsed" },
-  failed: { tone: "failed", label: "Failed" },
 };
 
 // Severity - db/models/redteam.py:22, db/models/commercial.py:68,
@@ -211,7 +200,6 @@ export const STATUS_MAP: Readonly<Record<StatusFamily, FamilyMap>> = {
   gate,
   run,
   task,
-  parse,
   severity,
   grounding,
   compliance,
@@ -325,7 +313,7 @@ export function describeFinding(resolved: boolean, findingSeverity: string): Sta
 // "/ unsupported]", step 14, knowledge selections reads "critical"): when the mapped label is just
 // the backend word capitalised, the badge can keep the raw word as its DOM
 // text and let CSS draw it capitalised - the operator reads the label, the
-// DOM keeps the word (the batch 3 parse-badge technique). keepsRawWord says
+// DOM keeps the word. keepsRawWord says
 // whether that holds; when it does not (needs_review -> "Needs review"),
 // the label is the mapped one and nothing is capitalised. An unknown value
 // already falls back to its raw word, so it keeps it too.

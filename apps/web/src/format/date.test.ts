@@ -316,6 +316,28 @@ describe("formatWhen", () => {
     expect(formatWhen("2026-12-23T18:29:00Z", "at", lateEvening)).toBe("on 23 Dec");
   });
 
+  // The Documents page: after a person's name in a file's row, and the day alone.
+  it("has a form for a file's row, and one for the day alone", () => {
+    expect(formatWhen("2026-12-24T05:10:00Z", "row", TODAY)).toBe("today at 10:40");
+    expect(formatWhen("2026-12-24T05:10:00Z", "row", ABROAD)).toBe("today at 10:40 IST");
+    expect(formatWhen("2026-12-19T05:10:00Z", "row", TODAY)).toBe("19 Dec");
+    expect(formatWhen("2025-12-19T05:10:00Z", "row", TODAY)).toBe("19 Dec 2025");
+    expect(formatWhen("2026-12-24T05:10:00Z", "day", TODAY)).toBe("today");
+    expect(formatWhen("2026-12-19T05:10:00Z", "day", TODAY)).toBe("on 19 Dec");
+    expect(formatWhen(null, "row", TODAY)).toBe("-");
+    expect(formatWhen(null, "day", TODAY)).toBe("-");
+  });
+
+  it("changes both at midnight in India", () => {
+    const lastMinute = { now: new Date("2026-12-24T18:29:30Z"), viewerZone: "Asia/Kolkata" };
+    const firstMinute = { now: new Date("2026-12-24T18:30:30Z"), viewerZone: "Asia/Kolkata" };
+    expect(formatWhen("2026-12-24T18:29:00Z", "row", lastMinute)).toBe("today at 23:59");
+    expect(formatWhen("2026-12-24T18:29:00Z", "row", firstMinute)).toBe("24 Dec");
+    expect(formatWhen("2026-12-24T18:30:00Z", "row", firstMinute)).toBe("today at 00:00");
+    expect(formatWhen("2026-12-24T18:29:00Z", "day", lastMinute)).toBe("today");
+    expect(formatWhen("2026-12-24T18:29:00Z", "day", firstMinute)).toBe("on 24 Dec");
+  });
+
   it("takes this year from the calendar in India too", () => {
     // 1 Jan 2027, 00:00 in India.
     const newYear = { now: new Date("2026-12-31T18:30:00Z"), viewerZone: "Asia/Kolkata" };

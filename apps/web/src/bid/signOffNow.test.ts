@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BidListItemResponse } from "../api/client";
 import { DECIDER, bid, complianceGate } from "../home/testBids";
-import { isAhead, signOffNow, signOffRead, signOffShows } from "./signOffNow";
+import { isAhead, signOffNow, signOffRead, signOffShows, waitsForCheck } from "./signOffNow";
 import type { SignOffRead } from "./signOffNow";
 import { NO_COUNTS, blockers, report } from "./testSignOff";
 
@@ -46,8 +46,25 @@ describe("what blocks the sign-off", () => {
   });
 
   it("is not known once the bid has changed since the report", () => {
-    expect(signOffNow(atSignOff(0), read({ report: about(3) }))).toEqual({ kind: "changed" });
-    expect(signOffNow(atSignOff(3), read({ report: about(3, 3) }))).toEqual({ kind: "changed" });
+    const changed = { kind: "changed", checked: true };
+    expect(signOffNow(atSignOff(0), read({ report: about(3) }))).toEqual(changed);
+    expect(signOffNow(atSignOff(3), read({ report: about(3, 3) }))).toEqual(changed);
+  });
+
+  it("takes the report's word for whether a complete final check has seen the bid", () => {
+    const older = (final_check_current: boolean) =>
+      read({ report: report(0, { tender_state_version: 3, final_check_current }) });
+    const seen = signOffNow(atSignOff(), older(true));
+    const unseen = signOffNow(atSignOff(), older(false));
+    expect(seen).toEqual({ kind: "changed", checked: true });
+    expect(unseen).toEqual({ kind: "changed", checked: false });
+    // Only the second is worth reading again for.
+    expect([seen, unseen, null].map(waitsForCheck)).toEqual([false, true, false]);
+    // A report about the bid as it is says what blocks it, this included.
+    const now = read({
+      report: report(1, { tender_state_version: 4, final_check_current: false }),
+    });
+    expect(waitsForCheck(signOffNow(atSignOff(), now))).toBe(false);
   });
 
   it("is what blocked it when it opened, with no report to go by", () => {

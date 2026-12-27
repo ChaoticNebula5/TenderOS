@@ -1564,33 +1564,24 @@ export function listDocuments(
   return apiFetch<DocumentResponse[]>(`/tenders/${tenderId}/documents${query}`);
 }
 
+// Adds a file to a bid, for the tab's upload store (uploads/uploadStore.ts):
+// with how many bytes have gone, a stop, and whether the file was new.
+// `existed` is the 200 the api gives the same bytes already on the bid, under
+// whatever name; a new file is 202. Rejects with an ApiError, and with the
+// transport's TypeError or AbortError when no answer came.
+//
 // PR 57: `kind` is the uploader's own choice of kind, recorded as theirs
 // (kind_set_by). Without it TenderOS guesses from the file's name. A kind the
 // file cannot be given is 422 DOCUMENT_KIND_INVALID and nothing is stored. A
 // file already on the bid is returned as it is, its kind unchanged.
-export function uploadDocument(
-  tenderId: string,
-  file: File,
-  kind?: BidDocumentKind,
-): Promise<DocumentResponse> {
-  return apiUpload<DocumentResponse>(
-    `/tenders/${tenderId}/documents`,
-    file,
-    kind === undefined ? undefined : { kind },
-  );
-}
-
-// The same route as uploadDocument, for Home's drop zone: with how many bytes
-// have gone, a stop, and whether the file was new. `existed` is the 200 the api
-// gives the same bytes already on the bid, under whatever name; a new file is
-// 202. Rejects as uploadDocument does, and with the transport's TypeError or
-// AbortError when no answer came.
 export async function uploadDocumentWithProgress(
   tenderId: string,
   file: File,
   sending: FileSending,
+  kind?: BidDocumentKind,
 ): Promise<{ document: DocumentResponse; existed: boolean }> {
-  const response = await sendFile(`/tenders/${tenderId}/documents`, file, undefined, sending);
+  const fields = kind === undefined ? undefined : { kind };
+  const response = await sendFile(`/tenders/${tenderId}/documents`, file, fields, sending);
   const document = await handleResponse<DocumentResponse>(response);
   return { document, existed: response.status === 200 };
 }
@@ -1609,7 +1600,8 @@ export async function uploadDocumentWithProgress(
 // document's requirements (RequirementResponse.source_mark_reason) and
 // readiness blocks on them until each is confirmed, edited or set aside. A
 // change away from a pricing workbook clears its unit, and its sheets and
-// findings stop counting until the kind comes back. No screen calls it yet.
+// findings stop counting until the kind comes back. The Documents page calls
+// it ("Say what it is").
 export const DOCUMENT_KIND_INVALID = "DOCUMENT_KIND_INVALID";
 export const DOCUMENT_BEING_READ = "DOCUMENT_BEING_READ";
 export const PRICING_CHECK_RUNNING = "PRICING_CHECK_RUNNING";
@@ -1748,7 +1740,7 @@ export async function replaceDocumentWithProgress(
 // again. A repeat is 404, so no Idempotency-Key. Refused: 403
 // DOCUMENT_RESTRICTED, 404, 409 DOCUMENT_IN_USE, DOCUMENT_SUPERSEDED,
 // DOCUMENT_DUPLICATE, DOCUMENT_BEING_READ, PRICING_CHECK_RUNNING. The Bid
-// page calls it for a file that could not be read.
+// page calls it for a file that could not be read, the Documents page for any.
 export function removeDocument(documentId: string): Promise<void> {
   return apiFetch<void>(`/documents/${documentId}`, { method: "DELETE" });
 }
@@ -2242,6 +2234,50 @@ export interface PatchRequirementRequest {
 
 export function listRequirements(tenderId: string): Promise<RequirementResponse[]> {
   return apiFetch<RequirementResponse[]>(`/tenders/${tenderId}/requirements`);
+}
+
+// What the tender asks to be sent with the bid: each paper it names, found by
+// the run (schemas/requirements.py, SubmissionItemResponse). The list is in the
+// order the tender asks for them. `location` is where it asks, null when that
+// place is gone. A person cannot add an item.
+// tests/unit/test_document_client_types.py holds the statuses to the api's.
+export type SubmissionItemStatus = "missing" | "present" | "needs_review" | "not_applicable";
+
+export interface SubmissionItemResponse {
+  id: string;
+  tender_id: string;
+  name: string;
+  mandatory: boolean;
+  status: SubmissionItemStatus;
+  source_chunk_id: string | null;
+  matched_document_id: string | null;
+  location: SourceLocation | null;
+}
+
+// One answer, in full. With "present" the file is always sent, null for a paper
+// that goes in on paper: left out, the api would keep the file it had. The
+// other two hold no file, and one sent with them is a 422. (The api also takes
+// "needs_review", which only a replaced file sets here.)
+export type SubmissionItemAnswer =
+  | { status: "present"; matched_document_id: string | null }
+  | { status: "missing" | "not_applicable" };
+
+export function listSubmissionItems(tenderId: string): Promise<SubmissionItemResponse[]> {
+  return apiFetch<SubmissionItemResponse[]>(`/tenders/${tenderId}/submission-items`);
+}
+
+// For the roles that review requirements. The same answer again changes
+// nothing, so no Idempotency-Key. Refused with 422
+// SUBMISSION_ITEM_DOCUMENT_NOT_ON_BID when the file has been replaced or
+// removed. Two people answering: the last one stands.
+export function answerSubmissionItem(
+  itemId: string,
+  answer: SubmissionItemAnswer,
+): Promise<SubmissionItemResponse> {
+  return apiFetch<SubmissionItemResponse>(`/submission-items/${itemId}`, {
+    method: "PATCH",
+    body: answer,
+  });
 }
 
 // PR 53: one requirement, as the single read and the writes answer: each

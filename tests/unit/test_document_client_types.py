@@ -3,10 +3,12 @@ same in the API and in the web client (apps/web/src/api/client.ts), so a
 state or a failure code added on one side fails here until the other has it.
 """
 
+import re
 from typing import get_args
 
 from client_ts import CLIENT_TS, client_field_union, client_union
 from tenderos_api.schemas.commercial import AmountUnit
+from tenderos_api.schemas.requirements import PatchSubmissionItemRequest, SubmissionItemResponse
 from tenderos_backend.core.document_kinds import (
     BID_SETTABLE_KINDS,
     ExtractionState,
@@ -14,7 +16,11 @@ from tenderos_backend.core.document_kinds import (
 )
 from tenderos_backend.db.models.document import AMOUNT_UNITS
 from tenderos_backend.db.models.requirement import SOURCE_MARK_REASONS
+from tenderos_backend.db.repositories.document_usage import POINTERS
 from tenderos_backend.domain.ingestion_failures import CODES
+from tenderos_backend.domain.services.requirement_service import (
+    SUBMISSION_ITEM_STATUSES_WITHOUT_FILE,
+)
 
 
 def test_the_client_names_the_same_extraction_states():
@@ -64,6 +70,40 @@ def test_the_client_names_the_three_reasons_a_source_is_marked_for():
     blocker's reason."""
     assert sorted(client_union("SourceMarkReason")) == sorted(SOURCE_MARK_REASONS)
     assert sorted(SOURCE_MARK_REASONS) == ["not_a_source", "replaced", "text_gone"]
+
+
+def test_the_client_names_a_submission_items_fields_and_statuses():
+    """What the tender asks to be sent, on the Documents page: the four
+    statuses a person or a replaced file can give an item, and the fields it
+    is read by. The client sends an answer with no file for the two statuses
+    that hold none, so it never meets the 422."""
+    statuses = get_args(PatchSubmissionItemRequest.model_fields["status"].annotation)
+    assert sorted(client_union("SubmissionItemStatus")) == sorted(statuses)
+    source = CLIENT_TS.read_text(encoding="utf-8")
+    body = re.search(r"^export interface SubmissionItemResponse \{(.*?)^\}", source, re.M | re.S)
+    assert body is not None
+    fields = re.findall(r"^  (\w+)\??:", body.group(1), re.M)
+    assert sorted(fields) == sorted(SubmissionItemResponse.model_fields)
+
+    answer = re.search(r"^export type SubmissionItemAnswer =(.*?)\};$", source, re.M | re.S)
+    assert answer is not None
+    [with_file, without_file] = re.findall(r"\{ status: (.*?) \}", answer.group(1) + "}")
+    assert re.findall(r'"([^"]+)"', with_file) == ["present"]
+    assert "matched_document_id: string | null" in with_file
+    assert set(re.findall(r'"([^"]+)"', without_file)) == SUBMISSION_ITEM_STATUSES_WITHOUT_FILE
+
+
+def test_the_page_has_words_for_everything_that_can_hold_a_file():
+    """The Documents page says what rests on a file the api would not remove
+    (409 DOCUMENT_IN_USE, details.used_by), one phrase for each pointer. A
+    pointer added to the api fails here until the page has its words."""
+    words = CLIENT_TS.parent.parent / "documents/page/questionWords.ts"
+    body = re.search(
+        r"^export const USED_BY:.*?= \{(.*?)^\};", words.read_text(encoding="utf-8"), re.M | re.S
+    )
+    assert body is not None
+    names = re.findall(r"^  (\w+):", body.group(1), re.M)
+    assert sorted(names) == sorted(pointer.name for pointer in POINTERS)
 
 
 def test_the_client_has_the_replace_and_remove_types():

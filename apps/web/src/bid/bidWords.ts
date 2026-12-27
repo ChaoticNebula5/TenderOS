@@ -198,7 +198,7 @@ export function restrictedBy(doc: DocumentResponse, actions: Actions): Permissio
 }
 
 // Failures that are TenderOS's own: the file is fine, and reading it again
-// (Retry, on the documents page) is what puts it right.
+// ("Read it again", on the documents page) is what puts it right.
 const OWN_FAILURES: ReadonlySet<string> = new Set([
   "INTERNAL_ERROR",
   "STORAGE_UNAVAILABLE",
@@ -270,7 +270,8 @@ export function fileLines(docs: readonly DocumentResponse[], reading: boolean): 
 
 // Why a run cannot start, from the bid's own document counts: the api refuses
 // one while any file is unread or could not be read. It is said after a run
-// only, when no page can replace or remove a file, so neither is offered.
+// only. Replacing or removing the file is then the documents page's, so neither
+// is offered here.
 function filesHold(bid: BidListItemResponse): string | null {
   const { total, parsed, failed } = bid.documents;
   if (total === 0)
@@ -329,10 +330,15 @@ const THEIRS_TO: Readonly<Record<GateType, string>> = {
 };
 
 // At an open sign-off, when the last readiness report is about the bid as it
-// was before a change. Running the final check again writes no report, so this
-// never says that it has to run.
-export const SIGN_OFF_CHANGED =
-  "The bid has changed since TenderOS last worked out what blocks the sign-off. If the final check has not run since then, run it again first.";
+// was before a change: that, and whether a complete final check has seen the
+// bid as it is now. "Complete": one can end without all of its checks, and does
+// not count then.
+export const signOffChanged = (checked: boolean) =>
+  `The bid has changed since TenderOS last worked out what blocks the sign-off. ${
+    checked
+      ? "The final check has run on the bid as it is now. A new readiness report, on the sign-off page, says what blocks it."
+      : "No complete final check has seen the bid as it is now, and that blocks the sign-off."
+  }`;
 
 const BLOCKERS_NOT_READ = "What blocks the sign-off now could not be read.";
 const BLOCKERS_OLD =
@@ -432,7 +438,7 @@ function myReview(gate: BidOpenGate, facts: WordFacts): ReviewWords {
       if (signOff?.kind === "changed") {
         return {
           line: needsYou,
-          sentence: SIGN_OFF_CHANGED,
+          sentence: signOffChanged(signOff.checked),
           tally: null,
           buttons: [openIt, link("See the final check", to("final_check"))],
         };
@@ -832,7 +838,7 @@ export function nowWords(facts: WordFacts): NowWords {
         };
       }
       const review = theirReview(gate, facts);
-      const changed = signOff?.kind === "changed" ? ` ${SIGN_OFF_CHANGED}` : "";
+      const changed = signOff?.kind === "changed" ? ` ${signOffChanged(signOff.checked)}` : "";
       return {
         ...base,
         line: review.line,
