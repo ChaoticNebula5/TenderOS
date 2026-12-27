@@ -74,8 +74,9 @@ export interface UploadFile {
   // The list of the Documents page it was given to, where its line shows.
   // Absent for a file given anywhere else.
   list?: FileList;
-  // The kind it is sent as: the person said so, by where they put it. Absent:
-  // the api goes by the file's name.
+  // The kind it is sent as: the person said so, or put it where that follows.
+  // Absent: the api goes by the file's name, or for a newer version by the kind
+  // of the file it replaces.
   kind?: BidDocumentKind;
   // The paper the tender asks for that it was added for (its item's id).
   forItem?: string;
@@ -94,12 +95,13 @@ export interface GivenAs {
 }
 
 // A file given as one of ours is sent as our own document, so a signed form is
-// never read as the client's. An .xlsx keeps the api's guess, the pricing
-// workbook: that is the kind few people can open, so a guess that is wrong
-// shows nobody a price.
+// never read as the client's. An .xlsx given as ours is sent as the price
+// workbook, whatever its name: the api's guess goes by the name, and takes
+// Annexure_B_prices.xlsx for an annexure everybody can open.
 function kindGiven(as: GivenAs | undefined, filename: string): BidDocumentKind | undefined {
   if (as?.kind !== undefined) return as.kind;
-  return as?.list === "ours" && !/\.xlsx$/i.test(filename) ? "bidder_document" : undefined;
+  if (as?.list !== "ours") return undefined;
+  return /\.xlsx$/i.test(filename) ? "pricing_workbook" : "bidder_document";
 }
 
 // A bid's files, in the order given.
@@ -150,7 +152,12 @@ export interface StoreParts {
     sending: FileSending,
     kind?: BidDocumentKind,
   ) => Promise<Taken>;
-  replace: (documentId: string, file: File, sending: FileSending) => Promise<Taken>;
+  replace: (
+    documentId: string,
+    file: File,
+    sending: FileSending,
+    kind?: BidDocumentKind,
+  ) => Promise<Taken>;
   settle: (tenderId: string, file: File) => Promise<Settled>;
   wait: (ms: number, signal: AbortSignal) => Promise<void>;
 }
@@ -273,10 +280,20 @@ export class UploadStore {
     });
 
   // A newer version of one of the bid's documents (the Bid page's "Replace
-  // the file"). The file joins the bid's files exactly as an added one does.
-  replace = (target: UploadTarget, document: { id: string; filename: string }, file: File) =>
+  // the file", the Documents page's "Replace it"). The file joins the bid's
+  // files exactly as an added one does.
+  //
+  // `kind`: somebody has said what the new file is. It stays with the file, as
+  // in add(). Left out, the new version keeps the kind the document has.
+  replace = (
+    target: UploadTarget,
+    document: { id: string; filename: string },
+    file: File,
+    kind?: BidDocumentKind,
+  ) =>
     this.take(target, [file], () => ({
       replaces: { documentId: document.id, name: document.filename },
+      ...(kind === undefined ? {} : { kind }),
     }));
 
   // `more`: what is known of each file beyond its bytes. It is kept with the
@@ -421,7 +438,7 @@ export class UploadStore {
         const { existed, document } =
           replaces === undefined
             ? await this.parts.send(tenderId, file, sending, kind)
-            : await this.parts.replace(replaces.documentId, file, sending);
+            : await this.parts.replace(replaces.documentId, file, sending, kind);
         return this.end(id, { step: existed ? "already" : "added" }, document.id);
       } catch (err) {
         // The session ended (sign out, somebody else, a refresh refused) or the

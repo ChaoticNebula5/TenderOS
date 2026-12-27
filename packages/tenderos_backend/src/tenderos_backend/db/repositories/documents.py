@@ -181,8 +181,24 @@ class DocumentRepository:
         )
         return result.scalar_one_or_none()
 
+    async def earlier_versions_for_update(self, document: Document) -> list[Document]:
+        """The versions the document replaced, the newest first, each locked
+        in that order. The caller holds the document's own row already: a
+        remove locks the same way, the document and then the version before
+        it, so the two never wait on each other."""
+        earlier: list[Document] = []
+        before = document.supersedes_document_id
+        while before is not None:
+            version = await self.get_for_update(before)
+            if version is None:
+                break
+            earlier.append(version)
+            before = version.supersedes_document_id
+        return earlier
+
     async def set_kind(self, document: Document, doc_type: str, set_by: uuid.UUID) -> None:
-        """PR 57: a person gave the document this kind. The one writer of a
+        """PR 57: a person gave the document this kind, or closed a newer
+        version of it (document_service). The one writer of a
         kind after the row is created. A unit belongs to a pricing workbook
         only (ck_document_amount_unit_kind), so it is cleared here with the
         kind, in the same statement: the kind decided how the figures were

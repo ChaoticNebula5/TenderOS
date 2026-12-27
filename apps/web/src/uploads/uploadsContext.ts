@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { BidDocumentKind } from "../api/client";
 import { isFinished } from "./uploadWords";
 import type { Batch, GivenAs, UploadTarget } from "./uploadStore";
 import type { FileDrag } from "./useWindowFileDrag";
@@ -12,8 +13,14 @@ export interface Uploads {
   onCard: ReadonlySet<string>;
   // `as`: where on the Documents page they were given (uploadStore.ts).
   add: (target: UploadTarget, files: readonly File[], as?: GivenAs) => void;
-  // A newer version of one of the bid's documents, sent as a file is.
-  replace: (target: UploadTarget, document: { id: string; filename: string }, file: File) => void;
+  // A newer version of one of the bid's documents, sent as a file is. `kind`:
+  // somebody has said what it is.
+  replace: (
+    target: UploadTarget,
+    document: { id: string; filename: string },
+    file: File,
+    kind?: BidDocumentKind,
+  ) => void;
   retry: (id: string) => void;
   dismiss: (id: string) => void;
   // A card shows a bid's files until the function it gets back is called.

@@ -1834,6 +1834,19 @@ title, two columns that wrap: the files, and the list on paper.
   if the button has gone, and to the title if that has too. "Replace it", "Remove
   it" and "Say what it is" each say what will follow on this bid before anything is
   sent.
+- **An Excel file that is to take a file's place is asked about first,** when
+  everyone can open the old one: "Does Rates.xlsx hold our prices?"
+  (`PriceQuestion.tsx`, the one "Which file is it?" asks). For a file of ours each
+  answer goes on to "Put Rates.xlsx in its place?". For one of the client's, "Yes"
+  replaces nothing: the file goes in under "What is ours" as the price workbook,
+  and both files are read out. A person who will not be able to open it reads so
+  under "Yes".
+- **A file sent from this page as the price workbook that the bid still has open**
+  says "Everyone in Konark Infra Systems can open this file." in its row, in slate,
+  over "Keep it to the pricing roles", which has the look of "Not the tender? Say
+  what it is" (`KeepOffer.tsx`). It stays until it is pressed, the file is closed
+  by somebody else, or the page is left. While "Which file is it?" has the same
+  button, the row does not.
 - **What this tender asks you to send:** each paper with a box, its name, how it
   stands and where the tender asks for it. Only required ones are counted, and only
   a required one that is missing is in alarm. "We have it" and "Change" ask "Which

@@ -430,6 +430,9 @@ async def set_document_kind(
     as this request first read it. 403 DOCUMENT_RESTRICTED, PR 54's code and
     words, otherwise.
 
+    A change TO such a kind closes the older versions of the file with it.
+    A change away from one opens this version only.
+
     The kind it already has writes nothing and answers 200, so no
     Idempotency-Key. 422 DOCUMENT_KIND_INVALID; 409 DOCUMENT_BEING_READ,
     PRICING_CHECK_RUNNING, (PR 57b) DOCUMENT_SUPERSEDED and (PR 61)
@@ -517,8 +520,12 @@ async def replace_document(
     The same bytes as the document's own answer 200 with it, and a retry of
     a replacement that has already happened answers 200 with that version.
 
+    With a `kind` not every member can open, the older versions close with
+    the file. The caller need not be able to open that kind themselves, as
+    for an upload: a proposal writer may send our prices and close them.
+
     403 DOCUMENT_RESTRICTED when the caller may not open a document of the
-    kind it has (or of `kind`); 404 for a document that does not exist or
+    kind it has now; 404 for a document that does not exist or
     is the library's; 409 DOCUMENT_SUPERSEDED (details.current_document_id),
     DOCUMENT_DUPLICATE (details.document_id: these bytes are another
     document of the bid), DOCUMENT_BEING_READ, PRICING_CHECK_RUNNING,

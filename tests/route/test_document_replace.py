@@ -14,7 +14,8 @@ What a replace answers, in its order, and what it writes:
 - the old file's bytes can come back as a later version (D9);
 - the kind rules: a kind the file cannot be given (422), the kind carried
   onto a file it does not fit (422), and leaving a kind the caller may not
-  open, the old one or the one asked for (403);
+  open (403). A kind asked for that the caller may not open is taken: they
+  close the file to themselves (test_older_versions_close_routes.py);
 - a superseded version's kind, unit and processing are refused too.
 
 The open-run refusals (DOCUMENT_BEING_READ, PRICING_CHECK_RUNNING) are
@@ -155,6 +156,7 @@ async def test_a_replace_makes_a_new_version_and_supersedes_the_old_one(
         "requirements_marked",
         "links_set_invalid",
         "submission_items_to_review",
+        "older_versions_closed",
     }
 
     history = client.get(f"/tenders/{world.tender_id}/history", headers=world.headers["admin"])
@@ -244,19 +246,13 @@ async def test_the_kind_rules_of_a_replace(
     assert _error(carried)["code"] == "DOCUMENT_KIND_INVALID"
 
     # D6: a role that cannot open a workbook may not leave it behind, whatever
-    # kind it asks for, and may not replace a document into a kind it cannot
-    # open.
-    for form in ({}, {"kind": "annexure"}):
+    # kind it asks for, its own included.
+    for form in ({}, {"kind": "annexure"}, {"kind": "pricing_workbook"}):
         refused = _replace(
             client, world, "proposal_writer", workbook["id"], "prices.xlsx", _xlsx("2"), **form
         )
         assert refused.status_code == 403, (form, refused.text)
         assert _error(refused)["details"] == {"restricted_to": "pricing"}
-    into = _replace(
-        client, world, "proposal_writer", rfp["id"], "cv.pdf", _pdf("cv"), kind="resume"
-    )
-    assert into.status_code == 403, into.text
-    assert _error(into)["details"] == {"restricted_to": "personal_details"}
     # A role that does not upload is refused by the route.
     refused = _replace(client, world, "talent_reviewer", rfp["id"], "rfp.pdf", _pdf("t"))
     assert refused.status_code == 403
@@ -286,6 +282,22 @@ async def test_the_kind_rules_of_a_replace(
         "annexure",
         world.user_ids["proposal_writer"],
     )
+    # One the replacer cannot open is taken too, and then they cannot open it.
+    into = _replace(
+        client,
+        world,
+        "proposal_writer",
+        chosen.json()["id"],
+        "cv.pdf",
+        _pdf("cv"),
+        kind="resume",
+    )
+    assert into.status_code == 202, into.text
+    assert into.json()["doc_type"] == "resume"
+    opened = client.get(
+        f"/documents/{into.json()['id']}/file", headers=world.headers["proposal_writer"]
+    )
+    assert opened.status_code == 403, opened.text
 
 
 async def test_a_superseded_version_keeps_its_kind_unit_and_parse(

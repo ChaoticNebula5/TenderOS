@@ -18,6 +18,14 @@ const CLIENT_KINDS: ReadonlySet<string> = new Set<BidDocumentKind>([
 // Which list a file is in follows its kind, never where it was dropped.
 export const listOfKind = (kind: string): FileList => (CLIENT_KINDS.has(kind) ? "client" : "ours");
 
+// The kinds not everybody may open (apps/api, redaction.py).
+const CLOSED_KINDS: ReadonlySet<string> = new Set<BidDocumentKind>([
+  "pricing_workbook",
+  "resume",
+  "employee_master",
+]);
+export const everyoneOpens = (kind: string) => !CLOSED_KINDS.has(kind);
+
 export const isCurrent = (doc: DocumentResponse) => doc.is_current !== false;
 
 export interface PageFile {

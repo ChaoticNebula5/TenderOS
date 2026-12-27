@@ -36,6 +36,9 @@ interface FileRowProps {
   onChange: () => void;
   // "Not the tender? Say what it is"; null when there is nothing to ask.
   onSayKind: (() => void) | null;
+  // Somebody said that it holds our prices, and everyone can open it: what the
+  // row offers to do about that (KeepOffer.tsx).
+  offer?: ReactNode;
   // A newer version of it on its way, or one that was not taken.
   coming: ReactNode;
   children?: ReactNode;
@@ -48,6 +51,7 @@ export function FileRow({
   open,
   onChange,
   onSayKind,
+  offer,
   coming,
   children,
 }: FileRowProps) {
@@ -84,6 +88,7 @@ export function FileRow({
               {NOT_THE_TENDER}
             </button>
           )}
+          {offer != null && offer !== false && <div className="file-row__offer">{offer}</div>}
         </div>
         <div className="file-row__state">
           <StateWords state={state} />

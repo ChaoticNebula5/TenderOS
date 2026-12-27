@@ -7,7 +7,7 @@ import { formatWhen } from "../../format/date";
 import type { DateView } from "../../format/date";
 import { capital, countWord } from "../../home/homeWords";
 import type { DocumentPlace } from "../sourceWords";
-import { currentOf, listOfKind } from "./versions";
+import { currentOf, everyoneOpens, listOfKind } from "./versions";
 import type { PageFile } from "./versions";
 
 // What the tender asks for, in words: the line under the heading, each paper's
@@ -368,7 +368,7 @@ export function notSavedFor(status: number | null, code: string | null): string 
   }
 }
 
-// ------------------------------------------------------------ an Excel file added in the question
+// ------------------------------------------------------------ an Excel file that is to be sent
 
 // Asked once, before anything is sent: a priced sheet sent as an ordinary file
 // would be open to every member and left out of the pricing check, and any
@@ -380,6 +380,17 @@ export const holdsPrices = {
     `No. Everyone in ${organisation ?? "the organisation"} can open it.`,
   cannotOpen: "You will not be able to open it, or to change this back.",
   leave: "Do not add it",
+  // Chosen to take the place of a file the client sent. Yes replaces nothing:
+  // a price sheet of the client's that we have filled in is ours, and in its
+  // place it would be as open as the client's.
+  yesBesideClients: "Yes. Add it under What is ours. Only pricing roles can open it.",
+  noClientsNewer: "No. It is the client's newer version.",
+  besideClients: (filename: string, clients: string) =>
+    `${filename} goes in under What is ours, as the price workbook. ${clients} stays as it is.`,
+  // In the row of a file sent as the price workbook that the bid still has open
+  // (sentAsPrices.ts).
+  isOpen: (organisation: string | null) =>
+    `Everyone in ${organisation ?? "the organisation"} can open this file.`,
   // The file was on the bid already. The api keeps the kind such a file has, so
   // the answer changed nothing: it is as open, or as closed, as it was.
   wasOpen: (filename: string, organisation: string | null) =>
@@ -392,18 +403,11 @@ export const holdsPrices = {
     `${filename} was on this bid already, as the price workbook. Only pricing roles can open it.`,
 } as const;
 
-// The kinds not everybody may open.
-const CLOSED_KINDS: ReadonlySet<string> = new Set([
-  "pricing_workbook",
-  "resume",
-  "employee_master",
-]);
-
 // How a file that was on the bid already differs from what was just said of it:
 // "open" for "Yes, it holds our prices" when everyone can open it, "closed" for
 // "No" when it is the price workbook. Null when the two agree, and for every
 // file that is new, because it has the kind it was sent with.
 export function wasThereAs(sentAs: string | undefined, kind: string): "open" | "closed" | null {
-  if (sentAs === "pricing_workbook" && !CLOSED_KINDS.has(kind)) return "open";
+  if (sentAs === "pricing_workbook" && everyoneOpens(kind)) return "open";
   return sentAs === "bidder_document" && kind === "pricing_workbook" ? "closed" : null;
 }

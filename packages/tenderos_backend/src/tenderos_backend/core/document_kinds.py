@@ -97,6 +97,25 @@ BID_SETTABLE_KINDS: frozenset[str] = frozenset(
     }
 )
 
+# The kinds not every member can open. When a file is given one of these, its
+# older versions are given it too (document_service). Who may open each is
+# decided in tenderos_api.redaction.DOCUMENT_RULES, which this package cannot
+# import; tests/unit/test_document_kinds.py holds this list to that table.
+CLOSED_KINDS: frozenset[str] = frozenset(
+    {
+        DOC_TYPE_PRICING_WORKBOOK,
+        DOC_TYPE_RESUME,
+        DOC_TYPE_EMPLOYEE_MASTER,
+    }
+)
+
+
+def opens_to_every_member(doc_type: str) -> bool:
+    """Whether every member can open a file of this kind. False for a kind
+    the code does not know: nobody can open one."""
+    return doc_type in DOCUMENT_KINDS and doc_type not in CLOSED_KINDS
+
+
 # The one file type the pricing reader opens (commercial/pricing_parser).
 WORKBOOK_EXTENSION = ".xlsx"
 

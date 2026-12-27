@@ -36,6 +36,7 @@ import {
 } from "./itemWords";
 import type { Choice } from "./itemWords";
 import { KeepToPricing } from "./KeepToPricing";
+import { PriceQuestion } from "./PriceQuestion";
 import { Question } from "./Question";
 import { UploadRow } from "./UploadRow";
 import { currentOf } from "./versions";
@@ -147,7 +148,8 @@ export function ItemQuestion({
       setError(null);
     }
   }
-  const addedDoc = files.find(({ doc }) => doc.id === added)?.doc ?? null;
+  const addedFile = files.find(({ doc }) => doc.id === added) ?? null;
+  const addedDoc = addedFile?.doc ?? null;
   const addedName = addedDoc?.filename ?? null;
   const lastSaid = useRef<string | null>(null);
   const isChosen = choice?.kind === "file" && choice.documentId === added;
@@ -277,36 +279,17 @@ export function ItemQuestion({
       setAsking(null);
     };
     return (
-      <Question
-        key="prices"
+      <PriceQuestion
         about={nameId}
-        title={holdsPrices.question(asking.name)}
-        busy={false}
+        filename={asking.name}
+        yes={holdsPrices.yes}
+        no={holdsPrices.no(organisation)}
+        leave={holdsPrices.leave}
+        opensPrices={actions.has("view_pricing")}
+        onYes={() => send("pricing_workbook")}
+        onNo={() => send("bidder_document")}
         onLeave={() => setAsking(null)}
-        buttons={
-          <Button data-first="" variant="text" onClick={() => setAsking(null)}>
-            {holdsPrices.leave}
-          </Button>
-        }
-      >
-        <div className="item-question__prices">
-          <Button
-            className="item-question__answer"
-            aria-describedby={actions.has("view_pricing") ? undefined : `${id}-cannot`}
-            onClick={() => send("pricing_workbook")}
-          >
-            {holdsPrices.yes}
-          </Button>
-          {!actions.has("view_pricing") && (
-            <p id={`${id}-cannot`} className="item-question__cannot">
-              {holdsPrices.cannotOpen}
-            </p>
-          )}
-          <Button className="item-question__answer" onClick={() => send("bidder_document")}>
-            {holdsPrices.no(organisation)}
-          </Button>
-        </div>
-      </Question>
+      />
     );
   }
 
@@ -410,10 +393,10 @@ export function ItemQuestion({
         {!isMissing(item) && radio({ kind: "missing" }, CHOICE_WORDS.missing, -1)}
       </div>
       {wasThere !== null && <p className="item-question__changed">{wasThere}</p>}
-      {keepable && addedDoc !== null && (
+      {keepable && addedFile !== null && (
         <KeepToPricing
           tenderId={tenderId}
-          doc={addedDoc}
+          file={addedFile}
           actions={actions}
           organisation={organisation}
           read={read}

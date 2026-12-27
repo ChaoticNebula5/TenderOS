@@ -217,6 +217,7 @@ async def test_every_role_against_every_kind_it_has_and_every_kind_asked_for(
             "requirements_marked": 0,
             "requirements_cleared": 0,
             "amount_unit_cleared": False,
+            "older_versions_closed": 0,
         }
 
     # The counts the table implies, so the loop above cannot pass by taking

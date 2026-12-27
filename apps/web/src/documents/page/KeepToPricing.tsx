@@ -4,11 +4,13 @@ import type { DocumentResponse } from "../../api/client";
 import { Button } from "../../components/ui/Button";
 import type { Actions } from "../../home/bidState";
 import { holdsPrices } from "./itemWords";
-import { notSaidFor, takenFrom, whatKindDoes } from "./questionWords";
+import { notSaidFor, takenFrom, whatKindDoes, whatOlderDo } from "./questionWords";
 import { useRequirementsOnce } from "./useDocumentsPage";
-import { listOfKind } from "./versions";
+import type { PageFile } from "./versions";
+import "./KeepToPricing.css";
 
-// "Keep it to the pricing roles", inside "Which file is it?" (ItemQuestion.tsx).
+// "Keep it to the pricing roles", inside "Which file is it?" (ItemQuestion.tsx)
+// and in the file's own row (KeepOffer.tsx).
 //
 // The person said that an Excel file holds our prices, and the bid had that
 // file already, open to everyone. The api keeps the kind such a file has, so
@@ -20,8 +22,10 @@ import { listOfKind } from "./versions";
 
 interface KeepToPricingProps {
   tenderId: string;
-  // The file, as the bid has it.
-  doc: DocumentResponse;
+  // The file, as the bid has it. Its older versions close with it.
+  file: PageFile;
+  // In a row it is words to press, as "Not the tender? Say what it is" is.
+  inRow?: boolean;
   actions: Actions;
   organisation: string | null;
   read: boolean | null;
@@ -29,7 +33,7 @@ interface KeepToPricingProps {
   closed: boolean;
   runKey: string | null;
   // The question is saving its own answer.
-  disabled: boolean;
+  disabled?: boolean;
   onKeeping: (going: boolean) => void;
   onKept: (doc: DocumentResponse) => void;
   // Why it did not work, and whether the page has the file wrong.
@@ -38,21 +42,23 @@ interface KeepToPricingProps {
 
 export function KeepToPricing({
   tenderId,
-  doc,
+  file,
+  inRow = false,
   actions,
   organisation,
   read,
   signedOff,
   closed,
   runKey,
-  disabled,
+  disabled = false,
   onKeeping,
   onKept,
   onRefused,
 }: KeepToPricingProps) {
+  const { doc } = file;
   const id = useId();
   const [busy, setBusy] = useState(false);
-  const fromClient = listOfKind(doc.doc_type) === "client" && read === true;
+  const fromClient = file.list === "client" && read === true;
   const requirements = useRequirementsOnce(tenderId, fromClient, runKey);
   const does = whatKindDoes({
     doc,
@@ -65,9 +71,12 @@ export function KeepToPricing({
     roles: null,
     organisation,
   });
-  const notes = [does, actions.has("view_pricing") ? null : holdsPrices.cannotOpen].filter(
-    (words) => words !== null,
-  );
+  const notes = [
+    whatOlderDo(file, "pricing_workbook"),
+    does,
+    actions.has("view_pricing") ? null : holdsPrices.cannotOpen,
+  ].filter((words) => words !== null);
+  const describedBy = notes.length > 0 ? id : undefined;
 
   async function keep() {
     setBusy(true);
@@ -87,18 +96,30 @@ export function KeepToPricing({
   }
 
   return (
-    <div className="item-question__keep">
-      <Button
-        busy={busy}
-        busyLabel={holdsPrices.keeping}
-        disabled={disabled}
-        aria-describedby={notes.length > 0 ? id : undefined}
-        onClick={() => void keep()}
-      >
-        {holdsPrices.keep}
-      </Button>
+    <div className={inRow ? "keep-to-pricing keep-to-pricing--row" : "keep-to-pricing"}>
+      {inRow ? (
+        <button
+          type="button"
+          className="open-file file-row__ask"
+          aria-disabled={busy || undefined}
+          aria-describedby={describedBy}
+          onClick={busy ? undefined : () => void keep()}
+        >
+          {busy ? holdsPrices.keeping : holdsPrices.keep}
+        </button>
+      ) : (
+        <Button
+          busy={busy}
+          busyLabel={holdsPrices.keeping}
+          disabled={disabled}
+          aria-describedby={describedBy}
+          onClick={() => void keep()}
+        >
+          {holdsPrices.keep}
+        </Button>
+      )}
       {notes.length > 0 && (
-        <p id={id} className="item-question__cannot">
+        <p id={id} className="keep-to-pricing__notes">
           {notes.join(" ")}
         </p>
       )}

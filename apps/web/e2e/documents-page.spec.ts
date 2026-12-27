@@ -12,7 +12,7 @@ import { expect, test } from "./support/harnessTest.js";
 import { BID_PATH } from "./support/madeUpBid.js";
 import { DOCUMENTS_PAGES, showDocuments } from "./support/madeUpDocuments.js";
 import { madeUpPdf, paperLine } from "./support/madeUpPdf.js";
-import { registerPerson } from "./support/people.js";
+import { addPerson, registerPerson } from "./support/people.js";
 import { isLiveProviderRun } from "./support/runWait.js";
 
 // The Documents page on a real bid, against the api on the stack: a person adds
@@ -232,6 +232,76 @@ test("a real bid's documents: added, named, ticked off, replaced at the sign-off
     expect(entries.map((one) => one.sha256)).not.toContain(sha256(OURS.buffer));
   });
 });
+
+// Two real workbooks. They go in under names of their own, because a name with
+// "annexure" in it is what the api alone would take for the client's.
+const workbook = async (name: string, from: string) => ({
+  name,
+  mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  buffer: await readFile(path.resolve(path.dirname(WORKBOOK), from)),
+});
+
+test("our prices stay closed: given to our list, and put in the place of a file everyone could open", async ({
+  page,
+  trap,
+}) => {
+  test.setTimeout(6 * 60_000);
+  await registerPerson(page.context(), { name: "Asha Rao", organization: "Konark Infra Systems" });
+  await page.goto("/tenders/new");
+  await page.getByLabel("Bid name").fill("Depot lighting");
+  await page.getByRole("button", { name: "Create bid" }).click();
+  await expect(page).toHaveURL(/\/tenders\/[0-9a-f-]{36}$/);
+  const bid = new URL(page.url()).pathname;
+  await page.goto(`${bid}/documents`);
+
+  const given = await workbook("Annexure_B_prices.xlsx", "pricing_schedule_1.xlsx");
+  const chosen = await workbook("Annexure_B_rates.xlsx", "pricing_schedule_2.xlsx");
+  const our = ours(page).locator('input[type="file"]');
+  await our.setInputFiles(given);
+  await expect(fileRow(page, given.name, ours(page))).toContainText("Price workbook");
+  await our.setInputFiles(OURS);
+  await expect(fileRow(page, OURS.name)).toContainText("Our own document");
+
+  const neha = await addPerson(page, trap, { role: "proposal_writer", name: "Neha Joshi" });
+  type Row = { id: string; filename: string; doc_type: string; is_current: boolean };
+  const files = () => apiGet<Row[]>(page, `${bid}/documents?include_superseded=true`);
+  const before = (await files()).find((one) => one.filename === OURS.name)!;
+  expect(await fileAnswers(neha.page, before.id)).toBe(200);
+
+  await page.getByRole("button", { name: `Change ${OURS.name}` }).click();
+  const choosing = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Replace it" }).click();
+  await (await choosing).setFiles(chosen);
+  await page
+    .getByRole("group", { name: `Does ${chosen.name} hold our prices?` })
+    .getByRole("button", { name: "Yes. Only pricing roles can open it." })
+    .click();
+  const question = page.getByRole("group", { name: `Put ${chosen.name} in its place?` });
+  await expect(question).toContainText("It closes too: only pricing roles can open it.");
+  await question.getByRole("button", { name: "Replace it" }).click();
+  await expect(fileRow(page, chosen.name)).toContainText("Price workbook");
+  await expect(fileRow(page, chosen.name)).toContainText("version 2");
+
+  // Both versions are closed to Neha, and open to Asha.
+  const after = (await files()).filter((one) => one.filename !== given.name);
+  expect(after.map((one) => [one.filename, one.doc_type, one.is_current]).sort()).toEqual([
+    [chosen.name, "pricing_workbook", true],
+    [OURS.name, "pricing_workbook", false],
+  ]);
+  for (const { id } of after) {
+    expect(await fileAnswers(neha.page, id)).toBe(403);
+    expect(await fileAnswers(page, id)).toBe(200);
+  }
+});
+
+// What the api answers a person who asks for a file.
+async function fileAnswers(page: Page, documentId: string): Promise<number> {
+  const token = await page.evaluate(() => sessionStorage.getItem("tenderos_access_token"));
+  const response = await page.request.get(`/api/documents/${documentId}/file`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  return response.status();
+}
 
 // Made-up answers from here (support/madeUpDocuments.ts): only the layout is
 // asked about. The harness has every state at two widths; these are the ones

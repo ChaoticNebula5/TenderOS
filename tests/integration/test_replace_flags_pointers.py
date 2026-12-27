@@ -200,6 +200,7 @@ async def test_a_replace_flags_each_pointer_where_it_is_and_moves_none(monkeypat
         "requirements_marked": 1,
         "links_set_invalid": 1,
         "submission_items_to_review": 1,
+        "older_versions_closed": 0,
     }
     assert by_action["document_replace"].before is None
     # Readiness blocks on the replaced document's requirement, labelled

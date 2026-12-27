@@ -1702,10 +1702,12 @@ export async function fetchSubmissionPackFile(tenderId: string): Promise<Documen
 // parsed like one (202). The same bytes as the document's own, or a retry of
 // a replacement already made, answer 200 with nothing written, so no
 // Idempotency-Key. `kind` gives the new version another kind; without it the
-// version keeps the document's kind. Requirements read from the old version
-// are marked "replaced" until the next run finds them again or a person
-// confirms, edits or sets them aside. Refused: 403 DOCUMENT_RESTRICTED, 404,
-// 409 DOCUMENT_SUPERSEDED, DOCUMENT_DUPLICATE, DOCUMENT_BEING_READ,
+// version keeps the document's kind. A kind not everyone can open closes the
+// older versions too, and may be one the caller cannot open: 403 is about the
+// document as it is now. Requirements read from the old version are marked
+// "replaced" until the next run finds them again or a person confirms, edits
+// or sets them aside. Refused: 403 DOCUMENT_RESTRICTED, 404, 409
+// DOCUMENT_SUPERSEDED, DOCUMENT_DUPLICATE, DOCUMENT_BEING_READ,
 // PRICING_CHECK_RUNNING, 413, 415, 422 DOCUMENT_KIND_INVALID. The Bid page
 // replaces a file through replaceDocumentWithProgress below.
 export function replaceDocument(
@@ -1723,14 +1725,19 @@ export function replaceDocument(
 // The same route, for the tab's upload store (uploads/uploadStore.ts): with
 // how many bytes have gone, a stop, and whether anything was written.
 // `existed` is the 200 the api gives the document's own bytes, or a
-// replacement already made; a new version is 202. The version keeps the
-// document's kind.
+// replacement already made, whatever `kind` was sent; a new version is 202.
 export async function replaceDocumentWithProgress(
   documentId: string,
   file: File,
   sending: FileSending,
+  kind?: BidDocumentKind,
 ): Promise<{ document: DocumentResponse; existed: boolean }> {
-  const response = await sendFile(`/documents/${documentId}/replacement`, file, undefined, sending);
+  const response = await sendFile(
+    `/documents/${documentId}/replacement`,
+    file,
+    kind === undefined ? undefined : { kind },
+    sending,
+  );
   const document = await handleResponse<DocumentResponse>(response);
   return { document, existed: response.status === 200 };
 }

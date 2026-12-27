@@ -1,0 +1,39 @@
+/* "Keep it to the pricing roles" (KeepToPricing.tsx), and what a person reads
+   beside it. In a row the notes stand under the words, as the details do. */
+
+.keep-to-pricing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.keep-to-pricing--row {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+.keep-to-pricing__notes {
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.keep-to-pricing:not(.keep-to-pricing--row) .keep-to-pricing__notes {
+  flex: 1 1 200px;
+}
+
+/* The row's offer (KeepOffer.tsx): why the button is there comes before it, in
+   the colour the same words have in "Which file is it?". */
+.keep-offer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  margin-top: 2px;
+}
+
+.keep-offer__open {
+  color: var(--slate);
+  font-weight: 600;
+}

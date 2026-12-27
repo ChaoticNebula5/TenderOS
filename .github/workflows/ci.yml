@@ -385,12 +385,13 @@ jobs:
   # follows a real run, because e2e_proxy_log_check.py fails on a log with no
   # event stream in it: here golden-path.spec.ts, and in `rest` six others.
   #
-  # The limit stays at 40 minutes until the shards have run a few times; then
-  # the rule at the top of this file applies.
+  # The limit is by the rule at the top of this file. Over the 8 green runs
+  # since the split (measured 2026-12-27) the slowest shard was `screens`, 23
+  # min 7 s; twice that is 46 min 14 s, rounded up to 50.
   e2e:
     name: e2e (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     strategy:
       # Both shards run to their end, so one failure does not hide another.
       fail-fast: false

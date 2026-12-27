@@ -191,6 +191,7 @@ async def test_away_marks_the_documents_live_requirements_and_back_clears_them()
         "requirements_marked": 2,
         "requirements_cleared": 0,
         "amount_unit_cleared": False,
+        "older_versions_closed": 0,
     }
 
     # Readiness: one blocker for the document, not one per requirement.
@@ -223,6 +224,7 @@ async def test_away_marks_the_documents_live_requirements_and_back_clears_them()
         "requirements_marked": 0,
         "requirements_cleared": 2,
         "amount_unit_cleared": False,
+        "older_versions_closed": 0,
     }
     blockers, counts = await _review_blockers(world["tender"])
     assert (blockers, counts["requirements_source_needs_review"]) == ([], 0)

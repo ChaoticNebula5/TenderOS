@@ -13,7 +13,7 @@ import type { Actions } from "../../home/bidState";
 import { capital, countWord } from "../../home/homeWords";
 import { hasFailed, hasNoText, isWorkbook } from "./fileWords";
 import type { Held } from "./fileWords";
-import { listOfKind } from "./versions";
+import { everyoneOpens, listOfKind } from "./versions";
 import type { PageFile } from "./versions";
 
 // The words of what a file's row asks: replace it, remove it, say what it is;
@@ -81,10 +81,19 @@ export const NOT_EXCEL = "A price workbook can only be replaced by an Excel (.xl
 export const replaceQuestion = (filename: string) => `Put ${filename} in its place?`;
 export const REPLACE = { keep: "Keep the old file", go: "Replace it", busy: "Replacing" } as const;
 
-export function replaceSentence(facts: QuestionFacts): string {
+// `asPrices`: the new file is sent as the price workbook. The api then closes
+// every version of the file that everyone could open.
+export function replaceSentence(facts: QuestionFacts, asPrices = false): string {
   const { file, taken, untouched, read, signedOff, closed, items } = facts;
-  const { doc } = file;
+  const { doc, older } = file;
   const said = [`The old file is kept as version ${doc.version}.`];
+  if (asPrices) {
+    const others = older.some((one) => everyoneOpens(one.doc_type));
+    if (others) said.push("The older versions close too: only pricing roles can open them.");
+    else if (everyoneOpens(doc.doc_type)) {
+      said.push("It closes too: only pricing roles can open it.");
+    }
+  }
 
   // How many things this puts in question, for "Until then": null when not known.
   let marked: number | null = 0;
@@ -157,9 +166,19 @@ export function removeSentence(facts: QuestionFacts): string {
     }
   }
   const before = older[0];
-  if (before !== undefined) said.push(`Version ${before.version} comes back in its place.`);
+  if (before !== undefined) {
+    said.push(`Version ${before.version} comes back in its place${closedTo(before.doc_type)}.`);
+  }
   if (signedOff) said.push(PACK_IS_OLD);
   return said.join(" ");
+}
+
+// An older version can be closed to people who could open it once.
+function closedTo(kind: string): string {
+  if (everyoneOpens(kind)) return "";
+  return kind === "pricing_workbook"
+    ? ", and only pricing roles can open it"
+    : ", and only roles that read personal details can open it";
 }
 
 // The api's refusals that leave the question where it is: pressed again later,
@@ -408,6 +427,22 @@ export function whatKindDoes(facts: KindFacts): string | null {
     said.push("It no longer goes in the pack by itself, and its figures are no longer checked.");
   }
   return said.length === 0 ? null : said.join(" ");
+}
+
+// What the change does to the older versions. A kind not everybody may open
+// closes those that are open; a kind that opens the file leaves them closed.
+export function whatOlderDo({ doc, older }: PageFile, chosen: BidDocumentKind): string | null {
+  if (chosen === doc.doc_type) return null;
+  const open = older.filter((one) => everyoneOpens(one.doc_type)).length;
+  const shut = older.length - open;
+  if (!everyoneOpens(chosen)) {
+    if (open === 0) return null;
+    return open === 1
+      ? "Its older version closes with it, and stays closed."
+      : "Its older versions close with it, and stay closed.";
+  }
+  if (everyoneOpens(doc.doc_type) || shut === 0) return null;
+  return shut === 1 ? "Its older version stays closed." : "Its older versions stay closed.";
 }
 
 export const kindSaved = (filename: string, kind: BidDocumentKind) =>
