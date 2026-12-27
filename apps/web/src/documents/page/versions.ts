@@ -18,6 +18,24 @@ const CLIENT_KINDS: ReadonlySet<string> = new Set<BidDocumentKind>([
 // Which list a file is in follows its kind, never where it was dropped.
 export const listOfKind = (kind: string): FileList => (CLIENT_KINDS.has(kind) ? "client" : "ours");
 
+// The kinds not everybody may open (apps/api, redaction.py).
+const CLOSED_KINDS: ReadonlySet<string> = new Set<BidDocumentKind>([
+  "pricing_workbook",
+  "resume",
+  "employee_master",
+]);
+export const everyoneOpens = (kind: string) => !CLOSED_KINDS.has(kind);
+
+// Whether an older version got its closed kind with its file, and not while it
+// was the current one (apps/api, _closed_with_its_file). Nobody can say what an
+// older version is, so a kind set once it was replaced came with the file. The
+// api keeps the two times a millisecond apart or more when it did not.
+export const closedWithItsFile = (older: DocumentResponse) =>
+  !everyoneOpens(older.doc_type) &&
+  older.kind_set_at != null &&
+  older.superseded_at != null &&
+  Date.parse(older.kind_set_at) >= Date.parse(older.superseded_at);
+
 export const isCurrent = (doc: DocumentResponse) => doc.is_current !== false;
 
 export interface PageFile {

@@ -24,10 +24,16 @@ import pytest
 from tenderos_api.redaction import (
     DOCUMENT_RULES,
     document_read_action,
+    document_restricted_to,
     may_read_document,
     text_access,
 )
-from tenderos_backend.core.document_kinds import BID_SETTABLE_KINDS, DOCUMENT_KINDS
+from tenderos_backend.core.document_kinds import (
+    BID_SETTABLE_KINDS,
+    CLOSED_KINDS,
+    DOCUMENT_KINDS,
+    opens_to_every_member,
+)
 from tenderos_backend.core.enums import Role
 from tenderos_backend.ingestion import classify
 
@@ -131,6 +137,18 @@ def test_tender_and_library_reference_kinds_are_every_members(role, kind):
 
 def test_the_three_groups_cover_every_kind():
     assert EVERY_MEMBERS | {"pricing_workbook", "resume", "employee_master"} == set(DOCUMENT_KINDS)
+
+
+def test_the_closed_kinds_are_the_table_s_own():
+    """The backend closes a file's older versions by its own list, because it
+    cannot import the API's table. The two say the same of every kind, and of
+    one that neither names."""
+    assert {
+        kind for kind in DOCUMENT_KINDS if document_restricted_to(kind) is not None
+    } == CLOSED_KINDS
+    for kind in (*DOCUMENT_KINDS, "a_kind_added_later"):
+        every_role = all(may_read_document(kind, role) for role in Role)
+        assert opens_to_every_member(kind) is every_role, kind
 
 
 @pytest.mark.parametrize("role", list(Role))

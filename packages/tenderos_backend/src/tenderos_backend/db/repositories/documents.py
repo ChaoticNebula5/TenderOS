@@ -2,7 +2,7 @@ import logging
 import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import sqlalchemy as sa
 from sqlalchemy import ColumnElement, func, select, text, update
@@ -181,8 +181,24 @@ class DocumentRepository:
         )
         return result.scalar_one_or_none()
 
+    async def earlier_versions_for_update(self, document: Document) -> list[Document]:
+        """The versions the document replaced, the newest first, each locked
+        in that order. The caller holds the document's own row already: a
+        remove locks the same way, the document and then the version before
+        it, so the two never wait on each other."""
+        earlier: list[Document] = []
+        before = document.supersedes_document_id
+        while before is not None:
+            version = await self.get_for_update(before)
+            if version is None:
+                break
+            earlier.append(version)
+            before = version.supersedes_document_id
+        return earlier
+
     async def set_kind(self, document: Document, doc_type: str, set_by: uuid.UUID) -> None:
-        """PR 57: a person gave the document this kind. The one writer of a
+        """PR 57: a person gave the document this kind, or closed a newer
+        version of it (document_service). The one writer of a
         kind after the row is created. A unit belongs to a pricing workbook
         only (ck_document_amount_unit_kind), so it is cleared here with the
         kind, in the same statement: the kind decided how the figures were
@@ -191,11 +207,19 @@ class DocumentRepository:
 
         The setter is looked up BEFORE any column is assigned: a query
         flushes what is pending first (autoflush), and a row flushed with
-        its new kind and its old unit is refused by that check."""
+        its new kind and its old unit is refused by that check.
+
+        An older version closes with its file, and is known by that later: its
+        kind was set at or after the moment it was superseded
+        (document_service._closed_with_its_file). The clock can step back
+        between the two, so the time is never written before that moment."""
         setter = await self._existing_user(set_by)
+        now = datetime.now(UTC)
+        if document.superseded_at is not None:
+            now = max(now, document.superseded_at)
         document.doc_type = doc_type
         document.kind_set_by = setter
-        document.kind_set_at = datetime.now(UTC)
+        document.kind_set_at = now
         document.amount_unit = None
         document.amount_unit_set_by = None
         document.amount_unit_set_at = None
@@ -349,7 +373,16 @@ class DocumentRepository:
         await self._session.flush()
 
     async def mark_superseded(self, document: Document, now: datetime) -> None:
-        """PR 57b: the version a replace has just replaced."""
+        """PR 57b: the version a replace has just replaced.
+
+        A kind it has by now was given to it as the current file, so the
+        moment is always after that kind's own time, also when the clock has
+        stepped back: otherwise a version called a CV would look as if it had
+        closed with its file, and follow it to the price workbook (set_kind).
+        A millisecond, because the page compares the two times and reads no
+        finer."""
+        if document.kind_set_at is not None:
+            now = max(now, document.kind_set_at + timedelta(milliseconds=1))
         document.superseded_at = now
         await self._session.flush()
 

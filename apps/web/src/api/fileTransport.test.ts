@@ -7,6 +7,7 @@ import {
   ApiError,
   clearTokens,
   getAccessToken,
+  replaceDocumentWithProgress,
   setForbiddenHandler,
   setSessionExpiredHandler,
   signedOutForSomeoneElse,
@@ -87,6 +88,29 @@ describe("a file sent with its progress", () => {
       [20, 20],
       [20, 20],
     ]);
+  });
+
+  // Left out, the api goes by the name, or by the kind of the file replaced. A
+  // sign-in renewed on the way must not lose what somebody said of the file.
+  it.each([
+    ["a new file", "/tenders/t1/documents", uploadDocumentWithProgress, "t1"],
+    ["a newer version", "/documents/d1/replacement", replaceDocumentWithProgress, "d1"],
+  ])("sends %s with the kind that was said, twice after a 401", async (_what, path, send, to) => {
+    const said = send(to, rfp(), {}, "pricing_workbook");
+    (await sentNow(1)).answer(401, { detail: "Expired" });
+    const second = await sentNow(2);
+    for (const request of xhr.sent) {
+      expect(new URL(request.url).pathname).toBe(path);
+      expect((request.body as FormData).get("kind")).toBe("pricing_workbook");
+    }
+    second.answer(202, DOC);
+    await said;
+
+    const unsaid = send(to, rfp(), {});
+    const third = await sentNow(3);
+    expect((third.body as FormData).has("kind")).toBe(false);
+    third.answer(202, DOC);
+    await unsaid;
   });
 
   it("calls a 200 a file the bid already had", async () => {

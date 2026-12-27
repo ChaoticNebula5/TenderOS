@@ -1,0 +1,22 @@
+/* The two answers about our prices (PriceQuestion.tsx), under each other. */
+
+.price-question {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+/* A whole sentence in a button: it wraps on a phone. */
+.price-question__answer.btn {
+  height: auto;
+  padding-block: 10px;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+}
+
+.price-question__cannot {
+  color: var(--ink-2);
+  text-wrap: pretty;
+}

@@ -28,15 +28,19 @@ import {
 } from "../documents/page/fileWords";
 import { ItemQuestion } from "../documents/page/ItemQuestion";
 import {
+  holdsPrices,
   itemRank,
   requiredMissing,
   requiredToLookAt,
   savedWords,
 } from "../documents/page/itemWords";
+import { KeepOffer } from "../documents/page/KeepOffer";
 import { KindQuestion } from "../documents/page/KindQuestion";
+import { PriceQuestion } from "../documents/page/PriceQuestion";
 import { Trouble } from "../documents/page/Question";
 import {
   NOT_EXCEL,
+  REPLACE,
   goneWords,
   kindSaved,
   notReadAgain,
@@ -54,6 +58,8 @@ import {
   titleButtonId,
 } from "../documents/page/rowIds";
 import { SendList } from "../documents/page/SendList";
+import { offersToClose, sentAsPrices } from "../documents/page/sentAsPrices";
+import type { SentAsPrices } from "../documents/page/sentAsPrices";
 import { isClosed, isSignedOff, runIsGoing, titleWords } from "../documents/page/titleWords";
 import type { TitleButton } from "../documents/page/titleWords";
 import { LIST_NAME, placeUploads } from "../documents/page/uploadPlaces";
@@ -62,7 +68,7 @@ import { UploadRow } from "../documents/page/UploadRow";
 import { useDocumentsPage, useRequirementsOnce } from "../documents/page/useDocumentsPage";
 import type { DocumentsReads } from "../documents/page/useDocumentsPage";
 import { useStillOrder } from "../documents/page/useStillOrder";
-import { pageFiles } from "../documents/page/versions";
+import { everyoneOpens, pageFiles } from "../documents/page/versions";
 import type { PageFile } from "../documents/page/versions";
 import { firstName } from "../format/firstName";
 import type { Actions } from "../home/bidState";
@@ -74,7 +80,7 @@ import { checkFile } from "../uploads/checkFile";
 import { ACCEPT } from "../uploads/uploadLimit";
 import type { FileList, UploadFile } from "../uploads/uploadStore";
 import { useUploads } from "../uploads/uploadsContext";
-import { isFinished } from "../uploads/uploadWords";
+import { isFinished, saidAtEnd } from "../uploads/uploadWords";
 import "./Documents.css";
 
 // A bid's documents, at /tenders/:tenderId/documents (DESIGN.md, Screen
@@ -135,7 +141,10 @@ type OpenFileQuestion = {
   from: string;
 } & (
   | { what: "menu" | "remove" | "kind" }
-  | { what: "replace"; newer: File }
+  // An Excel file is to take a file's place: does it hold our prices? Then the
+  // question "replace", with the kind when it does.
+  | { what: "prices"; newer: File }
+  | { what: "replace"; newer: File; kind?: "pricing_workbook" }
   | { what: "in_use"; usedBy: Record<string, number> }
 );
 interface OpenItemQuestion {
@@ -262,6 +271,12 @@ function DocumentsPage({
     for (const id of places.over) dismiss(id);
   });
 
+  // What this page sent as the price workbook and the bid still has open to
+  // everyone (sentAsPrices.ts). Kept here, because the line above goes.
+  const [sent, setSent] = useState<readonly SentAsPrices[]>([]);
+  const sentNow = sentAsPrices(sent, batch, docs, openItem);
+  if (sentNow !== sent) setSent(sentNow);
+
   // ---------------------------------------- focus, and what is read out
 
   const title = useRef<HTMLHeadingElement>(null);
@@ -280,6 +295,23 @@ function DocumentsPage({
     if (was.read === false && read === true) announce("TenderOS has read the tender.");
     else if (was.parsing > 0 && parsing === 0) announce(line);
   }, [read, parsing, line, announce]);
+
+  // A row's offer to keep a file to the pricing roles is read out once, as it
+  // comes, after what the uploads say of the file: theirs would be lost under
+  // it. One that "Which file is it?" has shown already was read out there, and
+  // its line has gone by then.
+  const offerSaid = useRef(new Set<string>());
+  useEffect(() => {
+    for (const one of sent) {
+      const doc = docs.find(({ id }) => id === one.documentId);
+      if (doc === undefined || !offersToClose([one], doc)) continue;
+      if (offerSaid.current.has(one.uploadId)) continue;
+      offerSaid.current.add(one.uploadId);
+      const file = batch.find(({ id }) => id === one.uploadId);
+      const ended = file === undefined ? null : saidAtEnd(file, bid.name);
+      if (ended !== null) announce(`${ended} ${holdsPrices.isOpen(organisation)}`);
+    }
+  }, [sent, docs, batch, bid.name, organisation, announce]);
 
   // ---------------------------------------- one question at a time
 
@@ -356,13 +388,25 @@ function DocumentsPage({
       checkFile(newer) ??
       (file.doc.doc_type === "pricing_workbook" && !isWorkbook(newer.name) ? NOT_EXCEL : null);
     if (refusal === null) {
-      ask({ ...about, what: "replace", newer });
+      // The new file takes over the old one's kind. Where that is open to
+      // everyone, prices put in its place would be too. In the client's list as
+      // well: a price sheet of theirs that we have filled in is ours.
+      const asks = isWorkbook(newer.name) && everyoneOpens(file.doc.doc_type);
+      ask({ ...about, what: asks ? "prices" : "replace", newer });
       return;
     }
     // In a row it is said in the row's choices, which are where it was pressed.
     if (at === "row") ask({ ...about, what: "menu" });
     else setOpen(null);
     setTrouble({ at, words: refusal });
+  }
+
+  // Our prices, chosen to take the place of a file the client sent: they go in
+  // as a file of ours, and the client's stays with what was taken from it.
+  function addBeside(file: PageFile, newer: File) {
+    uploads?.add(target, [newer], { list: "ours", kind: "pricing_workbook" });
+    leave();
+    announce(holdsPrices.besideClients(newer.name, file.doc.filename));
   }
 
   const [readingAgain, setReadingAgain] = useState<string | null>(null);
@@ -429,16 +473,38 @@ function DocumentsPage({
             trouble={trouble?.at === "row" && <Trouble>{trouble.words}</Trouble>}
           />
         );
-      case "replace": {
+      case "prices": {
         const { newer } = open;
+        const clients = file.list === "client";
+        return (
+          <PriceQuestion
+            key={newer.name}
+            filename={newer.name}
+            yes={clients ? holdsPrices.yesBesideClients : holdsPrices.yes}
+            no={clients ? holdsPrices.noClientsNewer : holdsPrices.no(organisation)}
+            leave={REPLACE.keep}
+            opensPrices={actions.has("view_pricing")}
+            onYes={() => {
+              if (clients) addBeside(file, newer);
+              else ask({ ...about, what: "replace", newer, kind: "pricing_workbook" });
+            }}
+            onNo={() => ask({ ...about, what: "replace", newer })}
+            onLeave={leave}
+          />
+        );
+      }
+      case "replace": {
+        const { newer, kind } = open;
         return (
           <ReplaceQuestion
             key={newer.name}
             facts={facts}
             filename={newer.name}
+            asPrices={kind !== undefined}
             onKeep={leave}
             onReplace={() => {
-              uploads?.replace(target, { id: file.doc.id, filename: file.doc.filename }, newer);
+              const old = { id: file.doc.id, filename: file.doc.filename };
+              uploads?.replace(target, old, newer, kind);
               flushSync(() => setOpen(null));
               focusFirst(nameId(file.firstId), changeId(file.firstId));
             }}
@@ -599,6 +665,32 @@ function DocumentsPage({
           mayChange && doc.being_read !== true && maybeNotTheTender(file, all)
             ? () => ask({ ...about, from: askKindId(firstId), what: "kind" })
             : null
+        }
+        offer={
+          mayChange &&
+          offersToClose(sent, doc) && (
+            <KeepOffer
+              tenderId={bid.id}
+              file={file}
+              actions={actions}
+              organisation={organisation}
+              read={read}
+              signedOff={signedOff}
+              closed={closed}
+              runKey={reads.runKey}
+              onKept={(kept) => {
+                flushSync(() => {
+                  reads.putDoc(kept);
+                  // What was asked about it was asked of an open file.
+                  if (open?.on === "file" && open.firstId === firstId) setOpen(null);
+                });
+                announce(holdsPrices.kept(kept.filename));
+                focusFirst(changeId(firstId));
+                soon(["docs", "bid"]);
+              }}
+              onChanged={() => void now(["docs"])}
+            />
+          )
         }
         coming={places.under.get(firstId)?.map((one) => uploadRow(one, true))}
       >

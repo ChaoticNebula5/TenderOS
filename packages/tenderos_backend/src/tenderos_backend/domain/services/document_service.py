@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 
 from tenderos_backend.core.document_kinds import (
     BID_SETTABLE_KINDS,
+    CLOSED_KINDS,
     DOC_TYPE_PRICING_WORKBOOK,
     REQUIREMENT_SOURCES,
     ExtractionState,
@@ -15,6 +16,7 @@ from tenderos_backend.core.document_kinds import (
     is_priced,
     is_workbook_file,
     may_set_kind,
+    opens_to_every_member,
 )
 from tenderos_backend.core.hashing import sha256_hex
 from tenderos_backend.db.models.document import CHUNK_ORIGIN_SYNTHETIC, Document, DocumentChunk
@@ -536,6 +538,78 @@ async def _refuse_while_in_use(
         raise PricingCheckRunningError()
 
 
+async def _close_earlier_versions(
+    uow: UnitOfWork,
+    document: Document,
+    kind: str,
+    actor_user_id: uuid.UUID,
+    *,
+    old_kind: str,
+    may_leave: Callable[[str], bool],
+) -> int:
+    """Closes the older versions of a file whose kind not every member can
+    open. Each version is opened by its own kind, so without this the older
+    ones stay open to everyone. Returns how many were given `kind`: those
+    that were open, and those that followed the file.
+
+    - A version every member can open is given `kind`, whoever makes the
+      change.
+    - A version that closed with the file before (_closed_with_its_file)
+      follows it when the file goes from `old_kind` to another closed kind,
+      also when the file was open in between: a file called a CV by mistake
+      and then the price workbook would leave its older versions to the
+      people who read CVs. It follows only when the caller may open it as it
+      is now (`may_leave`, asked about the version's own kind as it is about
+      the file's). Without that, somebody who cannot see prices could call
+      an opened file a CV, and its old prices would open to those who read
+      CVs.
+    - Any other closed version keeps its kind. One that was called a CV
+      itself, while it was the current file, may be a real CV. So does a
+      version of a kind the code does not know.
+    - The kind is written as it is, not judged against the file. A person
+      cannot call a PDF the price workbook, because the pricing reader opens
+      .xlsx only, but an older PDF of a price workbook has to close with it.
+      Nothing prices it: every bid-wide reader takes current versions only.
+    - Nothing opens them again. The kind of a superseded version cannot be
+      changed, and one that a remove makes current again comes back closed.
+    - No requirement is marked here: `replaced` holds for an older version
+      whatever its kind is.
+
+    Called after the document's own row is locked. The older versions are
+    locked after it, the newest first."""
+    if kind not in CLOSED_KINDS:
+        return 0
+    closed = 0
+    for earlier in await uow.documents.earlier_versions_for_update(document):
+        follows = (
+            kind not in (old_kind, earlier.doc_type)
+            and _closed_with_its_file(earlier)
+            and may_leave(earlier.doc_type)
+        )
+        if opens_to_every_member(earlier.doc_type) or follows:
+            await uow.documents.set_kind(earlier, kind, actor_user_id)
+            closed += 1
+    return closed
+
+
+def _closed_with_its_file(earlier: Document) -> bool:
+    """Whether an older version got its closed kind from
+    _close_earlier_versions, and not while it was the current file.
+
+    Nobody can give a superseded version a kind, so a kind set at or after
+    the moment it was superseded came with the file. The two writers keep
+    the times in that order whatever the clock does
+    (DocumentRepository.set_kind and mark_superseded). A kind guessed from
+    the name has no time, and a kind the code does not know is not one that
+    was given here."""
+    return (
+        earlier.doc_type in CLOSED_KINDS
+        and earlier.superseded_at is not None
+        and earlier.kind_set_at is not None
+        and earlier.kind_set_at >= earlier.superseded_at
+    )
+
+
 async def set_document_kind(
     document_id: uuid.UUID,
     organization_id: uuid.UUID,
@@ -564,12 +638,17 @@ async def set_document_kind(
     What a change does:
     - the kind, who set it and when; a workbook's unit is cleared with it
       (DocumentRepository.set_kind);
+    - a change to a kind not every member can open closes the older versions
+      with it, and those that closed with it before follow it to that kind
+      (_close_earlier_versions). A change that opens the document leaves
+      them closed;
     - the requirements whose primary source is on the document are settled
       (requirement_service.settle_source_marks): a change away from a kind
       that holds requirements begins the cause not_a_source for them; any
       other change begins nothing, and a mark goes only when no cause holds;
-    - one audit row, document_kind_change, with the two kinds and how many
-      requirements were marked and cleared.
+    - one audit row, document_kind_change, with the two kinds, how many
+      requirements were marked and cleared, and how many older versions
+      were closed or followed (older_versions_closed).
 
     Nothing is written to chunks, and no state version moves: neither a
     document's kind nor a requirement's source mark is in the graph. A
@@ -578,7 +657,8 @@ async def set_document_kind(
 
     Lock order: the bid's requirement-set lock (extraction's persist takes
     it too, so a requirement written while this runs is marked by one of the
-    two), the document, the requirements.
+    two), the document, its older versions from the newest to the oldest,
+    the requirements.
     """
     if doc_type not in BID_SETTABLE_KINDS:
         raise DocumentKindInvalidError()
@@ -591,7 +671,7 @@ async def set_document_kind(
         document = await uow.documents.get_for_update(document_id)
         if document is None:
             return None
-        # PR 57b: a superseded version keeps the kind it had, so a replaced
+        # PR 57b: nobody gives a superseded version a kind, so a replaced
         # workbook can never be re-kinded into the open.
         await _refuse_superseded(uow, document)
         old_kind = document.doc_type
@@ -605,6 +685,9 @@ async def set_document_kind(
 
         unit_cleared = document.amount_unit is not None
         await uow.documents.set_kind(document, doc_type, actor_user_id)
+        older_closed = await _close_earlier_versions(
+            uow, document, doc_type, actor_user_id, old_kind=old_kind, may_leave=may_leave
+        )
         left_the_sources = old_kind in REQUIREMENT_SOURCES and doc_type not in REQUIREMENT_SOURCES
         settled = await requirement_service.settle_source_marks(
             uow,
@@ -625,6 +708,7 @@ async def set_document_kind(
                 "requirements_marked": settled.marked,
                 "requirements_cleared": settled.cleared,
                 "amount_unit_cleared": unit_cleared,
+                "older_versions_closed": older_closed,
             },
         )
         await uow.commit()
@@ -738,10 +822,10 @@ async def replace_document(
        that successor, nothing written. Otherwise DocumentSupersededError
        naming the current version;
     3. the bytes are its own: the document, nothing written;
-    4. `may_leave(its kind)`, and with `kind` given `may_leave(kind)` too:
-       the caller may open a document of that kind
+    4. `may_leave(its kind)`: the caller may open the document as it is now
        (DocumentKindRestrictedError). The rule is the API's, as for the kind
-       change;
+       change. `kind` is not asked about: a caller may close a file to
+       themselves, as an upload and a kind change allow;
     5. the kind that results (`kind`, or the one it has) fits the new file:
        a pricing workbook only for a file the pricing reader opens
        (DocumentKindInvalidError);
@@ -755,7 +839,11 @@ async def replace_document(
     2. the old row is marked superseded; the new row is version + 1,
        supersedes the old one, is uploaded by the caller, and has the old
        kind (with who set it and when) or `kind` set by the caller now. No
-       unit (D13): a new workbook's figures are read again;
+       unit (D13): a new workbook's figures are read again. When the new
+       row's kind is not one every member can open, given or carried, the
+       versions before it close too, and those that closed with the file
+       before follow it to a kind that is new to it
+       (_close_earlier_versions);
     3. the outbox event that parses the new row, as any upload;
     4. the requirements whose primary source is on the old version are
        settled with the cause `replaced` beginning;
@@ -803,8 +891,6 @@ async def replace_document(
         old_kind = document.doc_type
         if not may_leave(old_kind):
             raise DocumentKindRestrictedError(old_kind)
-        if kind is not None and not may_leave(kind):
-            raise DocumentKindRestrictedError(kind)
         new_kind = kind if kind is not None else old_kind
         if new_kind == DOC_TYPE_PRICING_WORKBOOK and not is_workbook_file(filename):
             raise DocumentKindInvalidError()
@@ -845,6 +931,9 @@ async def replace_document(
             # The kind carried, with who chose it and when (null for
             # TenderOS's guess from the file name).
             await uow.documents.carry_kind_setter(replacement, document)
+        older_closed = await _close_earlier_versions(
+            uow, replacement, new_kind, actor_user_id, old_kind=old_kind, may_leave=may_leave
+        )
 
         await uow.outbox.create(
             aggregate_type=AGGREGATE_DOCUMENT,
@@ -879,6 +968,7 @@ async def replace_document(
                 "requirements_marked": settled.marked,
                 "links_set_invalid": links_invalid,
                 "submission_items_to_review": items_to_review,
+                "older_versions_closed": older_closed,
             },
         )
         await uow.commit()

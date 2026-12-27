@@ -866,8 +866,15 @@ describe("a replacement of one of the bid's documents", () => {
         ["given with nothing said", FORM, undefined, undefined],
         ["given as the client's", FORM, { list: "client" }, undefined],
         ["given as ours", FORM, { list: "ours" }, "bidder_document"],
-        // The guess for an Excel file is the kind few people can open.
-        ["an Excel file given as ours", "Rates.XLSX", { list: "ours" }, undefined],
+        ["an Excel file given as ours", "Rates.XLSX", { list: "ours" }, "pricing_workbook"],
+        // The api's guess would go by the name, and open it to everyone.
+        [
+          "one of ours with the name of an annexure",
+          "Annexure_B_prices.xlsx",
+          { list: "ours" },
+          "pricing_workbook",
+        ],
+        ["the client's, whatever is in it", "Rates.xlsx", { list: "client" }, undefined],
         [
           "an Excel file somebody answered for",
           "Rates.xlsx",
@@ -917,6 +924,55 @@ describe("a replacement of one of the bid's documents", () => {
         await sending(2);
         expect(kinds()).toEqual(["bidder_document", "bidder_document"]);
         expect(fileOf(FORM)?.forItem).toBe("i1");
+      });
+    });
+
+    // Somebody said that the new file holds our prices. Lost on a second try, it
+    // would go in as open as the file it replaces.
+    describe("a replacement's kind", () => {
+      const RATES = "Rates.xlsx";
+      const kinds = () => parts.replace.mock.calls.map((call) => call[3]);
+      const give = () => own.replace(PORT, OLD, pdf(RATES), "pricing_workbook");
+      const TWICE = ["pricing_workbook", "pricing_workbook"];
+
+      it("is sent when it was said, and not made up when it was not", async () => {
+        own.replace(PORT, OLD, pdf(RATES));
+        (await replacing()).answer();
+        await vi.waitFor(() => expect(atOf(RATES)).toEqual({ step: "added" }));
+        expect(fileOf(RATES)).not.toHaveProperty("kind");
+        own.replace(PORT, OLD, pdf("Rates v2.xlsx"), "pricing_workbook");
+        await replacing(2);
+        expect(kinds()).toEqual([undefined, "pricing_workbook"]);
+        expect(fileOf("Rates v2.xlsx")?.kind).toBe("pricing_workbook");
+      });
+
+      it("goes with Try again", async () => {
+        give();
+        (await replacing()).fail(refusal(409, "DOCUMENT_BEING_READ"));
+        await vi.waitFor(() => expect(atOf(RATES)).toMatchObject({ step: "failed", again: true }));
+        own.retry(fileOf(RATES)!.id);
+        await replacing(2);
+        expect(kinds()).toEqual(TWICE);
+      });
+
+      it("goes with the send after a 429", async () => {
+        give();
+        (await replacing()).fail(new ApiError(429, {}, 1));
+        await vi.waitFor(() => expect(waits).toHaveLength(1));
+        waits[0]();
+        await replacing(2);
+        expect(kinds()).toEqual(TWICE);
+      });
+
+      it("goes with Try again after an answer that never came", async () => {
+        give();
+        const sent = await replacing();
+        sent.sending.onSent?.(20, 20);
+        sent.fail(new TypeError("Failed to fetch"));
+        await vi.waitFor(() => expect(atOf(RATES)).toMatchObject({ step: "failed", again: true }));
+        own.retry(fileOf(RATES)!.id);
+        await replacing(2);
+        expect(kinds()).toEqual(TWICE);
       });
     });
 

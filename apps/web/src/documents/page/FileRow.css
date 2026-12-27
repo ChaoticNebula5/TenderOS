@@ -95,7 +95,8 @@
     grid-area: 1 / 1;
   }
 
-  .file-row__parts:not(.file-row__parts--tall) :is(.file-row__detail, .file-row__ask) {
+  .file-row__parts:not(.file-row__parts--tall)
+    :is(.file-row__detail, .file-row__what > .file-row__ask, .file-row__offer) {
     grid-column: 1 / 3;
   }
 }

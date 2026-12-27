@@ -372,6 +372,7 @@ describe("a file that was on the bid already", () => {
     ["pricing_workbook", "pricing_workbook", null],
     // Closed already, though not as prices.
     ["pricing_workbook", "resume", null],
+    ["pricing_workbook", "employee_master", null],
     // "No", and it is the price workbook.
     ["bidder_document", "pricing_workbook", "closed"],
     ["bidder_document", "bidder_document", null],

@@ -629,19 +629,28 @@ async function changeFile(page: Page, name: string, press?: string): Promise<voi
 const whichFile = (page: Page, name: string) =>
   page.getByRole("group", { name: `${name} Which file is it?` });
 
+const smallWorkbook = (name: string) => ({
+  name,
+  mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  buffer: Buffer.from("PK"),
+});
+
 // An Excel file given to the question of the bank guarantee, which then asks
 // about our prices.
 async function giveWorkbook(page: Page, name: string): Promise<void> {
   await page.getByRole("button", { name: `We have it: ${GUARANTEE}` }).click();
   const choosing = page.waitForEvent("filechooser");
   await whichFile(page, GUARANTEE).getByText("Add a file", { exact: true }).click();
-  const chooser = await choosing;
-  await chooser.setFiles({
-    name,
-    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    buffer: Buffer.from("PK"),
-  });
+  await (await choosing).setFiles(smallWorkbook(name));
   await page.getByText(`Does ${name} hold our prices?`).waitFor();
+}
+
+// An Excel file chosen to take the place of one that everyone can open.
+async function replaceWithWorkbook(page: Page, old: string, name: string): Promise<void> {
+  const choosing = page.waitForEvent("filechooser");
+  await changeFile(page, old, "Replace it");
+  await (await choosing).setFiles(smallWorkbook(name));
+  await page.getByRole("group", { name: `Does ${name} hold our prices?` }).waitFor();
 }
 
 // Creating a bid, answered here and never by the api.
@@ -2018,6 +2027,47 @@ export const SCREENS: Screen[] = [
           ],
         }),
       ),
+      // An Excel file for one of ours that everyone can open: are they our prices?
+      underBid(
+        "replace-prices-asked",
+        async (page) => {
+          await documentsWith(page, DOCUMENTS_PAGES.openWorkbook);
+          await replaceWithWorkbook(page, "Rates_2026.xlsx", "Rates_2026_final.xlsx");
+        },
+        docsStops({
+          ours: [
+            ...fileStops(OUR_FILES[0]),
+            'button "Rates_2026.xlsx"',
+            'button "Close Rates_2026.xlsx" [expanded]',
+            'button "Yes. Only pricing roles can open it."',
+            'button "No. Everyone in Konark Infra Systems can open it."',
+            'button "Keep the old file"',
+            ...fileStops(...OUR_FILES.slice(1)),
+          ],
+        }),
+      ),
+      // The same for one of the client's, asked of a person who will not be able
+      // to open it.
+      underBid(
+        "client-prices-asked",
+        async (page) => {
+          await documentsWith(page, DOCUMENTS_PAGES.missing, { role: "proposal_writer" });
+          await replaceWithWorkbook(page, "Annexure_B_forms.docx", "Annexure_B_prices.xlsx");
+          await page.getByText("You will not be able to open it").waitFor();
+        },
+        docsStops({
+          client: [
+            ...fileStops(...CLIENT_FILES.slice(0, 2)),
+            'button "Annexure_B_forms.docx"',
+            'button "Close Annexure_B_forms.docx" [expanded]',
+            'button "Yes. Add it under What is ours. Only pricing roles can open it."',
+            'button "No. It is the client\'s newer version."',
+            'button "Keep the old file"',
+            ...fileStops(CLIENT_FILES[3]),
+          ],
+          ours: fileStops(...OUR_FILES.slice(1)),
+        }),
+      ),
       underBid(
         "in-use",
         async (page) => {
@@ -2115,6 +2165,34 @@ export const SCREENS: Screen[] = [
             'button "Not yet"',
             ...TWO_MISSING,
             ...PAPERS_AFTER,
+          ],
+        }),
+      ),
+      // The same file given again to our list: its row says who can open it, and
+      // has the button. This person cannot open prices, and is told so.
+      underBid(
+        "offer-in-row",
+        async (page) => {
+          await documentsWith(page, DOCUMENTS_PAGES.openWorkbook, {
+            role: "proposal_writer",
+            sends: "Rates_2026.xlsx",
+          });
+          await page
+            .getByRole("region", { name: "What is ours" })
+            .locator('input[type="file"]')
+            .setInputFiles(smallWorkbook("Rates_2026.xlsx"));
+          // Exactly: what is read out has these words too, after others.
+          await page
+            .getByText("Everyone in Konark Infra Systems can open this file.", { exact: true })
+            .waitFor();
+        },
+        docsStops({
+          ours: [
+            'button "Rates_2026.xlsx"',
+            'button "Keep it to the pricing roles"',
+            'button "Change Rates_2026.xlsx"',
+            ...fileStops(...OUR_FILES.slice(1)),
+            'button "Dismiss Rates_2026.xlsx"',
           ],
         }),
       ),

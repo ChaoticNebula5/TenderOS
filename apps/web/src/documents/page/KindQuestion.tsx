@@ -11,6 +11,7 @@ import {
   kindAllowed,
   notSaidFor,
   whatKindDoes,
+  whatOlderDo,
   whoCanOpen,
   whoSaidKind,
 } from "./questionWords";
@@ -58,6 +59,7 @@ export function KindQuestion({
   const kindFacts =
     kind === null ? null : { ...facts, doc, chosen: kind, actions, roles, organisation };
   const does = kindFacts === null ? null : whatKindDoes(kindFacts);
+  const olderDo = kind === null ? null : whatOlderDo(facts.file, kind, actions);
 
   async function save() {
     // As it was: nothing to send.
@@ -130,6 +132,7 @@ export function KindQuestion({
       {kindFacts !== null && (
         <div className="kind-question__does" aria-live="polite">
           <p>{whoCanOpen(kindFacts)}</p>
+          {olderDo !== null && <p>{olderDo}</p>}
           {does !== null && <p>{does}</p>}
         </div>
       )}

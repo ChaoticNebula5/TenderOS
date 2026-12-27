@@ -33,19 +33,22 @@ import type { PageFile } from "./versions";
 export function ReplaceQuestion({
   facts,
   filename,
+  asPrices,
   onKeep,
   onReplace,
 }: {
   facts: QuestionFacts;
   // The new file's name.
   filename: string;
+  // Somebody said that it holds our prices, so it goes as the price workbook.
+  asPrices: boolean;
   onKeep: () => void;
   onReplace: () => void;
 }) {
   return (
     <Question
       title={replaceQuestion(filename)}
-      says={replaceSentence(facts)}
+      says={replaceSentence(facts, asPrices)}
       busy={false}
       onLeave={onKeep}
       buttons={
