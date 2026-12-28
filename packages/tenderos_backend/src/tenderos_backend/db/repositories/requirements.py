@@ -7,6 +7,7 @@ from typing import Literal
 from sqlalchemy import func, literal, select, text, update
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import StatementError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tenderos_backend.db.models.document import Document, DocumentChunk
@@ -30,12 +31,14 @@ _REQUIREMENT_SET_LOCK_CLASS = 3404
 class VerdictWrite:
     """What RequirementRepository.set_verdict_for_text did: "changed" (the
     verdict and its check time written, `verified` moved), "unchanged" (the
-    same verdict again: only its check time written, since PR 21),
-    "text_changed" (refused, nothing written: the text is no longer the one
-    judged) or "not_found" (deleted meanwhile). tender_id is the
-    requirement's bid, None only when not found."""
+    same verdict again: its check time written, since PR 21, and why, since
+    migration 066), "text_changed" (refused, nothing written: the text is no
+    longer the one judged), "source_moved" (refused, nothing written: the
+    text is the same and its primary source is now another chunk) or
+    "not_found" (deleted meanwhile). tender_id is the requirement's bid, None
+    only when not found."""
 
-    outcome: Literal["changed", "unchanged", "text_changed", "not_found"]
+    outcome: Literal["changed", "unchanged", "text_changed", "source_moved", "not_found"]
     tender_id: uuid.UUID | None
 
 
@@ -159,11 +162,22 @@ class RequirementRepository:
         """PR 57b: an adopted requirement's primary source moves to the
         chunk the next extraction found it in, in the replacement. Its
         words are unchanged and nobody edited it, so updated_at is left
-        alone, as for a source mark. The loaded object is refreshed."""
+        alone, as for a source mark. The loaded object is refreshed.
+
+        Why the last check said what it said (migration 066) goes: it was
+        said of the old chunk, and the sentence may quote it, while who may
+        read it is decided by the chunk the requirement has now. The verdict
+        and its check time stay."""
         await self._session.execute(
             update(Requirement)
             .where(Requirement.id == requirement.id)
-            .values(source_chunk_id=chunk_id, updated_at=Requirement.updated_at)
+            .values(
+                source_chunk_id=chunk_id,
+                supported_by_source=None,
+                mandatory_language_supported=None,
+                verification_reasoning=None,
+                updated_at=Requirement.updated_at,
+            )
             .execution_options(synchronize_session=False)
         )
         await self._session.refresh(requirement)
@@ -488,19 +502,35 @@ class RequirementRepository:
         return requirement
 
     async def set_verdict_for_text(
-        self, requirement_id: uuid.UUID, verified: bool, judged_text: str
+        self,
+        requirement_id: uuid.UUID,
+        *,
+        judged_text: str,
+        judged_chunk_id: uuid.UUID,
+        supported_by_source: bool,
+        mandatory_language_supported: bool,
+        reasoning: str | None,
     ) -> VerdictWrite:
-        """Write a verification verdict only if the requirement's text is
-        still `judged_text`, the text the model judged (plan item 59, fix 6),
-        with the time it was checked (Q5, PR 21).
+        """Write a check's answer only if the requirement's text is still
+        `judged_text`, the text the model judged (plan item 59, fix 6), and
+        its primary source still `judged_chunk_id`, the page it was judged
+        against (migration 066), with the time it was checked (Q5, PR 21).
+
+        `verified` is worked out here, both answers together, so it cannot
+        be written apart from them. The sentence is trimmed; an empty one is
+        no sentence. A NUL, which a model's JSON can carry and Postgres text
+        cannot hold, is dropped, so it cannot fail a check that answered.
 
         The model call takes seconds outside any transaction, and a person's
         edit of the text can commit meanwhile; a verdict on the old text must
         not land on the new one. So the row is read locked (get_for_update,
         FOR NO KEY UPDATE, the lock the UPDATE below takes): an edit still
-        open is waited for, and its text is then compared.
+        open is waited for, and its text is then compared. The next
+        extraction moves the source with an UPDATE of the same row
+        (move_source_chunk), so a move still open is waited for the same way.
+        Wording first: when both changed, that is what a person did.
 
-        When the text is the judged one, the verdict and
+        When both are the judged ones, the verdict and
         verification_checked_at (the database clock) are written whether or
         not `verified` changes: a re-check with the same verdict still
         records when it ran. "changed" or "unchanged" says whether `verified`
@@ -512,13 +542,30 @@ class RequirementRepository:
             return VerdictWrite("not_found", None)
         if requirement.requirement_text != judged_text:
             return VerdictWrite("text_changed", requirement.tender_id)
+        if requirement.source_chunk_id != judged_chunk_id:
+            return VerdictWrite("source_moved", requirement.tender_id)
+        verified = supported_by_source and mandatory_language_supported
         changed = requirement.verified != verified
-        await self._session.execute(
-            update(Requirement)
-            .where(Requirement.id == requirement_id)
-            .values(verified=verified, verification_checked_at=func.now())
-            .execution_options(synchronize_session=False)
-        )
+        sentence = (reasoning or "").replace("\x00", "").strip() or None
+        try:
+            await self._session.execute(
+                update(Requirement)
+                .where(Requirement.id == requirement_id)
+                .values(
+                    verified=verified,
+                    verification_checked_at=func.now(),
+                    supported_by_source=supported_by_source,
+                    mandatory_language_supported=mandatory_language_supported,
+                    verification_reasoning=sentence,
+                )
+                .execution_options(synchronize_session=False)
+            )
+        except StatementError as exc:
+            # The error prints the statement's values, and the worker logs it
+            # with its traceback. The sentence may quote the page, which a
+            # log has no rule for, so this one prints without them.
+            exc.hide_parameters = True
+            raise
         return VerdictWrite("changed" if changed else "unchanged", requirement.tender_id)
 
     async def reject(self, requirement_id: uuid.UUID) -> Requirement:

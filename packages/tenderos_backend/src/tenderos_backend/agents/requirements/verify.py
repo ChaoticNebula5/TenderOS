@@ -1,5 +1,6 @@
 import logging
 import uuid
+from typing import Literal
 
 from tenderos_backend.agents.llm.client import (
     LLMClient,
@@ -19,15 +20,6 @@ _AGENT_NAME = "requirement_verification"
 logger = logging.getLogger(__name__)
 
 
-def _input_refs(requirement_id: uuid.UUID | None, event_id: uuid.UUID | None) -> dict | None:
-    refs = {}
-    if requirement_id is not None:
-        refs["requirement_id"] = str(requirement_id)
-    if event_id is not None:
-        refs["event_id"] = str(event_id)
-    return refs or None
-
-
 async def _write_trace(
     *,
     tender_id: uuid.UUID,
@@ -38,7 +30,7 @@ async def _write_trace(
     outcome: LLMResult[VerificationOutput] | LLMError | None = None,
     error_code: str | None = None,
     requirement_id: uuid.UUID | None = None,
-    event_id: uuid.UUID | None = None,
+    operation_id: uuid.UUID | None = None,
 ) -> None:
     async with UnitOfWork() as uow:
         await uow.agent_traces.create(
@@ -51,11 +43,13 @@ async def _write_trace(
             **trace_measurements(outcome),
             status=status,
             error_code=error_code,
-            # Phase 4: which requirement this verification was for and, for
-            # an on-demand verification, which outbox event asked for it, so
-            # verify_requirement_job can skip a redelivery of that exact
-            # event (consumer guard, jobs/verification.py).
-            input_refs=_input_refs(requirement_id, event_id),
+            # Which requirement this check was for, and the operation that
+            # asked for it (none for the extraction's own pass, which is the
+            # run's). Never the wording, the page or the model's sentence.
+            operation_id=operation_id,
+            input_refs=(
+                {"requirement_id": str(requirement_id)} if requirement_id is not None else None
+            ),
         )
         await uow.commit()
 
@@ -69,7 +63,7 @@ async def verify_requirement(
     workflow_run_id: uuid.UUID | None = None,
     task_id: uuid.UUID | None = None,
     requirement_id: uuid.UUID | None = None,
-    event_id: uuid.UUID | None = None,
+    operation_id: uuid.UUID | None = None,
 ) -> VerificationOutput:
     """The narrow extract-then-verify call (Build Guide 10.4) - one
     requirement, one source chunk, one call. Never asked to echo
@@ -101,7 +95,7 @@ async def verify_requirement(
             outcome=exc,
             error_code=type(exc).__name__,
             requirement_id=requirement_id,
-            event_id=event_id,
+            operation_id=operation_id,
         )
         raise
 
@@ -113,7 +107,7 @@ async def verify_requirement(
         status="completed",
         outcome=llm_result,
         requirement_id=requirement_id,
-        event_id=event_id,
+        operation_id=operation_id,
     )
     return llm_result.parsed
 
@@ -125,13 +119,18 @@ async def verify_and_persist(
     tender_id: uuid.UUID,
     workflow_run_id: uuid.UUID | None = None,
     task_id: uuid.UUID | None = None,
-    event_id: uuid.UUID | None = None,
-) -> VerificationOutput:
+    operation_id: uuid.UUID | None = None,
+) -> Literal["written", "text_changed", "source_moved"]:
     """Shared by two callers: the extraction node's automatic pass over
-    every mandatory requirement, and apps/worker/jobs/verification.py's
-    on-demand job (G5's POST /requirements/{id}/verify). Both need the same
-    load -> call -> persist sequence, so it lives here once rather than
-    twice.
+    every mandatory requirement, and the requirement_check operation
+    (apps/worker jobs/operations.py). Both need the same load -> call ->
+    persist sequence, so it lives here once rather than twice.
+
+    Returns whether the answer was written, or why it was not: the wording,
+    or the page it is read from, changed while the model judged. The
+    extraction has nothing to do with that; the operation fails by name, so
+    the person who asked is not shown a success. Raises
+    RequirementNotFoundError when the requirement is gone.
     """
     async with UnitOfWork() as uow:
         requirement = await uow.requirements.get(requirement_id)
@@ -141,6 +140,7 @@ async def verify_and_persist(
         if chunk is None:
             raise RequirementNotFoundError()
         requirement_text = requirement.requirement_text
+        chunk_id = chunk.id
         chunk_text = chunk.chunk_text
 
     output = await verify_requirement(
@@ -152,33 +152,43 @@ async def verify_and_persist(
         workflow_run_id,
         task_id,
         requirement_id=requirement_id,
-        event_id=event_id,
+        operation_id=operation_id,
     )
 
-    verified = output.supported_by_source and output.mandatory_language_supported
     async with UnitOfWork() as uow:
-        # Plan item 59, fix 6: written only on the text judged above. A
-        # person's edit that committed during the model call refuses it: no
-        # write, no bump, one INFO line (the trace above still records the
-        # call). Q5 (PR 21): on the judged text the check time is written
-        # with every verdict, the same one included. Lock order: the
-        # requirement row (its locked read), then the tender (the bump).
+        # Plan item 59, fix 6: written only on the text judged above, and
+        # (migration 066) only while it is still read from the page judged
+        # above. A person's edit, or the next extraction moving the source,
+        # that committed during the model call refuses it: no write, no bump,
+        # one INFO line (the trace above still records the call). Q5 (PR 21):
+        # on the judged text the check time is written with every verdict,
+        # the same one included. Lock order: the requirement row (its locked
+        # read), then the tender (the bump). The model's sentence may quote
+        # the page: it goes to this one write and into no log line.
         written = await uow.requirements.set_verdict_for_text(
-            requirement_id, verified, requirement_text
+            requirement_id,
+            judged_text=requirement_text,
+            judged_chunk_id=chunk_id,
+            supported_by_source=output.supported_by_source,
+            mandatory_language_supported=output.mandatory_language_supported,
+            reasoning=output.reasoning_summary,
         )
         if written.outcome == "not_found":
             raise RequirementNotFoundError()
-        if written.outcome == "text_changed":
+        if written.outcome in ("text_changed", "source_moved"):
             logger.info(
-                "verification of requirement %s not written: its text changed while it was judged",
+                "verification of requirement %s not written: its %s changed while it was judged",
                 requirement_id,
+                "text" if written.outcome == "text_changed" else "source",
             )
         # verified is on the graph's Requirement node (plan item 95); its
         # check time is not, so a same-verdict re-check does not bump. In a
         # run this happens in the extraction node, before project_graph; from
-        # the Verify button it can happen any time after.
+        # a check a person asked for it can happen any time after.
         if written.outcome == "changed" and written.tender_id is not None:
             await uow.tenders.bump_state_version(written.tender_id)
         await uow.commit()
 
-    return output
+    if written.outcome == "text_changed" or written.outcome == "source_moved":
+        return written.outcome
+    return "written"

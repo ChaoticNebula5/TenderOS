@@ -1219,6 +1219,7 @@ export type HistoryActionKey =
   | "requirement_edited"
   | "requirements_merged"
   | "requirement_split"
+  | "requirement_check_requested"
   | "submission_item_changed"
   | "compliance_approved"
   | "compliance_overridden"
@@ -1917,6 +1918,10 @@ export interface RequirementReviewSummary {
   clarification_count: number;
   mandatory_not_verified_yet_count?: number | null;
   mandatory_verification_failed_count?: number | null;
+  // The requirements that need a person's look (RequirementResponse.needs_look
+  // is set). It goes down as they are looked at, which the counts above do
+  // not. Absent or null on a snapshot stored before it existed.
+  needs_look_count?: number | null;
 }
 
 export interface RequirementReviewGateResponse extends GateResponseBase {
@@ -2191,6 +2196,34 @@ export interface PastProjectFacts {
 // file now reads.
 export type SourceMarkReason = "not_a_source" | "replaced" | "text_gone";
 
+// Why a requirement needs a person's look. The api decides it, in one place
+// (domain/requirement_look.py), so a screen never works it out from the other
+// fields. tests/unit/test_requirement_client_types.py holds both lists to the
+// api's.
+export type RequirementNeedsLook =
+  // What it was read from has changed since.
+  | "source_changed"
+  // Mandatory, and not checked against its page yet.
+  | "not_checked"
+  // Mandatory, the check failed, and which part of it is not known.
+  | "did_not_match"
+  // Mandatory, and its page does not say it.
+  | "not_on_page"
+  // Mandatory, and its page says it but not that it is a must.
+  | "not_mandatory_on_page";
+
+export type RequirementReviewKind =
+  "confirmed" | "changed" | "joined" | "split" | "set_aside" | "brought_back";
+
+// The last thing a person did to a requirement.
+export interface RequirementLastReview {
+  what: RequirementReviewKind;
+  user_id: string;
+  // Null when that person no longer has an account.
+  display_name: string | null;
+  at: string;
+}
+
 export interface RequirementResponse {
   id: string;
   tender_id: string;
@@ -2209,6 +2242,16 @@ export interface RequirementResponse {
   // verified false, null is "not verified yet" and a time is "verification
   // failed".
   verification_checked_at: string | null;
+  // The last check's two answers: whether its page says it, and whether the
+  // page says it is a must. Both null when it was not checked, and when it was
+  // checked before the answers were kept. These four are always sent; optional
+  // only so existing test fixtures need no change.
+  supported_by_source?: boolean | null;
+  mandatory_language_supported?: boolean | null;
+  // Null when it needs none.
+  needs_look?: RequirementNeedsLook | null;
+  // Null when nobody has looked at it, and on the later parts of a split.
+  last_review?: RequirementLastReview | null;
   human_reviewed: boolean;
   rejected_at: string | null;
   // PR 55: whether a compliance entry exists for it. False for a requirement
@@ -2291,6 +2334,10 @@ export function answerSubmissionItem(
 // citation with its text, as the caller's role may read it.
 export interface RequirementDetailResponse extends RequirementResponse {
   citations?: SourceCitation[];
+  // Why the last check said what it said, in the model's own sentence. It may
+  // quote the page, so it is null for a role that does not read that page as
+  // written, and it is never in the list.
+  check_reasoning?: string | null;
 }
 
 export function getRequirement(requirementId: string): Promise<RequirementDetailResponse> {
@@ -2307,9 +2354,25 @@ export function patchRequirement(
   });
 }
 
-export function verifyRequirement(requirementId: string): Promise<RequirementDetailResponse> {
-  return apiFetch<RequirementDetailResponse>(`/requirements/${requirementId}/verify`, {
+// Check one requirement against its page again. Answers 202 with a
+// requirement_check operation whose target_id is the requirement; follow it
+// with getOperation or its event stream, then re-read the requirement. A
+// second request while the requirement's check is queued or running answers
+// with that same operation.
+//
+// Refused with an ApiError and nothing stored: 404; 409
+// REQUIREMENT_SET_ASIDE; 409 BID_CLOSED; 409 COST_CHECK_PENDING; 429
+// MANUAL_ANALYSIS_LIMIT_REACHED (the constants beside checkCompliance). The
+// operation itself can end "failed" with REQUIREMENT_GONE,
+// REQUIREMENT_TEXT_CHANGED or REQUIREMENT_SOURCE_CHANGED (the operations
+// section).
+export function verifyRequirement(
+  requirementId: string,
+  idempotencyKey: string,
+): Promise<OperationResponse> {
+  return apiFetch<OperationResponse>(`/requirements/${requirementId}/verify`, {
     method: "POST",
+    idempotencyKey,
   });
 }
 
@@ -2332,8 +2395,9 @@ export interface SplitRequirementRequest {
 }
 
 // The code of a split's 409 when the wording changed since it was read.
-// PR 56: also a compliance check's error_code when the wording changed while
-// the check ran (OperationResponse.error_code); see the operations section.
+// PR 56: also a compliance check's or a requirement check's error_code when
+// the wording changed while it ran (OperationResponse.error_code); see the
+// operations section.
 export const REQUIREMENT_TEXT_CHANGED = "REQUIREMENT_TEXT_CHANGED";
 
 // Answers with every part, the first being the original under its new words.
@@ -2845,7 +2909,9 @@ export function checkCompliance(
   });
 }
 
-// The codes of the refusals a compliance check and a reanalysis re-run share.
+// The codes of the refusals a compliance check, a requirement check and a
+// reanalysis re-run share (COMPLIANCE_STEP_RUNNING is not a requirement
+// check's).
 export const REQUIREMENT_SET_ASIDE = "REQUIREMENT_SET_ASIDE";
 export const COMPLIANCE_STEP_RUNNING = "COMPLIANCE_STEP_RUNNING";
 export const COST_CHECK_PENDING = "COST_CHECK_PENDING";
@@ -3620,9 +3686,9 @@ export function getGraphTrace(
 
 export type OperationStatus = "queued" | "running" | "succeeded" | "failed";
 
-// PR 56: the last two act on one row of the bid (TargetedOperationKind); a
-// bid can have one active operation of each of the first four, and one per
-// target of the last two. PR 61: submission_pack builds the bid's
+// PR 56: the kinds of TargetedOperationKind act on one row of the bid; a bid
+// can have one active operation of each of the others, and one per target of
+// these. PR 61: submission_pack builds the bid's
 // submission pack; following one needs the pack's own read (bid manager,
 // admin). PR 63: claim_regrounding grounds the proposal's claims again
 // after a compliance answer changed; every member may follow it, and the
@@ -3634,16 +3700,20 @@ export type OperationKind =
   | "submission_pack"
   | "compliance_check"
   | "reanalysis_rerun"
-  | "claim_regrounding";
+  | "claim_regrounding"
+  | "requirement_check";
 
-export type TargetedOperationKind = "compliance_check" | "reanalysis_rerun";
+export type TargetedOperationKind = "compliance_check" | "reanalysis_rerun" | "requirement_check";
 
-// PR 56: error_code values an operation of the two targeted kinds can end
-// "failed" with, beside the ones every kind shares. A compliance check:
+// PR 56: error_code values an operation of a targeted kind can end "failed"
+// with, beside the ones every kind shares. A compliance check:
 // REQUIREMENT_GONE (merged into another requirement meanwhile) or
 // REQUIREMENT_TEXT_CHANGED (the constant in the requirements section). A
-// reanalysis re-run: BID_KEPT_CHANGING or EVALUATION_FAILED.
+// requirement check: those two, or REQUIREMENT_SOURCE_CHANGED (its wording is
+// the same, and it was moved to another page meanwhile). A reanalysis re-run:
+// BID_KEPT_CHANGING or EVALUATION_FAILED.
 export const REQUIREMENT_GONE = "REQUIREMENT_GONE";
+export const REQUIREMENT_SOURCE_CHANGED = "REQUIREMENT_SOURCE_CHANGED";
 export const BID_KEPT_CHANGING = "BID_KEPT_CHANGING";
 export const EVALUATION_FAILED = "EVALUATION_FAILED";
 
@@ -3651,9 +3721,10 @@ export interface OperationResponse {
   operation_id: string;
   tender_id: string;
   kind: OperationKind;
-  // PR 56: the row a targeted kind acts on (a compliance_check's
-  // requirement, a reanalysis_rerun's knowledge item); null for the
-  // bid-wide kinds. Optional: an answer replayed from before PR 56 lacks it.
+  // PR 56: the row a targeted kind acts on (a compliance_check's or a
+  // requirement_check's requirement, a reanalysis_rerun's knowledge item);
+  // null for the bid-wide kinds. Optional: an answer replayed from before
+  // PR 56 lacks it.
   target_id?: string | null;
   status: OperationStatus;
   // Set when status is "failed"; safe to show as is.

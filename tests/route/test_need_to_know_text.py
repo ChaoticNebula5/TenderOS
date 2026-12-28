@@ -8,8 +8,10 @@ response obeys it, by looking for the text itself: the world
 the tests search each response's whole body for it, as every role.
 
 - The walk calls every B5a response as every role: the requirements list,
-  the single requirement, PATCH, verify, merge, split, the roles list, the
-  submission items' list and PATCH (places only) and both traces.
+  the single requirement, PATCH, merge, split, the roles list, the
+  submission items' list and PATCH (places only) and both traces. Asking for
+  a requirement to be checked again answers with an operation, and is walked
+  beside the writes to show it carries no document text for anyone.
     - the workbook's text and both pricing notes: the four pricing roles;
     - a resume's experience: all seven roles;
     - its contact details (two addresses, a phone number written two ways):
@@ -53,7 +55,8 @@ from test_read_access_matrix import READ_MATRIX, _routes_serving
 # Written by hand, never read from rbac.py.
 PRICING = frozenset({"bid_manager", "commercial_reviewer", "approver", "admin"})
 PERSONAL = frozenset({"bid_manager", "solution_architect", "talent_reviewer", "admin"})
-# review_requirements: the roles that may PATCH, verify, merge and split.
+# review_requirements: the roles that may PATCH, merge, split and ask for a
+# check.
 AUTHORING = frozenset({"bid_manager", "solution_architect", "proposal_writer", "admin"})
 
 # Every route whose response carries document text, or its place, by role.
@@ -69,13 +72,14 @@ WALKED = frozenset(
         ("PATCH", "/submission-items/{submission_item_id}"),
         ("POST", "/requirements/merge"),
         ("POST", "/requirements/{requirement_id}/split"),
-        ("POST", "/requirements/{requirement_id}/verify"),
     }
 )
 
-# The nine operations that store their reply under an Idempotency-Key. PR 56
-# adds compliance_check and reanalysis_rerun: each answers with an operation
-# (ids, a kind, a status, fixed sentences), the same for every caller.
+# The ten operations that store their reply under an Idempotency-Key. PR 56
+# adds compliance_check and reanalysis_rerun, and a requirement's check joined
+# them when it stopped answering with the requirement: each answers with an
+# operation (ids, a kind, a status, fixed sentences), the same for every
+# caller.
 KEYED_OPERATIONS = frozenset(
     {
         "compliance_check",
@@ -86,6 +90,7 @@ KEYED_OPERATIONS = frozenset(
         "knowledge_selection_change",
         "proposal_generation",
         "reanalysis_rerun",
+        "requirement_check",
         "resource_selection",
     }
 )
@@ -211,7 +216,7 @@ def _check_trace_evidence(
             problems.append(f"{label} as {role}: a withheld note lost its file name")
 
 
-def _the_four_writes(
+def _the_three_writes(
     client: TestClient,
     world: NeedToKnowWorld,
     role: str,
@@ -219,16 +224,13 @@ def _the_four_writes(
     split_id: str,
     split_text: str,
 ) -> dict[tuple[str, str], Response]:
-    """PATCH (a bare confirm), verify, merge and split, as this role, on
+    """PATCH (a bare confirm), merge and split, as this role, on
     requirements that cite the workbook: each route's answer. PR 55: the
     split names the wording it splits (split_text)."""
     headers = world.headers[role]
     return {
         ("PATCH", "/requirements/{requirement_id}"): client.patch(
             f"/requirements/{world.requirement_id}", json={}, headers=headers
-        ),
-        ("POST", "/requirements/{requirement_id}/verify"): client.post(
-            f"/requirements/{world.requirement_id}/verify", headers=headers
         ),
         ("POST", "/requirements/merge"): client.post(
             "/requirements/merge",
@@ -288,18 +290,30 @@ async def test_every_b5a_response_serves_text_by_the_callers_role(
         _check_pricing_text(problems, "single", role, response.text, [WORKBOOK_MARKER])
         _check_requirement(problems, "single", role, response.json(), world)
 
-        # The four writes. A role that may edit a requirement does not for
+        # Asking for a check: an operation, with no document text for anyone,
+        # a pricing role included. Its reply is stored under the key.
+        asked = client.post(
+            f"/requirements/{world.requirement_id}/verify",
+            headers={**headers, "Idempotency-Key": f"check-{role}"},
+        )
+        assert asked.status_code == (202 if role in AUTHORING else 403), asked.text
+        if _has(asked.text, WORKBOOK_MARKER) or "citations" in asked.json():
+            problems.append(f"asking for a check as {role}: the answer carries document text")
+
+        # The three writes. A role that may edit a requirement does not for
         # that reason read the workbook it cites.
         merge_ids = [await add_workbook_requirement(world, f"M-{role}-{n}") for n in (1, 2)]
         split_id = await add_workbook_requirement(world, f"S-{role}")
-        writes = _the_four_writes(client, world, role, merge_ids, split_id, await wording(split_id))
+        writes = _the_three_writes(
+            client, world, role, merge_ids, split_id, await wording(split_id)
+        )
         for key, response in writes.items():
             called.add(key)
             label = f"{key[0]} {key[1]}"
             if role not in AUTHORING:
                 assert response.status_code == 403, f"{label} as {role}: {response.text}"
                 continue
-            assert response.status_code in (200, 202), f"{label} as {role}: {response.text}"
+            assert response.status_code == 200, f"{label} as {role}: {response.text}"
             _check_pricing_text(problems, label, role, response.text, [WORKBOOK_MARKER])
             body = response.json()
             for requirement in body if isinstance(body, list) else [body]:

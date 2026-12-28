@@ -4,13 +4,12 @@ import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
-
-from sqlalchemy import exists, select
+from typing import Literal
 
 from tenderos_backend.core.document_kinds import TextAccess
 from tenderos_backend.core.hashing import sha256_hex
 from tenderos_backend.core.unset import UNSET, Maybe
-from tenderos_backend.db.models.agent_trace import AgentTrace
+from tenderos_backend.db.models.audit import AuditEvent
 from tenderos_backend.db.models.compliance import ComplianceEntry
 from tenderos_backend.db.models.document import CHUNK_ORIGIN_PARSED, DocumentChunk
 from tenderos_backend.db.models.requirement import (
@@ -19,12 +18,6 @@ from tenderos_backend.db.models.requirement import (
     SubmissionItem,
 )
 from tenderos_backend.db.unit_of_work import UnitOfWork
-from tenderos_backend.domain.events.outbox_events import (
-    AGGREGATE_REQUIREMENT,
-    EVENT_REQUIREMENT_VERIFICATION_REQUESTED,
-    requirement_verification_requested_idempotency_key,
-    requirement_verification_requested_payload,
-)
 from tenderos_backend.domain.requirement_source import causes_holding, settle
 from tenderos_backend.domain.services import claim_regrounding
 from tenderos_backend.domain.services.cited_sources import CitedSource, cited_sources_in_uow
@@ -810,9 +803,13 @@ async def get_requirement(requirement_id: uuid.UUID) -> Requirement | None:
         return await uow.requirements.get(requirement_id)
 
 
-async def list_requirements_for_tender(tender_id: uuid.UUID) -> list[Requirement]:
+async def list_requirements_for_tender(
+    tender_id: uuid.UUID, *, include_set_aside: bool = False
+) -> list[Requirement]:
+    """The bid's requirements by display code: the live ones, and with
+    `include_set_aside` the ones set aside among them, in the same order."""
     async with UnitOfWork() as uow:
-        return await uow.requirements.list_for_tender(tender_id)
+        return await uow.requirements.list_for_tender(tender_id, include_rejected=include_set_aside)
 
 
 # PR 52 (decision 0148): the stored action for each review, written out so
@@ -826,6 +823,71 @@ REQUIREMENT_REVIEW_ACTIONS: dict[str | None, str] = {
     "restore": "requirement_restore",
 }
 
+ReviewKind = Literal["confirmed", "changed", "joined", "split", "set_aside", "brought_back"]
+
+# What each stored review is called when it is the last one. The two that
+# record a look at the requirement as it stands are told apart by what they
+# changed (_review_kind).
+_REVIEW_KINDS: dict[str, ReviewKind] = {
+    "requirement_confirm": "confirmed",
+    "requirement_edit": "confirmed",
+    "requirement_merge": "joined",
+    "requirement_split": "split",
+    "requirement_reject": "set_aside",
+    "requirement_restore": "brought_back",
+}
+
+# What a person changes in a requirement. The rest of a review's snapshot
+# follows from it (the reviewed flag, a verdict reset, a mark cleared).
+_REVIEWED_FIELDS = ("requirement_text", "category", "mandatory")
+
+
+@dataclass(frozen=True)
+class LastReview:
+    """What was last done to a requirement by a person, by whom and when."""
+
+    what: ReviewKind
+    user_id: uuid.UUID
+    at: datetime
+
+
+def _review_kind(event: AuditEvent) -> ReviewKind:
+    """A confirm and an edit are one act to the person who did it, and both
+    are stored with the fields sent: "changed" only when the wording, the
+    category or the mandatory flag is another than before, else
+    "confirmed"."""
+    kind = _REVIEW_KINDS[event.action]
+    if kind == "confirmed":
+        before, after = event.before or {}, event.after or {}
+        if any(before.get(name) != after.get(name) for name in _REVIEWED_FIELDS):
+            return "changed"
+    return kind
+
+
+async def last_reviews_for(
+    tender_id: uuid.UUID, requirement_ids: Collection[uuid.UUID] | None = None
+) -> dict[uuid.UUID, LastReview]:
+    """Each requirement's last review, by requirement id: every one of the
+    bid's, or only `requirement_ids`. One statement either way. A
+    requirement nobody has reviewed is absent, and so is a split's later
+    part: the split's row is about the requirement that was split."""
+    async with UnitOfWork() as uow:
+        rows = await uow.audit.latest_per_target(tender_id, _REVIEW_KINDS, requirement_ids)
+    newest: dict[uuid.UUID, AuditEvent] = {}
+    for (_, target_id), event in rows.items():
+        held = newest.get(target_id)
+        # id breaks a tie on time, as the read itself does per action.
+        if held is None or (event.created_at, event.id) > (held.created_at, held.id):
+            newest[target_id] = event
+    return {
+        target_id: LastReview(
+            what=_review_kind(event), user_id=uuid.UUID(event.actor_id), at=event.created_at
+        )
+        for target_id, event in newest.items()
+        if event.actor_type == "user"
+    }
+
+
 # PR 55 (D7): the two reviews that change which requirements are live. They
 # take the bid's requirement-set lock, as extraction's persist, merge and
 # split do, so whatever changes the live set runs one at a time per bid.
@@ -833,7 +895,9 @@ _LIVE_SET_ACTIONS = ("reject", "restore")
 
 
 def _review_snapshot(requirement: Requirement) -> dict[str, object]:
-    """What a review's audit row records of a requirement, before and after."""
+    """What a review's audit row records of a requirement, before and after.
+    Never why its check failed (verification_reasoning): the model may quote
+    the page there, and an audit row has no rule for who may read a page."""
     return {
         "requirement_text": requirement.requirement_text,
         "category": requirement.category,
@@ -852,6 +916,29 @@ def _review_snapshot(requirement: Requirement) -> dict[str, object]:
 # RequirementRepository.set_source_marks.
 _SOURCE_MARK_CLEARED: dict[str, object] = {"source_marked_at": None, "source_mark_reason": None}
 
+# Plan item 59, Q5 (PR 21): what an edit, a merge and a split write when the
+# words change. The last check was of the old words, so the requirement goes
+# back to not checked yet, and why that check said what it said goes with it
+# (migration 066; its checks allow no reason without a check). In one place,
+# so the three cannot differ.
+_VERDICT_RESET: dict[str, object] = {
+    "verified": False,
+    "verification_checked_at": None,
+    "supported_by_source": None,
+    "mandatory_language_supported": None,
+    "verification_reasoning": None,
+}
+
+
+async def _reviewed_before_set_aside(uow: UnitOfWork, requirement: Requirement) -> bool:
+    """Whether a person had looked at this set-aside requirement before it
+    was set aside, which itself sets human_reviewed. True when no row says,
+    so a requirement set aside in a way no row records comes back as looked
+    at, as every one did before."""
+    before = await uow.audit.before_set_aside(requirement.tender_id, requirement.id)
+    looked_at = (before or {}).get("human_reviewed")
+    return looked_at if isinstance(looked_at, bool) else True
+
 
 async def patch_requirement(
     requirement_id: uuid.UUID,
@@ -868,8 +955,10 @@ async def patch_requirement(
     in one route, dispatched by `action`, and since PR 55 restore. Any field
     edit or a bare confirm (action=None or 'confirm', no field changes) sets
     human_reviewed=true; action='reject' sets the requirement aside
-    (rejected_at) and action='restore' brings it back (rejected_at null,
-    nothing else touched). Both ignore field edits sent with them.
+    (rejected_at) and action='restore' brings it back (rejected_at null, and
+    human_reviewed what it was before the set aside, so a requirement that
+    asked for a look and was set aside by mistake asks for one again). Both
+    ignore field edits sent with them.
 
     PR 55 (decision 0151), PR 52's rule for this writer: a request that
     changes something writes one audit_events row with a before/after
@@ -937,7 +1026,7 @@ async def patch_requirement(
             # left exactly as it is, its reviewed flag included.
             if requirement.rejected_at is not None:
                 fields["rejected_at"] = None
-                fields["human_reviewed"] = True
+                fields["human_reviewed"] = await _reviewed_before_set_aside(uow, requirement)
         else:
             fields["human_reviewed"] = True
             fields.update(_SOURCE_MARK_CLEARED)
@@ -946,14 +1035,12 @@ async def patch_requirement(
                 fields["normalized_text"] = normalize_text(requirement_text)
                 text_changed = _text_changed(requirement.requirement_text, requirement_text)
                 if text_changed:
-                    # Plan item 59, Q5 (PR 21): the verdict was on the old
-                    # text, so it goes back to not checked yet (false, no
-                    # time), under the lock above. The person can press
-                    # Verify again. The same text sent again keeps it, and
-                    # since plan item 127 (Q4 a) so does a change of spacing,
-                    # capitals, curly quotes or a final full stop only.
-                    fields["verified"] = False
-                    fields["verification_checked_at"] = None
+                    # The verdict was on the old text (_VERDICT_RESET), under
+                    # the lock above. The person can ask for a check again.
+                    # The same text sent again keeps it, and since plan item
+                    # 127 (Q4 a) so does a change of spacing, capitals, curly
+                    # quotes or a final full stop only.
+                    fields.update(_VERDICT_RESET)
             if category is not None:
                 fields["category"] = category
             if mandatory is not None:
@@ -1247,8 +1334,7 @@ async def merge_requirements(
             # As patch_requirement (plan item 59, Q5; plan item 127's rule):
             # the verdict was on the old text, so it goes back to not checked
             # yet.
-            fields["verified"] = False
-            fields["verification_checked_at"] = None
+            fields.update(_VERDICT_RESET)
         merged = await uow.requirements.update_fields(survivor.id, **fields)
 
         await uow.audit.create(
@@ -1378,8 +1464,7 @@ async def split_requirement(
         }
         first_text_changed = _text_changed(original.requirement_text, first_text)
         if first_text_changed:
-            fields["verified"] = False
-            fields["verification_checked_at"] = None
+            fields.update(_VERDICT_RESET)
         first_part = await uow.requirements.update_fields(original.id, **fields)
         entry = entries.get(original.id)
         if first_text_changed and entry is not None:
@@ -1464,52 +1549,3 @@ async def split_requirement(
         )
         await uow.commit()
         return created
-
-
-async def request_verification(requirement_id: uuid.UUID) -> None:
-    """G5's POST /requirements/{id}/verify - writes the outbox intent only.
-    outbox_dispatcher.py routes RequirementVerificationRequested to the
-    'extraction' queue; apps/worker/jobs/verification.py does the actual
-    agent call. Never calls the LLM client itself (line 538).
-    """
-    request_id = uuid.uuid4()
-    async with UnitOfWork() as uow:
-        requirement = await uow.requirements.get(requirement_id)
-        if requirement is None:
-            raise RequirementNotFoundError()
-        await uow.outbox.create(
-            aggregate_type=AGGREGATE_REQUIREMENT,
-            aggregate_id=requirement_id,
-            event_type=EVENT_REQUIREMENT_VERIFICATION_REQUESTED,
-            payload=requirement_verification_requested_payload(requirement_id),
-            idempotency_key=requirement_verification_requested_idempotency_key(
-                requirement_id, request_id
-            ),
-        )
-        await uow.commit()
-
-
-# The agent_name verify.py records its traces under
-# (agents/requirements/verify.py, _AGENT_NAME).
-_VERIFICATION_AGENT_NAME = "requirement_verification"
-
-
-async def verification_recorded_for_event(requirement_id: uuid.UUID, event_id: uuid.UUID) -> bool:
-    """Phase 4 consumer guard for verify_requirement_job: has a completed
-    verification of this requirement already been recorded for this exact
-    outbox event? Matching the event id, not "any verification since the
-    event", matters: a second request made while an earlier verification is
-    still running must not be skipped just because that earlier one finishes
-    after it."""
-    async with UnitOfWork() as uow:
-        result = await uow.session.execute(
-            select(
-                exists().where(
-                    AgentTrace.agent_name == _VERIFICATION_AGENT_NAME,
-                    AgentTrace.status == "completed",
-                    AgentTrace.input_refs["requirement_id"].astext == str(requirement_id),
-                    AgentTrace.input_refs["event_id"].astext == str(event_id),
-                )
-            )
-        )
-        return bool(result.scalar())

@@ -12,11 +12,12 @@ import type {
   GateType,
   PricingFindingResponse,
   RedteamFindingResponse,
+  RequirementNeedsLook,
   RequirementResponse,
   SourceCitation,
 } from "../api/client";
 import type { PillTone } from "../components/ui/Pill";
-import { capital, countWord } from "../home/homeWords";
+import { countWord } from "../home/homeWords";
 import { TONE_COLOUR, describeStatus } from "../status/statusMap";
 import type { Row } from "./bidWords";
 import type { SignOffNow } from "./signOffNow";
@@ -164,33 +165,30 @@ export function complianceStart(
   };
 }
 
-// The first mandatory requirement that failed its check against the page.
-// With none: every one passed, unless some are not checked yet (an edited
-// requirement goes back to not checked).
+// Why a requirement needs a look, in words. The api says which.
+const NEEDS_LOOK_WORDS: Readonly<Record<RequirementNeedsLook, string>> = {
+  not_on_page: "The page says something else.",
+  not_mandatory_on_page: "The page does not say you must.",
+  did_not_match: "TenderOS could not match it to its page.",
+  not_checked: "TenderOS could not check it.",
+  source_changed: "What it was read from has changed.",
+};
+
+// The first requirement that needs a look, in the order the api lists them.
+// The api decides which do (needs_look), so one a person has looked at since
+// is passed over here exactly when the count beside it leaves it out.
 export function requirementsStart(requirements: readonly RequirementResponse[]): StartWith {
-  const mandatory = requirements.filter((one) => one.rejected_at === null && one.mandatory);
-  const failed = mandatory.find((one) => !one.verified && one.verification_checked_at !== null);
-  if (failed !== undefined) {
+  for (const one of requirements) {
+    if (one.needs_look == null) continue;
     return {
       kind: "requirement",
-      heading: `${HEADING} TenderOS could not match it to its page.`,
-      requirementId: failed.id,
+      heading: `${HEADING} ${NEEDS_LOOK_WORDS[one.needs_look]}`,
+      requirementId: one.id,
       pill: null,
-      words: requirementWords(failed, null),
+      words: requirementWords(one, null),
     };
   }
-  const unchecked = mandatory.filter(
-    (one) => !one.verified && one.verification_checked_at === null,
-  ).length;
-  if (unchecked === 0)
-    return { kind: "clear", words: "Every mandatory requirement passed its check." };
-  return {
-    kind: "clear",
-    words:
-      unchecked === 1
-        ? "One mandatory requirement is not checked against its page yet."
-        : `${capital(countWord(unchecked))} mandatory requirements are not checked against their page yet.`,
-  };
+  return { kind: "clear", words: "No requirement needs a look." };
 }
 
 const severityPill = (severity: string): Pilled => {

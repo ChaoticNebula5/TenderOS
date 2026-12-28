@@ -24,6 +24,9 @@ from tenderos_backend.db.models.base import Base, CreatedAtMixin, UUIDPrimaryKey
 # requirements again after a compliance answer changes. A write creates or
 # joins it in its own transaction (domain/services/claim_regrounding.py);
 # nobody asks for it except through the Check again route.
+#
+# Migration 066: requirement_check checks one requirement against its page
+# again. Its target is the requirement.
 BID_WIDE_OPERATION_KINDS = (
     "redteam_run",
     "proposal_generation",
@@ -31,7 +34,7 @@ BID_WIDE_OPERATION_KINDS = (
     "submission_pack",
     "claim_regrounding",
 )
-TARGETED_OPERATION_KINDS = ("compliance_check", "reanalysis_rerun")
+TARGETED_OPERATION_KINDS = ("compliance_check", "reanalysis_rerun", "requirement_check")
 OPERATION_KINDS = BID_WIDE_OPERATION_KINDS + TARGETED_OPERATION_KINDS
 OPERATION_STATUSES = ("queued", "running", "succeeded", "failed")
 ACTIVE_STATUSES = ("queued", "running")
@@ -100,9 +103,10 @@ class AsyncOperation(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
         UUID(as_uuid=True), ForeignKey("tenders.id", ondelete="CASCADE"), nullable=False
     )
     kind: Mapped[str] = mapped_column(nullable=False)
-    # PR 56: the requirement a compliance_check is for, or the knowledge item
-    # a reanalysis_rerun is for; null for a bid-wide kind. No foreign key on
-    # purpose, as for reanalysis_claims.knowledge_item_id: a merge or split
+    # PR 56: the requirement a compliance_check or a requirement_check is
+    # for, or the knowledge item a reanalysis_rerun is for; null for a
+    # bid-wide kind. No foreign key on purpose, as for
+    # reanalysis_claims.knowledge_item_id: a merge or split
     # can delete the requirement, and a person the item, while the operation
     # is queued, and this row must neither block that nor vanish with it.
     target_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)

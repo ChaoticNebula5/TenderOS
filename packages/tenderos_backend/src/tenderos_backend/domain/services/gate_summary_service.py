@@ -26,6 +26,7 @@ from tenderos_backend.core.config import settings
 from tenderos_backend.db.models.compliance import COMPLIANCE_ENTRY_STATUSES
 from tenderos_backend.db.models.workflow import ApprovalGate
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain.requirement_look import needs_look
 
 # "High risk" means a status PRD 8.4 would never let stand unapproved
 # without evidence: not a separate ML-scored risk tier, just the two statuses
@@ -43,7 +44,13 @@ async def requirement_review_summary(uow: UnitOfWork, tender_id: uuid.UUID) -> d
     it (plan item 59, Q5, PR 21): mandatory requirements not checked yet (no
     check time) and those whose check failed (false, with a time). A
     snapshot taken before the two existed has only the total, and the panel
-    shows no line for them."""
+    shows no line for them.
+
+    `needs_look_count`: the requirements that need a person's look, by the
+    one rule (domain/requirement_look.py). Not one of the counts above: a
+    failed check a person has looked at needs none, and a requirement whose
+    source changed does, mandatory or not. A snapshot taken before this key
+    existed has none."""
     requirements = await uow.requirements.list_for_tender(tender_id)
     submission_items = await uow.requirements.list_submission_items_for_tender(tender_id)
     clarifications = await uow.requirements.list_clarification_items_for_tender(tender_id)
@@ -59,6 +66,7 @@ async def requirement_review_summary(uow: UnitOfWork, tender_id: uuid.UUID) -> d
         "mandatory_verification_failed_count": len(
             [r for r in unverified if r.verification_checked_at is not None]
         ),
+        "needs_look_count": len([r for r in requirements if needs_look(r) is not None]),
         "submission_item_count": len(submission_items),
         "clarification_count": len(clarifications),
     }

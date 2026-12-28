@@ -65,6 +65,11 @@ class RequirementReviewSummary(BaseModel):
     # its snapshot has only the total.
     mandatory_not_verified_yet_count: int | None = None
     mandatory_verification_failed_count: int | None = None
+    # The requirements that need a person's look, by the one rule
+    # (domain/requirement_look.py): a look, a confirm or an edit lowers it,
+    # which no count above does. Null for a review whose snapshot was stored
+    # before this count existed.
+    needs_look_count: int | None = None
 
 
 class ComplianceReviewSummary(BaseModel):

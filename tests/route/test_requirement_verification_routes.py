@@ -17,7 +17,8 @@ pytestmark = pytest.mark.asyncio
 _TEXT = "The bidder shall hold ISO 27001."
 
 
-async def _requirement(tender_id: uuid.UUID) -> uuid.UUID:
+async def _requirement(tender_id: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID]:
+    """(requirement, the chunk it was read from)."""
     async with UnitOfWork() as uow:
         document = await uow.documents.create(
             side="client",
@@ -47,7 +48,7 @@ async def _requirement(tender_id: uuid.UUID) -> uuid.UUID:
             content_fingerprint=uuid.uuid4().hex,
         )
         await uow.commit()
-        return requirement.id
+        return requirement.id, chunk.id
 
 
 async def test_the_register_rows_carry_when_each_was_checked(client: TestClient, register_actor):
@@ -57,10 +58,17 @@ async def test_the_register_rows_carry_when_each_was_checked(client: TestClient,
     )
     assert created.status_code == 201, created.text
     tender_id = uuid.UUID(created.json()["id"])
-    failed = await _requirement(tender_id)
-    never = await _requirement(tender_id)
+    failed, chunk_id = await _requirement(tender_id)
+    never, _ = await _requirement(tender_id)
     async with UnitOfWork() as uow:
-        await uow.requirements.set_verdict_for_text(failed, False, _TEXT)
+        await uow.requirements.set_verdict_for_text(
+            failed,
+            judged_text=_TEXT,
+            judged_chunk_id=chunk_id,
+            supported_by_source=False,
+            mandatory_language_supported=False,
+            reasoning=None,
+        )
         await uow.commit()
 
     response = client.get(f"/tenders/{tender_id}/requirements", headers=headers)

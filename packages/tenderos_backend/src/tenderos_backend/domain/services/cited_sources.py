@@ -40,6 +40,13 @@ class CitedSource:
     page_count: int | None
     sheet_name: str | None
     heading_path: list[str]
+    # The rule this caller's text went by, as rule_for gave it. Not the same
+    # as the flags below: `contact_details_masked` says something was hidden
+    # in this text, so a resume's page with no contact details on it has it
+    # false. For a reader that must know the page is open to this caller as
+    # written (routes/requirements.py, the check's own sentence). Never
+    # served.
+    text_rule: TextRule
     text_withheld: bool
     text_restricted_to: RestrictedTo | None
     contact_details_masked: bool
@@ -153,6 +160,7 @@ async def cited_sources_in_uow(
             page_count=row.page_count if row.page_num is not None else None,
             sheet_name=row.sheet_name,
             heading_path=row.heading_path,
+            text_rule=rule,
             text_withheld=rule == "withheld",
             text_restricted_to=restricted_to,
             contact_details_masked=masked,

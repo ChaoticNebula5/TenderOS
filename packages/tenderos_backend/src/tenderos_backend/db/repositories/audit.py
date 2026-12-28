@@ -44,7 +44,10 @@ class AuditRepository:
         return event
 
     async def latest_per_target(
-        self, tender_id: uuid.UUID, actions: Collection[str]
+        self,
+        tender_id: uuid.UUID,
+        actions: Collection[str],
+        target_ids: Collection[uuid.UUID] | None = None,
     ) -> dict[tuple[str, uuid.UUID], AuditEvent]:
         """PR 55: for each of `actions`, the newest row about each target on
         this bid, keyed by (action, target id). Readiness reads who made the
@@ -55,16 +58,21 @@ class AuditRepository:
         One statement for the bid (DISTINCT ON, newest first), through
         idx_audit_tender_time. Whoever wrote the row: the caller reads
         actor_type where it needs a person. id breaks a tie on time, so two
-        generates read the same row."""
-        if not actions:
+        generates read the same row.
+
+        `target_ids` reads only the rows about those targets (a requirement
+        read on its own, or the few a write answers with); an empty one
+        queries nothing. None is every target on the bid."""
+        if not actions or (target_ids is not None and not target_ids):
             return {}
+        about = (
+            AuditEvent.target_id.is_not(None)
+            if target_ids is None
+            else AuditEvent.target_id.in_(target_ids)
+        )
         result = await self._session.execute(
             select(AuditEvent)
-            .where(
-                AuditEvent.tender_id == tender_id,
-                AuditEvent.action.in_(actions),
-                AuditEvent.target_id.is_not(None),
-            )
+            .where(AuditEvent.tender_id == tender_id, AuditEvent.action.in_(actions), about)
             .ext(distinct_on(AuditEvent.action, AuditEvent.target_id))
             .order_by(
                 AuditEvent.action,
@@ -78,6 +86,28 @@ class AuditRepository:
             for row in result.scalars().all()
             if row.target_id is not None
         }
+
+    async def before_set_aside(
+        self, tender_id: uuid.UUID, requirement_id: uuid.UUID
+    ) -> dict | None:
+        """The requirement as it was just before it was last set aside: the
+        `before` of the newest requirement_reject row whose own `before` was
+        not set aside. A set aside of one already set aside, which a note
+        records, is passed over: its `before` is the set-aside state. None
+        when there is no such row."""
+        result = await self._session.execute(
+            select(AuditEvent.before)
+            .where(
+                AuditEvent.tender_id == tender_id,
+                AuditEvent.action == "requirement_reject",
+                AuditEvent.target_id == requirement_id,
+                AuditEvent.before.is_not(None),
+                AuditEvent.before["rejected_at"].astext.is_(None),
+            )
+            .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
+            .limit(1)
+        )
+        return result.scalar_one_or_none()
 
     async def list_for_targets(
         self, tender_id: uuid.UUID, actions: Collection[str], target_ids: Collection[uuid.UUID]

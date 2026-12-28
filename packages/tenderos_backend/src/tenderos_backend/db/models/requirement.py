@@ -9,6 +9,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Text,
     UniqueConstraint,
     false,
     func,
@@ -137,6 +138,22 @@ class Requirement(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
             "verified = false OR verification_checked_at IS NOT NULL",
             name="ck_requirement_verified_has_check_time",
         ),
+        # Migration 066: the last check's two answers, both or neither; with
+        # them there is a check time and `verified` is both together; no
+        # sentence without them.
+        CheckConstraint(
+            "(supported_by_source IS NULL) = (mandatory_language_supported IS NULL)",
+            name="ck_requirement_check_answers",
+        ),
+        CheckConstraint(
+            "supported_by_source IS NULL OR (verification_checked_at IS NOT NULL "
+            "AND verified = (supported_by_source AND mandatory_language_supported))",
+            name="ck_requirement_check_answers_agree",
+        ),
+        CheckConstraint(
+            "verification_reasoning IS NULL OR supported_by_source IS NOT NULL",
+            name="ck_requirement_check_reasoning",
+        ),
         # 004_requirements.py
         Index("idx_requirements_tender_category", "tender_id", "category", "mandatory"),
         # PR 57 (migration 059): the source mark. A time and a reason, both
@@ -185,6 +202,16 @@ class Requirement(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     verification_checked_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP(timezone=True), nullable=True
     )
+    # Migration 066: why the last check said what `verified` says, written
+    # with it by RequirementRepository.set_verdict_for_text only. Null when
+    # there is no verdict, and for a verdict from before 066 or whose source
+    # chunk has moved since. The sentence may quote the page, so it is served
+    # by the page's own rule and goes nowhere else: no audit row, log, graph
+    # or pack. The response's field has another name on purpose, so no schema
+    # can pick this column up by itself.
+    supported_by_source: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    mandatory_language_supported: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    verification_reasoning: Mapped[str | None] = mapped_column(Text, nullable=True)
     human_reviewed: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )

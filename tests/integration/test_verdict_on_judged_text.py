@@ -12,6 +12,10 @@ means no write, no bump and one INFO line. A requirement
 deleted meanwhile (merge and split delete them) keeps today's
 RequirementNotFoundError.
 
+Since migration 066 the write also refuses when the requirement is no longer
+read from the page judged: the next extraction can move it to a newer
+version's page during the call.
+
 Steps are ordered by awaiting: the model call is paused (pause_once on
 verify.verify_requirement), the edit is made, the call is released.
 """
@@ -205,3 +209,88 @@ async def test_a_requirement_deleted_during_the_model_call_is_still_not_found(mo
         release.set()
     with pytest.raises(RequirementNotFoundError):
         await asyncio.wait_for(verify, timeout=10)
+
+
+async def _another_chunk(tender_id: uuid.UUID) -> uuid.UUID:
+    """The same words on a new document's page."""
+    async with UnitOfWork() as uow:
+        document = await uow.documents.create(
+            side="client",
+            doc_type="rfp",
+            filename="rfp-v2.txt",
+            storage_key=f"test/{uuid.uuid4()}",
+            sha256=uuid.uuid4().hex,
+            mime_type="text/plain",
+            file_size_bytes=10,
+            tender_id=tender_id,
+        )
+        chunk = await uow.documents.create_chunk(
+            document_id=document.id,
+            chunk_index=0,
+            chunk_text=_JUDGED,
+            normalized_text=_JUDGED.lower(),
+            content_hash=uuid.uuid4().hex,
+        )
+        await uow.commit()
+        return chunk.id
+
+
+async def _move(uow: UnitOfWork, requirement_id: uuid.UUID, chunk_id: uuid.UUID) -> None:
+    """What the next extraction does when it adopts the requirement."""
+    requirement = await uow.requirements.get(requirement_id)
+    assert requirement is not None
+    await uow.requirements.move_source_chunk(requirement, chunk_id)
+
+
+@pytest.mark.parametrize("still_open", [False, True], ids=["committed", "still-open"])
+async def test_a_source_moved_during_the_model_call_refuses_the_verdict(
+    monkeypatch, caplog, still_open: bool
+):
+    """The words are the ones judged and the page is not. Moved before the
+    write arrives, or by a transaction the write waits for."""
+    _org, _actor, tender_id, rid = await _requirement()
+    chunk_id = await _another_chunk(tender_id)
+    reached, release = pause_once(monkeypatch, verify_module, "verify_requirement", after=False)
+    caplog.set_level(logging.INFO, logger=_VERIFY_LOGGER)
+    start = await _version(tender_id)
+
+    verify = asyncio.create_task(verify_and_persist(_supported_client(), "fake", rid, tender_id))
+    try:
+        await asyncio.wait_for(reached.wait(), timeout=10)
+        async with UnitOfWork() as mover:
+            await _move(mover, rid, chunk_id)
+            if still_open:
+                release.set()
+                try:
+                    await waiting(verify, "the verdict never waited for the open move")
+                finally:
+                    await mover.commit()
+            else:
+                await mover.commit()
+    finally:
+        release.set()
+
+    assert await asyncio.wait_for(verify, timeout=10) == "source_moved"
+    assert await _stored(rid) == (_JUDGED, False), "the verdict on the old page was written"
+    assert await _version(tender_id) == start
+    assert _info_lines(caplog, rid) == [logging.INFO]
+
+
+async def test_when_both_changed_the_wording_is_the_one_named(monkeypatch):
+    """The wording is what a person did, and what they can see."""
+    org, actor, tender_id, rid = await _requirement()
+    chunk_id = await _another_chunk(tender_id)
+    reached, release = pause_once(monkeypatch, verify_module, "verify_requirement", after=False)
+
+    verify = asyncio.create_task(verify_and_persist(_supported_client(), "fake", rid, tender_id))
+    try:
+        await asyncio.wait_for(reached.wait(), timeout=10)
+        await requirement_service.patch_requirement(rid, org, actor, requirement_text=_EDITED)
+        async with UnitOfWork() as mover:
+            await _move(mover, rid, chunk_id)
+            await mover.commit()
+    finally:
+        release.set()
+
+    assert await asyncio.wait_for(verify, timeout=10) == "text_changed"
+    assert await _stored(rid) == (_EDITED, False)

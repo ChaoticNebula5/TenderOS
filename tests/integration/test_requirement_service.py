@@ -1,15 +1,12 @@
 """domain/services/requirement_service.py against real Postgres - extraction
-persistence dedup, patch (confirm/edit/reject), merge, split, and the
-verify-request outbox write."""
+persistence dedup, patch (confirm/edit/reject), merge and split."""
 
 import io
 import uuid
 
 import docx
 import pytest
-from sqlalchemy import select
 from tenderos_backend.db.models.organization import Organization
-from tenderos_backend.db.models.outbox import OutboxEvent
 from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.session import get_session
 from tenderos_backend.db.unit_of_work import UnitOfWork
@@ -243,31 +240,3 @@ async def test_split_requirement_keeps_the_original_as_its_first_part():
     assert created[1].id != original.id
     assert all(r.id in remaining_ids for r in created)
     assert all(r.human_reviewed for r in created)
-
-
-async def test_request_verification_writes_an_outbox_event():
-    org_id, tender_id = await _make_tender()
-    document_id, chunk_id = await _make_chunk_id(tender_id, org_id)
-    [requirement] = await requirement_service.persist_extraction_results(
-        tender_id,
-        [
-            RequirementDraft(
-                requirement_text="[REQ-009] The bidder shall comply with data protection law.",
-                category="security",
-                mandatory=True,
-                source_chunk_id=chunk_id,
-                document_id=document_id,
-                confidence=0.9,
-            )
-        ],
-    )
-
-    await requirement_service.request_verification(requirement.id)
-
-    async with UnitOfWork() as uow:
-        result = await uow.session.execute(
-            select(OutboxEvent).where(OutboxEvent.aggregate_id == requirement.id)
-        )
-    events = result.scalars().all()
-    assert len(events) == 1
-    assert events[0].event_type == "RequirementVerificationRequested"

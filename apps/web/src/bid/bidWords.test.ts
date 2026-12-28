@@ -1133,6 +1133,30 @@ describe("after a decision, before the next step starts", () => {
 // ------------------------------------------------------------ a review that is mine
 
 describe("a review this person can decide", () => {
+  it("requirements: how many need a look first, by the api's own count", () => {
+    const found =
+      "TenderOS found 38 requirements in the tender, 24 of them mandatory. It carries on once they are confirmed.";
+    // Three checks failed: a person has looked at some of them since, so the
+    // sentence goes by the ones still to look at and never by the three.
+    const looking = (count: number | null) =>
+      sentenceOf(
+        atReview(
+          open("requirement_review", {
+            ...REQUIREMENTS,
+            mandatory_verification_failed_count: 3,
+            needs_look_count: count,
+          }),
+        ),
+      );
+    expect(looking(0)).toBe(found);
+    expect(looking(1)).toBe(`${found} One needs a look first.`);
+    expect(looking(2)).toBe(`${found} Two need a look first.`);
+    // A review opened before the count existed.
+    expect(looking(null)).toBe(
+      `${found} Three mandatory ones did not pass its check against the page.`,
+    );
+  });
+
   it("requirements: the counts, and what did not pass its check", () => {
     const item = atReview(open("requirement_review", REQUIREMENTS));
     const now = words(item);

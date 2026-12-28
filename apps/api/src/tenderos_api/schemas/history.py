@@ -59,6 +59,7 @@ HistoryActionKey = Literal[
     "requirement_edited",
     "requirements_merged",
     "requirement_split",
+    "requirement_check_requested",
     "submission_item_changed",
     "compliance_approved",
     "compliance_overridden",

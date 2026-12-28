@@ -26,9 +26,9 @@ IDEMPOTENCY_CONFLICT, the answer a different body gets, and nothing runs.
 
 Who may call what is written by hand below (rbac.py as it stands on
 2026-12-05), never read from the role table: bid_manager and admin are the
-two roles allowed all nine routes (PR 56 added a requirement's compliance
-check and a failed reanalysis applied again), and commercial_reviewer is
-allowed none.
+two roles allowed all ten routes (PR 56 added a requirement's compliance
+check and a failed reanalysis applied again; a requirement checked against
+its page again came after), and commercial_reviewer is allowed none.
 Rows are made through the repositories, as the other route tests seed
 theirs. Every value is fake.
 """
@@ -259,9 +259,8 @@ async def _resource_selection(client: TestClient, members: Members) -> Call:
     )
 
 
-async def _compliance_check(client: TestClient, members: Members) -> Call:
-    """PR 56. The route records an operation for the worker and answers 202:
-    no model is called inside the request."""
+async def _new_requirement(client: TestClient, members: Members) -> uuid.UUID:
+    """A requirement on a new bid, read from one page of its RFP."""
     tender_id = uuid.UUID(_new_tender(client, members))
     async with UnitOfWork() as uow:
         document = await uow.documents.create(
@@ -292,7 +291,20 @@ async def _compliance_check(client: TestClient, members: Members) -> Call:
             content_fingerprint=uuid.uuid4().hex,
         )
         await uow.commit()
-    return Call("POST", f"/requirements/{requirement.id}/compliance-check", None, 202)
+    return requirement.id
+
+
+async def _compliance_check(client: TestClient, members: Members) -> Call:
+    """PR 56. The route records an operation for the worker and answers 202:
+    no model is called inside the request."""
+    requirement_id = await _new_requirement(client, members)
+    return Call("POST", f"/requirements/{requirement_id}/compliance-check", None, 202)
+
+
+async def _requirement_check(client: TestClient, members: Members) -> Call:
+    """The same, for the requirement against its page."""
+    requirement_id = await _new_requirement(client, members)
+    return Call("POST", f"/requirements/{requirement_id}/verify", None, 202)
 
 
 async def _reanalysis_rerun(client: TestClient, members: Members) -> Call:
@@ -330,6 +342,7 @@ _CASES: dict[str, Callable[[TestClient, Members], Awaitable[Call]]] = {
     "knowledge_selection_change": _knowledge_selection_change,
     "proposal_generation": _proposal_generation,
     "reanalysis_rerun": _reanalysis_rerun,
+    "requirement_check": _requirement_check,
     "resource_selection": _resource_selection,
 }
 

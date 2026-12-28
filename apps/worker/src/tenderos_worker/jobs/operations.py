@@ -23,6 +23,7 @@ from tenderos_backend.agents.llm.client import (
     RateLimitedError,
 )
 from tenderos_backend.agents.llm.factory import build_llm_client
+from tenderos_backend.agents.requirements.verify import verify_and_persist
 from tenderos_backend.core.config import settings
 from tenderos_backend.core.log_context import bind_log_context
 from tenderos_backend.db.models.async_operation import AsyncOperation
@@ -41,6 +42,7 @@ from tenderos_backend.domain.services import (
     redteam_service,
     submission_pack_service,
 )
+from tenderos_backend.domain.services.requirement_service import RequirementNotFoundError
 from tenderos_backend.submission_pack import build
 
 from tenderos_worker.jobs import reanalysis
@@ -69,6 +71,12 @@ _FAILURES: dict[str, str] = {
     # A check whose answer is for wording the requirement no longer has. The
     # answer is kept, marked as an edit marks it; what failed is the request.
     "REQUIREMENT_TEXT_CHANGED": "The wording changed while this ran. Analyse it again.",
+    # A requirement check whose requirement moved to a newer version's page
+    # while the model judged the older one. Its wording is the same, so the
+    # sentence above would be untrue.
+    "REQUIREMENT_SOURCE_CHANGED": (
+        "What this requirement was read from changed while this ran. Check it again."
+    ),
     # A re-run whose claim ended GRAPH_STALE.
     "BID_KEPT_CHANGING": (
         "The bid kept changing while this ran. Try again when the edits have settled."
@@ -92,11 +100,14 @@ class OperationFailedError(Exception):
     codes, for an ending it knows by name and that is no bug (the
     requirement is gone, the bid kept changing). run_operation records the
     code and its sentence and logs one line with no traceback; any other
-    exception is still mapped by _error_code_for and logged with one."""
+    exception is still mapped by _error_code_for and logged with one.
+    `message` is given when a code's own sentence names another kind's way
+    to ask again."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, message: str | None = None) -> None:
         super().__init__(code)
         self.code = code
+        self.message = message
 
 
 def _build_llm_client(organization_id: uuid.UUID) -> LLMClient:
@@ -198,6 +209,36 @@ async def _run_compliance_check(operation: AsyncOperation) -> None:
         raise OperationFailedError("REQUIREMENT_TEXT_CHANGED")
 
 
+async def _run_requirement_check(operation: AsyncOperation) -> None:
+    """Check one requirement, the operation's target, against the page it was
+    read from. The same function the run's extraction step calls, with no
+    rule of its own: one model call recorded under this operation, the one
+    write. The wording and the page are read when the work starts, so the
+    request carries neither.
+
+    Three endings are the handler's own, and in each nothing was written:
+    the requirement no longer exists (merged into another); its wording was
+    edited while the model judged; or an extraction moved it to another page
+    meanwhile. What the check found is on the requirement, not here."""
+    assert operation.target_id is not None  # ck_async_operation_target
+    try:
+        written = await verify_and_persist(
+            _build_llm_client(operation.organization_id),
+            settings.verifier_model,
+            operation.target_id,
+            operation.tender_id,
+            operation_id=operation.id,
+        )
+    except RequirementNotFoundError as exc:
+        raise OperationFailedError("REQUIREMENT_GONE") from exc
+    if written == "text_changed":
+        raise OperationFailedError(
+            "REQUIREMENT_TEXT_CHANGED", "The wording changed while this ran. Check it again."
+        )
+    if written == "source_moved":
+        raise OperationFailedError("REQUIREMENT_SOURCE_CHANGED")
+
+
 async def _run_reanalysis_rerun(operation: AsyncOperation) -> None:
     """PR 56: apply a failed knowledge change again for one knowledge item,
     the operation's target (jobs/reanalysis.rerun_reanalysis). The new
@@ -253,6 +294,7 @@ _HANDLERS: dict[str, Callable[[AsyncOperation], Awaitable[bool | None]]] = {
     "claim_regrounding": _run_claim_regrounding,
     "compliance_check": _run_compliance_check,
     "reanalysis_rerun": _run_reanalysis_rerun,
+    "requirement_check": _run_requirement_check,
 }
 
 
@@ -269,11 +311,11 @@ def _error_code_for(exc: BaseException) -> str:
     return "INTERNAL_ERROR"
 
 
-async def _fail(operation: AsyncOperation, code: str) -> bool:
+async def _fail(operation: AsyncOperation, code: str, message: str | None = None) -> bool:
     """Whether this call failed the operation (False: the claim was lost)."""
     assert operation.claim_token is not None
     finished = await operation_service.finish_operation(
-        operation.id, operation.claim_token, "failed", code, _FAILURES[code]
+        operation.id, operation.claim_token, "failed", code, message or _FAILURES[code]
     )
     if not finished:
         logger.warning(
@@ -324,7 +366,7 @@ async def run_operation(operation_id: str) -> None:
     except OperationFailedError as failed:
         # PR 56: the handler's own ending, by name. No traceback: not a bug.
         logger.warning("operation %s (%s) failed: %s", op_id, operation.kind, failed.code)
-        await _fail(operation, failed.code)
+        await _fail(operation, failed.code, failed.message)
         return
     except Exception as exc:
         code = _error_code_for(exc)

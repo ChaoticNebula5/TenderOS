@@ -1,7 +1,10 @@
 """PR 55 (decision 0151): a requirement that was set aside is restored.
 
-- Restore clears rejected_at and nothing else, moves the bid's state version
-  once, writes one requirement_restore row, and the bid's history shows it.
+- Restore clears rejected_at, puts human_reviewed back to what it was before
+  the set aside (which itself sets it), and nothing else; moves the bid's
+  state version once, writes one requirement_restore row, and the bid's
+  history shows it. So a doubtful requirement set aside by mistake asks for a
+  look again when it is back.
 - A restore that changes nothing (already live, or restored twice) writes
   nothing and moves no version; with a note it writes the note's row.
 - Set aside and restore change which requirements are live, so each takes
@@ -19,6 +22,7 @@ test names are read. Every value is fake.
 
 import asyncio
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 from _lock_waits import first_then_second, pause_once
@@ -29,6 +33,7 @@ from tenderos_backend.core.enums import Role
 from tenderos_backend.db.repositories.requirements import RequirementRepository
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain import readiness_blockers as rb
+from tenderos_backend.domain.requirement_look import needs_look
 from tenderos_backend.domain.services import (
     history_service,
     readiness_service,
@@ -60,7 +65,7 @@ async def _set_aside(world: dict, *, mandatory: bool = True) -> uuid.UUID:
     return requirement_id
 
 
-async def test_restore_clears_the_set_aside_time_and_nothing_else():
+async def test_restore_clears_the_set_aside_time_and_the_look_the_set_aside_recorded():
     world = await bid()
     requirement_id = await _set_aside(world)
     before = await stored(requirement_id)
@@ -71,7 +76,9 @@ async def test_restore_clears_the_set_aside_time_and_nothing_else():
     assert restored.rejected_at is None
     after = await stored(requirement_id)
     assert after.rejected_at is None
-    assert after.human_reviewed is True
+    # Nobody had looked at it before it was set aside.
+    assert (before.human_reviewed, after.human_reviewed) == (True, False)
+    assert (needs_look(before), needs_look(after)) == (None, "not_checked")
     for field in (
         "requirement_text",
         "normalized_text",
@@ -92,6 +99,65 @@ async def test_restore_clears_the_set_aside_time_and_nothing_else():
     assert rows[1].before["rejected_at"] == before.rejected_at.isoformat()
     assert rows[1].after["rejected_at"] is None
     assert (rows[1].actor_type, rows[1].actor_id) == ("user", str(world["actor"]))
+    assert (rows[1].before["human_reviewed"], rows[1].after["human_reviewed"]) == (True, False)
+
+
+async def test_a_look_from_before_the_set_aside_is_kept_by_the_restore():
+    world = await bid()
+    requirement_id = await requirement(world)
+    await _patch(world, requirement_id, action="confirm")
+    await _patch(world, requirement_id, action="reject")
+
+    restored = await _patch(world, requirement_id, action="restore")
+
+    assert restored.human_reviewed is True
+    assert needs_look(await stored(requirement_id)) is None
+
+
+async def test_a_set_aside_repeated_with_a_note_is_not_what_the_restore_goes_back_to():
+    """The second set aside changed nothing and is stored for its note. Its
+    own `before` is the set-aside state, looked at included, so it is passed
+    over for the one that set the requirement aside."""
+    world = await bid()
+    requirement_id = await _set_aside(world)
+    await _patch(world, requirement_id, action="reject", notes=NOTE)
+    rows = await audit_rows(requirement_id)
+    assert _actions(rows) == ["requirement_reject", "requirement_reject"], "the premise"
+    assert rows[1].before["human_reviewed"] is True, "the premise"
+
+    restored = await _patch(world, requirement_id, action="restore")
+
+    assert restored.human_reviewed is False
+
+
+async def test_each_restore_goes_back_to_its_own_set_aside():
+    """Set aside twice, looked at in between: the newest set aside is the one
+    undone, so the look in between is kept."""
+    world = await bid()
+    requirement_id = await _set_aside(world)
+    first = await _patch(world, requirement_id, action="restore")
+    assert first.human_reviewed is False
+    await _patch(world, requirement_id, action="confirm")
+    await _patch(world, requirement_id, action="reject")
+
+    second = await _patch(world, requirement_id, action="restore")
+
+    assert second.human_reviewed is True
+
+
+async def test_a_requirement_set_aside_with_no_record_comes_back_as_looked_at():
+    """As every restore did before: nothing says what it was."""
+    world = await bid()
+    requirement_id = await requirement(world)
+    async with UnitOfWork() as uow:
+        await uow.requirements.update_fields(
+            requirement_id, rejected_at=datetime.now(UTC), human_reviewed=False
+        )
+        await uow.commit()
+
+    restored = await _patch(world, requirement_id, action="restore")
+
+    assert (restored.rejected_at, restored.human_reviewed) == (None, True)
 
 
 async def test_restore_ignores_field_edits_sent_with_it():

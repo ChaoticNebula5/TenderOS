@@ -207,6 +207,7 @@ const REQUIREMENTS = {
   clarification_count: 1,
   mandatory_not_verified_yet_count: 0,
   mandatory_verification_failed_count: 0,
+  needs_look_count: 0,
 };
 const COMPLIANCE = {
   compliance_entry_count: 38,
@@ -564,6 +565,7 @@ export const BID_PAGES = {
           ...REQUIREMENTS,
           unverified_mandatory_count: 1,
           mandatory_verification_failed_count: 1,
+          needs_look_count: 1,
         },
         deciders: [ASHA, KAVYA, DEV],
         since: [0, "10:12"],
@@ -1232,7 +1234,12 @@ function requirementOf(answer: MadeUpAnswer, seen: Seen) {
     confidence: 0.9,
     verified: !answer.checkFailed,
     verification_checked_at: istAt(seen.today, -5, "09:00"),
-    human_reviewed: true,
+    // Checked before the two answers were kept, so why it failed is not known.
+    supported_by_source: null,
+    mandatory_language_supported: null,
+    needs_look: answer.checkFailed ? "did_not_match" : null,
+    last_review: null,
+    human_reviewed: !answer.checkFailed,
     rejected_at: null,
     compliance_checked: true,
     source_marked_at: null,

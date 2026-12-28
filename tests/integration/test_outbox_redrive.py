@@ -40,7 +40,6 @@ from tenderos_backend.domain.events.outbox_events import (
     AGGREGATE_ASYNC_OPERATION,
     AGGREGATE_DOCUMENT,
     AGGREGATE_KNOWLEDGE_SELECTION,
-    AGGREGATE_REQUIREMENT,
     AGGREGATE_TENDER,
     AGGREGATE_WORKFLOW_RUN,
     EVENT_DOCUMENT_UPLOADED,
@@ -48,22 +47,16 @@ from tenderos_backend.domain.events.outbox_events import (
     EVENT_KNOWLEDGE_DOCUMENT_UPLOADED,
     EVENT_KNOWLEDGE_SELECTION_CHANGED,
     EVENT_OPERATION_REQUESTED,
-    EVENT_REQUIREMENT_VERIFICATION_REQUESTED,
     EVENT_TENDER_CREATED,
     EVENT_WORKFLOW_RUN_CREATED,
     gate_decision_recorded_payload,
     knowledge_document_uploaded_payload,
     knowledge_selection_changed_payload,
     operation_requested_payload,
-    requirement_verification_requested_payload,
     tender_created_payload,
     workflow_run_created_payload,
 )
 from tenderos_backend.domain.services import document_service, outbox_redrive, run_reaper
-from tenderos_backend.domain.services.requirement_service import (
-    RequirementDraft,
-    persist_extraction_results,
-)
 from tenderos_worker import outbox_dispatcher
 from tenderos_worker.jobs.ingestion import PARSER_VERSION, parse_and_embed_document
 from tenderos_worker.outbox_dispatcher import MAX_ATTEMPTS
@@ -479,9 +472,7 @@ async def test_a_reanalysis_with_a_live_lease_or_completed_is_refused_lapsed_or_
 
 
 # 9
-async def test_an_ingested_document_a_completed_import_and_a_recorded_verification_are_refused(
-    made,
-):
+async def test_an_ingested_document_and_a_completed_import_are_refused(made):
     registered, tender = await _tender("redrive-guards")
     document_id = await _document(tender, registered, ingest=True)
     ingested_event = await _event(
@@ -500,48 +491,15 @@ async def test_an_ingested_document_a_completed_import_and_a_recorded_verificati
         knowledge_document_uploaded_payload(document_id, batch_id),
     )
 
-    async with UnitOfWork() as uow:
-        chunks = await uow.documents.list_chunks_for_document(document_id)
-    [requirement] = await persist_extraction_results(
-        tender.id,
-        [
-            RequirementDraft(
-                requirement_text="[REQ-001] The bidder must hold a valid tax clearance certificate.",
-                category="eligibility",
-                mandatory=True,
-                source_chunk_id=chunks[0].id,
-                document_id=document_id,
-                confidence=0.9,
-            )
-        ],
-    )
-    verify_event = await _event(
-        made,
-        AGGREGATE_REQUIREMENT,
-        EVENT_REQUIREMENT_VERIFICATION_REQUESTED,
-        requirement_verification_requested_payload(requirement.id),
-    )
-    async with UnitOfWork() as uow:
-        await uow.agent_traces.create(
-            agent_name="requirement_verification",
-            status="completed",
-            tender_id=tender.id,
-            input_refs={"requirement_id": str(requirement.id), "event_id": str(verify_event)},
-        )
-        await uow.commit()
-
-    ingested, imported, verified = await outbox_redrive.redrive(
-        [ingested_event, import_event, verify_event], CTX, apply=True, reason="test"
+    ingested, imported = await outbox_redrive.redrive(
+        [ingested_event, import_event], CTX, apply=True, reason="test"
     )
 
     assert ingested.line == (
         f"refused: document {document_id} is already ingested with parser {PARSER_VERSION}"
     )
     assert imported.line.startswith(f"refused: import batch {batch_id} already completed at ")
-    assert verified.line == (
-        f"refused: requirement {requirement.id} is already verified for this event"
-    )
-    for event_id in (ingested_event, import_event, verify_event):
+    for event_id in (ingested_event, import_event):
         assert (await _row(event_id))[0] == "failed"
 
 

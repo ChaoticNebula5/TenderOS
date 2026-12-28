@@ -11309,7 +11309,8 @@ Resolves the entry above, "A rate-limited request (429) is shown as
      re-embeds the document (local SentenceTransformer, CPU time, no
      money; chunk rows converge on their unique key). `verify_requirement_job`
      repeats its LLM verification call, which costs one real-provider call
-     per duplicate. `process_knowledge_document_import`,
+     per duplicate (that job is gone since 2026-12-28: the check is an
+     operation, claimed once). `process_knowledge_document_import`,
      `reanalyze_knowledge_selection_change` and `resume_workflow` have
      proposed guards, not built (since built: "Phase 4 consumer guards"
      below, and plan item 18 for reanalysis): the resume case is the
@@ -11592,7 +11593,10 @@ Resolves the entry above, "A rate-limited request (429) is shown as
      `requirement_id` and `event_id` in `input_refs`). Deduplicating on the
      event, not on "any verification since the event was created", keeps a
      second request made while an earlier verification is still running
-     from being skipped when that earlier one finishes after it.
+     from being skipped when that earlier one finishes after it. (Since
+     2026-12-28 this job is gone. The check is a `requirement_check`
+     operation: the claim stops a redelivery, and a second request while one
+     is active gets that one.)
   4. `parse_and_embed_document` skips when the ingestion run for
      `(document, PARSER_VERSION)` already completed
      (`parse_and_embed_document` in `jobs/ingestion.py`). An explicit reprocess reopens that run
@@ -11716,9 +11720,9 @@ Resolves the entry above, "A rate-limited request (429) is shown as
   waiting; the genuine resume still works),
   `tests/integration/test_knowledge_import_worker_job.py` (a duplicate
   capability-statement delivery makes no LLM call and no rows),
-  `tests/integration/test_consumer_guards.py` (a duplicate verification
-  makes no LLM call; a request made while another is in flight still runs;
-  a job without an event id still runs),
+  `tests/integration/test_requirement_check_operation.py` (a duplicate
+  delivery of a requirement check makes no LLM call; it replaced
+  `test_consumer_guards.py` on 2026-12-28, with the job that one tested),
   `tests/integration/test_outbox_dispatcher.py` (two DocumentUploaded and
   two KnowledgeDocumentUploaded events for one document enqueue two jobs each), `tests/integration/test_document_ingestion.py` (a duplicate
   does not re-embed; an explicit reprocess still does).
@@ -14435,7 +14439,7 @@ What this leaves open:
 - **A .pdf or .docx corrigendum about prices is an amendment.** `Corrigendum_2_BOQ.pdf` was called a pricing workbook, and was then neither read nor priced. It is read for requirements now. An .xlsx one stays the pricing workbook, and one in any other format is called what it was before.
 - **Every member can open a .pdf or .docx corrigendum, prices and all.** By its pricing word, `Corrigendum_2_BOQ.pdf` was a pricing workbook, which only the roles with `view_pricing` can open. It is an amendment now, open like the rest of the tender, as an addendum already was. A corrigendum is the client's own paper, and one left unread could lose a requirement. A file of the bidder's own that holds prices is open to every member under such a name, and it cannot be given the pricing kind afterwards: that kind takes only an .xlsx.
 - **An .xlsx named as an addendum or an amendment is called an amendment,** because the name is checked before the extension. It is read for requirements and not priced until a person corrects its kind. Older than this change. The corrigendum rule does not have this gap, but a workbook whose name says both, such as `Corrigendum_to_Addendum_1.xlsx`, does.
-- **Only a new run is refused on a closed bid.** Other requests can still start paid work on one: a final check, a proposal draft, a compliance check, a requirement's verification, a pricing check, a failed knowledge change applied again, and a change to the bid's knowledge, which works its answers out again. So can a decision at a review of a run that was going when the bid was closed. What each should do is one rule and is not decided here.
+- **Only a new run is refused on a closed bid** (and since 2026-12-28 a requirement's check). Other requests can still start paid work on one: a final check, a proposal draft, a compliance check, a pricing check, a failed knowledge change applied again, and a change to the bid's knowledge, which works its answers out again. So can a decision at a review of a run that was going when the bid was closed. What each should do is one rule and is not decided here.
 - **`final_check_current` is one more read on each answer of the readiness report,** and it says nothing about what the check found. A check can be current on a bid with an open critical problem.
 
 ## [Phase 4 screens, 2026-12-26] The Documents page: what stays open
@@ -14480,3 +14484,18 @@ And two that no kind closes:
 
 - **Prices in a .pdf or a .docx.** A person cannot make one the price workbook, because TenderOS reads prices from .xlsx only.
 - **The wording of a requirement already taken from a file that is closed later.** It stays visible to everyone. Only the quoted text and the file close.
+
+## [Phase 4 api, 2026-12-28] Why a requirement's check failed: what stays open
+
+A requirement keeps the two answers of its last check against its page, and the model's sentence about them. One rule (`domain/requirement_look.py`) says whether a requirement needs a person's look and why. "Check it again" is a `requirement_check` operation: one at a time per requirement, refused on a closed bid, and it says how it ended. The requirement responses say who last reviewed it, and the list can include the ones set aside. Migration 066 adds three columns and one operation kind.
+
+What this leaves open:
+
+- **A check from before this has no reason.** It was never stored, so such a requirement reads `did_not_match` until it is checked again. So does one whose source moved to a newer file since its check: its verdict stands, and the reason, which was about the older page, is gone.
+- **Asked again within a day with nothing changed, a check gives the same answer.** The model's answers are kept for 24 hours by exact input (`llm_cache_ttl_seconds`), so the same words against the same page are not judged again. The check time moves all the same. Older than this change.
+- **The sentence is the model's, and nothing checks it.** It is served only to a role that reads the requirement's page as written. For a page shown with contact details hidden it is left out whole, because nothing hides them in the sentence.
+- **A database error on another write to the same row could still name the sentence.** The write that stores it hides its values from the log. PostgreSQL's own detail line for a broken constraint prints the row, and a later write that broke one would carry it. No path is known that does.
+- **A requirement restored after a mistaken set aside counts as not looked at again,** when nobody had looked at it before. It leaves the readiness report's count of completed requirements with that. One restored before this change stays as looked at.
+- **An edit or a confirm sent while a requirement is set aside does not count as a look once it is restored.** Only the api can send one. The words stay changed; the requirement may ask for a look again.
+- **The later parts of a split say nobody reviewed them.** The split's record is about the requirement that was split.
+- **The one daily limit now covers three kinds of request.** Checks of requirements against their pages use up the same number as compliance checks and re-runs of a knowledge change. Before, they had no limit.

@@ -11,8 +11,9 @@ so an id that ignored the data (a constant, the wrong tender's) fails.
 - a workflow node: the graph state, set by the workflow job from the
   tender (the requirement extraction node, run to its first gate);
 - an operation: its row's organization (a red-team operation);
-- on-demand verification: its requirement's tender;
-- reanalysis: its tender (a separate read from verification's);
+- a requirement check a person asked for: its row's organization, and the
+  client built is the one the check is given;
+- reanalysis: its tender (its own read);
 - a knowledge import: its batch.
 
 The factory is replaced in each module by a spy that records the id and
@@ -37,6 +38,7 @@ from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import (
     document_service,
     knowledge_service,
+    manual_analysis_service,
     operation_service,
     workflow_service,
 )
@@ -44,7 +46,6 @@ from tenderos_backend.graph_projection.driver import get_session as get_neo4j_se
 from tenderos_backend.orchestration.nodes import requirement_extraction
 from tenderos_worker.jobs import knowledge_import, reanalysis
 from tenderos_worker.jobs import operations as operation_jobs
-from tenderos_worker.jobs import verification as verification_job
 from tenderos_worker.jobs.operations import run_operation
 from tenderos_worker.jobs.workflow import run_workflow
 
@@ -130,7 +131,10 @@ async def test_an_operation_builds_its_client_for_its_tender(monkeypatch):
     assert spy.organization_ids == expected
 
 
-async def _requirement_on_a_new_tender(name: str) -> tuple[uuid.UUID, uuid.UUID]:
+async def _requirement_on_a_new_tender(
+    name: str,
+) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID]:
+    """(organization, person, tender, requirement)."""
     registered, tender = await register_org_and_tender(
         f"{name}@example.com", f"{name} org", f"{name} tender"
     )
@@ -148,26 +152,29 @@ async def _requirement_on_a_new_tender(name: str) -> tuple[uuid.UUID, uuid.UUID]
             content_fingerprint=str(uuid.uuid4()),
         )
         await uow.commit()
-    return tender.id, requirement.id
+    return registered.organization.id, registered.user.id, tender.id, requirement.id
 
 
-async def test_on_demand_verification_builds_its_client_for_the_requirements_tender(
+async def test_a_requirement_check_builds_its_client_for_the_requirements_tender(
     monkeypatch,
 ):
     spy = _FactorySpy(FakeLLMClient())
-    monkeypatch.setattr(verification_job, "build_llm_client", spy)
+    monkeypatch.setattr(operation_jobs, "build_llm_client", spy)
     built_with = []
 
     async def _verify(client, model, requirement_id, tender_id, **kwargs):
         built_with.append(client)
-        return SimpleNamespace(supported_by_source=True, mandatory_language_supported=True)
+        return "written"
 
-    monkeypatch.setattr(verification_job, "verify_and_persist", _verify)
+    monkeypatch.setattr(operation_jobs, "verify_and_persist", _verify)
 
     tender_ids = []
     for name in ("cache-verify-a", "cache-verify-b"):
-        tender_id, requirement_id = await _requirement_on_a_new_tender(name)
-        await verification_job.verify_requirement_job(str(requirement_id))
+        org_id, user_id, tender_id, requirement_id = await _requirement_on_a_new_tender(name)
+        asked = await manual_analysis_service.request_requirement_check(
+            requirement_id, org_id, user_id
+        )
+        await run_operation(str(asked.operation.id))
         tender_ids.append(tender_id)
 
     expected = [await _organization_of(t) for t in tender_ids]

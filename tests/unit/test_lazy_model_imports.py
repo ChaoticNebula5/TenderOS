@@ -49,7 +49,6 @@ _KNOWN_JOB_MODULES = {
     "operations",
     "placeholder",
     "reanalysis",
-    "verification",
     "workflow",
 }
 
