@@ -12,7 +12,6 @@ Real Postgres and real Neo4j. Requirements are made through extraction's
 own persist, so their keys and citations are the ones extraction writes.
 """
 
-import logging
 import uuid
 from datetime import date
 from typing import Any
@@ -29,7 +28,6 @@ from tenderos_backend.core.bid_facts import Due
 from tenderos_backend.core.ist import end_of_day_ist
 from tenderos_backend.db.models.audit import AuditEvent
 from tenderos_backend.db.models.compliance import ComplianceEntry, ComplianceEvidence
-from tenderos_backend.db.models.outbox import OutboxEvent
 from tenderos_backend.db.models.proposal import ProposalClaimRequirement
 from tenderos_backend.db.models.requirement import (
     ClarificationItem,
@@ -40,7 +38,11 @@ from tenderos_backend.db.models.requirement import (
 from tenderos_backend.db.models.talent import RoleRequirementSource
 from tenderos_backend.db.session import get_session
 from tenderos_backend.db.unit_of_work import UnitOfWork
-from tenderos_backend.domain.services import graph_service, requirement_service
+from tenderos_backend.domain.services import (
+    graph_service,
+    manual_analysis_service,
+    requirement_service,
+)
 from tenderos_backend.domain.services.auth_service import register
 from tenderos_backend.domain.services.requirement_service import (
     MergeComplianceConflictError,
@@ -51,7 +53,8 @@ from tenderos_backend.domain.services.requirement_service import (
 )
 from tenderos_backend.domain.services.tender_service import create_tender
 from tenderos_backend.graph_projection.driver import get_session as get_neo4j_session
-from tenderos_worker.jobs import verification as verification_job
+from tenderos_worker.jobs import operations as operation_jobs
+from tenderos_worker.jobs.operations import run_operation
 
 pytestmark = pytest.mark.asyncio
 
@@ -655,43 +658,45 @@ async def test_two_splits_into_parts_with_the_same_words_both_succeed():
             assert await uow.requirements.list_keys(part.id) == [part.content_fingerprint]
 
 
-async def _verification_event(requirement_id: uuid.UUID) -> uuid.UUID:
-    await requirement_service.request_verification(requirement_id)
-    async with get_session() as session:
-        return (
-            await session.execute(
-                select(OutboxEvent.id).where(OutboxEvent.aggregate_id == requirement_id)
-            )
-        ).scalar_one()
+async def _ask_for_a_check(ids: dict[str, Any], requirement_id: uuid.UUID) -> uuid.UUID:
+    """A person asks for the requirement to be checked again; the operation."""
+    asked = await manual_analysis_service.request_requirement_check(
+        requirement_id, ids["org"], ids["actor"]
+    )
+    return asked.operation.id
 
 
-async def test_a_verification_queued_before_a_merge_deleted_its_requirement_is_a_skip(
-    monkeypatch, caplog
+async def _ending(operation_id: uuid.UUID) -> tuple[str, str | None]:
+    async with UnitOfWork() as uow:
+        operation = await uow.operations.get(operation_id)
+    assert operation is not None
+    return operation.status, operation.error_code
+
+
+async def test_a_check_asked_for_before_a_merge_deleted_its_requirement_says_it_is_gone(
+    monkeypatch,
 ):
-    """A person's merge must never leave a failed job behind: the job finds
-    no requirement, writes nothing, makes no model call and logs at INFO."""
+    """A person's merge must never leave a stuck job behind: the check finds
+    no requirement, writes nothing, makes no model call, and tells whoever
+    asked that the requirement is gone."""
     ids = await _bid()
-    event_id = await _verification_event(ids["second"])
+    operation_id = await _ask_for_a_check(ids, ids["second"])
     await _merge(ids, [ids["first"], ids["second"]])
     fake = FakeLLMClient()
-    monkeypatch.setattr(verification_job, "_build_llm_client", lambda _organization_id: fake)
+    monkeypatch.setattr(operation_jobs, "_build_llm_client", lambda _organization_id: fake)
 
-    with caplog.at_level(logging.INFO, logger=verification_job.__name__):
-        await verification_job.verify_requirement_job(str(ids["second"]), str(event_id))
+    await run_operation(str(operation_id))
 
     assert len(fake.calls) == 0
-    assert any(
-        r.levelno == logging.INFO and "no longer exists; verification skipped" in r.getMessage()
-        for r in caplog.records
-    )
+    assert await _ending(operation_id) == ("failed", "REQUIREMENT_GONE")
 
 
-async def test_a_requirement_merged_away_while_it_is_verified_is_a_skip(monkeypatch, caplog):
-    """The merge commits during the model call: the verdict has no row to
-    land on, and the job ends at INFO instead of failing."""
+async def test_a_requirement_merged_away_while_it_is_checked_says_it_is_gone(monkeypatch):
+    """The merge commits during the model call: the answer has no row to land
+    on, and the check ends by name."""
     ids = await _bid()
-    event_id = await _verification_event(ids["second"])
-    monkeypatch.setattr(verification_job, "_build_llm_client", lambda _organization_id: None)
+    operation_id = await _ask_for_a_check(ids, ids["second"])
+    monkeypatch.setattr(operation_jobs, "_build_llm_client", lambda _organization_id: None)
 
     async def judged_while_merged(*_args: Any, **_kwargs: Any) -> VerificationOutput:
         await _merge(ids, [ids["first"], ids["second"]])
@@ -704,11 +709,7 @@ async def test_a_requirement_merged_away_while_it_is_verified_is_a_skip(monkeypa
 
     monkeypatch.setattr(verify_module, "verify_requirement", judged_while_merged)
 
-    with caplog.at_level(logging.INFO, logger=verification_job.__name__):
-        await verification_job.verify_requirement_job(str(ids["second"]), str(event_id))
+    await run_operation(str(operation_id))
 
     assert ids["second"] not in await _requirement_ids(ids["tender"]), "the premise"
-    assert any(
-        r.levelno == logging.INFO and "was deleted during verification" in r.getMessage()
-        for r in caplog.records
-    )
+    assert await _ending(operation_id) == ("failed", "REQUIREMENT_GONE")

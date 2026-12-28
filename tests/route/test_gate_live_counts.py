@@ -109,7 +109,12 @@ async def test_a_pending_gate_shows_live_counts_beside_its_snapshot(
         requirement = await uow.requirements.get(requirement_id)
         assert requirement is not None
         await uow.requirements.set_verdict_for_text(
-            requirement_id, True, requirement.requirement_text
+            requirement_id,
+            judged_text=requirement.requirement_text,
+            judged_chunk_id=requirement.source_chunk_id,
+            reasoning=None,
+            mandatory_language_supported=True,
+            supported_by_source=True,
         )
         await uow.commit()
 
@@ -124,6 +129,9 @@ async def test_a_pending_gate_shows_live_counts_beside_its_snapshot(
         # Live: what is true now.
         assert body["live_summary"]["unverified_mandatory_count"] == 0
         assert body["live_summary"]["mandatory_count"] == 1
+        # Never checked when the gate opened, so it needed a look; not now.
+        assert body["summary"]["needs_look_count"] == 1
+        assert body["live_summary"]["needs_look_count"] == 0
 
 
 async def test_a_gate_opened_before_the_two_counts_shows_none_for_them(
@@ -168,6 +176,9 @@ async def test_a_gate_opened_before_the_two_counts_shows_none_for_them(
     assert body["live_summary"]["unverified_mandatory_count"] == 1
     assert body["live_summary"]["mandatory_not_verified_yet_count"] == 1
     assert body["live_summary"]["mandatory_verification_failed_count"] == 0
+    # The count of those that need a look came later still.
+    assert body["summary"]["needs_look_count"] is None
+    assert body["live_summary"]["needs_look_count"] == 1
 
 
 async def test_a_decided_gate_has_no_live_counts(client: TestClient, register_actor):

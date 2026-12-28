@@ -386,7 +386,7 @@ async def test_only_new_rows_are_verified_and_found_rows_keep_peoples_work(monke
         await uow.session.execute(
             update(Requirement)
             .where(Requirement.id == found.id)
-            .values(verified=False, human_reviewed=True)
+            .values(verified=False, mandatory_language_supported=False, human_reviewed=True)
         )
         await uow.commit()
     before = (await _requirements(tender_id))[FIRST]
@@ -404,6 +404,15 @@ async def test_only_new_rows_are_verified_and_found_rows_keep_peoples_work(monke
     assert kept.id == found.id
     assert (kept.verified, kept.human_reviewed) == (False, True)
     assert kept.verification_checked_at == before.verification_checked_at
+    assert (
+        kept.supported_by_source,
+        kept.mandatory_language_supported,
+        kept.verification_reasoning,
+    ) == (
+        before.supported_by_source,
+        before.mandatory_language_supported,
+        before.verification_reasoning,
+    )
     # One verification, of the new row only.
     [verification] = _calls(client, _VERIFICATION)
     # The requirement under check is the prompt's first fenced block; the

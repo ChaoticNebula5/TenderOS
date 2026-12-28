@@ -13,13 +13,14 @@ What these tests pin:
 - a text edit resets the verdict (false, no time), and bumps when it was
   verified; an edit that keeps the text keeps it;
 - the requirement review gate's summary keeps unverified_mandatory_count as
-  the total and counts the two unverified states apart;
+  the total and counts the two unverified states apart, and counts those
+  that need a person's look by the one rule (domain/requirement_look.py);
 - the migration's backfill, run on rows as they were before it.
 """
 
 import importlib.util
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -30,7 +31,7 @@ from tenderos_backend.agents.llm.fake_client import FakeLLMClient
 from tenderos_backend.agents.requirements.verify import verify_and_persist
 from tenderos_backend.agents.schemas.requirements import VerificationOutput
 from tenderos_backend.db.models.audit import AuditEvent
-from tenderos_backend.db.models.requirement import Requirement
+from tenderos_backend.db.models.requirement import SOURCE_MARK_REPLACED, Requirement
 from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import gate_summary_service, requirement_service
@@ -131,7 +132,14 @@ async def test_a_verdict_is_timed_by_the_database_clock():
     _org, _actor, tender_id, chunk = await _bid()
     rid = await _requirement(tender_id, chunk)
     async with UnitOfWork() as uow:
-        written = await uow.requirements.set_verdict_for_text(rid, True, _TEXT)
+        written = await uow.requirements.set_verdict_for_text(
+            rid,
+            judged_text=_TEXT,
+            judged_chunk_id=chunk,
+            reasoning=None,
+            mandatory_language_supported=True,
+            supported_by_source=True,
+        )
         db_now = (await uow.session.execute(text("SELECT now()"))).scalar_one()
         checked_at = (
             await uow.session.execute(
@@ -239,6 +247,37 @@ async def test_the_gate_summary_counts_the_two_unverified_states_apart():
     assert summary["unverified_mandatory_count"] == 2
     assert summary["mandatory_not_verified_yet_count"] == 1
     assert summary["mandatory_verification_failed_count"] == 1
+    # The failed one and the one never checked.
+    assert summary["needs_look_count"] == 2
+
+
+async def test_a_look_lowers_the_count_of_those_that_need_one_and_no_other_count():
+    """The three counts are about the checks and keep their meaning; the
+    fourth is about what is left for a person."""
+    org, actor, tender_id, chunk = await _bid()
+    failed = await _requirement(tender_id, chunk)
+    optional = await _requirement(tender_id, chunk, mandatory=False)
+    await verify_and_persist(_client(False), "fake", failed, tender_id)
+
+    async def counts() -> dict:
+        async with UnitOfWork() as uow:
+            return await gate_summary_service.requirement_review_summary(uow, tender_id)
+
+    before = await counts()
+    assert before["needs_look_count"] == 1
+    await requirement_service.patch_requirement(failed, org, actor, action="confirm")
+    looked_at = await counts()
+    assert looked_at == {**before, "needs_look_count": 0}
+    assert looked_at["mandatory_verification_failed_count"] == 1
+
+    # A changed source asks whatever else is true: here an optional
+    # requirement, which no other count here names.
+    async with UnitOfWork() as uow:
+        await uow.requirements.update_fields(
+            optional, source_marked_at=datetime.now(UTC), source_mark_reason=SOURCE_MARK_REPLACED
+        )
+        await uow.commit()
+    assert await counts() == {**before, "needs_look_count": 1}
 
 
 def _migration():

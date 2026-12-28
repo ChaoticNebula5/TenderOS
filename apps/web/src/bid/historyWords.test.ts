@@ -70,6 +70,10 @@ const EVERY_KEY: Record<
   requirement_edited: ["You edited a requirement.", "You edited 3 requirements."],
   requirements_merged: ["You merged requirements.", "You merged requirements 3 times."],
   requirement_split: ["You split a requirement.", "You split 3 requirements."],
+  requirement_check_requested: [
+    "You asked for a requirement to be checked again.",
+    "You asked for 3 requirements to be checked again.",
+  ],
   submission_item_changed: ["You updated a submission form.", "You updated 3 submission forms."],
   compliance_approved: ["You approved an answer.", "You approved 3 answers."],
   compliance_overridden: ["You changed an answer.", "You changed 3 answers."],
@@ -127,7 +131,7 @@ describe("every key", () => {
       "review_decided",
       "review_sent_back",
     ] as HistoryActionKey[];
-    expect(every).toHaveLength(43);
+    expect(every).toHaveLength(44);
     expect(every.filter(isLarge)).toEqual([
       "bid_created",
       "bid_marked_submitted",

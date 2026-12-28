@@ -28,11 +28,7 @@ from alembic.config import Config
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
 from tenderos_backend.core.config import settings
-from tenderos_backend.db.models.async_operation import (
-    BID_WIDE_OPERATION_KINDS,
-    OPERATION_KINDS,
-    TARGETED_OPERATION_KINDS,
-)
+from tenderos_backend.db.models.async_operation import BID_WIDE_OPERATION_KINDS
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 MIGRATION = (
@@ -150,12 +146,18 @@ def _migration() -> ModuleType:
     return module
 
 
+# 064's targeted kinds, as it wrote them. Migration 066 adds requirement_check,
+# so the model's are compared with 066's copy
+# (test_migration_066_why_a_check_failed.py) and 064's stays history.
+_TARGETED_KINDS_AT_064 = ("compliance_check", "reanalysis_rerun")
+
+
 def test_the_migration_keeps_copies_of_the_models_lists():
     """A migration imports no application code, so its lists are copies."""
     migration = _migration()
     assert migration._BID_WIDE_KINDS == BID_WIDE_OPERATION_KINDS
-    assert migration._TARGETED_KINDS == TARGETED_OPERATION_KINDS
-    assert migration._KINDS == OPERATION_KINDS
+    assert migration._TARGETED_KINDS == _TARGETED_KINDS_AT_064
+    assert migration._KINDS == BID_WIDE_OPERATION_KINDS + _TARGETED_KINDS_AT_064
     # Written by hand: what 064 adds, and what its downgrade restores (063's).
     assert BID_WIDE_OPERATION_KINDS[-1] == KIND
     assert migration._NEW_KIND == KIND

@@ -223,6 +223,11 @@ const TABLE: Readonly<
     many: (how) => `split ${how} requirements`,
     names: code,
   },
+  requirement_check_requested: {
+    one: "asked for a requirement to be checked again",
+    many: (how) => `asked for ${how} requirements to be checked again`,
+    names: code,
+  },
   submission_item_changed: {
     one: "updated a submission form",
     many: (how) => `updated ${how} submission forms`,

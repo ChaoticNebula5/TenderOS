@@ -44,6 +44,8 @@ _EXPECTED = {
     # applied again.
     ("POST", "/requirements/{requirement_id}/compliance-check"),
     ("POST", "/reanalysis-claims/{reanalysis_claim_id}/rerun"),
+    # A requirement checked against its page again, once it was an operation.
+    ("POST", "/requirements/{requirement_id}/verify"),
 }
 
 
@@ -79,7 +81,7 @@ def _routes_taking_a_key() -> list[tuple[str, str]]:
 _ROUTES = _routes_taking_a_key()
 
 
-def test_the_routes_found_are_the_nine_expected():
+def test_the_routes_found_are_the_ten_expected():
     assert set(_ROUTES) == _EXPECTED
 
 

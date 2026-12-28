@@ -22,8 +22,8 @@ event whose job would do nothing:
   operations);
 - a reanalysis whose claim has completed, or whose lease is still live
   (plan item 18);
-- a document already ingested, an import batch already completed, a
-  requirement already verified for this event (the Phase 4 consumer guards).
+- a document already ingested, an import batch already completed (the Phase 4
+  consumer guards).
 The read and the reset are not atomic. If the target changes in between, the
 consumer's guard stops the job, as it does for every redelivery.
 
@@ -48,19 +48,14 @@ from tenderos_backend.domain.events.outbox_events import (
     AGGREGATE_DOCUMENT,
     AGGREGATE_KNOWLEDGE_IMPORT_ITEM,
     AGGREGATE_KNOWLEDGE_SELECTION,
-    AGGREGATE_REQUIREMENT,
     AGGREGATE_WORKFLOW_RUN,
     EVENT_DOCUMENT_UPLOADED,
     EVENT_GATE_DECISION_RECORDED,
     EVENT_KNOWLEDGE_DOCUMENT_UPLOADED,
     EVENT_KNOWLEDGE_SELECTION_CHANGED,
     EVENT_OPERATION_REQUESTED,
-    EVENT_REQUIREMENT_VERIFICATION_REQUESTED,
     EVENT_RESUME_MERGE_APPROVED,
     EVENT_WORKFLOW_RUN_CREATED,
-)
-from tenderos_backend.domain.services.requirement_service import (
-    verification_recorded_for_event,
 )
 
 logger = logging.getLogger(__name__)
@@ -270,17 +265,6 @@ async def _check_resume_merge(
     return True, f"import item {item_id} is approved; WORKED_ON extraction runs again"
 
 
-async def _check_verification(
-    uow: UnitOfWork, event: OutboxEvent, ctx: RedriveContext
-) -> tuple[bool, str]:
-    requirement_id = _payload_uuid(event, "requirement_id")
-    if await uow.requirements.get(requirement_id) is None:
-        return False, f"requirement {requirement_id} no longer exists"
-    if await verification_recorded_for_event(requirement_id, event.id):
-        return False, f"requirement {requirement_id} is already verified for this event"
-    return True, f"requirement {requirement_id} has no verification for this event"
-
-
 async def _no_consumer(
     uow: UnitOfWork, event: OutboxEvent, ctx: RedriveContext
 ) -> tuple[bool, str]:
@@ -297,7 +281,6 @@ _CHECKS: dict[tuple[str, str], _Check] = {
     (AGGREGATE_KNOWLEDGE_SELECTION, EVENT_KNOWLEDGE_SELECTION_CHANGED): _check_selection_change,
     (AGGREGATE_DOCUMENT, EVENT_DOCUMENT_UPLOADED): _check_document,
     (AGGREGATE_DOCUMENT, EVENT_KNOWLEDGE_DOCUMENT_UPLOADED): _check_knowledge_import,
-    (AGGREGATE_REQUIREMENT, EVENT_REQUIREMENT_VERIFICATION_REQUESTED): _check_verification,
     (AGGREGATE_KNOWLEDGE_IMPORT_ITEM, EVENT_RESUME_MERGE_APPROVED): _check_resume_merge,
 }
 

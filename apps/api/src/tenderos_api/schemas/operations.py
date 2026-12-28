@@ -11,8 +11,9 @@ class OperationResponse(BaseModel):
     once status is "succeeded"; on "failed", error_code and error_message
     are safe to show (never exception text).
 
-    target_id (PR 56): the requirement a compliance_check is for, or the
-    knowledge item a reanalysis_rerun is for; null for the bid-wide kinds.
+    target_id (PR 56): the requirement a compliance_check or a
+    requirement_check is for, or the knowledge item a reanalysis_rerun is
+    for; null for the bid-wide kinds.
     A list of active checks is matched to its rows by it."""
 
     operation_id: UUID

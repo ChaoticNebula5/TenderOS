@@ -482,15 +482,15 @@ class RequirementTextChangedAPIError(APIError):
 
 
 class RequirementSetAsideAPIError(APIError):
-    # PR 56: a compliance check was asked for a set-aside requirement. 409,
-    # as the other state refusals here: restoring the requirement clears it.
-    # The run's compliance step skips a set-aside requirement too.
-    def __init__(self) -> None:
-        super().__init__(
-            409,
-            "REQUIREMENT_SET_ASIDE",
-            "This requirement is set aside. Restore it, then check its compliance.",
-        )
+    # PR 56: a check was asked for a set-aside requirement, of its
+    # compliance or against its page. 409, as the other state refusals here:
+    # restoring the requirement clears it. The run's compliance step skips a
+    # set-aside requirement too. The sentence is the asker's own.
+    def __init__(
+        self,
+        message: str = "This requirement is set aside. Restore it, then check its compliance.",
+    ) -> None:
+        super().__init__(409, "REQUIREMENT_SET_ASIDE", message)
 
 
 _NOT_RERUNNABLE_MESSAGES: dict[str, str] = {
@@ -803,16 +803,14 @@ class WorkflowRunActiveAPIError(APIError):
 
 
 class BidClosedAPIError(APIError):
-    """A run was asked for on a closed bid. The bid's status is in
-    error.details.status. Opened again, the bid can start a run."""
+    """A run, or a requirement's check, was asked for on a closed bid. The
+    bid's status is in error.details.status. Opened again, the bid can do
+    both. The code is the same; the sentence is the asker's own."""
 
-    def __init__(self, bid_status: str) -> None:
-        super().__init__(
-            409,
-            "BID_CLOSED",
-            "This bid is closed, so a run cannot start.",
-            details={"status": bid_status},
-        )
+    def __init__(
+        self, bid_status: str, message: str = "This bid is closed, so a run cannot start."
+    ) -> None:
+        super().__init__(409, "BID_CLOSED", message, details={"status": bid_status})
 
 
 class IdempotencyKeyRequiredError(APIError):

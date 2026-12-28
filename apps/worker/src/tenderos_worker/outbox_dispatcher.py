@@ -32,14 +32,12 @@ from tenderos_backend.domain.events.outbox_events import (
     AGGREGATE_DOCUMENT,
     AGGREGATE_KNOWLEDGE_IMPORT_ITEM,
     AGGREGATE_KNOWLEDGE_SELECTION,
-    AGGREGATE_REQUIREMENT,
     AGGREGATE_WORKFLOW_RUN,
     EVENT_DOCUMENT_UPLOADED,
     EVENT_GATE_DECISION_RECORDED,
     EVENT_KNOWLEDGE_DOCUMENT_UPLOADED,
     EVENT_KNOWLEDGE_SELECTION_CHANGED,
     EVENT_OPERATION_REQUESTED,
-    EVENT_REQUIREMENT_VERIFICATION_REQUESTED,
     EVENT_RESUME_MERGE_APPROVED,
     EVENT_WORKFLOW_RUN_CREATED,
 )
@@ -61,7 +59,6 @@ from tenderos_worker.jobs.knowledge_import import (
 from tenderos_worker.jobs.operations import run_operation_job
 from tenderos_worker.jobs.placeholder import process_outbox_event
 from tenderos_worker.jobs.reanalysis import reanalyze_knowledge_selection_change
-from tenderos_worker.jobs.verification import verify_requirement_job
 from tenderos_worker.jobs.workflow import (
     WORKFLOW_JOB_TIMEOUT_SECONDS,
     resume_workflow_job,
@@ -223,26 +220,6 @@ def _gate_decision_recorded_dispatch(
         # workflow_service.resume_job_id, which the resume claim and the
         # run reaper share (plan item 19).
         resume_job_id(workflow_run_id, gate_id),
-    )
-
-
-def _requirement_verification_requested_dispatch(
-    event: OutboxEvent,
-) -> tuple[str, Callable[..., Any], tuple, str]:
-    requirement_id = event.payload["requirement_id"]
-    return (
-        # No dedicated queue exists for this in Part B's locked 5-queue
-        # table (ingestion/workflow/projection/evaluation/maintenance) -
-        # "workflow" is the closest fit (on-demand agent work triggered by a
-        # human action on a tender's workflow, same category as
-        # resume_workflow), reused rather than adding a 6th queue for one
-        # job type. Flagged here for the record.
-        "workflow",
-        verify_requirement_job,
-        # The event id lets the job skip a duplicate delivery (Phase 4
-        # consumer guard, jobs/verification.py).
-        (requirement_id, str(event.id)),
-        f"verify_{requirement_id}_{event.id}",
     )
 
 
@@ -529,10 +506,6 @@ _ROUTES: dict[
         AGGREGATE_KNOWLEDGE_IMPORT_ITEM,
         EVENT_RESUME_MERGE_APPROVED,
     ): _resume_merge_approved_dispatch,
-    (
-        AGGREGATE_REQUIREMENT,
-        EVENT_REQUIREMENT_VERIFICATION_REQUESTED,
-    ): _requirement_verification_requested_dispatch,
     (
         AGGREGATE_KNOWLEDGE_SELECTION,
         EVENT_KNOWLEDGE_SELECTION_CHANGED,

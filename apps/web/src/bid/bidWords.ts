@@ -5,6 +5,7 @@ import type {
   GateResponse,
   GateType,
   PermissionAction,
+  RequirementReviewSummary,
   RolePermissionsResponse,
   RunFailureReason,
   TenderStatus,
@@ -356,6 +357,22 @@ interface ReviewWords {
   buttons: BidButton[];
 }
 
+// What the requirement review says of the ones to look at first. By the api's
+// own count of them; a snapshot stored before that count existed has the
+// failed checks only, a person's look at them not told apart.
+function needsLookWords(now: RequirementReviewSummary): string {
+  const look = now.needs_look_count ?? null;
+  if (look !== null) {
+    if (look === 0) return "";
+    return look === 1 ? " One needs a look first." : ` ${Word(look)} need a look first.`;
+  }
+  const failed = now.mandatory_verification_failed_count ?? 0;
+  if (failed === 0) return "";
+  return failed === 1
+    ? " One mandatory requirement did not pass its check against the page."
+    : ` ${Word(failed)} mandatory ones did not pass its check against the page.`;
+}
+
 // A review this person can decide. Its counts are the live ones.
 function myReview(gate: BidOpenGate, facts: WordFacts): ReviewWords {
   const { bid, name } = facts;
@@ -366,17 +383,10 @@ function myReview(gate: BidOpenGate, facts: WordFacts): ReviewWords {
   switch (gate.gate_type) {
     case "requirement_review": {
       const now = liveSummary("requirement_review", gates, bid.open_gate) ?? gate.summary;
-      const failed = now.mandatory_verification_failed_count ?? 0;
       const found = `TenderOS found ${countOf(now.requirement_count, "requirement", "requirements")} in the tender, ${word(now.mandatory_count)} of them mandatory. It carries on once they are confirmed.`;
-      const check =
-        failed === 0
-          ? ""
-          : failed === 1
-            ? " One mandatory requirement did not pass its check against the page."
-            : ` ${Word(failed)} mandatory ones did not pass its check against the page.`;
       return {
         line: mine(name, "", "the requirements need you"),
-        sentence: `${found}${check}`,
+        sentence: `${found}${needsLookWords(now)}`,
         tally: null,
         buttons: [link("Review the requirements", to("requirements"), true)],
       };

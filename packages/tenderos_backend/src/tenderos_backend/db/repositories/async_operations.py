@@ -112,8 +112,8 @@ class AsyncOperationRepository:
         target: the partial unique index uq_async_operation_active decides,
         so two concurrent requests cannot both create one. Returns the new
         row, or None. `target_id` (PR 56) is the requirement of a
-        compliance_check or the knowledge item of a reanalysis_rerun, and
-        None for a bid-wide kind."""
+        compliance_check or a requirement_check, or the knowledge item of a
+        reanalysis_rerun, and None for a bid-wide kind."""
         result = await self._session.execute(
             pg_insert(AsyncOperation)
             .values(

@@ -10,6 +10,7 @@ import type {
   PricingFindingResponse,
   RedteamFindingResponse,
   RequirementDetailResponse,
+  RequirementNeedsLook,
   RequirementResponse,
   ResourceSelectionGateResponse,
   ResourceSelectionSummary,
@@ -391,63 +392,45 @@ describe("complianceStart", () => {
 });
 
 describe("requirementsStart", () => {
-  const failed = { verified: false, verification_checked_at: WHEN };
-  const unchecked = { verified: false, verification_checked_at: null };
-
-  it("starts with the first mandatory requirement whose check against its page failed", () => {
-    const start = requirementsStart([req(1), optional(2, failed), req(3, failed), req(4, failed)]);
-    expect(start).toEqual({
+  it.each<[RequirementNeedsLook, string]>([
+    ["not_on_page", "The page says something else."],
+    ["not_mandatory_on_page", "The page does not say you must."],
+    ["did_not_match", "TenderOS could not match it to its page."],
+    ["not_checked", "TenderOS could not check it."],
+    ["source_changed", "What it was read from has changed."],
+  ])("says why it needs a look: %s", (needs_look, why) => {
+    expect(requirementsStart([req(1), req(2, { needs_look })])).toEqual({
       kind: "requirement",
-      heading: "Start with this one. TenderOS could not match it to its page.",
-      requirementId: "req-3",
+      heading: `Start with this one. ${why}`,
+      requirementId: "req-2",
       pill: null,
-      words: "REQ-003, mandatory.",
+      words: "REQ-002, mandatory.",
     });
   });
 
-  it("takes one that failed before one not checked yet, wherever each is", () => {
-    const start = requirementsStart([req(1, unchecked), req(2, failed)]);
-    expect(start).toMatchObject({ kind: "requirement", requirementId: "req-2" });
+  it("takes the first in the api's order, whatever the reason and mandatory or not", () => {
+    const start = requirementsStart([
+      req(1),
+      optional(2, { needs_look: "source_changed" }),
+      req(3, { needs_look: "not_on_page" }),
+    ]);
+    expect(start).toMatchObject({ requirementId: "req-2", words: "REQ-002, optional." });
   });
 
-  it("says every mandatory one passed only when none failed and none is unchecked", () => {
-    expect(requirementsStart([req(1), req(2)])).toEqual({
+  // The api says which need a look. A failed check a person has looked at
+  // since is not one of them, and the page does not work it out again.
+  it("goes by the api's answer and not by the check", () => {
+    const failed = { verified: false, verification_checked_at: WHEN };
+    expect(requirementsStart([req(1, { ...failed, needs_look: null }), req(2, failed)])).toEqual({
       kind: "clear",
-      words: "Every mandatory requirement passed its check.",
+      words: "No requirement needs a look.",
     });
   });
 
-  it("counts the mandatory ones not checked yet, and does not say they passed", () => {
-    const three = [req(1), req(2, unchecked), req(3, unchecked), req(4, unchecked)];
-    expect(requirementsStart(three)).toEqual({
+  it("says none needs a look when the bid has no requirement", () => {
+    expect(requirementsStart([])).toEqual({
       kind: "clear",
-      words: "Three mandatory requirements are not checked against their page yet.",
-    });
-    expect(requirementsStart([req(1), req(2, unchecked)])).toEqual({
-      kind: "clear",
-      words: "One mandatory requirement is not checked against its page yet.",
-    });
-  });
-
-  it("writes a count over nine in figures", () => {
-    const ten = Array.from({ length: 10 }, (_, i) => req(i + 1, unchecked));
-    expect(requirementsStart(ten)).toEqual({
-      kind: "clear",
-      words: "10 mandatory requirements are not checked against their page yet.",
-    });
-  });
-
-  it("looks at neither an optional requirement nor one set aside", () => {
-    const requirements = [
-      optional(1, failed),
-      optional(2, unchecked),
-      req(3, { ...failed, rejected_at: WHEN }),
-      req(4, { ...unchecked, rejected_at: WHEN }),
-      req(5),
-    ];
-    expect(requirementsStart(requirements)).toEqual({
-      kind: "clear",
-      words: "Every mandatory requirement passed its check.",
+      words: "No requirement needs a look.",
     });
   });
 });
@@ -794,11 +777,8 @@ describe("useStartWithThisOne, the reads each review makes", () => {
     expect(reads()).toBe(2);
   });
 
-  it("requirements: two when one failed its check", async () => {
-    listRequirements.mockResolvedValue([
-      req(1),
-      req(2, { verified: false, verification_checked_at: WHEN }),
-    ]);
+  it("requirements: two when one needs a look", async () => {
+    listRequirements.mockResolvedValue([req(1), req(2, { needs_look: "not_on_page" })]);
     getRequirement.mockResolvedValue(detail(2));
 
     const { result } = renderStart("requirement_review");
@@ -812,7 +792,7 @@ describe("useStartWithThisOne, the reads each review makes", () => {
     expect(reads()).toBe(2);
   });
 
-  it("requirements: one when none failed", async () => {
+  it("requirements: one when none needs a look", async () => {
     listRequirements.mockResolvedValue([req(1), req(2)]);
 
     const { result } = renderStart("requirement_review");
@@ -820,7 +800,7 @@ describe("useStartWithThisOne, the reads each review makes", () => {
 
     expect(result.current.start).toEqual({
       kind: "clear",
-      words: "Every mandatory requirement passed its check.",
+      words: "No requirement needs a look.",
     });
     expect(reads()).toBe(1);
   });

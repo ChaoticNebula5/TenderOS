@@ -293,7 +293,19 @@ describe("a confirm that lands while Re-verify's re-read is in flight", () => {
       }),
     );
     listWorkflowRuns.mockResolvedValue([]);
-    verifyRequirement.mockResolvedValue({ ...a, citations: [] });
+    // What the api answers a check with: the operation that does it.
+    verifyRequirement.mockResolvedValue({
+      operation_id: "op-1",
+      tender_id: "t1",
+      kind: "requirement_check",
+      target_id: "a",
+      status: "queued",
+      error_code: null,
+      error_message: null,
+      created_at: "2026-01-01T00:00:00Z",
+      started_at: null,
+      finished_at: null,
+    });
     patchRequirement.mockResolvedValue({ ...b, human_reviewed: true, citations: [] });
     renderScreen();
 
@@ -302,6 +314,11 @@ describe("a confirm that lands while Re-verify's re-read is in flight", () => {
     const reviewed = (row: Element) => row.querySelectorAll("td")[5]?.textContent;
     await user.click(within(rowA).getByRole("button", { name: "Re-verify" }));
     await waitFor(() => expect(listRequirements).toHaveBeenCalledTimes(2));
+    // The route refuses a check asked for without a key.
+    expect(verifyRequirement).toHaveBeenCalledExactlyOnceWith(
+      "a",
+      expect.stringMatching(/^[0-9a-f-]{36}$/),
+    );
     await user.click(within(rowB).getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(reviewed(screen.getByText("B-1").closest("tr")!)).toBe("yes"));
 

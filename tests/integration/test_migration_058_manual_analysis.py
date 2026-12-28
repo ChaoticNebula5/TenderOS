@@ -40,7 +40,6 @@ from tenderos_backend.core.config import settings
 from tenderos_backend.db.models.async_operation import (
     ACTIVE_KEY_COLUMNS,
     ACTIVE_PREDICATE_SQL,
-    TARGETED_OPERATION_KINDS,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -322,19 +321,21 @@ def _migration():
 
 # 058's kinds, as it wrote them. PR 61 (migration 063) adds submission_pack
 # to the model's bid-wide kinds, so the model is compared with 063's copy
-# (test_migration_063_submission_packs.py) and 058's copy stays history.
+# (test_migration_063_submission_packs.py) and 058's copy stays history. So do
+# its targeted kinds since migration 066 added requirement_check
+# (test_migration_066_why_a_check_failed.py compares the model's).
 _BID_WIDE_KINDS_AT_058 = ("redteam_run", "proposal_generation", "commercial_validation")
+_TARGETED_KINDS_AT_058 = ("compliance_check", "reanalysis_rerun")
 
 
 def test_the_migration_and_the_model_name_the_same_kinds_and_key():
     """A migration imports no application code, so its lists are copies."""
     migration = _migration()
     assert migration._BID_WIDE_KINDS == _BID_WIDE_KINDS_AT_058
-    assert migration._TARGETED_KINDS == TARGETED_OPERATION_KINDS
-    assert migration._KINDS == _BID_WIDE_KINDS_AT_058 + TARGETED_OPERATION_KINDS
+    assert migration._TARGETED_KINDS == _TARGETED_KINDS_AT_058
+    assert migration._KINDS == _BID_WIDE_KINDS_AT_058 + _TARGETED_KINDS_AT_058
     assert migration._ACTIVE == ACTIVE_PREDICATE_SQL
-    # Written by hand: the two new kinds, and the request's conflict target.
-    assert TARGETED_OPERATION_KINDS == ("compliance_check", "reanalysis_rerun")
+    # Written by hand: the request's conflict target.
     assert ACTIVE_KEY_COLUMNS == ("tender_id", "kind", "target_id")
     assert f"({', '.join(ACTIVE_KEY_COLUMNS)}) WHERE {ACTIVE_PREDICATE_SQL}" in _REQUEST
 
@@ -427,7 +428,7 @@ def test_a_targeted_kind_names_its_row_and_a_bid_wide_kind_names_none(scratch: S
         _operation(scratch, bid, kind)
         with pytest.raises(IntegrityError, match="ck_async_operation_target"):
             _operation(scratch, bid, kind, target=uuid.uuid4())
-    for kind in TARGETED_OPERATION_KINDS:
+    for kind in _TARGETED_KINDS_AT_058:
         _operation(scratch, bid, kind, target=uuid.uuid4())
         with pytest.raises(IntegrityError, match="ck_async_operation_target"):
             _operation(scratch, bid, kind)

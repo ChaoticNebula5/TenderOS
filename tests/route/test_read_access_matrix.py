@@ -284,7 +284,7 @@ READ_MATRIX: tuple[Read, ...] = (
         PRICING,
         params=lambda w: {"kind": "commercial_validation"},
     ),
-    # PR 56: the two kinds with a target (a requirement's check, a knowledge
+    # PR 56: the kinds with a target (a requirement's two checks, a knowledge
     # item's re-run) are every member's to follow, as what they write is.
     Read(
         "GET",
@@ -300,6 +300,13 @@ READ_MATRIX: tuple[Read, ...] = (
         ALL_ROLES,
         params=lambda w: {"kind": "reanalysis_rerun", "target_id": w.capability_id},
     ),
+    Read(
+        "GET",
+        "/tenders/{tender_id}/operations/active",
+        lambda w: f"/tenders/{w.tender_id}/operations/active",
+        ALL_ROLES,
+        params=lambda w: {"kind": "requirement_check", "target_id": w.requirement_id},
+    ),
     # PR 56: the list of a kind's active operations, by the same rule.
     Read(
         "GET",
@@ -314,6 +321,13 @@ READ_MATRIX: tuple[Read, ...] = (
         lambda w: f"/tenders/{w.tender_id}/operations",
         ALL_ROLES,
         params=lambda w: {"kind": "reanalysis_rerun", "status": "active"},
+    ),
+    Read(
+        "GET",
+        "/tenders/{tender_id}/operations",
+        lambda w: f"/tenders/{w.tender_id}/operations",
+        ALL_ROLES,
+        params=lambda w: {"kind": "requirement_check", "status": "active"},
     ),
     Read(
         "GET",
@@ -372,6 +386,12 @@ READ_MATRIX: tuple[Read, ...] = (
         "GET",
         "/operations/{operation_id}",
         lambda w: f"/operations/{w.reanalysis_rerun_operation_id}",
+        ALL_ROLES,
+    ),
+    Read(
+        "GET",
+        "/operations/{operation_id}",
+        lambda w: f"/operations/{w.requirement_check_operation_id}",
         ALL_ROLES,
     ),
     # PR 56: the bid's reanalysis claims. Every member reads them; who may

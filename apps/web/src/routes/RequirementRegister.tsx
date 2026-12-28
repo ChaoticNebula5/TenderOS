@@ -97,10 +97,10 @@ export function RequirementRegister() {
   async function handleVerify(requirementId: string) {
     setError(null);
     try {
-      // 202: the real re-check runs on the worker - this response is the
-      // requirement's state at request time, not the verified one yet.
-      // Re-fetching the list is what actually shows the outcome.
-      await verifyRequirement(requirementId);
+      // 202: the real re-check runs on the worker - this answer is the
+      // operation that does it, not the outcome. Re-fetching the list is
+      // what actually shows that.
+      await verifyRequirement(requirementId, crypto.randomUUID());
       if (tenderId) {
         const forTenderId = tenderId;
         const startedAt = requirementReads.start();

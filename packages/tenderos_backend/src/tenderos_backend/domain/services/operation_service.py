@@ -59,6 +59,8 @@ JOB_TIMEOUT_SECONDS: dict[str, int] = {
     # (claim_regrounding.PASS_WAITS_SECONDS, 15.5 s in all). A design number,
     # not measured: 300 s is wide margin for that.
     "claim_regrounding": 300,
+    # One call of up to 180 s and at most one repair, as compliance_check.
+    "requirement_check": 600,
 }
 LEASE_MARGIN = timedelta(seconds=60)
 

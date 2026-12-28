@@ -148,6 +148,9 @@ HISTORY_ACTIONS: dict[str, Shown] = {
     "requirement_edit": Shown("requirement_edited", "requirements"),
     "requirement_merge": Shown("requirements_merged", "requirements"),
     "requirement_split": Shown("requirement_split", "requirements"),
+    # A person asked for one requirement to be checked against its page
+    # again. The request, not what the check found.
+    "requirement_check_request": Shown("requirement_check_requested", "requirements"),
     "submission_item_status_change": Shown("submission_item_changed", "submission_items"),
     # Compliance
     "compliance_approve": Shown("compliance_approved", "compliance"),

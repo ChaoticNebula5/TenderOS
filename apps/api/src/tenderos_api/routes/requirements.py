@@ -1,11 +1,17 @@
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from tenderos_backend.core.enums import Role
 from tenderos_backend.core.unset import UNSET
 from tenderos_backend.db.models.requirement import Requirement, SubmissionItem
-from tenderos_backend.domain.services import requirement_service, tender_service
+from tenderos_backend.domain.requirement_look import needs_look
+from tenderos_backend.domain.services import (
+    manual_analysis_service,
+    requirement_service,
+    tender_service,
+)
+from tenderos_backend.domain.services.cited_sources import CitedSource
 
 from tenderos_api.dependencies import (
     AuthorizedActor,
@@ -13,13 +19,20 @@ from tenderos_api.dependencies import (
     require_permission_with_org,
 )
 from tenderos_api.errors import (
+    BidClosedAPIError,
+    CostCheckPendingAPIError,
+    ManualAnalysisLimitReachedAPIError,
     MergeComplianceConflictAPIError,
     RequirementRejectedAPIError,
+    RequirementSetAsideAPIError,
     RequirementTextChangedAPIError,
     SubmissionItemDocumentNotOnBidAPIError,
 )
+from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
 from tenderos_api.redaction import text_access
+from tenderos_api.schemas.operations import OperationResponse
 from tenderos_api.schemas.requirements import (
+    LastReviewResponse,
     MergeRequirementsRequest,
     PatchRequirementRequest,
     PatchSubmissionItemRequest,
@@ -29,6 +42,7 @@ from tenderos_api.schemas.requirements import (
     SubmissionItemResponse,
 )
 from tenderos_api.schemas.sources import SourceCitation, SourceLocation
+from tenderos_api.user_names import display_names
 
 router = APIRouter(tags=["requirements"])
 
@@ -39,16 +53,54 @@ router = APIRouter(tags=["requirements"])
 # read the pricing workbook it cites.
 
 
-async def _locations(requirements: Sequence[Requirement], role: Role) -> list[RequirementResponse]:
+async def _last_reviews(
+    tender_id: UUID, requirement_ids: Collection[UUID] | None = None
+) -> dict[UUID, LastReviewResponse]:
+    """Each requirement's last review with the person's name: one statement
+    for the reviews and one for the names (user_names.py), however many
+    requirements. A requirement nobody has reviewed is not in the answer."""
+    reviews = await requirement_service.last_reviews_for(tender_id, requirement_ids)
+    names = await display_names(review.user_id for review in reviews.values())
+    return {
+        requirement_id: LastReviewResponse(
+            what=review.what,
+            user_id=review.user_id,
+            display_name=names.get(review.user_id),
+            at=review.at,
+        )
+        for requirement_id, review in reviews.items()
+    }
+
+
+def _check_reasoning(requirement: Requirement, cited: Sequence[CitedSource]) -> str | None:
+    """The model's sentence about the last check, for a caller who reads the
+    requirement's page as written, else None. The model may quote the page,
+    so the sentence goes by the page's own rule (TextAccess.rule_for, as
+    cited_sources_for applied it to this caller). A page shown with contact
+    details hidden counts as not read: nothing hides them in the sentence.
+
+    Only the primary source counts, the page that was judged. No such source
+    among the citations is no: unknown is never open."""
+    for source in cited:
+        if source.chunk_id == requirement.source_chunk_id:
+            return requirement.verification_reasoning if source.text_rule == "full" else None
+    return None
+
+
+async def _locations(
+    tender_id: UUID, requirements: Sequence[Requirement], role: Role
+) -> list[RequirementResponse]:
     """The list: each requirement with every chunk it was found in (plan
-    item 125) and where each is (PR 53), with no source text. Two statements
-    for the whole list, and no text loaded."""
+    item 125) and where each is (PR 53), with no source text. A fixed number
+    of statements for the whole list, and no text loaded."""
     ids = [r.id for r in requirements]
     cited = await requirement_service.cited_sources_for(
         ids, access=text_access(role), with_text=False
     )
     # PR 55: one more statement for the whole list.
     checked = await requirement_service.compliance_checked_for(ids)
+    # The bid's own rows, not named one by one: every live one is wanted.
+    reviews = await _last_reviews(tender_id)
     return [
         RequirementResponse.model_validate(r, from_attributes=True).model_copy(
             update={
@@ -58,6 +110,8 @@ async def _locations(requirements: Sequence[Requirement], role: Role) -> list[Re
                     for c in cited.get(r.id, [])
                 ],
                 "compliance_checked": r.id in checked,
+                "needs_look": needs_look(r),
+                "last_review": reviews.get(r.id),
             }
         )
         for r in requirements
@@ -67,13 +121,15 @@ async def _locations(requirements: Sequence[Requirement], role: Role) -> list[Re
 async def _details(
     requirements: Sequence[Requirement], role: Role
 ) -> list[RequirementDetailResponse]:
-    """One requirement, or the few a write answers with: each citation with
-    its text as this role may read it."""
+    """One requirement, or the few of one bid a write answers with: each
+    citation with its text as this role may read it, and why the last check
+    said what it said only for a role that reads the page as written."""
     ids = [r.id for r in requirements]
     cited = await requirement_service.cited_sources_for(
         ids, access=text_access(role), with_text=True
     )
     checked = await requirement_service.compliance_checked_for(ids)
+    reviews = await _last_reviews(requirements[0].tender_id, ids)
     return [
         RequirementDetailResponse.model_validate(r, from_attributes=True).model_copy(
             update={
@@ -83,6 +139,9 @@ async def _details(
                     for c in cited.get(r.id, [])
                 ],
                 "compliance_checked": r.id in checked,
+                "needs_look": needs_look(r),
+                "last_review": reviews.get(r.id),
+                "check_reasoning": _check_reasoning(r, cited.get(r.id, [])),
             }
         )
         for r in requirements
@@ -97,13 +156,20 @@ async def _detail(requirement: Requirement, role: Role) -> RequirementDetailResp
 @router.get("/tenders/{tender_id}/requirements", response_model=list[RequirementResponse])
 async def list_requirements(
     tender_id: UUID,
+    include_set_aside: bool = False,
     actor: AuthorizedActor = Depends(require_permission_with_org("view_bid")),
 ) -> list[RequirementResponse]:
+    """The bid's live requirements. `include_set_aside=true` adds the ones
+    set aside (rejected_at is set on those), in the same order, so a page can
+    offer to bring one back."""
     # PR 47: every member reads the requirements (talent reviewer,
     # commercial reviewer and approver could not); every write here stays
-    # review_requirements.
-    requirements = await requirement_service.list_requirements_for_tender(tender_id)
-    return await _locations(requirements, actor.role)
+    # review_requirements. That covers the set-aside ones: the single read
+    # has always served them to every member.
+    requirements = await requirement_service.list_requirements_for_tender(
+        tender_id, include_set_aside=include_set_aside
+    )
+    return await _locations(tender_id, requirements, actor.role)
 
 
 @router.get("/requirements/{requirement_id}", response_model=RequirementDetailResponse)
@@ -145,23 +211,63 @@ async def patch_requirement(
 
 @router.post(
     "/requirements/{requirement_id}/verify",
-    response_model=RequirementDetailResponse,
+    response_model=OperationResponse,
     status_code=status.HTTP_202_ACCEPTED,
 )
 async def verify_requirement(
     requirement_id: UUID,
     actor: AuthorizedActor = Depends(require_permission_with_org("review_requirements")),
-) -> RequirementDetailResponse:
-    """202: the real verification call happens later, on the worker (line
-    538 forbids it inside this request) - the response reflects the
-    requirement's state at request time, not a post-verification one that
-    doesn't exist yet. Re-poll GET /requirements/{id} for the result."""
-    requirement = await requirement_service.get_requirement(requirement_id)
-    if requirement is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Requirement not found")
+    idempotency: IdempotencyContext = Depends(
+        get_idempotency_context("requirement_check", required=True)
+    ),
+) -> OperationResponse:
+    """Check one requirement against the page it was read from, again. No
+    model call runs in the request: it records a requirement_check operation
+    for the requirement and answers 202 with it; the worker runs the same
+    check the run's extraction step runs, and the screen follows
+    GET /operations/{operation_id}, then re-reads the requirement.
 
-    await requirement_service.request_verification(requirement_id)
-    return await _detail(requirement, actor.role)
+    No body: the worker reads the wording and the page when it starts. A
+    second request while the requirement's check is queued or running gets
+    that same operation, whatever has changed since, and writes no second
+    history row.
+
+    Refused, with nothing stored and the key released: 404; 409
+    REQUIREMENT_SET_ASIDE; 409 BID_CLOSED; 409 COST_CHECK_PENDING; 429
+    MANUAL_ANALYSIS_LIMIT_REACHED (one limit for every kind of check a
+    person asks for on the bid).
+
+    The key is allowed here (decision 0149's rule: no key on a route that
+    serves text by role): an operation's body is ids, a kind, a status and
+    fixed sentences, the same for every caller. Before, this answered with
+    the requirement, its page's text included."""
+    if idempotency.replay_response is not None:
+        _, cached_body = idempotency.replay_response
+        return OperationResponse.model_validate(cached_body)
+
+    try:
+        requested = await manual_analysis_service.request_requirement_check(
+            requirement_id, actor.organization_id, actor.user.id
+        )
+    except manual_analysis_service.RequirementNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Requirement not found"
+        ) from exc
+    except manual_analysis_service.RequirementSetAsideError as exc:
+        raise RequirementSetAsideAPIError(
+            "This requirement is set aside. Restore it, then check it."
+        ) from exc
+    except manual_analysis_service.BidClosedError as exc:
+        raise BidClosedAPIError(
+            exc.status, "This bid is closed, so its requirements cannot be checked again."
+        ) from exc
+    except manual_analysis_service.CostCheckPendingError as exc:
+        raise CostCheckPendingAPIError() from exc
+    except manual_analysis_service.ManualAnalysisLimitReachedError as exc:
+        raise ManualAnalysisLimitReachedAPIError(exc.limit) from exc
+    response = OperationResponse.from_operation(requested.operation)
+    await idempotency.finalize(202, response.model_dump(mode="json"))
+    return response
 
 
 @router.post("/requirements/merge", response_model=RequirementDetailResponse)

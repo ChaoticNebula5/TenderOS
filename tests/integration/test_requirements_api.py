@@ -204,12 +204,20 @@ async def test_verify_returns_202_without_running_the_llm_inline():
             client, "req-api-5@example.com", "Req API Org 5", ["Bidders must submit form E."]
         )
         headers = {"Authorization": f"Bearer {token}"}
+        requirement_id = requirements[0]["id"]
 
-        resp = await client.post(f"/requirements/{requirements[0]['id']}/verify", headers=headers)
+        resp = await client.post(
+            f"/requirements/{requirement_id}/verify",
+            headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+        )
         assert resp.status_code == 202
-        # line 538: no LLM call inside the request - verified is still false,
-        # the real work is left for the worker via the outbox.
-        assert resp.json()["verified"] is False
+        # line 538: no LLM call inside the request - the answer is an
+        # operation to follow, and the requirement is still not checked: the
+        # real work is left for the worker.
+        assert (resp.json()["kind"], resp.json()["status"]) == ("requirement_check", "queued")
+        read = await client.get(f"/requirements/{requirement_id}", headers=headers)
+        assert read.json()["verified"] is False
+        assert read.json()["verification_checked_at"] is None
 
 
 async def test_merge_two_requirements_into_one():

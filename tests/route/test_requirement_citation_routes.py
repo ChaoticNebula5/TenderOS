@@ -167,10 +167,6 @@ async def test_each_write_answers_with_the_full_citations(client: TestClient, re
     assert [c["text"] for c in patched.json()["citations"]] == [PDF_TEXT, WORD_TEXT]
     _assert_places(patched.json()["citations"], bid)
 
-    verified = client.post(f"/requirements/{bid['requirement_id']}/verify", headers=headers)
-    assert verified.status_code == 202, verified.text
-    assert [c["text"] for c in verified.json()["citations"]] == [PDF_TEXT, WORD_TEXT]
-
     split = client.post(
         f"/requirements/{bid['other_id']}/split",
         json={

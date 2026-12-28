@@ -230,6 +230,7 @@ async def test_the_open_review_names_who_may_decide_it_and_whether_the_caller_ma
     assert {key: value for key, value in summary.items() if key not in _REQUIREMENT_SUMMARY} == {
         "mandatory_not_verified_yet_count": None,
         "mandatory_verification_failed_count": None,
+        "needs_look_count": None,
     }
     assert gate["can_decide"] is True
     # A talent reviewer may not decide a requirements review: not listed.

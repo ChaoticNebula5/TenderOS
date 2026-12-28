@@ -1,11 +1,12 @@
 """Manual analysis (PR 56): a person asks for one requirement's compliance to
-be checked again, or for a failed knowledge change to be applied again.
+be checked again, for a failed knowledge change to be applied again, or for
+one requirement to be checked against its page again.
 
-Both run as async operations (operation_service; kinds compliance_check and
-reanalysis_rerun, each with a target). This module is the request side: it
-decides whether an operation may be created, creates it with its history
-row, and reads a bid's reanalysis claims for the screen that offers the
-re-run. The work itself is the worker's (jobs/operations.py).
+All three run as async operations (operation_service; kinds compliance_check,
+reanalysis_rerun and requirement_check, each with a target). This module is
+the request side: it decides whether an operation may be created, creates it
+with its history row, and reads a bid's reanalysis claims for the screen that
+offers the re-run. The work itself is the worker's (jobs/operations.py).
 
 A request is answered in this order:
 
@@ -22,7 +23,9 @@ A request is answered in this order:
 The refusals save a wasted or unwanted model call. They are not what keeps
 the result correct: the compliance write's own locks do that
 (compliance_service.persist_compliance_decision), so a request that slips
-past one of them in a race is still judged rightly when it writes.
+past one of them in a race is still judged rightly when it writes. The
+requirement check reads its refusals under the bid's row lock instead
+(request_requirement_check), because a closed bid is one of them.
 """
 
 import uuid
@@ -32,12 +35,14 @@ from datetime import datetime, timedelta
 from tenderos_backend.core.config import settings
 from tenderos_backend.db.models.async_operation import TARGETED_OPERATION_KINDS, AsyncOperation
 from tenderos_backend.db.models.reanalysis_claim import ReanalysisClaim
+from tenderos_backend.db.models.tender import CLOSED_TENDER_STATUSES
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import operation_service
 from tenderos_backend.domain.services.operation_service import OperationRequest
 
 COMPLIANCE_CHECK = "compliance_check"
 REANALYSIS_RERUN = "reanalysis_rerun"
+REQUIREMENT_CHECK = "requirement_check"
 
 # The run's step that answers every live requirement itself, by its task
 # type (orchestration/supervisor.py), and the cost check's gate type
@@ -66,6 +71,15 @@ class ReanalysisClaimNotFoundError(Exception):
 class RequirementSetAsideError(Exception):
     """The requirement is set aside: the run's compliance step skips it too,
     and nothing reads its answer until it is restored."""
+
+
+class BidClosedError(Exception):
+    """The bid is closed (CLOSED_TENDER_STATUSES), so a requirement of it is
+    not checked again. `status` is the one it holds."""
+
+    def __init__(self, status: str) -> None:
+        super().__init__(status)
+        self.status = status
 
 
 class ComplianceStepRunningError(Exception):
@@ -99,14 +113,18 @@ class ReanalysisNotRerunnableError(Exception):
         self.reason = reason
 
 
-async def _refuse_unless_bid_can_take_one(uow: UnitOfWork, tender_id: uuid.UUID) -> None:
-    """The three refusals about the bid, the same for both kinds, in the
-    order the API lists them. Read from the bid's active run only: a task is
-    running, and a gate is pending, only while its run is active (a run that
-    ends closes both)."""
+async def _refuse_unless_bid_can_take_one(
+    uow: UnitOfWork, tender_id: uuid.UUID, *, answers_compliance: bool = True
+) -> None:
+    """The three refusals about the bid, in the order the API lists them.
+    Read from the bid's active run only: a task is running, and a gate is
+    pending, only while its run is active (a run that ends closes both).
+
+    `answers_compliance` is false for a requirement check: the run's
+    compliance step does not do that work, so the two do not race."""
     run = await uow.workflow.get_active_run_for_tender(tender_id)
     if run is not None:
-        tasks = await uow.workflow.list_tasks(run.id)
+        tasks = await uow.workflow.list_tasks(run.id) if answers_compliance else []
         # The compliance step's own task, and only while it is running: a
         # run waiting at the compliance review, drafting or at the final
         # check is the main time a person checks one requirement.
@@ -171,6 +189,76 @@ async def request_compliance_check(
         target_id=requirement_id,
         on_created=_history,
     )
+
+
+async def request_requirement_check(
+    requirement_id: uuid.UUID, organization_id: uuid.UUID, requested_by: uuid.UUID
+) -> OperationRequest:
+    """Ask for this requirement to be checked against its page again. Returns
+    the operation to follow: a new one, or the requirement's active one.
+
+    One transaction, holding the bid's row lock from before the first
+    refusal is read until the operation is stored, as starting a run does
+    (workflow_service.create_workflow_run). So a bid is not closed between
+    the check of its status and the operation, and a second request waits
+    here and is then answered with the first one's operation: it reaches no
+    refusal, the daily cap included.
+
+    The requirement is read again under the lock. Setting one aside bumps
+    the bid's version, which takes the same lock, so a set aside is either
+    seen here or comes after the operation. Its row is not locked: a review
+    locks the requirement and then the bid, and this holds the bid.
+
+    Not refused while the run's compliance step is running: that step does
+    not do this work.
+
+    Raises RequirementNotFoundError, RequirementSetAsideError,
+    BidClosedError, CostCheckPendingError or ManualAnalysisLimitReachedError,
+    having stored nothing."""
+    async with UnitOfWork() as uow:
+        requirement = await uow.requirements.get(requirement_id)
+        if requirement is None:
+            raise RequirementNotFoundError()
+        # A requirement's bid never changes, so it is read before the lock.
+        tender_id = requirement.tender_id
+        tender = await uow.tenders.get_for_update(tender_id)
+        if tender is None:
+            raise RequirementNotFoundError()
+        uow.session.expire(requirement)
+        requirement = await uow.requirements.get(requirement_id)
+        if requirement is None:
+            raise RequirementNotFoundError()
+        active = await uow.operations.get_active(tender_id, REQUIREMENT_CHECK, requirement_id)
+        if active is not None:
+            return OperationRequest(operation=active, created=False)
+        if requirement.rejected_at is not None:
+            raise RequirementSetAsideError()
+        if tender.status in CLOSED_TENDER_STATUSES:
+            raise BidClosedError(tender.status)
+        await _refuse_unless_bid_can_take_one(uow, tender_id, answers_compliance=False)
+        request = await operation_service.request_operation_in(
+            uow,
+            organization_id,
+            tender_id,
+            REQUIREMENT_CHECK,
+            requested_by,
+            target_id=requirement_id,
+        )
+        if request.created:
+            # The person's request, beside the operation it created. What
+            # the check found is on the requirement, never in this row.
+            await uow.audit.create(
+                organization_id=organization_id,
+                actor_type="user",
+                actor_id=str(requested_by),
+                action="requirement_check_request",
+                tender_id=tender_id,
+                target_type="requirement",
+                target_id=requirement_id,
+                metadata={"operation_id": str(request.operation.id)},
+            )
+            await uow.commit()
+        return request
 
 
 async def _why_not_rerunnable(uow: UnitOfWork, claim: ReanalysisClaim) -> str | None:

@@ -113,7 +113,8 @@ async def test_the_four_roles_that_review_requirements_may_restore_and_no_other(
             assert response.status_code == 200, f"{role}: {response.text}"
             body = response.json()
             assert (body["id"], body["rejected_at"]) == (requirement_id, None), role
-            assert body["human_reviewed"] is True, role
+            # As before the set aside: nobody had looked at it.
+            assert body["human_reviewed"] is False, role
             assert await _set_aside(requirement_id) is False, role
             assert await _actions(requirement_id) == [
                 "requirement_reject",

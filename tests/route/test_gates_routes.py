@@ -101,6 +101,8 @@ async def test_list_gates_returns_the_real_open_gate(
         # Plan item 59, Q5 (PR 21): the total's two parts.
         "mandatory_not_verified_yet_count",
         "mandatory_verification_failed_count",
+        # Those that need a person's look, by the one rule.
+        "needs_look_count",
         "submission_item_count",
         "clarification_count",
     }

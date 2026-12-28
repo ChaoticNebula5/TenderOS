@@ -55,9 +55,11 @@ class ReadWorld:
     proposal_operation_id: str
     commercial_operation_id: str
     # PR 56: a queued check of the requirement and a queued re-run for the
-    # capability, the two kinds of operation that have a target.
+    # capability. And a queued check of the requirement against its page: the
+    # three kinds of operation that have a target.
     compliance_check_operation_id: str
     reanalysis_rerun_operation_id: str
+    requirement_check_operation_id: str
     # PR 61: a queued submission pack build. The world's users only read, so
     # the document writes it refuses while queued are never tried here.
     submission_pack_operation_id: str
@@ -300,6 +302,7 @@ async def build_read_world(client: TestClient, register_actor, add_member_with_r
         for kind, target_id in (
             ("compliance_check", requirement.id),
             ("reanalysis_rerun", capability.id),
+            ("requirement_check", requirement.id),
         ):
             operation = await uow.operations.create_queued(
                 org, tender_uuid, kind, uuid.UUID(admin_user_id), target_id
@@ -362,6 +365,7 @@ async def build_read_world(client: TestClient, register_actor, add_member_with_r
         commercial_operation_id=operations["commercial_validation"],
         compliance_check_operation_id=operations["compliance_check"],
         reanalysis_rerun_operation_id=operations["reanalysis_rerun"],
+        requirement_check_operation_id=operations["requirement_check"],
         submission_pack_operation_id=operations["submission_pack"],
         employee_id=str(employee_item.id),
         resume_project_id=str(resume_project.id),

@@ -8,7 +8,7 @@ screen can keep its button busy until the operation is finished.
 GET /tenders/{tender_id}/operations/active?kind=... returns the tender's
 queued or running operation of that kind, or null: a screen asks it on
 load, so after a reload it can show its button busy and follow the
-operation it started before (Phase 4 Stage 2). PR 56: two kinds act on one
+operation it started before (Phase 4 Stage 2). PR 56: some kinds act on one
 row of the bid (a check on a requirement, a re-run on a knowledge item), so
 that read takes the row's id as target_id for them, and
 GET /tenders/{tender_id}/operations?kind=...&status=active lists every
@@ -72,6 +72,10 @@ _KIND_ACTIONS = {
     # every member reads, so every member may follow one (the sign-off
     # panel follows it to hold Approve back while it runs).
     "claim_regrounding": "view_bid",
+    # A requirement check writes whether the requirement matched its page,
+    # which every member reads. The model's own sentence is not in an
+    # operation: it is served with the requirement, by the page's rule.
+    "requirement_check": "view_bid",
 }
 
 
@@ -86,6 +90,7 @@ OperationKind = Literal[
     "compliance_check",
     "reanalysis_rerun",
     "claim_regrounding",
+    "requirement_check",
 ]
 
 
