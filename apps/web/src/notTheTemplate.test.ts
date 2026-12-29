@@ -55,6 +55,11 @@ const ALLOWED = {
     "web/src/components/ui/EvidenceSlip.css .slip__open.btn",
     "web/src/components/ui/EvidenceSlip.css .slip__excerpt",
     "web/src/components/ui/PaperFigure.css .paper-figure__quote",
+    // The clause's own heading over those words.
+    "web/src/components/ui/PaperFigure.css .paper-figure__heading",
+    // The question a review ends in, which is the most important thing on the page
+    // while it is asked.
+    "web/src/components/ui/ReviewBar.css .review-bar .review-bar__question",
     // The letter beside the sign-in form is a document, and its seal's initials are
     // cut in the letter's own face.
     "web/src/signin/Letter.css .letter__sheet",
@@ -89,12 +94,18 @@ const ALLOWED = {
     // The Documents page's title: what needs this person among the bid's files and the
     // papers to send, and only when they can do it now.
     "web/src/documents/page/DocsNow.tsx mark.docs-now__marked",
+    // The Requirements page's title: how many need a look, or the review that needs a
+    // yes, and only when this person can do it now. titleWords.test.ts holds that rule
+    // over every case.
+    "web/src/requirements/ReqsNow.tsx mark.reqs-now__marked",
     // What needs this person: an action needed is what Home is for, so its title
     // carries the screen's one emphasis. Only while something does.
     "web/src/routes/Home.tsx mark.home__marked",
     // The overview's, which is about citing a source.
     "landing/src/chapters/Overview.tsx mark.cited",
   ],
+  // The words marked anywhere else: the line a requirement came from, on its paper.
+  marks: ["web/src/components/ui/PaperFigure.tsx mark.paper-figure__cited"],
   // What floats: it lies over the page, or turns and can be thrown.
   shadow: [
     "web/src/shell/AccountMenu.css .account__panel",
@@ -343,10 +354,15 @@ const BANNED =
  * Comments are not text. Also every element that sets words apart inside a heading, as
  * "tag.class": one made for that, or a <span> with a class.
  */
-function readable(source: string, file = "sample.tsx"): { texts: string[]; emphasis: string[] } {
+function readable(
+  source: string,
+  file = "sample.tsx",
+): { texts: string[]; emphasis: string[]; marks: string[] } {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const texts: string[] = [];
   const emphasis: string[] = [];
+  // Marked words outside a heading: the band must not spread there unseen.
+  const marks: string[] = [];
   const visit = (node: ts.Node, heading: boolean) => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isTypeNode(node)) return;
     if (ts.isJsxAttribute(node) && /^(className|data-.*)$/.test(node.name.getText(tree))) return;
@@ -356,6 +372,8 @@ function readable(source: string, file = "sample.tsx"): { texts: string[]; empha
       /\bclassName=["{]+([^"{}]*)/.exec(node.openingElement.attributes.getText(tree));
     if (heading && (/^(em|i|b|strong|mark)$/.test(tag) || (tag === "span" && styled))) {
       emphasis.push(styled ? `${tag}.${styled[1]}` : tag);
+    } else if (tag === "mark") {
+      marks.push(styled ? `${tag}.${styled[1]}` : tag);
     }
     if (
       ts.isJsxText(node) ||
@@ -370,7 +388,7 @@ function readable(source: string, file = "sample.tsx"): { texts: string[]; empha
     ts.forEachChild(node, (child) => visit(child, heading || /^h[1-6]$/.test(tag)));
   };
   visit(tree, false);
-  return { texts, emphasis };
+  return { texts, emphasis, marks };
 }
 
 /**
@@ -545,6 +563,12 @@ describe("the words of the app and the landing page", () => {
       sources.flatMap(({ file, emphasis }) => emphasis.map((part) => `${file} ${part}`)),
     ).toEqual(ALLOWED.emphasis);
   });
+
+  it("mark words outside a heading only where it is allowed", () => {
+    expect(sources.flatMap(({ file, marks }) => marks.map((part) => `${file} ${part}`))).toEqual(
+      ALLOWED.marks,
+    );
+  });
 });
 
 // The checks on small samples: a check that finds nothing anywhere would pass above.
@@ -645,6 +669,14 @@ describe("each check", () => {
     ["const a = <p>This is <em>one</em></p>;", []],
   ])("emphasis in a heading: %s", (source, expected) => {
     expect(readable(source).emphasis).toEqual(expected);
+  });
+
+  it.each([
+    ['const a = <p>It is <mark className="cited">here</mark></p>;', ["mark.cited"]],
+    ["const a = <p>It is <mark>here</mark></p>;", ["mark"]],
+    ["const a = <h1>It is <mark>here</mark></h1>;", []],
+  ])("marked words outside a heading: %s", (source, expected) => {
+    expect(readable(source).marks).toEqual(expected);
   });
 
   it.each([

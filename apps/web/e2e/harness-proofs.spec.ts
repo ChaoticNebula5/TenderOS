@@ -366,6 +366,31 @@ test.describe("keyboard: a list moved through with the arrow keys", () => {
 
     expect(brief(await tabThrough(page, []))).toEqual(["arrow-list-stops at ul.rows"]);
   });
+
+  // A list whose rows open: only a row's own button is moved to with the
+  // arrows, and Tab goes on into the row that is open.
+  const opening = (inside: string) =>
+    `<main><ul data-arrow-keys class="rows"><li><button data-arrow-row>One</button>${inside}</li>
+      <li><button data-arrow-row tabindex="-1">Two</button></li></ul></main>`;
+  const moveRows = `const rows = [...document.querySelectorAll("[data-arrow-row]")];
+    document.onkeydown = (event) => {
+      if (event.key === "ArrowDown") rows[rows.indexOf(document.activeElement) + 1]?.focus();
+    };`;
+
+  test("gives no finding for what an open row holds, when Tab reaches it", async ({ page }) => {
+    await openFixture(page, { body: opening("<button>Change it</button>"), js: moveRows });
+
+    expect(await tabThrough(page, ['button "One"', 'button "Change it"'])).toEqual([]);
+  });
+
+  test("with a button in an open row that Tab never reaches", async ({ page }) => {
+    await openFixture(page, {
+      body: opening('<button class="lost" tabindex="-1">Change it</button>'),
+      js: moveRows,
+    });
+
+    expect(brief(await tabThrough(page, ['button "One"']))).toEqual(["not-reached at button.lost"]);
+  });
 });
 
 test("keyboard: controls Tab is right to pass by give no finding", async ({ page }) => {

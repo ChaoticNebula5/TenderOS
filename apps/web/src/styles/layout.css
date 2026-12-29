@@ -43,6 +43,7 @@
 
 /* The skip-link target is focused programmatically; it needs no ring. */
 .frame:focus,
+.frame-window:focus,
 .page:focus {
   outline: none;
 }
@@ -120,9 +121,8 @@
 
 /* A count line above a register table ("94 entries, 12 approved"), from
    data already in the response (DESIGN.md Screen patterns, "Register
-   tables"). Every register uses this one class (the polish pass folded
-   RequirementRegister's own copy in). 12px below it, not 8: at 8px the
-   line sat tight against the table's header band (measured). */
+   tables"). Every register uses this one class. 12px below it, not 8: at
+   8px the line sat tight against the table's header band (measured). */
 .count-line {
   margin: var(--space-3) 0;
   color: var(--ink-2);

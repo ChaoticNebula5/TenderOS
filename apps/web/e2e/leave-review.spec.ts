@@ -2,7 +2,13 @@ import type { Page, Route } from "@playwright/test";
 
 import { DECISION, approve, gatesOf, panel, startBid, waitForReview } from "./support/bid.js";
 import { expect, test } from "./support/harnessTest.js";
-import { addPerson, registerPerson } from "./support/people.js";
+import { addPerson, changeRole, registerPerson } from "./support/people.js";
+import {
+  askToSendBack,
+  finishRequirements,
+  openRequirements,
+  requirementsBar,
+} from "./support/requirements.js";
 import { isLiveProviderRun } from "./support/runWait.js";
 
 // How a review's decision ends for the person who made it, whatever happened
@@ -37,20 +43,23 @@ test("a person always learns how their decision on a review ended", async ({ pag
   await page.goto("/");
   await page.getByRole("button", { name: "account: Asha Rao" }).waitFor();
   const meera = await addPerson(page, trap, { role: "bid_manager", name: "Meera Iyer" });
-  const karan = await addPerson(page, trap, { role: "talent_reviewer", name: "Karan Bhatia" });
+  const karan = await addPerson(page, trap, { role: "bid_manager", name: "Karan Bhatia" });
   const { name, tenderId } = await startBid(page);
   const bid = `/tenders/${tenderId}`;
 
   await waitForReview(page, tenderId, "requirement_review");
 
+  // The bar has no buttons for a person who may not decide, so Karan may as they
+  // press, and may not by the time the api is asked.
   await test.step("refused, after they left: the line says who can, and the note is kept", async () => {
-    const theirs = panel(karan.page, "Requirement review gate");
-    await karan.page.goto(`${bid}/requirements`);
-    await theirs.getByLabel("Notes (optional)").fill("Page 4 reads well.");
+    await openRequirements(karan.page, tenderId);
+    const question = await askToSendBack(karan.page);
+    await question.getByLabel("What to look at again").fill("Page 4 reads oddly.");
     const decisions = await holdDecisions(karan.page);
-    await approve(theirs).click();
+    await question.getByRole("button", { name: "Send back" }).click();
     await goHome(karan.page);
     await expect(line(karan.page)).toHaveCount(0);
+    await changeRole(page, karan, "talent_reviewer");
 
     decisions.letGo();
     const refusal = "Your role cannot decide this review. Asha Rao or Meera Iyer can.";
@@ -59,17 +68,19 @@ test("a person always learns how their decision on a review ended", async ({ pag
     await expect(karan.page.getByRole("status").filter({ hasText: words })).toHaveCount(1);
 
     await line(karan.page).getByRole("link", { name: "Open the review" }).click();
+    const theirs = requirementsBar(karan.page);
     await expect(theirs.getByRole("alert")).toHaveText(refusal);
-    await expect(theirs.getByLabel("Notes (optional)")).toHaveValue("Page 4 reads well.");
+    await expect(theirs).toContainText("Your note was not sent: Page 4 reads oddly.");
+    await expect(theirs.getByRole("button")).toHaveCount(0);
     await expect(line(karan.page)).toHaveCount(0);
   });
 
   await test.step("no answer came back: it is shown as saved, and it is, once", async () => {
     // Without the stream, which would show the decision on its own.
     await page.route(STREAM, (route) => route.abort());
-    await page.goto(`${bid}/requirements`);
-    const review = panel(page, "Requirement review gate");
-    await review.getByLabel("Notes (optional)").fill("As discussed.");
+    await openRequirements(page, tenderId);
+    const question = await askToSendBack(page);
+    await question.getByLabel("What to look at again").fill("As discussed.");
     const keys: string[] = [];
     const loseAnswer = async (route: Route) => {
       keys.push(route.request().headers()["idempotency-key"]);
@@ -77,23 +88,38 @@ test("a person always learns how their decision on a review ended", async ({ pag
       await route.abort("connectionreset");
     };
     await page.route(DECISION, loseAnswer);
-    await approve(review).click();
+    await question.getByRole("button", { name: "Send back" }).click();
     // The page reads its reviews on its own too, and may show this one decided
-    // before the last attempt. What the panel says counts after that.
+    // before the last attempt. What the page says counts after that.
     await expect.poll(() => keys.length, { timeout: 30_000 }).toBe(3);
     expect(new Set(keys).size).toBe(1);
-    await expect(approve(review)).toBeHidden();
-    await expect(review).toContainText("As discussed.");
-    await expect(review.getByRole("alert")).toHaveCount(0);
+    // The note stands in the page now, whether TenderOS still reads the tender
+    // again or the review is open again already.
+    await expect(question).toHaveCount(0);
+    await expect(page.locator(".outcome__note")).toHaveText("As discussed.");
+    await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
 
-    const decided = (await gatesOf(page, tenderId)).filter(
-      (gate) => gate.gate_type === "requirement_review",
-    );
-    expect(decided.map((gate) => [gate.status, gate.decided_by_name])).toEqual([
-      ["approved", "Asha Rao"],
+    const theReviews = async () =>
+      (await gatesOf(page, tenderId))
+        .filter((gate) => gate.gate_type === "requirement_review")
+        .map((gate) => [gate.status, gate.decided_by_name])
+        .sort();
+    await waitForReview(page, tenderId, "requirement_review");
+    expect(await theReviews()).toEqual([
+      ["changes_requested", "Asha Rao"],
+      ["pending", null],
     ]);
     await page.unroute(DECISION, loseAnswer);
     await page.unroute(STREAM);
+
+    await openRequirements(page, tenderId);
+    const sentBack = "You sent this review back with this note:";
+    await expect(page.getByRole("main")).toContainText(sentBack);
+    await finishRequirements(page);
+    expect(await theReviews()).toEqual([
+      ["approved", "Asha Rao"],
+      ["changes_requested", "Asha Rao"],
+    ]);
   });
 
   await waitForReview(page, tenderId, "compliance_review");

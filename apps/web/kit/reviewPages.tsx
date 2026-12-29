@@ -36,6 +36,8 @@ const CERTIFICATE: DocumentPlace = {
 };
 const PERSONNEL =
   "6.1 Key personnel. The signalling lead and two deputies shall each have at least five years of metro signalling experience.\nThe signalling lead shall hold an IRSE licence.";
+const CITED =
+  "Personnel shall be available from the date of award. The signalling lead shall have at least five years of metro signalling experience. Deputies may share a site.";
 
 // Opens for real, through the API. The gallery's browser test answers for it.
 function LiveFigure({ place, text }: { place: DocumentPlace; text: string }) {
@@ -50,6 +52,18 @@ export function PaperPage() {
           place={RFP}
           from="Kaveri Metro Rail Corporation · KMRC/S&T/2026/14"
           text={PERSONNEL}
+          opener={READY}
+        />
+      </Sample>
+      <Sample name="What a page is read against: its cited line, another place, an old version">
+        <PaperFigure
+          place={RFP}
+          heading="6.1 Key personnel"
+          text={CITED}
+          cited={{ start: CITED.indexOf("The signalling"), end: CITED.indexOf(" Deputies") }}
+          also={[{ id: "corrigendum", words: "Corrigendum 1, p. 2", onShow: () => {} }]}
+          newer={{ filename: "RFP.pdf", when: "on 21 Dec", opener: READY }}
+          size="page"
           opener={READY}
         />
       </Sample>

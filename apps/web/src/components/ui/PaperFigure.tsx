@@ -1,9 +1,12 @@
 import { useId } from "react";
 import type { TextRestrictedTo } from "../../api/client";
+import type { CitedLine } from "../../documents/citedLine";
 import { CONTACT_HIDDEN_WORDS, placeInFile, WITHHELD_WORDS } from "../../documents/sourceWords";
 import type { DocumentPlace } from "../../documents/sourceWords";
 import type { DocumentOpener } from "../../documents/useOpenDocument";
+import { Button } from "./Button";
 import { Citation } from "./Citation";
+import type { NewerVersion } from "./Citation";
 import "./Paper.css";
 import "./PaperFigure.css";
 
@@ -11,26 +14,48 @@ import "./PaperFigure.css";
 // figure"). For source text only: TenderOS's own words never go in `text` (The
 // Paper Rule).
 
+// Another place the same thing was read from.
+export interface OtherPlace {
+  id: string;
+  // "p. 41", "Corrigendum 1, p. 2".
+  words: string;
+  onShow: () => void;
+}
+
 interface PaperFigureProps {
   place: DocumentPlace;
   // Who wrote it, where that helps: "Kaveri Metro Rail · KMRC/S&T/2026/14".
   from?: string;
+  // The clause's own heading, over its words.
+  heading?: string | null;
   text: string | null;
+  // The run of the text that is cited, in the band (documents/citedLine.ts).
+  cited?: CitedLine | null;
   // Who can read the text, when this role cannot. Null when it can.
   withheldTo?: TextRestrictedTo | null;
   contactHidden?: boolean;
-  // "rail" is for the narrow column beside the work.
-  size?: "work" | "rail";
+  also?: readonly OtherPlace[];
+  // The version that took this one's place, when the page knows it.
+  newer?: NewerVersion | null;
+  // "rail" is for the narrow column beside the work, "page" for the paper a
+  // page is read against.
+  size?: "work" | "rail" | "page";
   // From useOpenDocument(place).
   opener: DocumentOpener;
 }
 
+const NONE: readonly OtherPlace[] = [];
+
 export function PaperFigure({
   place,
   from,
+  heading = null,
   text,
+  cited = null,
   withheldTo = null,
   contactHidden = false,
+  also = NONE,
+  newer = null,
   size = "work",
   opener,
 }: PaperFigureProps) {
@@ -59,11 +84,39 @@ export function PaperFigure({
           {withheld ? WITHHELD_WORDS[withheldTo] : "No text was recorded."}
         </p>
       ) : (
-        <blockquote className="paper-figure__quote">{text}</blockquote>
+        <>
+          {heading !== null && <p className="paper-figure__heading">{heading}</p>}
+          <blockquote className="paper-figure__quote">
+            {cited === null ? (
+              text
+            ) : (
+              <>
+                {text.slice(0, cited.start)}
+                <mark className="paper-figure__cited">{text.slice(cited.start, cited.end)}</mark>
+                {text.slice(cited.end)}
+              </>
+            )}
+          </blockquote>
+        </>
       )}
       {contactHidden && !withheld && <p className="paper__note">{CONTACT_HIDDEN_WORDS}</p>}
+      {also.length > 0 && (
+        <div className="paper-figure__also">
+          <span>Also here:</span>
+          {also.map(({ id, words, onShow }) => (
+            <Button key={id} variant="text" className="paper-figure__place" onClick={onShow}>
+              {words}
+            </Button>
+          ))}
+        </div>
+      )}
       <figcaption>
-        <Citation place={place} opener={withheld ? null : opener} describedBy={sourceId} />
+        <Citation
+          place={place}
+          opener={withheld ? null : opener}
+          newer={newer}
+          describedBy={sourceId}
+        />
       </figcaption>
     </figure>
   );

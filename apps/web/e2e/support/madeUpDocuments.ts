@@ -62,10 +62,10 @@ export type DocumentsPage = {
 
 const CLIENT: ReadonlySet<Kind> = new Set(["rfp", "amendment", "clarification", "annexure"]);
 export const isClients = (file: MadeUpDocument) => CLIENT.has(file.kind);
-const idOf = (name: string) => `${BID_ID}-doc-${name}`;
-const on = (day: number, time: string) => `2026-12-${day}T${time}:00+05:30`;
+export const idOf = (name: string) => `${BID_ID}-doc-${name}`;
+export const on = (day: number, time: string) => `2026-12-${day}T${time}:00+05:30`;
 
-function documentOf(file: MadeUpDocument, files: readonly MadeUpDocument[], seen: Seen) {
+export function documentOf(file: MadeUpDocument, files: readonly MadeUpDocument[], seen: Seen) {
   const newer = files.find((one) => one.replaces === file.name);
   const versionOf = (one: MadeUpDocument): number => {
     const before = files.find((other) => other.name === one.replaces);
@@ -221,7 +221,7 @@ const CORRIGENDUM_2: MadeUpDocument = {
   by: "Rahul Sen",
   on: on(23, "10:40"),
 };
-const THEIRS: MadeUpDocument[] = [
+export const THEIRS: MadeUpDocument[] = [
   TENDER,
   { name: "Annexure_A.pdf", kind: "annexure", pages: 56, by: "Asha Rao", on: on(14, "11:21") },
   {

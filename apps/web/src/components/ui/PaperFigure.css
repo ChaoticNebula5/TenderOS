@@ -47,6 +47,74 @@
   line-height: 1.5;
 }
 
+/* The paper a page is read against: more air, and its buttons start where its
+   words do. */
+.paper-figure--page {
+  gap: 14px;
+  padding: 22px var(--space-5) 10px;
+}
+
+.paper-figure--page .paper-figure__source {
+  padding-bottom: 16px;
+  color: var(--paper-ink);
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+
+.paper-figure--page .paper-figure__quote,
+.paper-figure__heading {
+  font-size: var(--text-quote);
+  line-height: 1.6;
+}
+
+.paper-figure__heading {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.paper-figure--page .citation {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+/* 44px to press, and drawn as close as lines of text are. */
+.paper-figure--page .citation__open.btn {
+  margin: -4px 0 -4px calc(-1 * var(--space-1));
+  font-size: var(--text-body);
+}
+
+/* The cited line, in the band a citation has everywhere. Its ink is the
+   paper's: the theme's would vanish on it in dark. */
+.paper-figure__cited {
+  padding: 1px 0;
+  border-radius: var(--radius-sm);
+  background: var(--cited);
+  color: var(--paper-ink);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.paper-figure__also {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+  color: var(--paper-2);
+}
+
+/* It can name a file and a heading of any length. */
+.paper-figure__place.btn {
+  margin-left: calc(-1 * var(--space-1));
+  color: var(--paper-ink);
+  line-height: 1.6;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-decoration-color: var(--paper-line);
+}
+
 /* With nothing to open and nothing to say, the foot is only its padding. */
 .paper-figure > figcaption:empty {
   height: var(--space-1);

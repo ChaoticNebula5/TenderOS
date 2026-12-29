@@ -375,15 +375,18 @@ jobs:
   # test that pattern does not match, so no test can be in both or in neither,
   # whatever the pattern says, and a new spec file runs in `rest` with nothing
   # to add here. Playwright matches the pattern against each test's project,
-  # file name and title. On 2026-12-25 `--list` gave 182 + 109 = 291 tests, the
+  # file name and title. On 2026-12-28 `--list` gave 237 + 191 = 428 tests, the
   # same ones as the whole suite, none twice.
   #
-  # The files were divided by time, not by number of tests: harness.spec.ts
-  # alone was 447 s of 1,255 s (the mean of four green runs, 2026-12-25). By
-  # those times `screens` is 621 s and `rest` 634 s. To balance them again,
-  # move a file into or out of SCREENS_SPECS. Each shard must keep a test that
-  # follows a real run, because e2e_proxy_log_check.py fails on a log with no
-  # event stream in it: here golden-path.spec.ts, and in `rest` six others.
+  # The files are divided by time, not by number of tests. On 2026-12-25 that
+  # was 621 s for `screens` and 634 s for `rest` (the mean of four green runs).
+  # harness.spec.ts grows with every page that is rebuilt: the Requirements
+  # page brought 50 states, so on 2026-12-28 harness-proofs.spec.ts moved from
+  # `screens` to `rest`. No run here has timed the two since. To balance them
+  # again, move a file into or out of SCREENS_SPECS. Each shard must keep a
+  # test that follows a real run, because e2e_proxy_log_check.py fails on a log
+  # with no event stream in it: here golden-path.spec.ts, and in `rest` eight
+  # others.
   #
   # The limit is by the rule at the top of this file. Over the 8 green runs
   # since the split (measured 2026-12-27) the slowest shard was `screens`, 23
@@ -402,7 +405,7 @@ jobs:
           - shard: rest
             pick: --grep-invert
     env:
-      SCREENS_SPECS: '\s(golden-path|harness|harness-proofs)\.spec\.ts\s'
+      SCREENS_SPECS: '\s(golden-path|harness)\.spec\.ts\s'
       COMPOSE_PROJECT_NAME: tenderos
       # Every docker compose command in this job uses all four files. A
       # partial file list starts the stack with the wrong settings and still

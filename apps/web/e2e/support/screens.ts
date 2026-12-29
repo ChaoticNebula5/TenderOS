@@ -1,7 +1,7 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import type { ScreenException } from "./findings.js";
-import { BID_PAGES, BID_PATH, showBid } from "./madeUpBid.js";
+import { BID_PAGES, BID_PATH, LOOK_DAY, showBid } from "./madeUpBid.js";
 import type { MadeUpBidPage } from "./madeUpBid.js";
 import {
   CANVAS_BIDS,
@@ -15,6 +15,13 @@ import type { MadeUpBid } from "./madeUpBids.js";
 import { DOCUMENTS_PAGES, isClients, showDocuments } from "./madeUpDocuments.js";
 import type { DocumentsPage } from "./madeUpDocuments.js";
 import { LONG_NAMES, showMembers, WITH_ANOTHER_ADMIN } from "./madeUpMembers.js";
+import {
+  colleagueChanges,
+  colleagueFinishes,
+  REQUIREMENTS_PAGES,
+  showRequirements,
+} from "./madeUpRequirements.js";
+import type { RequirementsPage } from "./madeUpRequirements.js";
 import {
   answerSends,
   chooseOnCard,
@@ -53,6 +60,9 @@ export type ScreenState = {
   // For a state that closes when Tab leaves it, an open menu for one. The first
   // Tab walk ends it, so reach() is run again before the second.
   closesOnTab?: true;
+  // Checked in the light theme only, at both widths, and why. For a state that is
+  // about size and takes long; screens.test.ts holds the list of them.
+  onlyLight?: string;
   // The selector of what lies over the page: an open panel, a finish bar.
   // Contrast is then also checked on the text under it, with it hidden.
   floating?: string;
@@ -60,6 +70,9 @@ export type ScreenState = {
   // state as Playwright's aria snapshot writes them. This list is what says
   // the order is right, so read it against the screen in review.
   stops: string[];
+  // The same on the phone's width, where a part stands somewhere else there.
+  // Left out: the order is the same.
+  phoneStops?: string[];
 };
 
 export type Screen = {
@@ -651,6 +664,202 @@ async function replaceWithWorkbook(page: Page, old: string, name: string): Promi
   await changeFile(page, old, "Replace it");
   await (await choosing).setFiles(smallWorkbook(name));
   await page.getByRole("group", { name: `Does ${name} hold our prices?` }).waitFor();
+}
+
+// The Requirements page. The list is one Tab stop, the row that is open; then
+// what can be done with it, and its page of the tender. On a phone that page
+// stands in the row, over its buttons, and a state that is not a pill stands
+// with the row's place.
+type RequirementsStops = {
+  title?: string[];
+  // How many each chip counts: all, need a look, mandatory, optional, set aside.
+  chips?: [number, number, number, number, number?];
+  again?: true;
+  // "too long": the snapshot leaves out a name of more than 900 characters.
+  // `did`: the state says what somebody did. The open row says it again with the
+  // day, so on a phone the state is not there.
+  row?: { words: string; at: string; state: string; pill?: boolean; did?: true } | "too long";
+  // Over the paper on every width.
+  first?: string[];
+  buttons?: string[];
+  paper?: string[];
+  // Empty: the review's bar is there, and this person has no button in it. Null
+  // or left out: no bar.
+  bar?: string[] | null;
+  onlyLight?: string;
+};
+
+const requirementsState = (
+  id: string,
+  reach: ScreenState["reach"],
+  {
+    title = [],
+    chips,
+    again,
+    row,
+    first = [],
+    buttons = [],
+    paper = [],
+    bar = null,
+    onlyLight,
+  }: RequirementsStops,
+): ScreenState => {
+  const [all = 0, look = 0, mandatory = 0, optional = 0, aside = 0] = chips ?? [];
+  const more = [
+    [again ? "Look again" : "Need a look", look],
+    ["Mandatory", mandatory],
+    ["Optional", optional],
+    ["Set aside", aside],
+  ] as const;
+  const shown =
+    chips === undefined
+      ? []
+      : [
+          `button "All ${all}" [pressed]`,
+          ...more
+            .filter(([, count]) => count > 0)
+            .map(([name, count]) => `button "${name} ${count}"`),
+        ];
+  const rowStop = (dot: string) => {
+    if (row === undefined) return [];
+    if (row === "too long") return ["button [expanded]"];
+    const { words, at, state, pill, did } = row;
+    if (did && dot !== "") return [`button "${words} ${at}" [expanded]`];
+    return [`button "${words} ${at}${pill ? "" : dot} ${state}" [expanded]`];
+  };
+  const state = underBid(id, reach, [
+    ...title,
+    ...shown,
+    ...rowStop(""),
+    ...first,
+    ...buttons,
+    ...paper,
+    ...(bar ?? []),
+  ]);
+  return {
+    ...state,
+    // It stays at the foot of the window, over the rows that pass under it.
+    ...(bar !== null && { floating: ".finish-bar" }),
+    ...(onlyLight !== undefined && { onlyLight }),
+    phoneStops: [
+      ...underBid(id, reach, []).stops,
+      ...title,
+      ...shown,
+      ...rowStop(" ·"),
+      ...first,
+      ...paper,
+      ...buttons,
+      ...(bar ?? []),
+    ],
+  };
+};
+
+const FIRST_ROW = {
+  words: "The bidder must be a company registered in India under the Companies Act.",
+  at: "p. 9 · ELIG-001",
+  state: "Mandatory",
+};
+const THREE_WORKS = {
+  words: "The bidder must have completed at least three similar works in the last seven years.",
+  at: "p. 17 · EXP-002",
+  state: "Does not match",
+  pill: true,
+};
+const HELD_PRICES = {
+  words: "The bidder must hold the quoted prices for 180 days from the date of submission.",
+  at: "Corrigendum 1, p. 3 · COM-002",
+  state: "May be optional",
+  pill: true,
+};
+const PROJECT_MANAGER = {
+  words: "The project manager must have at least 15 years in signalling and live at the site.",
+  at: "Annexure A, p. 38 · STAFF-001",
+  state: "Not checked",
+  pill: true,
+};
+const ROUTE_KM = {
+  words:
+    "At least 20 route km of the bidder's CBTC must have been in revenue service for two years.",
+  at: "Annexure A, p. 4 · EXP-003",
+  state: "Look again",
+  pill: true,
+};
+
+const openAt = (at: number) => [`button "Open p. ${at} in the document"`];
+const CORRECT = 'button "Correct it"';
+const CHANGE = 'button "Change it"';
+const IS_RIGHT = 'button "It is right as it is"';
+const CHECK_IT = 'button "Check it again"';
+const SET_ASIDE = 'button "Set it aside"';
+const CORRECT_STOPS = [CORRECT, IS_RIGHT, SET_ASIDE];
+const CALM_STOPS = [CHANGE, IS_RIGHT, SET_ASIDE];
+const FORM_FIELDS = [
+  'textbox "What you have to meet"',
+  'radio "Yes, it is mandatory" [checked]',
+  'combobox "What it is about"',
+];
+const FORM_STOPS = [...FORM_FIELDS, 'button "Save"', 'button "Leave it as it was"'];
+const TO_THE_BID = 'link "Go to the bid"';
+const BACK_HOME = 'link "Back to Home"';
+
+// As the page opens on the look's bid, and on one where nothing is left.
+const LOOKING: RequirementsStops = {
+  chips: [38, 2, 24, 14],
+  row: THREE_WORKS,
+  buttons: CORRECT_STOPS,
+  paper: openAt(17),
+  bar: BAR_STOPS,
+};
+const CALM: RequirementsStops = {
+  chips: [38, 0, 24, 14],
+  row: FIRST_ROW,
+  buttons: CALM_STOPS,
+  paper: openAt(9),
+};
+// The same list for a person who cannot change it now.
+const READ_ONLY: RequirementsStops = { ...CALM, buttons: [] };
+
+async function requirementsWith(
+  page: Page,
+  made: RequirementsPage,
+  options?: Parameters<typeof showRequirements>[2],
+): Promise<RequirementsPage> {
+  const now = await showRequirements(page, made, options);
+  await requirementsRead(page);
+  return now;
+}
+const requirementsRead = (page: Page) =>
+  page.waitForFunction(() => document.querySelector('[aria-busy="true"]') === null);
+
+async function openRequirement(page: Page, code: string): Promise<void> {
+  const row = page.getByRole("button", { name: code });
+  await row.click();
+  await page.locator(`[aria-expanded="true"]`, { hasText: code }).waitFor();
+  await requirementsRead(page);
+}
+
+const pressIn = (page: Page, name: string) =>
+  page.getByRole("button", { name, exact: true }).click();
+
+// What has just appeared under a person's hand takes no press for half a second
+// (src/hooks/useHeldStill.ts): pressed again until it has been taken.
+async function pressUntil(page: Page, name: string, taken: Locator): Promise<void> {
+  const button = page.getByRole("button", { name, exact: true });
+  for (let tries = 0; tries < 20 && !(await taken.isVisible()); tries++) {
+    if (await button.isVisible()) await button.click();
+    await taken.waitFor({ timeout: 300 }).catch(() => {});
+  }
+  await taken.waitFor();
+}
+
+// The form of the row the page opened by itself.
+const correctIt = (page: Page) =>
+  pressUntil(page, "Correct it", page.getByLabel("What you have to meet"));
+
+// A person writes a note for sending the review back.
+async function askToSendBack(page: Page, note: string): Promise<void> {
+  await pressIn(page, "Send back");
+  await page.getByLabel("What to look at again").fill(note);
 }
 
 // Creating a bid, answered here and never by the api.
@@ -2412,6 +2621,561 @@ export const SCREENS: Screen[] = [
     ],
     exceptions: [],
   },
+  // What the tender asks of the bidder, and the review that confirms it. As the
+  // Bid page, it opens on a bid that is not here; what it does against the real
+  // api is in the specs that take a bid through its reviews.
+  {
+    id: "requirements",
+    name: "Requirements",
+    path: `${BID_PATH}/requirements`,
+    heading: "This bid is not here",
+    skipLink: SKIP_LINK,
+    signedInAs: "one organisation",
+    states: [
+      requirementsState(
+        "needs-a-look",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.needsALook)),
+        LOOKING,
+      ),
+      requirementsState(
+        "correcting",
+        async (page) => {
+          await requirementsWith(page, REQUIREMENTS_PAGES.needsALook);
+          await correctIt(page);
+        },
+        { ...LOOKING, buttons: FORM_STOPS },
+      ),
+      requirementsState(
+        "may-be-optional",
+        async (page) => {
+          await requirementsWith(page, REQUIREMENTS_PAGES.needsALook);
+          await openRequirement(page, "COM-002");
+        },
+        {
+          ...LOOKING,
+          row: HELD_PRICES,
+          buttons: ['button "Make it optional"', 'button "It is mandatory"', CHANGE],
+          paper: openAt(3),
+        },
+      ),
+      requirementsState(
+        "nothing-left",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.nothingLeft)),
+        { ...CALM, bar: BAR_STOPS },
+      ),
+      // Somebody has looked at every one, so only the review needs a yes.
+      requirementsState(
+        "all-looked-at",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.allLookedAt)),
+        {
+          ...CALM,
+          row: {
+            ...FIRST_ROW,
+            at: `${FIRST_ROW.at} · Mandatory`,
+            state: "Confirmed by you",
+            did: true,
+          },
+          buttons: [CHANGE, SET_ASIDE],
+          bar: BAR_STOPS,
+        },
+      ),
+      // Both settled in this visit: they stay where they were.
+      requirementsState(
+        "settled",
+        async (page) => {
+          await requirementsWith(page, REQUIREMENTS_PAGES.needsALook);
+          const settled = page.getByRole("heading", { name: "You settled these" });
+          await pressUntil(
+            page,
+            "It is right as it is",
+            page.getByRole("button", { name: "It is mandatory" }),
+          );
+          await pressUntil(page, "It is mandatory", settled);
+        },
+        {
+          ...LOOKING,
+          chips: [38, 0, 24, 14],
+          row: {
+            ...HELD_PRICES,
+            at: `${HELD_PRICES.at} · Mandatory`,
+            state: "Confirmed by you",
+            did: true,
+          },
+          buttons: [CHANGE, SET_ASIDE],
+          paper: openAt(3),
+        },
+      ),
+      requirementsState(
+        "finish-asked",
+        async (page) => {
+          await requirementsWith(page, REQUIREMENTS_PAGES.nothingLeft);
+          await pressIn(page, "Finish review");
+          await page.getByText("Finish the requirements review?").waitFor();
+        },
+        { ...CALM, bar: ['button "Not yet"', 'button "Finish and move on"'] },
+      ),
+      requirementsState(
+        "finish-asked-with-two-left",
+        async (page) => {
+          await requirementsWith(page, REQUIREMENTS_PAGES.needsALook);
+          await pressIn(page, "Finish review");
+          await page.getByText("They are taken as they stand.").waitFor();
+        },
+        { ...LOOKING, bar: ['button "Not yet"', 'button "Finish and move on"'] },
+      ),
+      requirementsState(
+        "send-back-asked",
+        async (page) => {
+          await requirementsWith(page, REQUIREMENTS_PAGES.needsALook);
+          await askToSendBack(
+            page,
+            "The general conditions, p. 25 to 127, have rules on subcontracting and labour welfare. None of them are here.",
+          );
+        },
+        { ...LOOKING, bar: SEND_BACK_STOPS },
+      ),
+      requirementsState(
+        "stop-asked",
+        async (page) => {
+          await requirementsWith(page, REQUIREMENTS_PAGES.needsALook);
+          await pressIn(page, "Stop the bid");
+          await page.getByText("Stop this bid?").waitFor();
+        },
+        { ...LOOKING, bar: ['button "Keep working"', 'button "Stop the bid"'] },
+      ),
+      requirementsState(
+        "no-send-backs-left",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.noSendBacksLeft)),
+        { ...LOOKING, bar: [BAR_STOPS[0], BAR_STOPS[2]] },
+      ),
+      requirementsState(
+        "finished",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.finished)),
+        { ...CALM, title: [BACK_HOME] },
+      ),
+      requirementsState(
+        "finished-with-two-left",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.finishedWithTwoLeft)),
+        { ...LOOKING, title: [BACK_HOME], bar: null },
+      ),
+      requirementsState(
+        "sent-back",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.sentBack)),
+        READ_ONLY,
+      ),
+      requirementsState(
+        "opened-again",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.openedAgain)),
+        {
+          ...LOOKING,
+          chips: [38, 1, 24, 14],
+          row: HELD_PRICES,
+          buttons: ['button "Make it optional"', 'button "It is mandatory"', CHANGE],
+          paper: openAt(3),
+        },
+      ),
+      requirementsState(
+        "stopped-with-two-left",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.stoppedWithTwoLeft)),
+        { ...LOOKING, title: ['link "Start again from the bid\'s page"'], bar: null },
+      ),
+      // A colleague finished it while this person was writing a note to send
+      // it back.
+      requirementsState(
+        "finished-by-a-colleague",
+        async (page) => {
+          await requirementsWith(page, REQUIREMENTS_PAGES.nothingLeft, {
+            first: colleagueFinishes,
+          });
+          await askToSendBack(page, "The general conditions are missing from the list.");
+          await pressUntil(page, "Send back", page.getByText("Your note was not sent:"));
+        },
+        { ...CALM, title: [BACK_HOME] },
+      ),
+      requirementsState(
+        "file-replaced",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.fileReplaced)),
+        {
+          chips: [38, 23, 24, 14],
+          again: true,
+          row: ROUTE_KM,
+          buttons: ['button "It still holds"', CHANGE, SET_ASIDE],
+          paper: ['button "Open p. 4 of the old version"', 'button "Open the new version"'],
+        },
+      ),
+      requirementsState(
+        "file-replaced-run-over",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.fileReplacedRunOver)),
+        {
+          title: ['link "Start a new run on the bid\'s page"'],
+          chips: [38, 23, 24, 14],
+          again: true,
+          row: ROUTE_KM,
+          buttons: ['button "It still holds"', CHANGE, SET_ASIDE],
+          paper: ['button "Open p. 4 of the old version"', 'button "Open the new version"'],
+        },
+      ),
+      requirementsState(
+        "file-not-read-any-more",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.notASource)),
+        {
+          chips: [38, 1, 24, 14],
+          again: true,
+          row: { ...PROJECT_MANAGER, state: "Look again" },
+          buttons: ['button "It still holds"', CHANGE, SET_ASIDE],
+          paper: openAt(38),
+        },
+      ),
+      requirementsState(
+        "text-gone",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.textGone)),
+        {
+          chips: [38, 1, 24, 14],
+          again: true,
+          row: { ...PROJECT_MANAGER, state: "Look again" },
+          buttons: ['button "It still holds"', CHANGE, SET_ASIDE],
+          paper: openAt(38),
+        },
+      ),
+      requirementsState(
+        "one-set-aside",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.oneSetAside)),
+        { ...LOOKING, chips: [37, 2, 24, 13, 1] },
+      ),
+      requirementsState(
+        "set-aside-just-now",
+        async (page) => {
+          await requirementsWith(page, REQUIREMENTS_PAGES.needsALook);
+          await pressUntil(
+            page,
+            "Set it aside",
+            page.getByRole("button", { name: "Bring it back" }),
+          );
+        },
+        {
+          ...LOOKING,
+          chips: [37, 1, 23, 14, 1],
+          row: { ...THREE_WORKS, state: "Set aside", pill: false },
+          buttons: ['button "Bring it back"'],
+        },
+      ),
+      requirementsState(
+        "all-set-aside",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.allSetAside)),
+        {
+          chips: [0, 0, 0, 0, 3],
+          row: { ...FIRST_ROW, state: "Set aside" },
+          buttons: ['button "Bring it back"'],
+          paper: openAt(9),
+          bar: BAR_STOPS,
+        },
+      ),
+      requirementsState(
+        "not-checked",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.notChecked)),
+        {
+          chips: [38, 1, 24, 14],
+          row: PROJECT_MANAGER,
+          buttons: [IS_RIGHT, CHECK_IT, CHANGE, SET_ASIDE],
+          paper: openAt(38),
+          bar: BAR_STOPS,
+        },
+      ),
+      requirementsState(
+        "checking",
+        async (page) => {
+          await requirementsWith(page, REQUIREMENTS_PAGES.checking);
+          await page.getByText("TenderOS is checking it against its page.").waitFor();
+        },
+        {
+          chips: [38, 1, 24, 14],
+          row: { ...PROJECT_MANAGER, state: "Checking" },
+          paper: openAt(38),
+          bar: BAR_STOPS,
+        },
+      ),
+      requirementsState(
+        "check-waiting",
+        async (page) => {
+          await requirementsWith(page, REQUIREMENTS_PAGES.checkWaiting);
+          await page.getByText("This check is waiting its turn.").waitFor();
+        },
+        {
+          chips: [38, 1, 24, 14],
+          row: { ...PROJECT_MANAGER, state: "Checking" },
+          paper: openAt(38),
+          bar: BAR_STOPS,
+        },
+      ),
+      requirementsState(
+        "check-failed",
+        async (page) => {
+          await requirementsWith(page, REQUIREMENTS_PAGES.notChecked, { checks: "failed" });
+          await pressUntil(
+            page,
+            "Check it again",
+            page.getByText("The check took too long").first(),
+          );
+        },
+        {
+          chips: [38, 1, 24, 14],
+          row: PROJECT_MANAGER,
+          buttons: [IS_RIGHT, CHECK_IT, CHANGE, SET_ASIDE],
+          paper: openAt(38),
+          bar: BAR_STOPS,
+        },
+      ),
+      // The review was finished on 19 Dec, and one is being changed now.
+      requirementsState(
+        "later-step",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.laterStep)),
+        { ...CALM, title: ['link "Go to compliance"'] },
+      ),
+      requirementsState(
+        "answer-asked-again",
+        async (page) => {
+          await requirementsWith(page, REQUIREMENTS_PAGES.laterStep);
+          await openRequirement(page, "ELIG-002");
+          await pressIn(page, "Change it");
+          await page
+            .getByLabel("What you have to meet")
+            .fill(
+              "The bidder must have an average annual turnover of at least ₹48 crore over the last three financial years, certified by a chartered accountant.",
+            );
+          await page.getByText("Its compliance answer is asked again.").waitFor();
+        },
+        {
+          ...CALM,
+          title: ['link "Go to compliance"'],
+          row: {
+            words:
+              "The bidder must have an average annual turnover of at least ₹48 crore over the last three financial years.",
+            at: "p. 11 · ELIG-002",
+            state: "Mandatory",
+          },
+          buttons: FORM_STOPS,
+          paper: openAt(11),
+        },
+      ),
+      requirementsState(
+        "save-refused",
+        async (page) => {
+          await requirementsWith(page, REQUIREMENTS_PAGES.needsALook, { saves: "fails" });
+          await correctIt(page);
+          await page
+            .getByLabel("What you have to meet")
+            .fill(
+              "The bidder must have completed at least two similar works in the last seven years.",
+            );
+          await pressIn(page, "Save");
+          await page.getByText("TenderOS could not save it.").waitFor();
+        },
+        { ...LOOKING, buttons: FORM_STOPS },
+      ),
+      // Vikram Menon saved other words a minute before this press.
+      requirementsState(
+        "changed-by-a-colleague",
+        async (page) => {
+          const made = await requirementsWith(page, REQUIREMENTS_PAGES.needsALook);
+          await correctIt(page);
+          await page
+            .getByLabel("What you have to meet")
+            .fill(
+              "The bidder must have completed at least two similar works in the last seven years.",
+            );
+          colleagueChanges(
+            made,
+            "EXP-002",
+            "The bidder must have completed two similar works in the seven years ending 30 November 2026.",
+          );
+          // Later than the page's own reading of it can stand for.
+          await page.clock.setFixedTime(new Date(LOOK_DAY.getTime() + 60_000));
+          await pressIn(page, "Save");
+          await page.getByText("changed this while you were writing.").waitFor();
+        },
+        {
+          ...LOOKING,
+          chips: [38, 1, 24, 14],
+          row: {
+            words:
+              "The bidder must have completed two similar works in the seven years ending 30 November 2026.",
+            at: "p. 17 · EXP-002 · Mandatory",
+            state: "Changed by Vikram Menon",
+            did: true,
+          },
+          buttons: [...FORM_FIELDS, 'button "Keep mine and save"', 'button "Use theirs"'],
+        },
+      ),
+      requirementsState(
+        "no-compliance-answer",
+        async (page) => {
+          await requirementsWith(page, REQUIREMENTS_PAGES.noAnswer);
+          await openRequirement(page, "SUB-002");
+        },
+        {
+          ...CALM,
+          title: ['link "Go to compliance"'],
+          row: {
+            words: "The bid must be submitted by 15 January 2027, 15:00.",
+            at: "Corrigendum 1, p. 1 · SUB-002 · Mandatory",
+            state: "No compliance answer",
+            pill: true,
+          },
+          buttons: ['button "Check its compliance"', CHANGE, SET_ASIDE],
+          paper: openAt(1),
+        },
+      ),
+      requirementsState(
+        "reading",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.reading)),
+        {},
+      ),
+      requirementsState(
+        "reading-with-an-older-list",
+        async (page) =>
+          void (await requirementsWith(page, REQUIREMENTS_PAGES.readingOverAnOlderList)),
+        READ_ONLY,
+      ),
+      requirementsState(
+        "before-the-run",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.beforeRun)),
+        { title: ['link "Go to the bid and start"'] },
+      ),
+      requirementsState(
+        "run-failed",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.runFailed)),
+        { title: [TO_THE_BID] },
+      ),
+      requirementsState(
+        "run-failed-with-an-older-list",
+        async (page) =>
+          void (await requirementsWith(page, REQUIREMENTS_PAGES.runFailedOverAnOlderList)),
+        { ...LOOKING, title: [TO_THE_BID], bar: null },
+      ),
+      requirementsState(
+        "run-ended-after-the-review",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.runEndedAfterwards)),
+        { ...CALM, title: [TO_THE_BID] },
+      ),
+      // A role that only reads.
+      requirementsState(
+        "limited",
+        async (page) =>
+          void (await requirementsWith(page, REQUIREMENTS_PAGES.limited, {
+            role: "commercial_reviewer",
+          })),
+        { ...LOOKING, buttons: [], bar: [] },
+      ),
+      requirementsState(
+        "text-withheld",
+        async (page) =>
+          void (await requirementsWith(page, REQUIREMENTS_PAGES.withheld, {
+            role: "talent_reviewer",
+          })),
+        {
+          chips: [38, 1, 24, 14],
+          row: {
+            words: "Prices must be quoted in Indian Rupees with GST shown separately.",
+            at: "Price_schedule.xlsx, sheet Summary · COM-001",
+            state: "Does not match",
+            pill: true,
+          },
+          bar: [],
+        },
+      ),
+      requirementsState(
+        "three-places",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.twoPlaces)),
+        {
+          chips: [38, 1, 24, 14],
+          row: {
+            ...FIRST_ROW,
+            at: "p. 9 and two more · ELIG-001",
+            state: "Does not match",
+            pill: true,
+          },
+          buttons: [CORRECT, IS_RIGHT, CHECK_IT, SET_ASIDE],
+          paper: ['button "p. 41"', 'button "Corrigendum 1, p. 2"', ...openAt(9)],
+          bar: BAR_STOPS,
+        },
+      ),
+      requirementsState(
+        "no-line-found",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.noLine)),
+        {
+          ...LOOKING,
+          chips: [38, 1, 24, 14],
+          row: {
+            words: "The system must be available at least 99.98% of the time in each quarter.",
+            at: "Annexure A, p. 9 · TECH-002",
+            state: "Does not match",
+            pill: true,
+          },
+          paper: openAt(9),
+        },
+      ),
+      requirementsState(
+        "word-file",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.wordFile)),
+        {
+          chips: [38, 1, 24, 14],
+          row: {
+            words:
+              "Every form in Annexure B must be signed and stamped by the authorised signatory.",
+            at: "Annexure B, Form 2 › Declaration · SUB-001",
+            state: "Not checked",
+            pill: true,
+          },
+          buttons: [IS_RIGHT, CHECK_IT, CHANGE, SET_ASIDE],
+          paper: ['button "Download the document"'],
+          bar: BAR_STOPS,
+        },
+      ),
+      requirementsState(
+        "nothing-found",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.nothingFound)),
+        { bar: BAR_STOPS },
+      ),
+      // The sign-off sent the bid back here, and then it was finished again.
+      requirementsState(
+        "back-from-the-sign-off",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.backFromSignOff)),
+        { ...LOOKING, chips: [38, 1, 24, 14] },
+      ),
+      requirementsState(
+        "finished-again-after-the-sign-off",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.redo)),
+        { ...CALM, title: [BACK_HOME] },
+      ),
+      requirementsState(
+        "signed-off",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.signedOff)),
+        READ_ONLY,
+      ),
+      requirementsState(
+        "closed",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.closed)),
+        READ_ONLY,
+      ),
+      // 300 of them, one with 900 characters and one in Hindi.
+      requirementsState(
+        "three-hundred",
+        async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.many)),
+        {
+          onlyLight: "It is about size and long words, and takes six times as long as another.",
+          chips: [300, 2, 199, 101],
+          row: "too long",
+          buttons: [IS_RIGHT, CHECK_IT, CHANGE, SET_ASIDE],
+          paper: [
+            'button "Annexure B, Part C: Obligations of the Contractor during the Defects Liability Period › Records to be kept at the site"',
+            ...openAt(35),
+          ],
+          bar: BAR_STOPS,
+        },
+      ),
+    ],
+    exceptions: [],
+  },
   {
     id: "talent",
     name: "Talent",
@@ -2614,6 +3378,8 @@ export const SCREENS: Screen[] = [
     'button "Open" [pressed]',
     'button "Closed"',
     'button "All"',
+    'button "All 38" [pressed]',
+    'button "Need a look 2"',
     'button "System" [pressed]',
     'button "Light"',
     'button "Dark"',
@@ -2653,6 +3419,9 @@ export const SCREENS: Screen[] = [
     "Paper",
     [
       'button "Open p. 67 in the document"',
+      'button "Corrigendum 1, p. 2"',
+      'button "Open p. 67 of the old version"',
+      'button "Open the new version"',
       'button "Download the document"',
       'button "Download the document"',
       'button "Open p. 1 in the document"',

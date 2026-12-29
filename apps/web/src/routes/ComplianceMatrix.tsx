@@ -57,8 +57,7 @@ const COMPLIANCE_STATUSES = [
   "not_reviewed",
 ] as const;
 
-// Screen 9 (Part J). Same gate-lookup shape as RequirementRegister
-// (screen 8): most recent workflow run -> its compliance_review gate.
+// Screen 9 (Part J): most recent workflow run -> its compliance_review gate.
 // Per-entry approve/override goes through this module's own dedicated
 // routes; a gate decision carries no per-item changes (GateDecisionPanel's
 // note).

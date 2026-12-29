@@ -66,13 +66,16 @@ export function AppShell() {
   );
 }
 
-// How wide the page is. "home" and "page" are the canvas's frame; "bid" keeps
-// today's wide column until the bid's own screens are rebuilt.
-type PageWidth = "home" | "page" | "bid";
+// How wide the page is. "home" and "page" are the canvas's frame; "window" is
+// for a page that ends in a finish bar, whose line runs across the window: the
+// page puts the frame around what is above it. "bid" keeps today's wide column
+// until the bid's own screens are rebuilt.
+type PageWidth = "home" | "page" | "window" | "bid";
 
 const WIDTH_CLASS: Readonly<Record<PageWidth, string>> = {
   home: "frame frame--home",
   page: "frame",
+  window: "frame-window",
   bid: "page page--bid",
 };
 

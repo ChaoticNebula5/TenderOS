@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decider, ME } from "../../gates/testGates";
+import { cssRule } from "./cssRule";
 import { ReviewBar } from "./ReviewBar";
 import { expectBusy } from "./testBusy";
 
@@ -45,6 +46,9 @@ const STEPS = {
 } as const;
 
 beforeEach(() => {
+  // For half a second after a question opens or closes a press in the bar does
+  // nothing.
+  vi.useFakeTimers({ toFake: ["performance"] });
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -57,12 +61,18 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 const button = (name: string) => screen.getByRole("button", { name });
 const buttons = () => screen.queryAllByRole("button").map((one) => one.textContent);
-const press = (name: string) => userEvent.click(button(name));
+const pressAtOnce = (name: string) => userEvent.click(button(name));
+// As a person does who has read what is there.
+const press = (name: string) => {
+  vi.advanceTimersByTime(600);
+  return pressAtOnce(name);
+};
 const region = () => screen.getByRole("region", { name: "Finish the review" });
 const question = (name: string) => screen.queryByRole("group", { name });
 const note = () => screen.getByRole("textbox", { name: "What to look at again" });
@@ -158,6 +168,7 @@ describe("finishing and stopping", () => {
     await userEvent.keyboard("{Escape}");
     expect(question(asks)).toBeNull();
     expect(button(opener)).toHaveFocus();
+    vi.advanceTimersByTime(600);
     await userEvent.keyboard("{Enter}");
     await press(safe);
     expect(button(opener)).toHaveFocus();
@@ -174,6 +185,48 @@ describe("finishing and stopping", () => {
     await press("Finish review");
     expect(question("Finish the final check?")).not.toBeNull();
     expect(buttons()).toEqual(["Not yet", "Send on"]);
+  });
+});
+
+// The second press of a double click lands on whatever stands there by then.
+describe("a press in the half second after a question opens or closes", () => {
+  it.each([
+    ["Finish review", "Not yet", "Finish and move on"],
+    ["Stop the bid", "Keep working", "Stop the bid"],
+  ])("%s: neither answer is taken, and focus stays on the safe one", async (opener, safe, yes) => {
+    render(bar());
+    await press(opener);
+    await pressAtOnce(yes);
+    expect(onDecide).not.toHaveBeenCalled();
+    expect(button(safe)).toHaveFocus();
+    await pressAtOnce(safe);
+    await userEvent.keyboard("{Enter}");
+    expect(buttons()).toEqual([safe, yes]);
+
+    vi.advanceTimersByTime(500);
+    await pressAtOnce(yes);
+    expect(onDecide).toHaveBeenCalledOnce();
+  });
+
+  it("Send back: it is not called empty, and focus stays in the note", async () => {
+    render(bar());
+    await press("Send back");
+    await pressAtOnce("Send back");
+    expect(note()).toHaveFocus();
+    expect(note()).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("holds the buttons that come back when it closes", async () => {
+    render(bar());
+    await press("Finish review");
+    await press("Not yet");
+    await pressAtOnce("Stop the bid");
+    expect(buttons()).toEqual(["Stop the bid", "Send back", "Finish review"]);
+    expect(button("Finish review")).toHaveFocus();
+
+    vi.advanceTimersByTime(500);
+    await pressAtOnce("Stop the bid");
+    expect(question("Stop this bid?")).not.toBeNull();
   });
 });
 
@@ -272,6 +325,47 @@ describe("while it is saved, and after", () => {
     await press("Not yet");
     await press("Stop the bid");
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  // Their role changed as they decided, and the buttons they pressed are gone.
+  it("still tells a person who may no longer decide why, and what they wrote", () => {
+    const refused = {
+      canDecide: false,
+      deciders: [VIKRAM],
+      sent: { decision: "request_changes" },
+      error: "Your role cannot decide this review.",
+      draft: "Look at page 40.",
+    } as const;
+    const { rerender } = render(bar(refused));
+    expect(buttons()).toEqual([]);
+    expect(screen.getByRole("alert")).toHaveTextContent("Your role cannot decide this review.");
+    expect(region()).toHaveTextContent("Your note was not sent: Look at page 40.");
+    rerender(bar({ ...refused, saving: true }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    cleanup();
+    render(bar({ canDecide: false }));
+    expect(region()).not.toHaveTextContent("not sent");
+  });
+
+  it("tells the page as a question opens, and not as it closes", async () => {
+    const onAsk = vi.fn();
+    render(bar({ onAsk }));
+    await press("Stop the bid");
+    await press("Keep working");
+    await press("Finish review");
+    expect(onAsk.mock.calls).toEqual([["reject"], ["approve"]]);
+  });
+
+  it("the question is a line of its own at the section step", async () => {
+    render(bar({ width: "page" }));
+    expect(region()).toHaveClass("finish-bar--page");
+    await press("Finish review");
+    expect(region().querySelector(".review-bar__question")).toHaveTextContent(
+      /^Finish the compliance review\?$/,
+    );
+    expect(cssRule("ReviewBar.css", ".review-bar .review-bar__question")).toContain(
+      "font-size: var(--text-section)",
+    );
   });
 
   it("can check again when nobody knows", async () => {

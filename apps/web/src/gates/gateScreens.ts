@@ -4,60 +4,60 @@ import type { GateType } from "../api/client";
 // gate can pause a run without a screen:
 //
 // - `Record<GateType, ...>`: a gate type in client.ts's GateResponse union
-//   with no entry here fails `tsc -b`;
+//   with no entry here fails `tsc -b`, and so does an entry that does not say
+//   what its screen shows;
 // - tests/unit/test_every_gate_has_a_screen.py reads the keys between the
 //   two marker lines below and fails CI when they differ from the backend's
 //   GATE_TYPES, or from the gate types the graph's nodes open;
 // - gateScreens.test.tsx renders each entry's route with a pending gate of
-//   that type and fails when its heading and panel are missing, or, for the
-//   spend cap, when the Bid page does not offer its decision.
+//   that type and fails when what it shows is missing.
 //
-// `path` is relative to /tenders/:tenderId. "" is the Bid page itself: the
-// spend cap is decided there, beside what the run has spent, and has no
-// heading or panel of its own.
-// `heading` is the <h2> a review's own screen renders right before the
-// panel's <section>, the shape the end-to-end run's gatePanel() finds.
+// `path` is relative to /tenders/:tenderId. "" is the Bid page itself.
 // `label` names the gate in a sentence ("Waiting for review at Compliance
 // review", plan item 74).
-export interface GateScreen {
-  path: string;
-  // Absent for a review decided on the Bid page.
-  heading?: string;
-  label: string;
-}
+//
+// `shows` is how the screen asks for the decision:
+// - "bar": a rebuilt screen, with the review's bar under it (GateReviewBar.tsx);
+// - "panel": an old one. `heading` is the <h2> it renders right before the
+//   panel's <section>, the shape the end-to-end run's gatePanel() finds;
+// - "bid": on the Bid page, beside what the run has spent.
+export type GateScreen = { path: string; label: string } & (
+  { shows: "panel"; heading: string } | { shows: "bar" | "bid" }
+);
 
 export const GATE_SCREENS: Readonly<Record<GateType, GateScreen>> = {
   // gate-screens:begin (one key per line; read by test_every_gate_has_a_screen.py)
-  requirement_review: {
-    path: "requirements",
-    heading: "Requirement review gate",
-    label: "Requirement review",
-  },
-  cost_budget: { path: "", label: "Cost budget" },
+  requirement_review: { path: "requirements", label: "Requirement review", shows: "bar" },
+  cost_budget: { path: "", label: "Cost budget", shows: "bid" },
   compliance_review: {
     path: "compliance",
-    heading: "Compliance review gate",
     label: "Compliance review",
+    shows: "panel",
+    heading: "Compliance review gate",
   },
   resource_selection: {
     path: "team",
-    heading: "Resource selection gate",
     label: "Resource selection",
+    shows: "panel",
+    heading: "Resource selection gate",
   },
   commercial_approval: {
     path: "commercial",
-    heading: "Commercial approval gate",
     label: "Commercial approval",
+    shows: "panel",
+    heading: "Commercial approval gate",
   },
   finding_resolution: {
     path: "redteam",
-    heading: "Finding resolution gate",
     label: "Finding resolution",
+    shows: "panel",
+    heading: "Finding resolution gate",
   },
   final_readiness: {
     path: "readiness",
-    heading: "Final readiness gate",
     label: "Final readiness",
+    shows: "panel",
+    heading: "Final readiness gate",
   },
   // gate-screens:end
 };

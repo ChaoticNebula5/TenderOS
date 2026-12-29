@@ -1,13 +1,45 @@
 import { renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { useStillOrder } from "./useStillOrder";
+import { inOrder, keepOrder, useStillOrder } from "./useStillOrder";
 
 interface One {
   id: string;
   rank: number;
 }
 const one = (id: string, rank = 2): One => ({ id, rank });
+
+describe("an order that keeps still", () => {
+  const keep = (before: string[] | null, now: One[]) =>
+    keepOrder(
+      before,
+      now,
+      ({ id }) => id,
+      ({ rank }) => rank,
+    );
+
+  it("is by rank the first time, the api's order inside each", () => {
+    expect(keep(null, [one("a"), one("b", 0), one("c", 1), one("d", 0)])).toEqual([
+      "b",
+      "d",
+      "c",
+      "a",
+    ]);
+  });
+
+  it("then moves nothing, whatever its rank becomes", () => {
+    expect(keep(["b", "a"], [one("a", 0), one("b", 2)])).toEqual(["b", "a"]);
+  });
+
+  it("drops what has gone and puts what is new at the end", () => {
+    expect(keep(["b", "a"], [one("new", 0), one("a")])).toEqual(["a", "new"]);
+  });
+
+  it("gives the things themselves, in that order", () => {
+    const things = [one("a"), one("b")];
+    expect(inOrder(["b", "gone", "a"], things, ({ id }) => id)).toEqual([things[1], things[0]]);
+  });
+});
 
 function still(now: One[], ready = true) {
   const hook = renderHook(

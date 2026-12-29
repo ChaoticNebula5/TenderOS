@@ -25,6 +25,10 @@ async function openKit(page: Page, id: string, size: { width: number; height: nu
 
 const box = async (page: Page, selector: string) => (await page.locator(selector).boundingBox())!;
 
+// The half second for which the bar takes no press after a question in it opens
+// or closes (src/hooks/useHeldStill.ts).
+const waitUntilTaken = (page: Page) => page.waitForTimeout(550);
+
 test.describe("the columns of a review page", () => {
   for (const [width, columns] of [
     [1440, 3],
@@ -162,6 +166,77 @@ test.describe("the finish bar never hides what has focus", () => {
     expect((await hidden(page))!.by).toBeLessThanOrEqual(0);
   });
 
+  // The bar's own controls are always in sight, so nothing has to move.
+  test("and what is in the bar never moves the page", async ({ page }) => {
+    await openKit(page, "kit-review", { width: 1440, height: 600 });
+    await page.evaluate(() => scrollTo({ top: 60, behavior: "instant" }));
+    await settle(page);
+    const places: Record<string, number> = {};
+    const place = async (after: string) => {
+      await settle(page);
+      places[after] = await page.evaluate(() => scrollY);
+    };
+    await place("the start");
+    for (const [open, close] of [
+      ["Finish review", "Not yet"],
+      ["Send back", "Keep working"],
+      ["Stop the bid", "Keep working"],
+    ]) {
+      await page.locator(".finish-bar").getByRole("button", { name: open }).press("Enter");
+      await place(open);
+      if (open === "Send back") {
+        await page.keyboard.type("Look at p. 25.\nAnd at p. 40.");
+        await place("a note typed");
+      }
+      await page.keyboard.press("Tab");
+      await place(`Tab in "${open}"`);
+      await waitUntilTaken(page);
+      await page.getByRole("button", { name: close }).press("Enter");
+      await place(`${close}, from "${open}"`);
+      await waitUntilTaken(page);
+    }
+    // There is more page to move to.
+    expect(
+      await page.evaluate(() => document.documentElement.scrollHeight - innerHeight),
+    ).toBeGreaterThan(100);
+    expect([...new Set(Object.values(places))], JSON.stringify(places)).toEqual([60]);
+  });
+
+  // On a phone the bar is the page's end, and a box measured short for a moment
+  // would leave the page scrolled up by as much.
+  test("and a note grows with its words, and never moves the page", async ({ page }) => {
+    for (const viewport of [
+      { width: 380, height: 844 },
+      { width: 1440, height: 900 },
+    ]) {
+      await openKit(page, "kit-review", viewport);
+      await page.locator(".finish-bar").getByRole("button", { name: "Send back" }).press("Enter");
+      const note = page.getByLabel("What to look at again");
+      await expect(note).toBeFocused();
+      const heights = () =>
+        note.evaluate((el) => ({ shown: el.clientHeight, words: el.scrollHeight }));
+      const empty = await heights();
+      await page.keyboard.type("Look at p. 25.\nAnd at p. 40.\nThen at p. 41.\nAnd at the forms.");
+      const typed = await heights();
+      expect(typed.shown).toBeGreaterThan(empty.shown);
+      expect(typed.words).toBe(typed.shown);
+
+      await page.evaluate(() => scrollTo({ top: 1e6, behavior: "instant" }));
+      await settle(page);
+      const before = await page.evaluate(() => scrollY);
+      expect(before).toBeGreaterThan(100);
+      await page.keyboard.type(" All of them.");
+      await settle(page);
+      expect(await page.evaluate(() => scrollY)).toBe(before);
+
+      // A very long one scrolls in its box, and the page stays in sight.
+      await note.fill("One more line.\n".repeat(60));
+      const long = await heights();
+      expect(long.words).toBeGreaterThan(long.shown);
+      expect(long.shown).toBeLessThanOrEqual(viewport.height * 0.3);
+    }
+  });
+
   test("and a press never moves the page under the pointer", async ({ page }) => {
     await openKit(page, "kit-review", { width: 1440, height: 600 });
     // The keyboard was used last.
@@ -205,6 +280,41 @@ test.describe("the question in the finish bar", () => {
     await page.keyboard.press("Enter");
   };
 
+  // The question opens under the pointer, so the second press of a double click
+  // is over an answer. It is not one: nothing is sent, and focus stays put.
+  for (const width of [1440, 800, 380]) {
+    test(`a double click does not answer it, at ${width} px`, async ({ page }) => {
+      for (const [opener, question] of [
+        ["Finish review", "Finish the compliance review?"],
+        ["Send back", "Send back for another check?"],
+        ["Stop the bid", "Stop this bid?"],
+      ]) {
+        await openKit(page, "kit-finish", { width, height: 900 });
+        const at = (await button(page, opener).boundingBox())!;
+        const [x, y] = [at.x + at.width / 2, at.y + at.height / 2];
+        await page.mouse.dblclick(x, y);
+        await settle(page);
+        await expect(page.getByRole("group", { name: question })).toBeVisible();
+        // The one that is under the pointer then, or this would prove little.
+        if (opener === "Finish review" && width > 380) {
+          const under = ([left, top]: number[]) =>
+            document.elementFromPoint(left, top)?.closest("button")?.textContent;
+          expect(await page.evaluate(under, [x, y])).toBe("Finish and move on");
+        }
+        const holds = opener === "Send back" ? page.getByLabel("What to look at again") : null;
+        const safe = opener === "Finish review" ? "Not yet" : "Keep working";
+        await expect(holds ?? button(page, safe)).toBeFocused();
+        // A decision that was sent shows as saving, and then as refused.
+        await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+        await expect(page.getByRole("alert")).toHaveCount(0);
+      }
+      // The same place takes a press once the question has been there a moment.
+      await waitUntilTaken(page);
+      await button(page, "Stop the bid").click();
+      await expect(button(page, "Stopping...")).toBeVisible();
+    });
+  }
+
   test("opens on its safe button, and gives focus back", async ({ page }) => {
     await openKit(page, "kit-finish", { width: 1440, height: 900 });
     for (const [opener, safe] of [
@@ -215,16 +325,20 @@ test.describe("the question in the finish bar", () => {
       await expect(button(page, safe)).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(button(page, opener)).toBeFocused();
+      await waitUntilTaken(page);
       await page.keyboard.press("Enter");
       await expect(button(page, safe)).toBeFocused();
+      await waitUntilTaken(page);
       await page.keyboard.press("Enter");
       await expect(button(page, opener)).toBeFocused();
+      await waitUntilTaken(page);
     }
   });
 
   test("keeps focus on the button through saving and a refusal", async ({ page }) => {
     await openKit(page, "kit-finish", { width: 1440, height: 900 });
     await press(page, "Finish review");
+    await waitUntilTaken(page);
     await press(page, "Finish and move on");
     await expect(button(page, "Finishing...")).toBeFocused();
     await page.keyboard.press("Escape");
@@ -242,6 +356,7 @@ test.describe("the question in the finish bar", () => {
     const note = page.getByLabel("What to look at again");
     await press(page, "Send back");
     await expect(note).toBeFocused();
+    await waitUntilTaken(page);
     await press(page, "Send back");
     await expect(note).toBeFocused();
     await expect(page.getByText("Say what to look at again.")).toBeVisible();

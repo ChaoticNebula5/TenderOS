@@ -319,6 +319,11 @@ describe("contrast on paper, which is the same in both themes", () => {
   it("every paper text colour meets 4.5:1", () => {
     expect(failures("light", PAPER_PAIRS)).toEqual([]);
   });
+
+  it("the line a requirement came from meets 4.5:1 on its band", () => {
+    const band = [{ fg: "--paper-ink", bg: "--cited", under: "--paper", min: 4.5 }];
+    expect(THEMES.flatMap((theme) => failures(theme, band))).toEqual([]);
+  });
 });
 
 describe("bar fills", () => {

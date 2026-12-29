@@ -1,17 +1,16 @@
 import { useEffect, useId, useImperativeHandle, useRef, useState } from "react";
-import type { KeyboardEvent, Ref, RefObject } from "react";
+import type { Ref, RefObject } from "react";
 import { nextAfter } from "./nextAfter";
 import { StatusIcon } from "./icons";
 import { Pill } from "./Pill";
 import type { PillTone } from "./Pill";
+import { useArrowRows } from "./useArrowRows";
 import "./Queue.css";
 
 // The items of a review, and which one is open (DESIGN.md, "Queue").
 //
-// One Tab stop. Up, Down, Home and End move between the rows, and Enter or
-// Space opens one: with a stop for each row, a person would press Tab a hundred
-// times to get past a long list. The rows are plain buttons, so a screen
-// reader's own keys reach all of them too.
+// One Tab stop: the arrow keys move between the rows (useArrowRows.ts), and
+// Enter or Space opens one.
 //
 // Focus never falls to the page. When the focused row goes, the row that takes
 // its place gets it. After a decision, made outside the queue, the screen calls
@@ -70,13 +69,10 @@ export function Queue({
 }: QueueProps) {
   const id = useId();
   const title = useRef<HTMLHeadingElement>(null);
-  const rows = useRef(new Map<string, HTMLButtonElement>());
-
-  // The row that holds focus, as state for the Tab stop and as a ref for the
-  // effect below. React sends no blur for a row it takes away, so the ref still
-  // names a row that has gone.
-  const [focusedId, setFocusedId] = useState<string | null>(null);
-  const focused = useRef<string | null>(null);
+  const { propsOf, row, focused, forget } = useArrowRows(
+    items.map((item) => item.id),
+    currentId,
+  );
   const before = useRef<readonly string[]>([]);
 
   const [asked, setAsked] = useState<{ id: string | null } | null>(null);
@@ -86,41 +82,24 @@ export function Queue({
   useEffect(() => {
     if (asked === null) return;
     const oneColumn = window.matchMedia(ONE_COLUMN).matches;
-    const row = asked.id === null ? null : rows.current.get(asked.id);
+    const next = asked.id === null ? null : row(asked.id);
     if (asked.id !== null && oneColumn && itemHeading?.current) itemHeading.current.focus();
-    else (row ?? title.current)?.focus();
-  }, [asked, itemHeading]);
+    else (next ?? title.current)?.focus();
+  }, [asked, itemHeading, row]);
 
   useEffect(() => {
     const ids = items.map((item) => item.id);
     const gone = focused.current;
     if (gone !== null && !ids.includes(gone)) {
-      focused.current = null;
-      setFocusedId(null);
+      forget();
       // Unless something else has taken focus since.
       if (document.activeElement === document.body) {
         const next = nextAfter(before.current, gone, (one) => ids.includes(one)) ?? ids[0];
-        (next === undefined ? title.current : rows.current.get(next))?.focus();
+        (next === undefined ? title.current : row(next))?.focus();
       }
     }
     before.current = ids;
-  }, [items]);
-
-  const has = (one: string | null) => items.some((item) => item.id === one);
-  const stop = has(focusedId) ? focusedId : has(currentId) ? currentId : items[0]?.id;
-
-  function handleKeyDown(event: KeyboardEvent, index: number) {
-    const to = {
-      ArrowUp: index - 1,
-      ArrowDown: index + 1,
-      Home: 0,
-      End: items.length - 1,
-    }[event.key];
-    if (to === undefined || event.altKey || event.ctrlKey || event.metaKey) return;
-    // Else the page scrolls as well.
-    event.preventDefault();
-    if (items[to]) rows.current.get(items[to].id)?.focus();
-  }
+  }, [items, focused, forget, row]);
 
   return (
     <div className={wide ? "queue queue--wide" : "queue"}>
@@ -140,26 +119,11 @@ export function Queue({
             {items.map((item, index) => (
               <li key={item.id}>
                 <button
-                  ref={(row) => {
-                    if (row) rows.current.set(item.id, row);
-                    return () => {
-                      rows.current.delete(item.id);
-                    };
-                  }}
+                  {...propsOf(item.id, index)}
                   type="button"
                   className={item.setAside ? "queue-row queue-row--set-aside" : "queue-row"}
                   aria-current={item.id === currentId || undefined}
-                  tabIndex={item.id === stop ? 0 : -1}
                   onClick={() => onOpen(item.id)}
-                  onKeyDown={(event) => handleKeyDown(event, index)}
-                  onFocus={() => {
-                    focused.current = item.id;
-                    setFocusedId(item.id);
-                  }}
-                  onBlur={() => {
-                    focused.current = null;
-                    setFocusedId(null);
-                  }}
                 >
                   {/* The spaces keep the words apart in the row's name. */}
                   <span className="queue-row__top">

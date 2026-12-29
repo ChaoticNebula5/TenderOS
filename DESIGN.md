@@ -185,10 +185,11 @@ rebuilt.
    Beside its form is the one thing they are here for, a bid that goes out
    under their own name: a letter of bid with their organisation at its head
    and their name under its signature line (Screen patterns).
-4. **The band marks words in four places only:** in Home's title, in the Bid
-   page's large line and in the Documents page's title, what needs the person;
-   and the cited line on the landing page. **One exception, on the Bid page: a
-   win.** "Your team won this one." has "won this one" in the band, for every
+4. **The band marks words in five places only:** in Home's title, in the Bid
+   page's large line, in the Documents page's title and in the Requirements
+   page's, what needs the person; and a cited line, on the landing page's
+   documents and on the Requirements page's paper. **One exception, on the Bid
+   page: a win.** "Your team won this one." has "won this one" in the band, for every
    member, though nothing is asked of them. It is the one piece of news a team
    works weeks for. Every other screen shows importance by size, order and
    state colours (Emphasis).
@@ -225,8 +226,8 @@ matches anything fails. **Review** is a person: no test can see it.
 | An icon above every heading | None. An icon is in a button, a notice or a state | Review |
 | One radius and one space for everything | A radius for each kind of box; more space between two things than inside one | Review |
 | Inter or Roboto; a mono face "for code" | Archivo and Newsreader, and nothing else. One exception: the signature on the sign-in letter (Typography) | Review |
-| A heading with one word italic or in colour | One face, one colour, no italic anywhere. Four headings mark words, each in the band a cited line has: Home's and the Documents page's, what needs the person; the Bid page's, what needs the person, or a win; the landing page's first, what names a citation (Emphasis) | Test |
-| A large thin serif for a calm, edited look | The serif is never under 400, and a title is 32px at most in the app, 42px for the four that speak to a person (Title steps), and 48px on the landing page | Test for the weight and where the serif is, review for the size |
+| A heading with one word italic or in colour | One face, one colour, no italic anywhere. Five headings mark words, each in the band a cited line has: Home's, the Documents page's and the Requirements page's, what needs the person; the Bid page's, what needs the person, or a win; the landing page's first, what names a citation (Emphasis) | Test |
+| A large thin serif for a calm, edited look | The serif is never under 400, and a title is 32px at most in the app, 42px for the five that speak to a person (Title steps), and 48px on the landing page | Test for the weight and where the serif is, review for the size |
 | Tracked capitals, a small label above a heading | No capitals and no tracking; the heading stands alone. One exception: the two rubber stamps on the sign-in letter, "SIGNATURE DIFFERS" and the organisation's name round the seal's ring, in capitals in the text itself and not tracked | Test for the type, review for the label |
 | Text too small to read | 12px is the smallest. The documents in the landing page's world are pictures of pages, and what a reader needs from them is in the text too | Review |
 | A centred hero over three cards; a row of big numbers; a pill above the headline | None. The landing page's first screen is a sentence, what the product does, and one button | Review |
@@ -390,8 +391,6 @@ has no hue. Today's screens also show the tone as an icon
 | Availability | Available | Partly available, Unavailable | | Unknown |
 | Employee profile | Verified | Needs review | Rejected | Stale, Archived |
 | Readiness | Ready | | Not ready | |
-| Mandatory requirement | Verified | Not verified yet | Verification failed | |
-| Optional requirement | Verified | | | Not verified yet, Verification failed |
 | Evidence, mandatory requirement | Verified | Not verified | | |
 | Evidence, optional requirement | Verified | | | Not verified |
 | Compliance decision | Approved | Reopened, Text changed | | Not approved |
@@ -523,7 +522,7 @@ weight under 400. A new rule is added there with the component.
 
 | Step | Size | Leading | Tracking | Weight | For |
 |---|---|---|---|---|---|
-| `--text-home-title` | 30 to 42px | 1.2 | -0.01em | 400 | Home's title, First time's, the Documents page's and the Bid page's large line, and no other |
+| `--text-home-title` | 30 to 42px | 1.2 | -0.01em | 400 | Home's title, First time's, the Documents page's, the Requirements page's and the Bid page's large line, and no other |
 | `--text-page-title` | 2rem (32px) | 1.15 | -0.01em | 400 | A page's title, an outcome |
 | `--text-section` | 1.375rem (22px) | 1.25 | 0 | 400 | A section's heading, the wordmark |
 | `--text-subsection` | 1.0625rem (17px) | 1.35 | 0 | 500 | A card's title, an empty state's |
@@ -534,15 +533,16 @@ that is a label is not one of them (The serif). The weights are
 Archivo 600 labels round it. A title on the canvas, whatever its size there,
 takes the step for what it is.
 
-**The three titles that speak to a person** are larger than the 32px a title in
+**The four titles that speak to a person** are larger than the 32px a title in
 the app is held to: Home's ("Good afternoon, Asha. Two things need you today."),
-First time's ("Welcome, Asha.") and the Documents page's ("Asha, three things are
-still missing."). They say what needs the person, and that is the most important
-thing the app has to say, so it has to look it. The Documents page's is its
-`<h1>` and changes as the bid moves; the way back over it has the bid's name, and
-the browser's tab says "Documents". They go from 30px on a phone to 42px from
-1240px up (`clamp(1.875rem, 1.54rem + 1.4vw, 2.625rem)`), in the same face at
-400, upright, with a leading that suits two lines.
+First time's ("Welcome, Asha."), the Documents page's ("Asha, three things are
+still missing.") and the Requirements page's ("Asha, two requirements need a
+look."). They say what needs the person, and that is the most important thing the
+app has to say, so it has to look it. The last two are their page's `<h1>` and
+change as the bid moves; the way back over each has the bid's name, and the
+browser's tab says "Documents" or "Requirements". They go from 30px on a phone to
+42px from 1240px up (`clamp(1.875rem, 1.54rem + 1.4vw, 2.625rem)`), in the same
+face at 400, upright, with a leading that suits two lines.
 
 **The Bid page** has two titles. Its `<h1>` is the bid's name at the section
 step (22px): it is the page's name, in the browser's tab and at the top, and
@@ -562,17 +562,17 @@ At most one thing on a screen is emphasised, and only if it is one of these:
 
 - **a state:** its pill or its word, in its colour (Meaning colours);
 - **an action needed:** what is waiting for this person, the "Needs you" pill,
-  or the band in Home's title, in the Bid page's large line and in the Documents
-  page's title;
+  or the band in Home's title, in the Bid page's large line, and in the titles of
+  the Documents page and the Requirements page;
 - **a win:** "won this one" in the Bid page's large line, and nowhere else;
 - **a deadline** that is near;
 - **a citation:** the line an answer rests on, in the amber band.
 
 It is never decoration, and never a word made to look better. In the app a
-title is plain, but for Home's, the Documents page's and the Bid page's large
-line: if a word in it matters most, the sentence is written so that it says so.
-No italic, anywhere, and no italic face is loaded; a quotation has its quotation
-marks and its paper.
+title is plain, but for Home's, the Documents page's, the Requirements page's and
+the Bid page's large line: if a word in it matters most, the sentence is written
+so that it says so. No italic, anywhere, and no italic face is loaded; a quotation
+has its quotation marks and its paper.
 
 **A row's own state is not the screen's emphasis.** A `Pill` in every row of a
 list is one, and so is a near deadline in a bid's row on Home and Bids: the
@@ -618,6 +618,26 @@ because the sign-off may have waived them; a late file and a paper whose file wa
 replaced still are. A closed bid's title has no mark.
 `titleWords.test.ts` holds it over every case.
 
+**The Requirements page's title** marks what needs the person, in
+`mark.reqs-now__marked`, and only when they may change requirements and there is
+something to do now: "two requirements need a look", "38 requirements need your
+yes", "the review needs your yes", "the review needs you". It has no mark while
+TenderOS reads, before the first run, once the review is decided, on a bid that is
+signed off or closed, and for a person who may only look. One case after the
+review has it: a file was replaced while the run goes on, and "23 requirements
+need another look".
+`requirements/titleWords.test.ts` holds it over every case.
+
+**The cited line on that page's paper is in the band too, and this is the one
+screen with two.** The title says what needs the person, and the line is what it
+rests on: a task and its proof. A line is marked only when it is clearly the one
+(`documents/citedLine.ts`): it holds at least 0.5 of the requirement's words by
+weight, is 0.2 ahead of the next line and shares three words with it. Otherwise
+nothing is marked, because a wrong line is worse than none. On texts and wordings
+by somebody who had not written the rule it finds 86 lines in 100, and none of
+them wrong; an earlier 96% was on wordings by the rule's own author. The text on
+it is `--paper-ink` (11.82, computed).
+
 **The landing page's first heading** marks "against its source". It is the
 band a cited line has on a document, from one token (`--cited`, the amber fill
 at 32%), with the text in `--ink` (10.75 in light, 9.33 in dark, computed). It
@@ -626,8 +646,9 @@ it ends the same band appears on one document's cited line: a statement and its
 source, which is what TenderOS does. It does not run again on scrolling back.
 With reduced motion both are there from the start.
 
-No other heading may mark words, and none of these four more than one set;
-the test lists the four classes.
+No other heading may mark words, and none of these five more than one set. The
+test lists the five classes, and the one of the cited line on the paper: a mark
+anywhere else fails it.
 
 ### Text steps
 
@@ -740,8 +761,8 @@ for nothing else. It is never italic and never under 400.
   Newsreader 400 at `--text-section`, "OS" in `--amber`. It links to Home.
 - **Page widths:** 1120px for a page (`--width-page`, the `.frame` class):
   the five pages outside a bid, and inside one the Bid page, Edit details, the
-  full history and the Documents page. 1360px for a review page
-  (`--width-review`), which the review layout brings itself.
+  full history, the Documents page and the Requirements page. 1360px for a review
+  page (`--width-review`), which the review layout brings itself.
 - **Space around a page** (built): `--page-top` 36px above the title, 56px
   on Home (`--page-top-home`), and `--page-bottom` 96px below.
 - **Gutters:** `--page-gutter`, 3% of the window and never less than 16px,
@@ -749,9 +770,9 @@ for nothing else. It is never italic and never under 400.
   header, set their own: 24px round the form, and from 760px 4% of the window,
   between 24px and 64px, round the form and the letter.
 - **Breakpoints:** the new screens change layout at **760px**, and a review
-  page also at **1240px**, from where its rail stands beside the work. A
-  media query cannot read a custom property, so these are documented
-  constants, not tokens.
+  page also at **1240px**, from where its rail stands beside the work. The
+  Requirements page puts its paper beside the list from **960px**. A media query
+  cannot read a custom property, so these are documented constants, not tokens.
 - **Phone layout:** one column, no sideways page scroll at 380px. A rail
   is under the work; a finish bar stops being sticky. Tables keep their
   `<table>` markup and scroll inside their own region.
@@ -933,7 +954,9 @@ above holds for it too. The test reads both stylesheets.
 - **Chip** (built, `components/ui/Chips.tsx`): a filter, one of several
   chosen. 36px high, 999px radius, `--rule` outline, Archivo 600 13px in
   `--ink-2`; hover outlines in `--ink-3`; the chosen chip is filled, `--on-ink`
-  on `--ink`, and each carries `aria-pressed`. The group has a name.
+  on `--ink`, and each carries `aria-pressed`. The group has a name. A chip can
+  end in how many the list then shows ("Need a look 2"), at 400 and part of its
+  name.
 - **Segmented control** (built, `components/ui/SegmentedControl.tsx`): two to
   four choices in one track. Each segment 44px high, 7px radius; the chosen
   one takes `--surface`, `--ink` text and a `--control-border` outline, so it
@@ -1010,13 +1033,21 @@ words in Newsreader at `--text-quote-lg`, with the document's line breaks; a
 citation under them. In a rail it is tighter, at `--text-quote`. It is a
 `figure` named by its file and place, with a `blockquote`.
 
+**The paper a page is read against** (`size="page"`, the Requirements page) can
+have the clause's own heading over the words, when the place has one, and the line
+a requirement came from in the band (Emphasis). When the same thing was read in
+several places the others stand under it, "Also here:", each a button that puts
+its place on the paper.
+
 ### Citation
 
 **Built** (`components/ui/Citation.tsx`): the foot of a paper figure. A text
 button that opens the document at the quoted page, "Open p. 67 in the
 document", or "Download the document" for a file that is not a PDF. Beside
 it, when it is so: "This file has been replaced by a newer version." or
-"This text is no longer in the file."
+"This text is no longer in the file." Where the page knows which file took its
+place: "This is the old version. A newer one took its place on 21 Dec.", and both
+can be opened.
 
 - **A button, not a link.** The file needs the session's token, so it has no
   address.
@@ -1045,7 +1076,9 @@ that counts them ("4 need your judgement") and names the list.
 - **One Tab stop:** the open item's row, or the first. Up, Down, Home and End
   move between rows and open nothing; Enter or Space opens one. Tab then
   goes on to the work. The list's description says so to a screen reader,
-  and the rows are plain buttons, so its own keys reach them all.
+  and the rows are plain buttons, so its own keys reach them all. The keys are
+  a part of their own (`components/ui/useArrowRows.ts`): the Requirements page's
+  list has them too, and is not a queue.
 - **Focus after a decision** goes to the next item to do, once the server
   has accepted: to its row, or at 760px and below, where the queue is above
   the work, to the item's own heading. With nothing left it goes to the
@@ -1087,7 +1120,8 @@ every width.
 **Built** (`components/ui/FinishBar.tsx`): what is left, and the actions that
 move on. `--surface` with a `--rule` line above it and no shadow. It stays
 at the foot of the window, and is in the flow at 760px wide and below and at
-500px high and below, where it would take too much of the window.
+500px high and below, where it would take too much of the window. A page with
+little on it is as high as the window, so the bar still ends it.
 
 **It never hides what has focus.** It measures itself and sets
 `--finish-bar-height` on `<html>`, and the page leaves that much room when
@@ -1102,13 +1136,24 @@ bid", "Send back" and "Finish review", in that order. None of them can be
 undone, so each opens a question in the bar, in the place of the buttons.
 
 - **Flat.** The question has no box of its own: the bar already sets it
-  apart. It is a `group`, named by the question.
+  apart. It is a `group`, named by the question, which has a line of its own at
+  `--text-section`. While it is open nothing on the page matters more.
+- **It is as wide as the page over it** (`width`): 1360px in a review layout,
+  1120px on a page in the frame.
+- **What is in the bar never moves the page.** A question that opens there, Tab
+  in it and a note typed in it leave the person where they were in the list.
 - **Focus** goes to the safe button ("Not yet", "Keep working"); for a
   send-back, to the first step or the note. Escape or the safe button closes
   it, and focus goes back to the button that opened it, which the question
   had replaced. While it saves, Escape does nothing.
-- **A send-back needs a note,** "What to look at again". Sign-off also
-  asks which step the bid goes back to, and proposes the last.
+- **A double click never answers a question, and never opens another.** The
+  question stands where the buttons were, and its own answer can stand under
+  the pointer. As it closes, the buttons come back there. For half a second
+  after each, a press in the bar does nothing and takes no focus
+  (`hooks/useHeldStill.ts`).
+- **A send-back needs a note,** "What to look at again". The box grows with it,
+  up to 30% of the window's height, and then scrolls. Sign-off also asks which
+  step the bid goes back to, and proposes the last.
 - **A refusal** is an alert in the question, which stays open. When nobody
   can say whether the decision was saved, "Check again" stands with the
   buttons.
@@ -1116,7 +1161,10 @@ undone, so each opens a question in the bar, in the place of the buttons.
   With no send-backs left, the bar says so in place of the button.
 - **It names who can finish:** "You, Vikram Menon or Meera Iyer can finish
   this review.", or "Waiting on" and the names for somebody who cannot, who
-  has no buttons. Three people at most, then "and 4 others".
+  has no buttons. Three people at most, then "and 4 others". A person who lost
+  the role as they decided still reads why it was refused, and their note.
+- **A page joins it to the decision** with `gates/GateReviewBar.tsx`, which
+  knows what was sent, what came of it and the note as it was last written.
 
 ### Outcome
 
@@ -1138,6 +1186,10 @@ The sentences are in `src/gates/outcomeWords.ts`.
   notice, with the note they had written: "Your note was not sent".
 - **Focus** goes to the heading when the review was decided while the person
   was on it.
+- **On a page that stays after its review** there is no second heading: the
+  page's own title is the sentence, and the same lines stand under it
+  (`components/ui/OutcomeFacts.tsx`, `gates/GateOutcome.tsx`). The Requirements
+  page is one.
 
 ### Outcome line
 
@@ -1859,9 +1911,56 @@ title, two columns that wrap: the files, and the list on paper.
 - **A role that may only look** has the same words, who can do each thing, and no
   button.
 
+**Requirements** (built, `routes/Requirements.tsx`, the parts in `requirements/`,
+at `/tenders/:id/requirements`): what the tender asks of the bidder, each with the
+page it came from, and the review that confirms them.
+
+- **The title says the first of these that is true:** the bid is closed; TenderOS
+  is reading the tender; nothing is taken out of it yet; the bid is signed off;
+  the run has ended, and what came of the review; some need a look; the review
+  waits for a yes; what came of it, while the run goes on. What TenderOS does now
+  is said only of a run that is going: a run that ended keeps its last step.
+- **The lead claims only what the rows prove.** That TenderOS took 38 out and
+  checked each mandatory one is said of a list nobody has touched. After that it
+  says how many there are. Once somebody has looked at every one, only the review
+  waits for a yes, and the title and the lead say that. What a person must
+  not miss is bold: two were taken as they stood, without a look, or 23 came from
+  a file that was replaced.
+- **The list keeps still.** Those that need a look come first, then the groups,
+  then those set aside. The order is made as the page opens: a row that is settled
+  stays where it was and says who settled it, under a chip too.
+- **One row is open at a time.** Its page of the tender is on the screen once:
+  beside the list, or in the row under 960px. Settling one that needed a look
+  opens the next. "Set it aside" does not, because "Bring it back" stands in its
+  place. In a row that opened by itself a press counts only after half a second,
+  so a double click, or Enter twice, cannot settle one nobody has read.
+- **Each thing is said once.** On a phone an open row leaves out "Confirmed by you"
+  beside its words, because "Confirmed by you today." is the next line. Under "Set
+  aside" one sentence says that TenderOS checks nothing against these, and a row
+  there says only who and when.
+- **A requirement with no compliance answer** has the slate pill "No compliance
+  answer", unless it already has one for needing a look, and "Check its
+  compliance" as a secondary button. Both are there only when a compliance review
+  has opened on the latest run and the run will not check it next by itself: not
+  while this review is open, or sent back on a run that is going.
+- **What a save will do is said before it,** and only when it will: the compliance
+  answer is asked again when the words change, and not for a space or a capital.
+- **Before each change the requirement is read again,** when the page's copy is
+  older than 10 seconds. When a colleague changed it, its file was replaced, or
+  TenderOS has checked it since and now asks for a look, nothing is sent and what
+  is new is shown. "Keep mine and save" sends only the fields
+  this person touched.
+- **While TenderOS reads,** the list of the last run stands there with no states
+  and no buttons: until its check has come, a requirement would say "Not checked".
+- **After the review the list stays** and can still be changed, until the bid is
+  signed off or closed. Requirements the review was finished without a look at
+  keep their state, and the lead counts them.
+- **A role that may only look** has the same list, states and paper, reads who
+  confirms them, and has no button.
+
 Today's screens keep their patterns until rebuilt:
 
-- **Register tables** (requirements, compliance, findings, talent): status
+- **Register tables** (compliance, findings, talent): status
   after the identifier, row actions in the last column, a count line above
   the table (`.count-line`) from data the response already carries.
 - **Gates:** a pending gate's heading and panel sit at the top of the
@@ -1976,7 +2075,9 @@ Today's screens keep their patterns until rebuilt:
   `reduce`, and for Content Security Policy violations. A result axe cannot
   decide counts as a failure; text under an open panel is checked a second
   time with the panel hidden, and the text of a solid panel with the page
-  under it hidden. An exception covers one finding on one state,
+  under it hidden. A state that is only about size may be checked in light
+  alone, with its reason (`onlyLight`); `screens.test.ts` lists them, and there
+  is one, 300 requirements. An exception covers one finding on one state,
   with a reason and the date it was approved. `motion.test.ts` checks the
   stylesheets for motion outside the media query. Live regions are not
   checked by these. On a screen, axe asks for targets of 24px, not our 44;

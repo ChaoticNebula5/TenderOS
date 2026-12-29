@@ -43,8 +43,8 @@ function renderShellAt(path: string) {
             <Route element={<TenderLayout />}>
               <Route path="/tenders/:tenderId/team" element={<main>team screen</main>} />
               <Route
-                path="/tenders/:tenderId/requirements"
-                element={<main>requirements screen</main>}
+                path="/tenders/:tenderId/compliance"
+                element={<main>compliance screen</main>}
               />
             </Route>
           </Route>
@@ -65,7 +65,7 @@ const FORBIDDEN =
   "strong, ul, li, aside, table, section, h1, h2, h3, h4, h5, h6, input, select, fieldset";
 
 describe("AppShell", () => {
-  it.each(["/", "/tenders/t1", "/tenders/t1/requirements"])(
+  it.each(["/", "/tenders/t1", "/tenders/t1/compliance"])(
     "at %s contains none of the elements the E2E scans page-wide",
     (path) => {
       const { container } = renderShellAt(path);
@@ -76,7 +76,7 @@ describe("AppShell", () => {
     },
   );
 
-  it.each(["/", "/tenders/t1", "/tenders/t1/requirements"])(
+  it.each(["/", "/tenders/t1", "/tenders/t1/compliance"])(
     "at %s has one button, the account button, in the header",
     (path) => {
       const { container } = renderShellAt(path);
@@ -87,7 +87,7 @@ describe("AppShell", () => {
   );
 
   it("keeps the shell outside <main>", () => {
-    const { container } = renderShellAt("/tenders/t1/requirements");
+    const { container } = renderShellAt("/tenders/t1/compliance");
     const main = container.querySelector("main");
     expect(main).not.toBeNull();
     expect(main!.closest("header, nav")).toBeNull();
@@ -126,7 +126,7 @@ describe("AppShell", () => {
     expect(screen.getByRole("link", { name: "TenderOS" })).toHaveAttribute("href", "/");
   });
 
-  it("marks only Team current on the team page, only Requirements on requirements", () => {
+  it("marks only Team current on the team page, only Compliance on compliance", () => {
     const current = () =>
       within(screen.getByRole("navigation", { name: "Tender workflow" }))
         .getAllByRole("link")
@@ -137,12 +137,12 @@ describe("AppShell", () => {
     expect(current()).toEqual(["Team"]);
     cleanup();
 
-    renderShellAt("/tenders/t1/requirements");
-    expect(current()).toEqual(["Requirements"]);
+    renderShellAt("/tenders/t1/compliance");
+    expect(current()).toEqual(["Compliance"]);
   });
 
   it("starts the strip with a link back to the bid's own page, never marked current", () => {
-    renderShellAt("/tenders/t1/requirements");
+    renderShellAt("/tenders/t1/compliance");
     const links = within(screen.getByRole("navigation", { name: "Tender workflow" })).getAllByRole(
       "link",
     );
@@ -163,7 +163,7 @@ describe("AppShell", () => {
     expect(screen.queryByRole("navigation", { name: "Tender workflow" })).toBeNull();
     cleanup();
 
-    renderShellAt("/tenders/t1/requirements");
+    renderShellAt("/tenders/t1/compliance");
     expect(screen.getByRole("navigation", { name: "Tender workflow" })).toBeInTheDocument();
   });
 

@@ -2282,8 +2282,14 @@ export interface PatchRequirementRequest {
   notes?: string | null;
 }
 
-export function listRequirements(tenderId: string): Promise<RequirementResponse[]> {
-  return apiFetch<RequirementResponse[]>(`/tenders/${tenderId}/requirements`);
+// The live ones. The Requirements page asks for those set aside as well
+// (rejected_at is set on each); to every other page they are not on the bid.
+export function listRequirements(
+  tenderId: string,
+  { includeSetAside = false }: { includeSetAside?: boolean } = {},
+): Promise<RequirementResponse[]> {
+  const query = includeSetAside ? "?include_set_aside=true" : "";
+  return apiFetch<RequirementResponse[]>(`/tenders/${tenderId}/requirements${query}`);
 }
 
 // What the tender asks to be sent with the bid: each paper it names, found by
@@ -2898,7 +2904,8 @@ export function approveCompliance(
 // REQUIREMENT_SET_ASIDE; 409 COMPLIANCE_STEP_RUNNING; 409 COST_CHECK_PENDING;
 // 429 MANUAL_ANALYSIS_LIMIT_REACHED (the constants below). The operation
 // itself can end "failed" with REQUIREMENT_GONE or REQUIREMENT_TEXT_CHANGED
-// (the operations section). No screen calls it yet.
+// (the operations section). The Requirements page asks for it, for a
+// requirement that has no answer.
 export function checkCompliance(
   requirementId: string,
   idempotencyKey: string,

@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import { apiGet, approve, panel, startBid, waitForReview } from "./support/bid.js";
 import { expect, test } from "./support/harnessTest.js";
 import { registerPerson } from "./support/people.js";
+import { finishRequirements, openRequirements, setAside } from "./support/requirements.js";
 import { isLiveProviderRun, newestRun } from "./support/runWait.js";
 import type { RunRow } from "./support/runWait.js";
 
@@ -97,9 +98,8 @@ const OLD_CHECK = "Run the final check again.";
 const HAS_CHANGED = "The bid has changed since TenderOS last worked out what blocks the sign-off.";
 const NOTHING_BLOCKS = "Nothing blocks the sign-off.";
 
-// The reviews before the sign-off, each on its own page.
+// The reviews between the requirements and the sign-off, each on its own page.
 const REVIEWS = [
-  ["requirement_review", "requirements", "Requirement review gate"],
   ["compliance_review", "compliance", "Compliance review gate"],
   ["resource_selection", "team", "Resource selection gate"],
   ["commercial_approval", "commercial", "Commercial approval gate"],
@@ -128,15 +128,9 @@ async function signOffSays(page: Page, bid: string, old: "old check" | "nothing"
 }
 
 // The two mandatory requirements this bid has no evidence for, and a role with
-// nobody in it with the first. Left out, so that nothing but the final check
+// nobody in it with the first. Set aside, so that nothing but the final check
 // can stand in the way of the sign-off.
-async function leaveOutWhatHasNoEvidence(page: Page): Promise<void> {
-  for (const code of ["STAFF-001", "TECH-001"]) {
-    const row = page.getByRole("row").filter({ hasText: code });
-    await row.getByRole("button", { name: "Reject" }).click();
-    await expect(row.getByRole("button", { name: "Reject" })).toHaveCount(0);
-  }
-}
+const WITHOUT_EVIDENCE = ["STAFF-001", "TECH-001"];
 
 // The Bid page, by a report about the bid as it is.
 async function readyToSignOff(page: Page, bid: string): Promise<void> {
@@ -153,10 +147,12 @@ test("a new deadline during the final check, and after it: the sign-off is block
   await page.goto("/");
   const { tenderId } = await startBid(page);
   const bid = `/tenders/${tenderId}`;
+  await openRequirements(page, tenderId);
+  await setAside(page, WITHOUT_EVIDENCE);
+  await finishRequirements(page);
   for (const [type, at, heading] of REVIEWS) {
     await waitForReview(page, tenderId, type);
     await page.goto(`${bid}/${at}`);
-    if (at === "requirements") await leaveOutWhatHasNoEvidence(page);
     const review = panel(page, heading);
     await approve(review).click();
     await expect(approve(review)).toBeHidden({ timeout: 30_000 });

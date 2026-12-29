@@ -8,6 +8,8 @@ import "./Chips.css";
 export interface Chip<Value extends string> {
   value: Value;
   label: string;
+  // How many the list shows then: "Need a look 2". It is part of the name.
+  count?: number;
 }
 
 interface ChipsProps<Value extends string> {
@@ -30,6 +32,12 @@ export function Chips<Value extends string>({ label, chips, value, onChange }: C
           onClick={() => onChange(chip.value)}
         >
           {chip.label}
+          {chip.count !== undefined && (
+            <>
+              {" "}
+              <span className="chip__count">{chip.count}</span>
+            </>
+          )}
         </button>
       ))}
     </div>

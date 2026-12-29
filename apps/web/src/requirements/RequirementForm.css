@@ -1,0 +1,95 @@
+/* The form that changes one requirement (RequirementForm.tsx). Set apart from
+   the list by its ground, like a question of the Documents page. */
+
+.requirement-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  padding: 20px 22px;
+  border-radius: 8px;
+  background: var(--sunk);
+}
+
+.requirement-form .form-field__label {
+  color: var(--ink);
+  font-size: var(--text-body);
+}
+
+.requirement-form textarea.form-field__control {
+  overflow: hidden;
+  font-size: var(--text-lead);
+}
+
+.requirement-form__must {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.requirement-form__must > legend {
+  margin-bottom: 0;
+  padding: 0;
+}
+
+.requirement-form__about {
+  max-width: 320px;
+}
+
+.requirement-form__follows:empty {
+  display: none;
+}
+
+.requirement-form__follows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: var(--text-lead);
+  line-height: 1.55;
+}
+
+.requirement-form__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 14px;
+}
+
+/* What a colleague wrote meanwhile, over the two ways on. */
+.requirement-form__moved {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 18px;
+  border-top: 1px solid var(--rule);
+}
+
+.requirement-form__moved:focus {
+  outline: none;
+}
+
+.requirement-form__moved dl {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+}
+
+.requirement-form__moved dt {
+  color: var(--ink-2);
+  font-size: var(--text-body);
+}
+
+.requirement-form__moved dd {
+  margin: 0;
+  font-size: var(--text-lead);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .requirement-form {
+    padding: 16px;
+  }
+}

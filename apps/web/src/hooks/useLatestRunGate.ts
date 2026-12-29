@@ -3,6 +3,7 @@ import type { Dispatch, SetStateAction } from "react";
 
 import { getWorkflowRun, listGates, listWorkflowRuns } from "../api/client";
 import type { GateResponse, GateType, WorkflowRunResponse } from "../api/client";
+import { latestGate } from "../gates/latestGate";
 import { isActiveRunStatus } from "../status/runStatuses";
 import { useEventStream } from "./useEventStream";
 
@@ -86,20 +87,7 @@ export function useLatestRunGate(
   shownGateId.current = gate?.gate_id ?? null;
 
   const pickGate = useCallback(
-    // The latest of the chain: the highest send_back_number, a first
-    // opening (null) counting as 0. The list is in the order the gates
-    // opened, so the last of this type is the same gate; the number says so
-    // without relying on that order.
-    (gates: GateResponse[]) =>
-      gates
-        .filter((g) => g.gate_type === gateType)
-        .reduce<GateResponse | null>(
-          (latest, g) =>
-            latest === null || (g.send_back_number ?? 0) > (latest.send_back_number ?? 0)
-              ? g
-              : latest,
-          null,
-        ),
+    (gates: GateResponse[]): GateResponse | null => latestGate(gates, gateType),
     [gateType],
   );
 
