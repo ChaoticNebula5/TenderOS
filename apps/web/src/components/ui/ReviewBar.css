@@ -17,8 +17,39 @@
   min-width: 0;
 }
 
-.review-bar__words > p {
+.review-bar__words p {
   margin: 0;
+}
+
+/* What the person is about to say yes to, so it is the most important thing on
+   the page while it stands: a line of its own, as a title is. */
+.review-bar .review-bar__question {
+  font-family: var(--font-serif);
+  font-size: var(--text-section);
+  line-height: var(--leading-section);
+  text-wrap: balance;
+}
+
+.review-bar .review-bar__consequence {
+  max-width: 66ch;
+  margin-top: var(--space-1);
+  color: var(--ink-2);
+  font-size: var(--text-lead);
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+/* A person's own words: every line of them, and a long one breaks. */
+.review-bar__unsent {
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* It grows with the note (useGrown.ts), and scrolls before the bar would cover
+   what the note is about. */
+.review-bar textarea.form-field__control {
+  max-height: 30vh;
 }
 
 .review-bar__actions {

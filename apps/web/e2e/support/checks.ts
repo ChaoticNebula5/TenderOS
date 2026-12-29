@@ -444,7 +444,9 @@ export async function keyboardFindings(
 
   // A control a person can see and use, but Tab never reached. Inside a
   // composite (a menu, a radio group) the arrow keys move between items. A list
-  // marked data-arrow-keys has a check of its own, below.
+  // marked data-arrow-keys has a check of its own, below. Where its rows open,
+  // each row's button is marked data-arrow-row, and what an open row holds is
+  // reached by Tab as anything else is.
   const missed = await page.evaluate(() => {
     const visited = (window as unknown as { __visited?: Set<Element> }).__visited ?? new Set();
     const modal = document.querySelector("dialog:modal, [aria-modal='true']");
@@ -452,7 +454,7 @@ export async function keyboardFindings(
       "a[href], button, input:not([type='hidden']), select, textarea, summary, [tabindex='0']",
     );
     const composite =
-      "[role='menu'], [role='radiogroup'], [role='tablist'], [role='listbox'], [role='toolbar'], [data-arrow-keys]";
+      "[role='menu'], [role='radiogroup'], [role='tablist'], [role='listbox'], [role='toolbar'], [data-arrow-keys]:not(:has([data-arrow-row])), [data-arrow-row]";
     const radioReached = (el: HTMLElement) =>
       el instanceof HTMLInputElement &&
       el.type === "radio" &&
@@ -503,16 +505,22 @@ export async function keyboardFindings(
 }
 
 // A list marked data-arrow-keys: one Tab stop for all of it, and Down from the
-// first control reaches every other.
+// first control reaches every other. Of a list whose rows open, the rows.
 async function arrowKeyFindings(list: Locator): Promise<Finding[]> {
-  const controls = list.locator("a[href], button:enabled, [tabindex]");
+  const rows = list.locator("[data-arrow-row]");
+  const which =
+    (await rows.count()) > 0 ? "[data-arrow-row]" : "a[href], button:enabled, [tabindex]";
+  const controls = list.locator(which);
   const count = await controls.count();
-  const { target, stops } = await list.evaluate((el) => ({
-    target: [el.tagName.toLowerCase(), ...el.classList].join("."),
-    stops: [...el.querySelectorAll<HTMLElement>("a[href], button:enabled, [tabindex]")].filter(
-      (control) => control.tabIndex >= 0,
-    ).length,
-  }));
+  const { target, stops } = await list.evaluate(
+    (el, selector) => ({
+      target: [el.tagName.toLowerCase(), ...el.classList].join("."),
+      stops: [...el.querySelectorAll<HTMLElement>(selector)].filter(
+        (control) => control.tabIndex >= 0,
+      ).length,
+    }),
+    which,
+  );
   const add = (rule: string, sentence: string): Finding => ({
     check: "keyboard",
     rule,
@@ -726,7 +734,7 @@ export async function stateFindings(
   const size = page.viewportSize() ?? DESKTOP;
   const wasDark = await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches);
 
-  for (const theme of THEMES) {
+  for (const theme of state.onlyLight === undefined ? THEMES : (["light"] as const)) {
     await setTheme(page, theme);
     for (const viewport of [DESKTOP, PHONE]) {
       await page.setViewportSize(viewport);
@@ -741,7 +749,8 @@ export async function stateFindings(
   for (const viewport of [DESKTOP, PHONE]) {
     await page.setViewportSize(viewport);
     if (viewport === PHONE && state.closesOnTab) await state.reach?.(page);
-    const found = await keyboardFindings(page, { skipLink: screen.skipLink, stops: state.stops });
+    const stops = (viewport === PHONE ? state.phoneStops : undefined) ?? state.stops;
+    const found = await keyboardFindings(page, { skipLink: screen.skipLink, stops });
     findings.push(...found.map((finding) => ({ ...finding, seenAt: `${viewport.width}` })));
   }
 
@@ -785,7 +794,17 @@ async function saveShot(
 ): Promise<void> {
   mkdirSync(folder, { recursive: true });
   const file = `${screen.id}.${state.id}-${theme}-${width}.png`;
+  // The whole page as one picture, from its top, with a finish bar where the
+  // page ends. Held to the window's foot it would lie over the middle of it.
+  const holdBar = (position: string) =>
+    page.evaluate((position) => {
+      const bar = document.querySelector<HTMLElement>(".finish-bar");
+      bar?.style.setProperty("position", position);
+      scrollTo(0, 0);
+    }, position);
+  await holdBar("static");
   await page.screenshot({ path: join(folder, file), fullPage: true });
+  await holdBar("");
   const row = [file, screen.name, state.id, theme, width].join("\t");
   appendFileSync(join(folder, "INDEX.txt"), `${row}\n`);
 }

@@ -1,16 +1,9 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
-import {
-  DECISION,
-  apiGet,
-  approve,
-  gatesOf,
-  panel,
-  startBid,
-  waitForReview,
-} from "./support/bid.js";
+import { DECISION, apiGet, gatesOf, startBid } from "./support/bid.js";
 import { expect, settle, test } from "./support/harnessTest.js";
 import { addPerson, logInOn, logInUnseen, registerPerson } from "./support/people.js";
+import { askToSendBack, finishRequirements, openRequirements } from "./support/requirements.js";
 import { isLiveProviderRun, newestRun } from "./support/runWait.js";
 import type { RunRow } from "./support/runWait.js";
 
@@ -32,7 +25,7 @@ const personIn = (token: string): string =>
 // Makes the tab's token one the API refuses, as it does an expired one, and
 // still the same person's. Then presses the button, if one is given, before any
 // other request of the page can find out.
-async function spoilToken(page: Page, press?: ReturnType<typeof approve>): Promise<void> {
+async function spoilToken(page: Page, press?: Locator): Promise<void> {
   const button = await press?.elementHandle();
   await page.evaluate((pressed) => {
     const key = "tenderos_access_token";
@@ -51,9 +44,7 @@ test("a decision is never sent as whoever signed in since", async ({ page, trap 
   // have a browser of their own, and sign in on Asha's as well.
   const meera = await addPerson(page, trap, { role: "bid_manager", name: "Meera Iyer" });
   const { tenderId } = await startBid(page);
-  await waitForReview(page, tenderId, "requirement_review");
 
-  const requirements = `/tenders/${tenderId}/requirements`;
   const theReview = async (from: Page) => {
     const gates = await gatesOf(from, tenderId);
     return gates
@@ -70,9 +61,9 @@ test("a decision is never sent as whoever signed in since", async ({ page, trap 
     return events.map((event) => event.actor_name);
   };
 
-  await page.goto(requirements);
-  const review = panel(page, "Requirement review gate");
-  await review.getByLabel("Notes (optional)").fill("Page 4 reads well.");
+  await openRequirements(page, tenderId);
+  const question = await askToSendBack(page);
+  await question.getByLabel("What to look at again").fill("Page 4 reads oddly.");
   const asha = personIn(
     (await page.evaluate(() => sessionStorage.getItem("tenderos_access_token")))!,
   );
@@ -86,7 +77,7 @@ test("a decision is never sent as whoever signed in since", async ({ page, trap 
   await test.step("Asha's tab signs out, and says why, also after a reload", async () => {
     await logInUnseen(page.context(), meera.email);
     const refreshed = page.waitForResponse((answer) => pathOf(answer.url()) === REFRESH);
-    await spoilToken(page, approve(review));
+    await spoilToken(page, question.getByRole("button", { name: "Send back" }));
     // The refresh worked, and brought Meera's token.
     expect((await refreshed).status()).toBe(200);
     await expect(page.getByText(SENTENCE)).toBeVisible();
@@ -119,10 +110,8 @@ test("a decision is never sent as whoever signed in since", async ({ page, trap 
     expect(await history(meera.page)).not.toContain("Meera Iyer");
 
     // Had they decided it, both would say so.
-    await meera.page.goto(requirements);
-    const theirs = panel(meera.page, "Requirement review gate");
-    await approve(theirs).click();
-    await expect(approve(theirs)).toBeHidden();
+    await openRequirements(meera.page, tenderId);
+    await finishRequirements(meera.page);
     expect(await theReview(meera.page)).toEqual([["approved", "Meera Iyer"]]);
     expect(await history(meera.page)).toContain("Meera Iyer");
   });

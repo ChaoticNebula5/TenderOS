@@ -13,6 +13,7 @@ import { BID_PATH } from "./support/madeUpBid.js";
 import { DOCUMENTS_PAGES, showDocuments } from "./support/madeUpDocuments.js";
 import { madeUpPdf, paperLine } from "./support/madeUpPdf.js";
 import { addPerson, registerPerson } from "./support/people.js";
+import { finishRequirements, openRequirements, setAside } from "./support/requirements.js";
 import { isLiveProviderRun } from "./support/runWait.js";
 
 // The Documents page on a real bid, against the api on the stack: a person adds
@@ -40,9 +41,8 @@ const TERMS = madeUpPdf("Special_terms.pdf", [["Special terms", "Work is done by
 const OURS = madeUpPdf("Security_signed.pdf", [["Our declaration, first version"]]);
 const OURS_AGAIN = madeUpPdf("Security_signed_again.pdf", [["Our declaration, second version"]]);
 
-// The reviews before the sign-off, each on its own page.
+// The reviews between the requirements and the sign-off, each on its own page.
 const REVIEWS = [
-  ["requirement_review", "requirements", "Requirement review gate"],
   ["compliance_review", "compliance", "Compliance review gate"],
   ["resource_selection", "team", "Resource selection gate"],
   ["commercial_approval", "commercial", "Commercial approval gate"],
@@ -160,10 +160,12 @@ test("a real bid's documents: added, named, ticked off, replaced at the sign-off
     await expect(fileRow(page, TENDER.name)).toHaveCount(1);
   });
 
+  await openRequirements(page, tenderId);
+  await setAside(page, WITHOUT_EVIDENCE);
+  await finishRequirements(page);
   for (const [type, at, heading] of REVIEWS) {
     await waitForReview(page, tenderId, type);
     await page.goto(`${bid}/${at}`);
-    if (at === "requirements") await leaveOutWhatHasNoEvidence(page);
     const review = panel(page, heading);
     await approve(review).click();
     await expect(approve(review)).toBeHidden({ timeout: 30_000 });
@@ -367,14 +369,8 @@ const pastTheRow = (page: Page) =>
   );
 
 // The two mandatory requirements that nothing in this organisation's library
-// answers. Left out, so that nothing but the papers can block the sign-off.
-async function leaveOutWhatHasNoEvidence(page: Page): Promise<void> {
-  for (const code of ["STAFF-001", "TECH-001"]) {
-    const row = page.getByRole("row").filter({ hasText: code });
-    await row.getByRole("button", { name: "Reject" }).click();
-    await expect(row.getByRole("button", { name: "Reject" })).toHaveCount(0);
-  }
-}
+// answers. Set aside, so that nothing but the papers can block the sign-off.
+const WITHOUT_EVIDENCE = ["STAFF-001", "TECH-001"];
 
 const blockers = (page: Page) => page.getByRole("main");
 

@@ -15,7 +15,6 @@ const OLD_SCREENS = [
   "ProposalWorkspace.tsx",
   "Readiness.tsx",
   "RedteamFindings.tsx",
-  "RequirementRegister.tsx",
   "TalentImportReview.tsx",
   "TalentLibrary.tsx",
   "TeamWorkspace.tsx",

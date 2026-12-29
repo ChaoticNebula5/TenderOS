@@ -17,7 +17,7 @@ import { Organisation } from "./routes/Organisation";
 import { ProposalWorkspace } from "./routes/ProposalWorkspace";
 import { Readiness } from "./routes/Readiness";
 import { RedteamFindings } from "./routes/RedteamFindings";
-import { RequirementRegister } from "./routes/RequirementRegister";
+import { Requirements } from "./routes/Requirements";
 import { TalentImportReview } from "./routes/TalentImportReview";
 import { TalentLibrary } from "./routes/TalentLibrary";
 import { TeamWorkspace } from "./routes/TeamWorkspace";
@@ -34,13 +34,15 @@ import { SignInScreens } from "./signin/SignInScreens";
 //
 // A bid's own page (/tenders/:tenderId) is the Bid page, in the frame like the
 // pages outside a bid, and so are its documents, Edit details and its history.
+// Its requirements put the frame inside the page, because the review's bar under
+// it runs across the window.
+//
 // The bid pages not yet rebuilt sit under TenderLayout, which draws their tab
 // strip. That layout has no path of its own and each page under it carries its
 // whole path, so only one route can match /tenders/:tenderId. The layout and
 // its pages still read tenderId from useParams: a match's params are those of
 // its whole branch. "/tenders/new" is a static segment and still outranks
 // ":tenderId".
-//
 const BID = "/tenders/:tenderId";
 
 // Own export, separate from App's BrowserRouter, so AppRoutes.test.tsx can
@@ -75,8 +77,10 @@ export function AppRoutes() {
             <Route path={`${BID}/edit`} element={<BidEdit />} />
             <Route path={`${BID}/history`} element={<BidHistory />} />
           </Route>
+          <Route element={<PageContent width="window" />}>
+            <Route path={`${BID}/requirements`} element={<Requirements />} />
+          </Route>
           <Route element={<TenderLayout />}>
-            <Route path={`${BID}/requirements`} element={<RequirementRegister />} />
             <Route path={`${BID}/compliance`} element={<ComplianceMatrix />} />
             <Route path={`${BID}/team`} element={<TeamWorkspace />} />
             <Route path={`${BID}/commercial`} element={<CommercialFindings />} />

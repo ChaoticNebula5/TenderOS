@@ -3,7 +3,7 @@ rows carry when each was last checked, so the screen can show "Not verified
 yet" and "Verification failed" apart.
 
 The register's own data is GET /tenders/{id}/requirements; the badge itself
-is the web's (RequirementRegister.tsx, statusMap.ts), tested there.
+is the web's (apps/web/src/requirements/rowWords.ts), tested there.
 """
 
 import uuid

@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 
-import { bidItem, istAt } from "./madeUpBids.js";
+import { bidItem, istAt, MOST_SEND_BACKS } from "./madeUpBids.js";
 import type { MadeUpBid } from "./madeUpBids.js";
 import { historyPage } from "./madeUpHistory.js";
 import type { BidStatus, MadeUpEntry, MadeUpMark } from "./madeUpHistory.js";
@@ -60,6 +60,9 @@ export type MadeUpReview = {
   sendBackTo?: "requirements" | "compliance" | "team" | "pricing" | "proposal";
   // The run was cancelled while it was open: "rejected", and nobody decided it.
   closedByCancel?: true;
+  // Opened again: by which review's send-back, as its place in the list, and
+  // which send-back of the run that was.
+  reopens?: { from: number; number: number };
 };
 
 export type MadeUpPack = {
@@ -117,6 +120,8 @@ export type MadeUpBidPage = {
   startedAt?: string;
   endedAt?: string | [number, string];
   revisions?: number;
+  // How many of the run's three send-backs are used. Left out: none.
+  sendBacks?: number;
   // Each time the bid was marked submitted, won, lost or withdrawn, or opened
   // again. How it stands now is `bid.status`.
   marked?: MadeUpMark[];
@@ -144,11 +149,11 @@ export type MadeUpBidPage = {
 };
 
 // The look's bid and its people. Asha is whoever is signed in.
-const ASHA: Person = { name: "Asha Rao", me: true, role: "bid_manager" };
-const VIKRAM: Person = { name: "Vikram Menon", role: "commercial_reviewer" };
-const MEERA: Person = { name: "Meera Iyer", role: "approver" };
+export const ASHA: Person = { name: "Asha Rao", me: true, role: "bid_manager" };
+export const VIKRAM: Person = { name: "Vikram Menon", role: "commercial_reviewer" };
+export const MEERA: Person = { name: "Meera Iyer", role: "approver" };
 const DEV: Person = { name: "Dev Kapoor", role: "admin" };
-const KAVYA: Person = { name: "Kavya Nair", role: "bid_manager" };
+export const KAVYA: Person = { name: "Kavya Nair", role: "bid_manager" };
 const RAHUL: Person = { name: "Rahul Sen", role: "proposal_writer" };
 
 const KMRC: MadeUpBid = {
@@ -199,7 +204,7 @@ const decided = (
   by: Person = ASHA,
 ): MadeUpReview => ({ type, status: "approved", summary, by, when: [daysAgo, "11:30"] });
 
-const REQUIREMENTS = {
+export const REQUIREMENTS = {
   requirement_count: 38,
   mandatory_count: 24,
   unverified_mandatory_count: 0,
@@ -924,10 +929,11 @@ type Me = {
 // is given.
 export type Seen = { me: { id: string }; organisation: string; today: Date; readsPrices: boolean };
 
-const personId = (person: Person, seen: Seen) =>
+export const personId = (person: Person, seen: Seen) =>
   person.me ? seen.me.id : `made-up-${person.name.toLowerCase().replaceAll(" ", "-")}`;
 
-function gateOf(review: MadeUpReview, n: number, seen: Seen) {
+// atLimit: the run has used its send-backs, so the api does not allow another.
+function gateOf(review: MadeUpReview, n: number, seen: Seen, atLimit: boolean) {
   const pending = review.status === "pending";
   const deciders = (review.deciders ?? []).map((one) => ({
     user_id: personId(one, seen),
@@ -949,7 +955,7 @@ function gateOf(review: MadeUpReview, n: number, seen: Seen) {
     targets: [],
     allowed_decisions: !pending
       ? []
-      : review.type === "cost_budget"
+      : review.type === "cost_budget" || atLimit
         ? ["approve", "reject"]
         : ["approve", "reject", "request_changes"],
     decision_payload: pending ? null : payload,
@@ -961,8 +967,8 @@ function gateOf(review: MadeUpReview, n: number, seen: Seen) {
     can_decide: pending && (review.deciders ?? []).some((one) => one.me),
     requested_at: istAt(seen.today, -sinceDays, sinceTime),
     decided_at: pending || !review.when ? null : istAt(seen.today, -review.when[0], review.when[1]),
-    reopened_from_gate_id: null,
-    send_back_number: null,
+    reopened_from_gate_id: review.reopens ? `${BID_ID}-gate-${review.reopens.from}` : null,
+    send_back_number: review.reopens?.number ?? null,
     summary: review.summary,
     live_summary:
       pending && review.type !== "final_readiness" ? (review.live ?? review.summary) : null,
@@ -1056,6 +1062,7 @@ function bidOf(made: MadeUpBidPage, gates: Gate[], seen: Seen) {
       ...base.run,
       id: RUN_ID,
       revision_count: made.revisions ?? 0,
+      send_back_count: made.sendBacks ?? 0,
       started_at: istAt(seen.today, 0, made.startedAt ?? "09:30"),
       // Ended at the time given, or when the review that ended it was decided.
       completed_at:
@@ -1361,7 +1368,8 @@ export async function showBid(
     today,
     readsPrices: true,
   };
-  const gates = () => (made.reviews ?? []).map((review, n) => gateOf(review, n, seen));
+  const atLimit = (made.sendBacks ?? 0) >= MOST_SEND_BACKS;
+  const gates = () => (made.reviews ?? []).map((review, n) => gateOf(review, n, seen, atLimit));
 
   await page.route("**/api/auth/me", async (route) => {
     const response = await route.fetch();

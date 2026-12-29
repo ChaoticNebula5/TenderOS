@@ -43,6 +43,15 @@ export function openWords(place: DocumentPlace): string {
   return isPdf(place) ? "Open the document" : "Download the document";
 }
 
+// The same, beside a button that opens the version that took its place.
+export function openOldWords(place: DocumentPlace): string {
+  if (place.page_num != null) return `Open p. ${place.page_num} of the old version`;
+  return isPdf(place) ? "Open the old version" : "Download the old version";
+}
+
+export const openNewWords = (filename: string): string =>
+  /\.pdf$/i.test(filename) ? "Open the new version" : "Download the new version";
+
 // What has become of the source since it was read. Both can be true; the file
 // being replaced says more.
 export function changedWords(place: DocumentPlace): string | null {

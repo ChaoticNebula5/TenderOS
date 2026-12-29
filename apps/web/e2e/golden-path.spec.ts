@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { addDocuments } from "./support/documents.js";
+import { confirmEach, finishRequirements, requirementsBar } from "./support/requirements.js";
 import {
   isLiveProviderRun,
   newestRun,
@@ -73,9 +74,9 @@ function uniqueSuffix(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-// Every gate-bearing screen (RequirementRegister, ComplianceMatrix,
-// TeamWorkspace, CommercialFindings, Readiness) shares the identical
-// shape: a bare <h2>{X} gate</h2> immediately followed by
+// Every gate-bearing screen but the Requirements page, which has a bar
+// (ComplianceMatrix, TeamWorkspace, CommercialFindings, Readiness), shares
+// the identical shape: a bare <h2>{X} gate</h2> immediately followed by
 // GateDecisionPanel's own unlabeled <section> (only rendered once a gate
 // exists) - GateDecisionPanel itself carries no heading of its own to
 // select by, so the panel is found via its position relative to the
@@ -249,8 +250,8 @@ async function reloadAndSettleOnRoute(page: Page, expectedPath: string): Promise
 // (support/runWait.ts): it fails at once on an ended run or one waiting at
 // another gate, fails when nothing in the run changes for the stall window,
 // and stops at a ceiling; E2E_LIVE_PROVIDER=1 gives the live provider's
-// limits. Once the API shows the gate open, its screen must show the
-// panel's Approve (the screen follows the run's stream since plan item 73).
+// limits. Once the API shows the gate open, its screen must show the button
+// that finishes it (the screen follows the run's stream since plan item 73).
 // Each wait's measured length is attached as "gate-waits", the numbers the
 // live limits are to be sized from.
 const LIVE_PROVIDER = isLiveProviderRun(process.env);
@@ -282,6 +283,9 @@ async function waitForGate(
   gateType: string,
   url: string,
   headingText: string,
+  // The button that finishes the review: its panel's Approve, or the bar's on
+  // the Requirements page, which has no panel.
+  finish: Locator = gatePanel(page, headingText).getByRole("button", { name: "Approve" }),
 ) {
   await page.goto(url);
   let reads = 0;
@@ -301,8 +305,8 @@ async function waitForGate(
   gateWaits[headingText] = { waitedSeconds: Math.round(waitedMs / 1000), reads };
   await reloadAndSettleOnRoute(page, url);
   await expect(
-    gatePanel(page, headingText).getByRole("button", { name: "Approve" }),
-    `the API shows the ${headingText} open, so its screen must show the panel's Approve`,
+    finish,
+    `the API shows the ${headingText} open, so its screen must show the button that finishes it`,
   ).toBeVisible({ timeout: 30_000 });
 }
 
@@ -655,10 +659,10 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
   ).toBe(true);
   // No route returns "extraction is done" as a boolean - the observable
   // signal this scenario uses is the requirement_review gate opening.
-  // B17 Phase 0: waits for the gate panel's Approve button to be PRESENT
-  // (waitForGate, like every other gate in this file), not for the
-  // "No open requirement review gate" text to be ABSENT - absence also holds
-  // for a page that has not rendered at all, which would pass at zero.
+  // B17 Phase 0: waits for the button that finishes the review to be PRESENT
+  // (waitForGate, like every other gate in this file), not for a text that
+  // says there is none to be ABSENT - absence also holds for a page that has
+  // not rendered at all, which would pass at zero.
   // Real LLM-driven extraction across 5 documents.
   //
   // Plan item 66, PR 46: full-flow.spec.ts gives this gate a fixed 450 s.
@@ -671,52 +675,28 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
     "requirement_review",
     `/tenders/${tenderId}/requirements`,
     "Requirement review gate",
+    requirementsBar(page).getByRole("button", { name: "Finish review" }),
   );
 
   // ------------------------------------------------------------------
-  // 5. Approve requirements - every row shown, not one (consistent with
+  // 5. Approve requirements - every one the API has, not one (consistent with
   // the same "act on everything rendered" principle applied at steps
   // 6/7/12 below, for the same reason: a scripted "just one" leaves the
   // step-13 outcome dependent on how many requirements exist).
   // ------------------------------------------------------------------
   await reloadAndSettle(page);
-  const reqRows = page.locator("table").first().locator("tbody tr");
-  // B17 Phase 0 guard: RequirementRegister initialises its list to [], so
-  // a count taken before the fetch lands is 0 and the confirm loop below
-  // would be skipped, passing vacuously. Wait on the data condition first.
-  await expect
-    .poll(async () => (tick("poll:guard-requirement-rows"), await reqRows.count()), {
-      timeout: 30_000,
-      message: "expected the requirement register to list at least one requirement",
-    })
-    .toBeGreaterThan(0);
-  const reqCount = await reqRows.count();
-  for (let i = 0; i < reqCount; i++) {
+  // confirmEach (support/requirements.ts) starts from the API's list, so it
+  // fails on an empty one and on a requirement that is missing from the page.
+  // Each row says "Confirmed by you" only from the PATCH's answer, so no
+  // request is in flight when the next one, or the decision below, is sent.
+  await confirmEach(page, tenderId, () => {
     tick("loop:requirements");
-    const row = reqRows.nth(i);
-    const confirmButton = row.getByRole("button", { name: "Confirm" });
-    if ((await confirmButton.count()) > 0) {
-      tick("action:requirement-confirmed");
-      await confirmButton.click();
-      // click() only waits for the DOM event, not handleConfirm's own
-      // async PATCH - waiting for the "Reviewed" cell (index 5) to flip
-      // to "yes", which patchRequirement's action:"confirm" sets
-      // server-side, is what actually confirms this row's mutation
-      // landed before the next iteration or the gate Approve click
-      // below can fire against a still-in-flight request.
-      await expect(row.locator("td").nth(5)).toHaveText("yes", { timeout: 15_000 });
-    }
-  }
-  {
-    const reqGate = gatePanel(page, "Requirement review gate");
-    // decideGate is async (GateDecisionPanel's handleDecide); its own
-    // onDecided callback is what makes the Approve button disappear
-    // (gate.status flips off "pending"). Waiting for that before the
-    // next page.goto() below is the same fix as the resume-upload race
-    // above - a goto fired while the decision POST is still in flight
-    // would cancel it before it reaches the server.
-    await approveGate(reqGate);
-  }
+    tick("action:requirement-confirmed");
+  });
+  // Waits for the page to say that the requirements are confirmed, which it
+  // does only from the decision's answer: a goto fired while the POST is
+  // still in flight would cancel it before it reaches the server.
+  await finishRequirements(page);
 
   // ------------------------------------------------------------------
   // 6. Approve compliance - instrumented per the pre-flight's own named

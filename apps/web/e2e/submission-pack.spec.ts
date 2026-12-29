@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { addDocuments } from "./support/documents.js";
 import { signUpOn } from "./support/people.js";
+import { finishRequirements, openRequirements } from "./support/requirements.js";
 import {
   isLiveProviderRun,
   newestRun,
@@ -422,14 +423,8 @@ test("submission pack (PR 61): built before and after the sign-off, and download
 
   // 1. The bid reaches its pending sign-off, each role's first candidate
   // selected on the way.
-  await waitForGate(
-    page,
-    tenderId,
-    "requirement_review",
-    "requirements",
-    "Requirement review gate",
-  );
-  await approveGate(gatePanel(page, "Requirement review gate"));
+  await openRequirements(page, tenderId);
+  await finishRequirements(page);
   await waitForGate(page, tenderId, "compliance_review", "compliance", "Compliance review gate");
   await approveGate(gatePanel(page, "Compliance review gate"));
   await waitForGate(page, tenderId, "resource_selection", "team", "Resource selection gate");

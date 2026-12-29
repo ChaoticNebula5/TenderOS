@@ -1,30 +1,39 @@
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as apiClient from "../api/client";
 import { ApiError } from "../api/client";
-import type { GateResponse, GateType, WorkflowRunResponse } from "../api/client";
+import type {
+  BidListItemResponse,
+  GateResponse,
+  GateType,
+  RunStep,
+  WorkflowRunResponse,
+} from "../api/client";
 import { AppRoutes } from "../App";
 import { AuthContext } from "../auth/authContextValue";
-import { membership, person } from "../auth/testPeople";
+import { accessTokenOf, membership, person } from "../auth/testPeople";
 import { bid, run } from "../home/testBids";
 import { GATE_SCREENS, gateScreenPath } from "./gateScreens";
+import type { GateScreen } from "./gateScreens";
 
 // Plan item 73: no gate can pause a run without a screen. For every entry
 // in the registry, the REAL route table (AppRoutes) is rendered at the
 // entry's path with the tender's latest run waiting at a pending gate of
-// that type, and the screen must show the entry's heading followed by the
+// that type. An old screen must show the entry's heading followed by the
 // gate panel's <section> with its Approve button: the shape the end-to-end
-// run's gatePanel() finds. The spend cap is decided on the Bid page, which
-// must then offer "Approve and carry on". A registry entry pointing at a
-// screen that shows no panel for its gate type fails here; a gate type
-// with no entry fails tsc (the registry is a Record over the union); and a
-// gate type the backend opens with no entry fails
+// run's gatePanel() finds. A rebuilt one must end in the review's bar, and
+// finishing it there must send the decision. The spend cap is decided on the
+// Bid page, which must then offer "Approve and carry on". A registry entry
+// pointing at a screen that asks for no decision on its gate type fails here;
+// a gate type with no entry fails tsc (the registry is a Record over the
+// union); and a gate type the backend opens with no entry fails
 // tests/unit/test_every_gate_has_a_screen.py.
 //
-// The tender bar (plan item 74) is checked on the way: it names the gate
-// the run waits at and links to the same screen.
+// The tender bar over an old screen (plan item 74) is checked on the way: it
+// names the gate the run waits at and links to the same screen.
 vi.mock("../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof apiClient>();
   return {
@@ -32,6 +41,8 @@ vi.mock("../api/client", async (importOriginal) => {
     getTender: vi.fn(),
     listWorkflowRuns: vi.fn(),
     listGates: vi.fn(),
+    decideGate: vi.fn(),
+    listActiveOperations: vi.fn().mockResolvedValue([]),
     getWorkflowRun: vi.fn(),
     listWorkflowTasks: vi.fn(),
     mintWorkflowEventsTicket: vi.fn(),
@@ -126,6 +137,14 @@ function pendingGate(gateType: GateType): GateResponse {
 
 beforeEach(() => {
   vi.stubGlobal("EventSource", QuietEventSource);
+  // jsdom has none, and no layout to observe (the review's bar).
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   mocked.getTender.mockResolvedValue({ id: "t1", name: "Registry test bid" } as never);
   mocked.listWorkflowRuns.mockResolvedValue([WAITING_RUN]);
   mocked.getWorkflowRun.mockResolvedValue(WAITING_RUN);
@@ -144,6 +163,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  sessionStorage.clear();
+  localStorage.clear();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
@@ -167,17 +188,24 @@ function renderAt(path: string) {
   );
 }
 
-// The reviews with a screen of their own. The spend cap has none: it is
-// decided on the Bid page, and has its own case below.
-const OWN_SCREENS = (
-  Object.entries(GATE_SCREENS) as [GateType, (typeof GATE_SCREENS)[GateType]][]
-).flatMap(([type, entry]) =>
-  entry.heading === undefined ? [] : [[type, entry.heading, entry.label] as const],
+// The reviews by what their screen shows: a panel on an old one, the review's
+// bar on a rebuilt one. The spend cap has neither: it is decided on the Bid
+// page, and has its own case below.
+const SCREENS = Object.entries(GATE_SCREENS) as [GateType, GateScreen][];
+const PANEL_SCREENS = SCREENS.flatMap(([type, entry]) =>
+  entry.shows === "panel" ? [[type, entry.heading, entry.label] as const] : [],
 );
+const BAR_SCREENS = SCREENS.flatMap(([type, { shows }]) => (shows === "bar" ? [type] : []));
 
-describe("every gate type has a screen that shows its panel", () => {
+// The step at which the run waits for each.
+const STEP_OF: Partial<Record<GateType, RunStep>> = {
+  requirement_review: "awaiting_requirement_review",
+};
+
+describe("every gate type has a screen that shows its panel or its bar", () => {
   it("leaves only the spend cap to the Bid page", () => {
-    const own = OWN_SCREENS.map(([type]) => type as string);
+    const own = [...PANEL_SCREENS.map(([type]) => type), ...BAR_SCREENS] as string[];
+    expect(BAR_SCREENS).toEqual(["requirement_review"]);
     const onTheBidPage = Object.keys(GATE_SCREENS).filter((type) => !own.includes(type));
     expect(onTheBidPage).toEqual(["cost_budget"]);
     expect(GATE_SCREENS.cost_budget.path).toBe("");
@@ -217,7 +245,56 @@ describe("every gate type has a screen that shows its panel", () => {
     expect(screen.queryByRole("navigation", { name: "Tender workflow" })).toBeNull();
   });
 
-  it.each(OWN_SCREENS)("%s", async (gateType, title, label) => {
+  // A rebuilt screen: one title, no strip, and the review's bar, whose three
+  // questions can each be opened. "Finish review" is pressed to its end, so a
+  // bar that is drawn and joined to nothing fails here.
+  it.each(BAR_SCREENS)("%s: its page ends in the review's bar, which decides it", async (type) => {
+    const user = userEvent.setup();
+    const gate = { ...pendingGate(type), can_decide: true } as GateResponse;
+    // A decision goes out only as the person on the screen.
+    apiClient.startSession(accessTokenOf(MEMBER.user.id));
+    mocked.listGates.mockResolvedValue([gate]);
+    mocked.decideGate.mockResolvedValue({ ...gate, status: "approved" } as GateResponse);
+    mocked.getTender.mockResolvedValue(
+      bid({
+        id: "t1",
+        name: "Registry test bid",
+        documents: { total: 1, parsed: 1, failed: 0 },
+        run: run({ status: "waiting_for_human", step: STEP_OF[type] }),
+        open_gate: {
+          gate_id: gate.gate_id,
+          gate_type: type,
+          requested_at: gate.requested_at,
+          deciders: [],
+          can_decide: true,
+          summary: SUMMARIES[type],
+        } as BidListItemResponse["open_gate"],
+      }),
+    );
+    renderAt(gateScreenPath("t1", type));
+
+    const bar = await screen.findByRole("region", { name: "Finish the review" });
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.queryByRole("navigation", { name: "Tender workflow" })).toBeNull();
+    const button = (name: string) => within(bar).getByRole("button", { name });
+    expect(button("Send back")).toBeInTheDocument();
+    expect(button("Stop the bid")).toBeInTheDocument();
+
+    await user.click(button("Finish review"));
+    expect(mocked.decideGate).not.toHaveBeenCalled();
+    // For half a second a question that has just opened takes no press.
+    await waitFor(async () => {
+      await user.click(button("Finish and move on"));
+      expect(mocked.decideGate).toHaveBeenCalled();
+    });
+    expect(mocked.decideGate).toHaveBeenCalledExactlyOnceWith(
+      gate.gate_id,
+      expect.objectContaining({ decision: "approve" }),
+      expect.any(String),
+    );
+  });
+
+  it.each(PANEL_SCREENS)("%s", async (gateType, title, label) => {
     mocked.listGates.mockResolvedValue([pendingGate(gateType)]);
     const path = gateScreenPath("t1", gateType);
     const { container } = renderAt(path);

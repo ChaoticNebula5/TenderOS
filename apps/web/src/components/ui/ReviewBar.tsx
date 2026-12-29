@@ -3,18 +3,22 @@ import type { KeyboardEvent, ReactNode } from "react";
 import type { GateDecider, SignOffStep } from "../../api/client";
 import { nameDeciders } from "../../gates/people";
 import type { Decision, DecisionBody } from "../../gates/settleDecision";
+import { useHeldStill } from "../../hooks/useHeldStill";
 import { Button } from "./Button";
 import { DecisionOption } from "./DecisionOption";
 import { FinishBar } from "./FinishBar";
+import type { FinishBarWidth } from "./FinishBar";
 import { noteProblem, noteToSend } from "./note";
 import { NoteField } from "./NoteField";
 import { Notice } from "./Notice";
+import { useGrown } from "./useGrown";
 import "./ReviewBar.css";
 
 // A review's finish bar (DESIGN.md, "Finish bar"): finish it, send it back or
 // stop the bid. None of them can be undone, so a press opens a question in the
-// bar, in the place of the buttons, and only its answer is sent. Sending back
-// asks for a note.
+// bar, in the place of the buttons, and only its answer is sent. For half a
+// second after it opens, and after it closes, nothing in the bar can be pressed
+// (useHeldStill.ts). Sending back asks for a note.
 //
 // What may be done comes from the review itself (can_decide, allowed_decisions
 // and deciders), not from the person's role: the role says nothing about a
@@ -53,6 +57,11 @@ interface ReviewBarProps {
   // The note as it was last written here.
   draft?: string;
   onDraft?: (note: string) => void;
+  // A question has just been opened: a page may read again what it counts, so
+  // that a person says yes to a number that is still so.
+  onAsk?: (decision: Decision) => void;
+  // How wide the page over it is (FinishBar.tsx).
+  width?: FinishBarWidth;
   onDecide: (body: DecisionBody) => void;
 }
 
@@ -83,6 +92,8 @@ export function ReviewBar({
   checking,
   draft = "",
   onDraft,
+  onAsk,
+  width,
   onDecide,
 }: ReviewBarProps) {
   const id = useId();
@@ -96,13 +107,20 @@ export function ReviewBar({
   // opened it, which the question had replaced.
   const question = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  // Its words are given only while the field is there to measure.
+  useGrown(field, asking === "request_changes" ? note : "");
   const safe = useRef<HTMLButtonElement>(null);
   const openers = useRef<Partial<Record<Decision, HTMLButtonElement | null>>>({});
   const before = useRef(asking);
+  // The question stands where the button was, and its answer cannot be undone:
+  // a double click on "Finish review" must not be a yes. As it closes the buttons
+  // come back under the hand: one on "Not yet" must not ask to stop the bid.
+  const { changed, handlers: still } = useHeldStill();
   useLayoutEffect(() => {
     const closed = before.current;
     if (asking === closed) return;
     before.current = asking;
+    changed();
     if (asking === "request_changes") {
       (question.current?.querySelector<HTMLElement>(".option") ?? field.current)?.focus();
     } else if (asking !== null) {
@@ -110,22 +128,40 @@ export function ReviewBar({
     } else if (closed !== null) {
       (openers.current[closed] ?? openers.current.approve)?.focus();
     }
-  }, [asking]);
+  }, [asking, changed]);
   const opens = (decision: Decision) => ({
     ref: (button: HTMLButtonElement | null) => {
       openers.current[decision] = button;
     },
-    onClick: () => setAsking(decision),
+    onClick: () => {
+      setAsking(decision);
+      onAsk?.(decision);
+    },
   });
 
   const people = nameDeciders(deciders, myId);
   if (!canDecide) {
+    // A person whose role changed as they decided: the bar they pressed in is
+    // gone, and why, and what they had written, still have to be told.
+    const refusal = saving ? null : error;
     return (
-      <FinishBar>
-        <p>
-          {children}{" "}
-          {people ? `Waiting on ${people}.` : "You can follow this review but not finish it."}
-        </p>
+      <FinishBar width={width} still={still}>
+        <div className="review-bar__words">
+          <p>
+            {children}{" "}
+            {people ? `Waiting on ${people}.` : "You can follow this review but not finish it."}
+          </p>
+          {refusal !== null && (
+            <Notice variant="failed" alert>
+              {refusal}
+            </Notice>
+          )}
+          {!saving && note.trim() !== "" && (
+            <p className="review-bar__unsent">
+              <b>Your note was not sent:</b> {note}
+            </p>
+          )}
+        </div>
       </FinishBar>
     );
   }
@@ -135,6 +171,8 @@ export function ReviewBar({
     const atLimit = !mayReturn && sendBacks !== undefined && sendBacks.used >= sendBacks.most;
     return (
       <FinishBar
+        width={width}
+        still={still}
         actions={
           <>
             {allowed.includes("reject") && (
@@ -222,7 +260,7 @@ export function ReviewBar({
   const refused = !saving && sent?.decision === asking ? error : null;
 
   return (
-    <FinishBar>
+    <FinishBar width={width} still={still}>
       <div
         ref={question}
         role="group"
@@ -232,10 +270,14 @@ export function ReviewBar({
         onKeyDown={handleKeyDown}
       >
         <div className="review-bar__words">
-          <p>
-            <b id={`${id}-question`}>{ask.question}</b>{" "}
-            <span id={`${id}-consequence`}>{ask.consequence}</span>
-          </p>
+          <div>
+            <p id={`${id}-question`} className="review-bar__question">
+              {ask.question}
+            </p>
+            <p id={`${id}-consequence`} className="review-bar__consequence">
+              {ask.consequence}
+            </p>
+          </div>
           {steps.length > 0 && (
             <fieldset className="review-bar__steps">
               <legend>Send the bid back to</legend>

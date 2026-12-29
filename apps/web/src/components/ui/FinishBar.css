@@ -9,6 +9,35 @@
   background: var(--surface);
 }
 
+/* index.css keeps room above the bar for what has focus. While focus is in the
+   bar itself there is nothing to keep clear, and with that room a browser would
+   move the page at each button and each letter typed here to bring them out. */
+html:has(.finish-bar:focus-within) {
+  scroll-padding-bottom: var(--space-2);
+}
+
+/* It ends the window on a page with little on it too: the shell, its content and
+   the page are then as high as the window, and the space goes above the bar. */
+.app-shell:has(main > .finish-bar),
+.app-shell:has(main > .finish-bar) > .frame-window,
+.app-shell .frame-window > main:has(> .finish-bar) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.app-shell:has(main > .finish-bar) {
+  min-height: 100dvh;
+}
+
+.app-shell main:has(> .finish-bar) > .frame {
+  width: 100%;
+}
+
+.app-shell main > .finish-bar {
+  margin-top: auto;
+}
+
 /* On a phone, and on one held sideways, it would take too much of the window. */
 @media (max-width: 760px), (max-height: 500px) {
   .finish-bar {
@@ -24,6 +53,13 @@
   max-width: var(--width-review);
   margin: 0 auto;
   padding: var(--space-3) var(--page-gutter);
+}
+
+.finish-bar--page > .finish-bar__inner {
+  gap: 14px var(--space-6);
+  max-width: var(--width-page);
+  padding-top: var(--space-4);
+  padding-bottom: var(--space-4);
 }
 
 .finish-bar__words {

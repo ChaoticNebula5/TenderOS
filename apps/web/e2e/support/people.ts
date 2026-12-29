@@ -163,12 +163,8 @@ async function signedInAs(page: Page): Promise<{ token: string; me: Me }> {
   return { token, me: (await answered(response, "Reading who is signed in")) as Me };
 }
 
-// Adds an already registered person to the organization the page shows. The
-// person on the page has to be one of its admins.
-export async function addMember(
-  page: Page,
-  { email, role }: { email: string; role: Role },
-): Promise<{ organizationName: string }> {
+// The organization the page shows, with the token of the person on it.
+async function organizationShown(page: Page) {
   const { token, me } = await signedInAs(page);
   const shown = await page.evaluate(
     (key) => localStorage.getItem(key),
@@ -176,6 +172,28 @@ export async function addMember(
   );
   const organization =
     me.memberships.find((membership) => membership.organization_id === shown) ?? me.memberships[0];
+  return { token, organization };
+}
+
+// Gives a person another role in the organization the page shows. The person on
+// the page has to be one of its admins.
+export async function changeRole(page: Page, person: Person, role: Role): Promise<void> {
+  const { token, organization } = await organizationShown(page);
+  const { me } = await signedInAs(person.page);
+  const response = await page.request.patch(
+    `/api/organizations/${organization.organization_id}/members/${me.user.id}`,
+    { headers: { Authorization: `Bearer ${token}` }, data: { role } },
+  );
+  await answered(response, `Changing a person's role to ${role}`);
+}
+
+// Adds an already registered person to the organization the page shows. The
+// person on the page has to be one of its admins.
+export async function addMember(
+  page: Page,
+  { email, role }: { email: string; role: Role },
+): Promise<{ organizationName: string }> {
+  const { token, organization } = await organizationShown(page);
   const response = await page.request.post(
     `/api/organizations/${organization.organization_id}/memberships`,
     { headers: { Authorization: `Bearer ${token}` }, data: { email, role } },

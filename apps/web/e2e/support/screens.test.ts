@@ -27,6 +27,13 @@ describe("the registry", () => {
 
     expect(registryProblems(SCREENS, readSpec)).toEqual([]);
   });
+
+  it("checks every state in both themes, but for these", () => {
+    const light = SCREENS.flatMap(({ id, states }) =>
+      states.filter((state) => state.onlyLight !== undefined).map((state) => `${id}, ${state.id}`),
+    );
+    expect(light).toEqual(["requirements, three-hundred"]);
+  });
 });
 
 describe("registryProblems", () => {

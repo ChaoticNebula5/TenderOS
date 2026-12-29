@@ -3,7 +3,7 @@ import type { FileList } from "../../uploads/uploadStore";
 
 // The Documents page reads every version of every file in one answer. This file
 // turns that into what the page shows: one row for each file, in one of two
-// lists, in an order that keeps still.
+// lists. Their order, which keeps still, is hooks/useStillOrder.ts's.
 
 // The kinds a run takes requirements from. Every other kind is ours, one this
 // page does not know included.
@@ -81,38 +81,4 @@ export function currentOf(files: readonly PageFile[], documentId: string): Docum
     ({ doc, older }) => doc.id === documentId || older.some((one) => one.id === documentId),
   );
   return file?.doc ?? null;
-}
-
-// ------------------------------------------------------------ an order that keeps still
-
-// The order of a list: what was there keeps its place, what has gone leaves,
-// and what is new joins at the end. The first time, `first` puts them in order.
-export function keepOrder<T>(
-  before: readonly string[] | null,
-  now: readonly T[],
-  idOf: (one: T) => string,
-  first: (one: T) => number,
-): string[] {
-  if (before === null) {
-    // A stable sort: within one rank the api's own order stays.
-    return [...now].sort((a, b) => first(a) - first(b)).map(idOf);
-  }
-  const ids = now.map(idOf);
-  const here = new Set(ids);
-  const kept = before.filter((id) => here.has(id));
-  const known = new Set(kept);
-  return [...kept, ...ids.filter((id) => !known.has(id))];
-}
-
-// The things of a list, in an order kept beside them.
-export function inOrder<T>(
-  order: readonly string[],
-  now: readonly T[],
-  idOf: (one: T) => string,
-): T[] {
-  const byId = new Map(now.map((one) => [idOf(one), one]));
-  return order.flatMap((id) => {
-    const one = byId.get(id);
-    return one === undefined ? [] : [one];
-  });
 }

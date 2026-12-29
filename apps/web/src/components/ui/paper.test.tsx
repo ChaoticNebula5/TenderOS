@@ -119,6 +119,86 @@ describe("PaperFigure", () => {
     render(<PaperFigure place={RFP} text="One." size="rail" opener={opener()} />);
     expect(screen.getByRole("figure")).toHaveClass("paper-figure--rail");
   });
+
+  it("puts the cited line in the band, in the paper's own ink, and changes no word", () => {
+    const text = "Clause 4.\nTwo similar works.\nClause 5.";
+    render(
+      <PaperFigure
+        place={RFP}
+        heading="4.2 Experience"
+        text={text}
+        cited={{ start: 10, end: 28 }}
+        opener={opener()}
+      />,
+    );
+    const quote = screen.getByRole("figure").querySelector("blockquote")!;
+    expect(quote.textContent).toBe(text);
+    expect(quote.querySelector("mark")).toHaveTextContent("Two similar works.");
+    expect(screen.getByText("4.2 Experience")).toBeInTheDocument();
+    expect(cssRule("PaperFigure.css", ".paper-figure__cited")).toContain("color: var(--paper-ink)");
+    expect(cssRule("PaperFigure.css", ".paper-figure__cited")).toContain(
+      "background: var(--cited)",
+    );
+  });
+
+  it("marks nothing, and has no heading, for a role that may not read it", () => {
+    render(
+      <PaperFigure
+        place={RFP}
+        heading="4.2 Rs 4 crore"
+        text="Rs 4 crore"
+        cited={{ start: 0, end: 4 }}
+        withheldTo="pricing"
+        opener={opener()}
+      />,
+    );
+    expect(screen.getByRole("figure").querySelector("mark")).toBeNull();
+    expect(screen.getByRole("figure")).not.toHaveTextContent("crore");
+  });
+
+  it("offers the other places it was read from", async () => {
+    const onShow = vi.fn();
+    const also = [{ id: "c2", words: "Corrigendum 1, p. 2", onShow }];
+    render(<PaperFigure place={RFP} text="One." also={also} opener={opener()} />);
+    expect(screen.getByRole("figure")).toHaveTextContent("Also here:");
+    await userEvent.click(screen.getByRole("button", { name: "Corrigendum 1, p. 2" }));
+    expect(onShow).toHaveBeenCalledOnce();
+  });
+
+  it("of an old version says so, and opens either", async () => {
+    const old = opener();
+    const now = opener();
+    const place = { ...RFP, document_superseded: true };
+    const { rerender } = render(
+      <PaperFigure
+        place={place}
+        text="One."
+        newer={{ filename: "RFP v2.pdf", when: "on 21 Dec", opener: now }}
+        opener={old}
+      />,
+    );
+    const figure = screen.getByRole("figure");
+    expect(figure).toHaveTextContent(
+      "This is the old version. A newer one took its place on 21 Dec.",
+    );
+    // Said once, not in the short words as well.
+    expect(figure).not.toHaveTextContent("has been replaced by a newer version");
+    await userEvent.click(screen.getByRole("button", { name: "Open p. 67 of the old version" }));
+    expect(old.open).toHaveBeenCalledOnce();
+    await userEvent.click(screen.getByRole("button", { name: "Open the new version" }));
+    expect(now.open).toHaveBeenCalledOnce();
+
+    rerender(
+      <PaperFigure
+        place={place}
+        text="One."
+        newer={{ filename: "RFP v2.pdf", when: null, opener: opener({ problem: "It is gone." }) }}
+        opener={opener()}
+      />,
+    );
+    expect(figure).toHaveTextContent("A newer one took its place.");
+    expect(screen.getByRole("alert")).toHaveTextContent("It is gone.");
+  });
 });
 
 describe("EvidenceSlip", () => {

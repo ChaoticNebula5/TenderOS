@@ -181,6 +181,9 @@ export function istAt(today: Date, days: number, time: string): string {
   return `${ist.toISOString().slice(0, 10)}T${time}:00+05:30`;
 }
 
+// How often a run may be sent back, as the api has it by default.
+export const MOST_SEND_BACKS = 3;
+
 // The list's item for one made-up bid. The Bid page's read of one bid answers
 // with the same item (madeUpBid.ts builds on this one).
 export function bidItem(bid: MadeUpBid, i: number, me: { id: string }, today: Date) {
@@ -241,7 +244,7 @@ export function bidItem(bid: MadeUpBid, i: number, me: { id: string }, today: Da
           revision_count: 0,
           max_revisions: 2,
           send_back_count: 0,
-          max_send_backs: 3,
+          max_send_backs: MOST_SEND_BACKS,
           started_at: istAt(today, 0, "09:30"),
           completed_at: null,
           extraction: bid.run.extraction ?? null,

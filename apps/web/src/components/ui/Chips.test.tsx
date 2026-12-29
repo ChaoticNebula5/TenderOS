@@ -42,6 +42,24 @@ describe("Chips", () => {
     expect(choose.mock.calls).toEqual([["closed"], ["all"]]);
   });
 
+  it("says a count in its name, a nought too", () => {
+    render(
+      <Chips
+        label="Show"
+        chips={[
+          { value: "look", label: "Need a look", count: 2 },
+          { value: "all", label: "All", count: 0 },
+        ]}
+        value="look"
+        onChange={() => {}}
+      />,
+    );
+    expect(screen.getAllByRole("button").map((one) => one.textContent)).toEqual([
+      "Need a look 2",
+      "All 0",
+    ]);
+  });
+
   it("never submits a form it stands in", async () => {
     const submit = vi.fn((event: React.FormEvent) => event.preventDefault());
     render(

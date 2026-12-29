@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { addDocuments } from "./support/documents.js";
 import { signUpOn } from "./support/people.js";
+import { finishRequirements, openRequirements } from "./support/requirements.js";
 import {
   isLiveProviderRun,
   newestRun,
@@ -175,14 +176,8 @@ test("send-back (PR 59): a Compliance review sent back with a note runs again an
   expect(runResponse.ok(), `POST workflow-runs answered ${runResponse.status()}`).toBe(true);
 
   // The requirement review, approved as it stands.
-  await waitForGate(
-    page,
-    tenderId,
-    "requirement_review",
-    "requirements",
-    "Requirement review gate",
-  );
-  await approveGate(gatePanel(page, "Requirement review gate"));
+  await openRequirements(page, tenderId);
+  await finishRequirements(page);
 
   // The Compliance review: sent back with a note.
   await waitForGate(page, tenderId, "compliance_review", "compliance", "Compliance review gate");

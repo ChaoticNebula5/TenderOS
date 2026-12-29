@@ -16,8 +16,15 @@
   text-decoration-color: var(--paper-line);
 }
 
-.citation > .paper__problem {
+.citation > .paper__problem,
+.citation__old {
   flex: 1 0 100%;
+}
+
+.citation__old {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: 1.5;
 }
 
 /* The button's own height keeps it off the figure's edge. Words have none. */

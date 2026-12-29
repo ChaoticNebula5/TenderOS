@@ -252,6 +252,7 @@ export function TablePage() {
 export function ChipPage() {
   const [bids, setBids] = useState<"open" | "closed" | "all">("open");
   const [theme, setTheme] = useState<"system" | "light" | "dark">("system");
+  const [asked, setAsked] = useState<"all" | "look">("all");
   return (
     <>
       <Sample name="Chips">
@@ -264,6 +265,17 @@ export function ChipPage() {
           ]}
           value={bids}
           onChange={setBids}
+        />
+      </Sample>
+      <Sample name="Chips with a count">
+        <Chips
+          label="Which requirements"
+          chips={[
+            { value: "all", label: "All", count: 38 },
+            { value: "look", label: "Need a look", count: 2 },
+          ]}
+          value={asked}
+          onChange={setAsked}
         />
       </Sample>
       <Sample name="Segmented control">

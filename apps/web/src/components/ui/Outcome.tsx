@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import type { OutcomeWords } from "../../gates/outcomeWords";
-import { Notice } from "./Notice";
+import { OutcomeFacts } from "./OutcomeFacts";
 import "./Outcome.css";
 
 // A review that has been decided (DESIGN.md, "Outcome"): what came of it, what
@@ -14,10 +14,8 @@ interface OutcomeProps {
   // The review was decided while the person was on it. The control they were on
   // went with the review, so focus goes to the heading, which also reads it out.
   takeFocus?: boolean;
-  // Why their own decision did not count. It says who decided, so nothing else
-  // does.
+  // OutcomeFacts.tsx says what these two are.
   late?: string | null;
-  // The note they had written for it.
   unsentNote?: string | null;
   // What happens now.
   children?: ReactNode;
@@ -25,7 +23,7 @@ interface OutcomeProps {
 }
 
 export function Outcome({
-  words: { title, by, note },
+  words,
   takeFocus = false,
   late = null,
   unsentNote = null,
@@ -40,32 +38,11 @@ export function Outcome({
   return (
     <div className="outcome">
       <h2 ref={heading} className="outcome__title" tabIndex={-1}>
-        {title}
+        {words.title}
       </h2>
-      {late !== null ? (
-        <Notice variant="warning" alert>
-          {late}
-        </Notice>
-      ) : (
-        by !== null && <p className="outcome__by">{by}</p>
-      )}
-      {children && <div className="outcome__words">{children}</div>}
-      {note !== null && (
-        <p className="outcome__note">
-          {/* The space goes with the label: this line keeps its white space. */}
-          {note.label !== null && (
-            <>
-              <b>{note.label}</b>{" "}
-            </>
-          )}
-          {note.text}
-        </p>
-      )}
-      {unsentNote !== null && (
-        <p className="outcome__note">
-          <b>Your note was not sent:</b> {unsentNote}
-        </p>
-      )}
+      <OutcomeFacts words={words} late={late} unsentNote={unsentNote}>
+        {children && <div className="outcome__words">{children}</div>}
+      </OutcomeFacts>
       {actions && <div className="outcome__actions">{actions}</div>}
     </div>
   );

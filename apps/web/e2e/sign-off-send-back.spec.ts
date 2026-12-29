@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { addDocuments } from "./support/documents.js";
 import { signUpOn } from "./support/people.js";
+import { finishRequirements, openRequirements } from "./support/requirements.js";
 import {
   isLiveProviderRun,
   newestRun,
@@ -220,14 +221,8 @@ test("sign-off send-back (PR 60): sent back to Requirements, the cascade reopens
   expect(runResponse.ok(), `POST workflow-runs answered ${runResponse.status()}`).toBe(true);
 
   // 1. The first pass: every review approved as it stands, to sign-off.
-  await waitForGate(
-    page,
-    tenderId,
-    "requirement_review",
-    "requirements",
-    "Requirement review gate",
-  );
-  await approveGate(gatePanel(page, "Requirement review gate"));
+  await openRequirements(page, tenderId);
+  await finishRequirements(page);
   await waitForGate(page, tenderId, "compliance_review", "compliance", "Compliance review gate");
   await approveGate(gatePanel(page, "Compliance review gate"));
   await waitForGate(page, tenderId, "resource_selection", "team", "Resource selection gate");
@@ -272,13 +267,7 @@ test("sign-off send-back (PR 60): sent back to Requirements, the cascade reopens
 
   // 3 and 4. Extraction runs again; the Requirements review reopens, says
   // who sent the sign-off back and why, and is approved.
-  await waitForGate(
-    page,
-    tenderId,
-    "requirement_review",
-    "requirements",
-    "Requirement review gate",
-  );
+  await openRequirements(page, tenderId);
   const afterExtraction = await runState(page, tenderId);
   reopenedOf(afterExtraction.gates, "requirement_review", sentBack.gate_id);
   expect(
@@ -288,9 +277,8 @@ test("sign-off send-back (PR 60): sent back to Requirements, the cascade reopens
     [false, "completed"],
     [true, "completed"],
   ]);
-  const requirementPanel = gatePanel(page, "Requirement review gate");
-  await expectSentBackNote(requirementPanel);
-  await approveGate(requirementPanel);
+  await expectSentBackNote(page.getByRole("main"));
+  await finishRequirements(page);
 
   // 5. Compliance and Team run again and reopen; each is approved.
   await waitForGate(page, tenderId, "compliance_review", "compliance", "Compliance review gate");
