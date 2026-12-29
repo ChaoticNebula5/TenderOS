@@ -2138,10 +2138,9 @@ export function decideGate(
 
 // ----------------------------------------------------------------------
 // G5. Requirements - mirrors apps/api/src/tenderos_api/schemas/
-// requirements.py. merge/split are real routes with no screen consuming
-// them yet (B13 plan's own §3a inventory); list/patch/verify are screen 8's
-// actual scope. Split's call is here since PR 55, so its precondition is in
-// the type before a screen exists; merge is still not wired.
+// requirements.py. The Requirements page (routes/Requirements.tsx) uses all of
+// them. tests/unit/test_requirement_client_types.py holds what a split and a
+// join send to the api's own schemas.
 // ----------------------------------------------------------------------
 
 // PR 53 (decision 0149): where a piece of document text came from. Mirrors
@@ -2386,8 +2385,7 @@ export function verifyRequirement(
 // wording as the person saw it, sent back unchanged. The server compares it
 // with the stored wording, exactly, and refuses with 409
 // REQUIREMENT_TEXT_CHANGED when they differ (a second click of the same
-// split, or an edit in between), writing nothing. No screen splits yet; the
-// type is here so the one that does cannot be written without it.
+// split, or an edit in between), writing nothing.
 export interface SplitRequirementItem {
   requirement_text: string;
   category?: string | null;
@@ -2417,6 +2415,32 @@ export function splitRequirement(
     method: "POST",
     body,
   });
+}
+
+// Joins two or more into the first, which keeps its code and gets the others'
+// pages. The others are deleted, and nothing brings them back. The api does not
+// compare the wording, so whoever joins reads them again first
+// (requirements/joinRequirements.ts).
+export interface MergeRequirementsRequest {
+  // At least two, each once.
+  requirement_ids: string[];
+  merged_text: string;
+  category: string;
+  mandatory: boolean;
+}
+
+// A split's or a join's 409 when one of them is set aside. `details` names
+// their codes.
+export const REQUIREMENT_REJECTED = "REQUIREMENT_REJECTED";
+// A join's 409 when their compliance answers differ. `details` has a sentence
+// for each code.
+export const MERGE_COMPLIANCE_CONFLICT = "MERGE_COMPLIANCE_CONFLICT";
+
+// Answers with the first, under its new words. No idempotency key, as a split.
+export function mergeRequirements(
+  body: MergeRequirementsRequest,
+): Promise<RequirementDetailResponse> {
+  return apiFetch<RequirementDetailResponse>("/requirements/merge", { method: "POST", body });
 }
 
 // ----------------------------------------------------------------------

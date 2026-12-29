@@ -119,7 +119,7 @@ describe("the top of the window", () => {
     unmount();
     expect(room()).toBe("");
     expect(cssRule("../../index.css", "html")).toContain(
-      "scroll-padding-top: calc(var(--outcome-line-height, 0px) + var(--space-2));",
+      "scroll-padding-top: calc( var(--outcome-line-height, 0px) + var(--find-row-height, 0px) + var(--space-2) );",
     );
   });
 

@@ -1,0 +1,123 @@
+/* "Did TenderOS miss anything?" (Missed.tsx): lines on the page, as the list
+   over it. */
+
+.missed {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.missed__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.missed__head > p {
+  max-width: 62ch;
+  color: var(--ink-2);
+  font-size: var(--text-lead);
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.missed > ul {
+  border-top: 1px solid var(--rule);
+}
+
+.missed__file {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) 36px;
+  align-items: flex-start;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.missed__name {
+  display: flex;
+  flex: 1 1 270px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  color: var(--ink-2);
+}
+
+.missed__name > b {
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.missed__pages {
+  display: flex;
+  flex: 1.9 1 300px;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--ink-2);
+}
+
+.missed__ends {
+  display: flex;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The words begin level with the file's name where no strip is over them. The
+   10px between two lines is what a button under them reaches up (below), so
+   that it never lies over the words. */
+.missed__says {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px var(--space-2);
+  /* The news of this section, as under the paper (Requirements.css). */
+  font-size: var(--text-lead);
+}
+
+.missed__says:first-child {
+  padding-top: 2px;
+}
+
+.missed__says > p {
+  max-width: 62ch;
+  text-wrap: pretty;
+}
+
+.missed__says b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* 44px to press, drawn as close to the sentence as its own words are, and
+   level with them on a line of its own. */
+.missed__says > .btn {
+  margin: -10px 0;
+  padding: 0;
+  font-size: inherit;
+}
+
+.missed__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin: -10px 0;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 4px;
+}
+
+.missed__link:hover {
+  text-decoration-color: currentColor;
+}
+
+.missed__failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 14px;
+}

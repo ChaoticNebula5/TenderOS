@@ -28,6 +28,12 @@
   font-weight: 600;
 }
 
+/* On a line of its own, over the rule. */
+.paper-figure__source > .page-strip {
+  flex: 1 0 100%;
+  margin-top: 2px;
+}
+
 /* The line breaks are the document's. */
 .paper-figure__quote {
   margin: 0;

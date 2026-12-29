@@ -638,6 +638,9 @@ by somebody who had not written the rule it finds 86 lines in 100, and none of
 them wrong; an earlier 96% was on wordings by the rule's own author. The text on
 it is `--paper-ink` (11.82, computed).
 
+**A word found by a search has an amber line under it** (`--amber`, 2px), and never
+the band. Its weight and its colour stay as they were.
+
 **The landing page's first heading** marks "against its source". It is the
 band a cited line has on a document, from one token (`--cited`, the amber fill
 at 32%), with the text in `--ink` (10.75 in light, 9.33 in dark, computed). It
@@ -805,8 +808,9 @@ scroll.
 The page is flat. What parts one thing from another is its ground and a 1px
 line: a card and the open queue row have `--rule`, paper has `--paper-line`.
 
-**A shadow means one thing: this lies over the page.** Two things do, the
-account menu's panel and the trace drawer, and both use `--shadow`. On the
+**A shadow means one thing: this lies over the page.** Three things do, the
+account menu's panel, the list that "Jump to" opens on the Requirements page, and
+the trace drawer, and all three use `--shadow`. On the
 landing page the documents that turn, overlap and can be thrown have one
 too, and a deeper one while held. **One exception:** the sheet of the sign-in
 letter has `--shadow`. It is a picture of a sheet of paper lying on a desk,
@@ -814,8 +818,8 @@ and without it the sheet and the one under it read as two flat boxes. Nothing
 else has a shadow. No glow, no gradient, no blur.
 
 **Radii:** 4px paper and evidence slip, 6px nav item, 7px button and
-segment, 9px field and decision option, 10px queue row, card and the account
-menu's panel, 999px pill and chip. Borders are 1px (1.5px on a decision
+segment, 9px field and decision option, 10px queue row, card and a panel that a
+button opens, 999px pill and chip. Borders are 1px (1.5px on a decision
 option). No coloured side stripe on a card or notice.
 
 Today's screens keep the old radii tokens (`--radius-sm` 2px, `--radius-md`
@@ -1038,6 +1042,11 @@ have the clause's own heading over the words, when the place has one, and the li
 a requirement came from in the band (Emphasis). When the same thing was read in
 several places the others stand under it, "Also here:", each a button that puts
 its place on the paper.
+
+**It can have a strip of its file's pages** (`pages`, `components/ui/PageStrip.tsx`):
+a mark on each page a requirement came from, and the page shown taller and in
+`--paper-amber`. The strip is a picture of facts that are also in words, so a
+screen reader is not told of it.
 
 ### Citation
 
@@ -1457,7 +1466,9 @@ out.
   and `aria-controls` while the panel is on the page. The panel comes right
   after it, so Tab walks in and on. Escape closes it and returns focus to
   the button. Tabbing out or pressing anywhere else closes it too, and so
-  does a change of page under it, by Back or Forward for one.
+  does a change of page under it, by Back or Forward for one. What opens and
+  closes it is `components/ui/useDisclosure.ts`, which "Jump to" on the
+  Requirements page shares.
 - **Initials:** two for a name in Latin, Greek or Cyrillic letters; one
   written letter, vowel sign and joined consonants included, for any other
   script, because two can read as a word.
@@ -1955,8 +1966,41 @@ page it came from, and the review that confirms them.
 - **After the review the list stays** and can still be changed, until the bid is
   signed off or closed. Requirements the review was finished without a look at
   keep their state, and the lead counts them.
-- **A role that may only look** has the same list, states and paper, reads who
-  confirms them, and has no button.
+- **A list of more than 60 can be searched,** and "Jump to" goes to a section. The
+  row with both stays at the top of the window, opaque and with no shadow, but not
+  in a window 500px high or less. The list narrows from the first letter with no
+  request, and no row opens by itself. The line under the box always has the same
+  height.
+- **The page never leaves a person lost.** Typing brings the first found under the
+  row. Clearing goes back to where they were, or keeps the row they opened where it
+  is on the screen. On a phone the keyboard covers the results, so at 760px wide
+  and below the box goes to the top of the window when the first found would be
+  under the keyboard.
+- **"Did TenderOS miss anything?"** stands under the list while the review waits:
+  each file of the client's, a mark on each page a requirement came from, and in
+  bold what gave none. "No requirement came from" is said only of a file that was
+  read whole. A run of pages is named from 10 pages and a quarter of the file.
+- **"Split it" and "Join it"** are on a row that needs no look, and their forms take
+  the place of its buttons. Each part of a split opens with all of the words, five
+  at most, so a person only deletes. A join opens with nothing chosen, because it
+  deletes the other one: what will happen is said once one is chosen, with the code
+  that goes and that it cannot be undone. The box then has both sentences, or one of
+  them when they say the same. That two are joined is said only when the record of
+  the one that stays shows it: a join, by this person, that the page had not seen.
+- **What was split or joined stays open where it was,** and the next one that needs
+  a look does not open, because the person wants to see what they made. A new part
+  stands right under the first until the page is opened again.
+- **A row in hand does not move** as its form is saved or left, "Change it" too,
+  unless its head is over the window: then it comes to the top edge. Where a save
+  opens the next one that needs a look, that one comes into view.
+- **For half a second after one of these forms has gone, has changed under the hand
+  or was refused, nothing in the list takes a press,** because a form that gets
+  shorter brings the next row to where the hand is. The same after a press that
+  moved the page: "Jump to", "See all", "Clear the search". As "Split it" or "Join
+  it" opens, it is their own row. Each split and join is sent once, and a join that
+  nobody meant cannot be sent by a double click.
+- **A role that may only look** has the same list, states and paper, can search it
+  and jump in it, reads who confirms them, and has no button that changes anything.
 
 Today's screens keep their patterns until rebuilt:
 

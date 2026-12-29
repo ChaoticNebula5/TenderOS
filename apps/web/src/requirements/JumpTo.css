@@ -1,0 +1,81 @@
+/* "Jump to" (JumpTo.tsx). Its panel lies over the page, so it has the shadow
+   (DESIGN.md, Elevation). It is placed by the row that holds the button
+   (FindRow.css, .find-row__controls). */
+
+.jump-to {
+  flex: none;
+}
+
+.jump-to__button.btn {
+  border-color: var(--control-border);
+  padding: 0 var(--space-4);
+}
+
+.jump-to__button.btn > svg {
+  width: 12px;
+  height: 12px;
+}
+
+.jump-to__panel {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  z-index: 4;
+  width: 280px;
+  padding: 6px;
+  border: 1px solid var(--rule-2);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  overflow-y: auto;
+  /* At its end the page under it does not begin to move. */
+  overscroll-behavior: contain;
+}
+
+@media (max-width: 480px) {
+  .jump-to__panel {
+    left: 0;
+    width: auto;
+  }
+}
+
+.jump-to__apart {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--rule);
+}
+
+.jump-to__panel .jump-to__line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--ink);
+  font-size: var(--text-lead);
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: left;
+  white-space: normal;
+}
+
+.jump-to__panel .jump-to__line[aria-current] {
+  background-color: var(--sunk);
+  font-weight: 600;
+}
+
+/* Inside the panel, which would cut a ring that is outside the line. */
+.jump-to__line:focus-visible {
+  outline-offset: -2px;
+}
+
+.jump-to__count {
+  color: var(--ink-2);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}

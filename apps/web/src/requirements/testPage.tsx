@@ -7,9 +7,11 @@ import type {
   BidListItemResponse,
   DocumentResponse,
   GateResponse,
+  MergeRequirementsRequest,
   OperationResponse,
   PatchRequirementRequest,
   RequirementDetailResponse,
+  SplitRequirementRequest,
 } from "../api/client";
 import { AuthContext } from "../auth/authContextValue";
 import { accessTokenOf, membership, person } from "../auth/testPeople";
@@ -126,6 +128,79 @@ export function change(
   return after;
 }
 
+const nextCode = (code: string) => {
+  const prefix = code.split("-")[0];
+  const numbers = served.all
+    .map((each) => each.display_code.split("-"))
+    .filter(([its]) => its === prefix)
+    .map(([, number]) => Number(number));
+  return `${prefix}-${String(Math.max(...numbers) + 1).padStart(3, "0")}`;
+};
+
+const refuse = (code: string) => {
+  throw new apiClient.ApiError(409, { error: { code } });
+};
+
+// The first part is the requirement itself. Each later one is new, at the end of
+// the list, looked at, with nobody's name and no compliance answer.
+export function split(
+  id: string,
+  { expected_text, new_items: items }: SplitRequirementRequest,
+  by: { id: string; name: string } = ASHA,
+): RequirementDetailResponse[] {
+  const before = one(id);
+  if (before.rejected_at !== null) refuse(apiClient.REQUIREMENT_REJECTED);
+  if (before.requirement_text !== expected_text) refuse(apiClient.REQUIREMENT_TEXT_CHANGED);
+  const at = new Date().toISOString();
+  const [first, ...later] = items;
+  const kept: RequirementDetailResponse = {
+    ...before,
+    requirement_text: first.requirement_text,
+    last_review: { what: "split", user_id: by.id, display_name: by.name, at },
+    updated_at: at,
+  };
+  served.all = served.all.map((each) => (each.id === id ? kept : each));
+  const parts = later.map(({ requirement_text }) => {
+    const code = nextCode(before.display_code);
+    const part = requirement(code, {
+      requirement_text,
+      category: before.category,
+      mandatory: before.mandatory,
+      citations: before.citations,
+      human_reviewed: true,
+      updated_at: at,
+    });
+    served.all = [...served.all, part];
+    return part;
+  });
+  return [kept, ...parts];
+}
+
+// The first stays and gets the others' pages. The others are deleted.
+export function join(
+  { requirement_ids: ids, merged_text, category, mandatory }: MergeRequirementsRequest,
+  by: { id: string; name: string } = ASHA,
+): RequirementDetailResponse {
+  const [first, ...others] = ids.map(one);
+  if ([first, ...others].some((each) => each.rejected_at !== null)) {
+    refuse(apiClient.REQUIREMENT_REJECTED);
+  }
+  const at = new Date().toISOString();
+  const joined: RequirementDetailResponse = {
+    ...first,
+    requirement_text: merged_text,
+    category,
+    mandatory,
+    citations: [first, ...others].flatMap((each) => each.citations ?? []),
+    last_review: { what: "joined", user_id: by.id, display_name: by.name, at },
+    updated_at: at,
+  };
+  served.all = served.all
+    .filter((each) => !others.includes(each))
+    .map((each) => (each.id === first.id ? joined : each));
+  return joined;
+}
+
 export function startPage() {
   vi.useFakeTimers();
   vi.setSystemTime(new Date(NOW));
@@ -153,6 +228,11 @@ export function startPage() {
   );
   api.getRequirement.mockImplementation(async (id) => one(id));
   api.patchRequirement.mockImplementation(async (id, body) => change(id, body));
+  // Only the files that split and join stand in for these two.
+  if (vi.isMockFunction(api.splitRequirement)) {
+    api.splitRequirement.mockImplementation(async (id, body) => split(id, body));
+    api.mergeRequirements.mockImplementation(async (body) => join(body));
+  }
   api.listDocuments.mockImplementation(async () => served.docs);
   api.listActiveOperations.mockImplementation(async (_bid, kind) =>
     served.operations.filter((each) => each.kind === kind),

@@ -75,6 +75,24 @@
   text-decoration: line-through;
 }
 
+/* A word the search found: a line under all of it, and never the band, which is
+   for the title and the cited line (DESIGN.md, Emphasis). */
+.requirement__found {
+  background: none;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--amber);
+  text-decoration-thickness: 2px;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 4px;
+}
+
+@media (forced-colors: active) {
+  .requirement__found {
+    text-decoration-color: currentColor;
+  }
+}
+
 .requirement__meta {
   color: var(--ink-2);
   font-size: var(--text-body);
@@ -142,6 +160,12 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 14px;
+}
+
+/* The facts behind a refusal: read with it, and not in its red. */
+.requirement__more {
+  color: var(--ink);
+  font-weight: 400;
 }
 
 .requirement__unsent {

@@ -136,6 +136,46 @@ test("axe: text under an open panel is checked as well, with the panel hidden", 
   await expect(page.locator(".panel")).toBeVisible();
 });
 
+test("axe: with two parts over the page, the text under each and in each is checked", async ({
+  page,
+}) => {
+  const half = "position: absolute; left: 0; width: 60px; height: 200px;";
+  await openFixture(page, {
+    body: `<main><p class="high">Under the panel</p><p class="low">Under the bar</p>
+      <div class="one"></div><div class="two"></div>
+      <div class="panel"><p class="mine">One <b>two</b> three</p></div>
+      <div class="bar"><p class="its">One <b>two</b> three</p></div></main>`,
+    css: `.high, .low { position: absolute; left: 100px; margin: 0; }
+      .high { top: 40px; color: #bbb; } .low { top: 440px; color: #bbb; }
+      .one { ${half} top: 0; } .two { ${half} top: 400px; }
+      .panel, .bar { position: absolute; left: 0; right: 0; height: 200px; background: #fff; }
+      .panel { top: 0; } .bar { top: 400px; }
+      .mine, .its { word-spacing: 40px; } .its { color: #bbb; }`,
+  });
+
+  const under = ["color-contrast at .high", "color-contrast at .low"];
+  expect(brief(await axeFindings(page, ".panel", ".bar")).sort()).toEqual(
+    [...under, "color-contrast at .its", "color-contrast at .its > b"].sort(),
+  );
+  await expect(page.locator(".bar")).toBeVisible();
+  // Only one of them named: what the other covers stays undecided.
+  expect(brief(await axeFindings(page, ".panel"))).toContain("color-contrast (undecided) at .low");
+});
+
+test("axe: one character under a panel is decided with the panel hidden, and a pale one found", async ({
+  page,
+}) => {
+  await openFixture(page, {
+    body: `<main><p class="good">2</p><p class="pale">3</p><div class="panel">Panel</div></main>`,
+    css: `.good, .pale { position: absolute; left: 100px; margin: 0; }
+      .good { top: 40px; } .pale { top: 80px; color: #bbb; }
+      .panel { position: absolute; inset: 0; background: #fff; }`,
+  });
+  expect(brief(await axeFindings(page))).toContain("color-contrast (undecided) at .good");
+  // Of one character axe never says that it fails, only that it cannot tell.
+  expect(brief(await axeFindings(page, ".panel"))).toEqual(["color-contrast (undecided) at .pale"]);
+});
+
 test("axe: a panel's own text over two parts of the page is decided, if the panel is solid", async ({
   page,
 }) => {
@@ -444,6 +484,23 @@ test("keyboard: a control Tab never reaches", async ({ page }) => {
   });
 
   expect(brief(await tabThrough(page, ['button "One"']))).toEqual(["not-reached at button.lost"]);
+});
+
+test("keyboard: the cross in a search box is no stop, and any other control there is", async ({
+  page,
+}) => {
+  const search = (after: string) =>
+    openFixture(page, {
+      body: `<main><div role="search"><input type="search" aria-label="Find">
+        <button class="cross" tabindex="-1">Clear</button>${after}</div></main>`,
+    });
+  await search("");
+  expect(await tabThrough(page, ['searchbox "Find"'])).toEqual([]);
+
+  await search('<button class="lost" tabindex="-1">Search</button>');
+  expect(brief(await tabThrough(page, ['searchbox "Find"']))).toEqual([
+    "not-reached at button.lost",
+  ]);
 });
 
 test("keyboard: a tabindex above 0", async ({ page }) => {

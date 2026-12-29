@@ -87,7 +87,7 @@ export function placeWords(place: SourceLocation): string {
   return [shortName(place.document_filename), where].filter(Boolean).join(", ");
 }
 
-function whereWords(one: RequirementResponse): string | null {
+export function whereWords(one: RequirementResponse): string | null {
   const [first, ...others] = one.citations ?? [];
   if (first === undefined) return null;
   const more = others.length === 0 ? "" : ` and ${countWord(others.length)} more`;
@@ -304,6 +304,9 @@ export type RowAct =
   | "check"
   | "aside"
   | "restore"
+  // Each opens a form of its own.
+  | "split"
+  | "join"
   // TenderOS checks it against the company's own library.
   | "compliance";
 
@@ -323,6 +326,7 @@ const RIGHT = "It is right as it is";
 const ASIDE = button("aside", "Set it aside");
 const CHECK = button("check", "Check it again");
 const COMPLIANCE = button("compliance", "Check its compliance", "secondary");
+const SHAPES = { split: button("split", "Split it"), join: button("join", "Join it") } as const;
 
 // All of a row's buttons, the first the one it is most likely about. One list,
 // so another action is added in one place.
@@ -331,15 +335,24 @@ export function rowButtons(
   mode: RowMode,
   {
     checking = null,
+    shapes = [],
     asksCompliance = false,
   }: {
     checking?: CheckNow | null;
+    // What can be made of it now: "join" only where there is another to join it
+    // with. Nothing of one that needs a look: that is settled first.
+    shapes?: readonly (keyof typeof SHAPES)[];
     // It has no compliance answer, and this person may ask for one: an approver
     // too, who can change nothing here.
     asksCompliance?: boolean;
   } = {},
 ): RowButton[] {
-  const buttons = changeButtons(one, mode, checking);
+  const buttons = changeButtons(
+    one,
+    mode,
+    checking,
+    shapes.map((shape) => SHAPES[shape]),
+  );
   if (!asksCompliance) return buttons;
   // Before "Change it", or before the last where there is none.
   const change = buttons.findIndex(({ act }) => act === "change");
@@ -351,6 +364,7 @@ function changeButtons(
   one: RequirementResponse,
   mode: RowMode,
   checking: CheckNow | null,
+  shapes: readonly RowButton[],
 ): RowButton[] {
   if (mode !== "change" || checking !== null) return [];
   if (!isLive(one)) return [button("restore", "Bring it back", "secondary")];
@@ -391,6 +405,6 @@ function changeButtons(
   // Somebody has looked already, and a second person's yes is not recorded: the
   // page would say that it was.
   return one.last_review == null
-    ? [button("change", "Change it", "secondary"), button("confirm", RIGHT), ASIDE]
-    : [button("change", "Change it", "secondary"), ASIDE];
+    ? [button("change", "Change it", "secondary"), button("confirm", RIGHT), ...shapes, ASIDE]
+    : [button("change", "Change it", "secondary"), ...shapes, ASIDE];
 }

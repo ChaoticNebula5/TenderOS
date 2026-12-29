@@ -29,7 +29,43 @@ const sectionOf = (one: RequirementResponse, lookFirst: boolean): string =>
 const sectionRank = (section: string): number =>
   section === LOOK ? -1 : section === ASIDE ? 100 : groupRank(section);
 
+// The new part of a split, with the one it was cut from.
+export type PartOf = ReadonlyMap<string, string>;
+const NO_PARTS: PartOf = new Map();
+
 export function placeRows(
+  before: Places | null,
+  all: readonly RequirementResponse[],
+  lookFirst: boolean,
+  partOf: PartOf = NO_PARTS,
+): Places {
+  const places = placeAll(before, all, lookFirst);
+  // As the order is made a new part is a row like any other.
+  return before === null ? places : partsUnder(before, places, partOf);
+}
+
+// New parts stand right under the one they were cut from, in its section,
+// whatever put it there. Any other new row stays last.
+function partsUnder(before: Places, places: Places, partOf: PartOf): Places {
+  const known = new Set(before.map(({ id }) => id));
+  const here = new Set(places.map(({ id }) => id));
+  const isNewPart = ({ id }: Places[number]) => {
+    const first = partOf.get(id);
+    return !known.has(id) && first !== undefined && known.has(first) && here.has(first);
+  };
+  if (!places.some(isNewPart)) return places;
+  const parts = places.filter(isNewPart);
+  return places
+    .filter((place) => !isNewPart(place))
+    .flatMap((place) => [
+      place,
+      ...parts
+        .filter(({ id }) => partOf.get(id) === place.id)
+        .map(({ id }) => ({ id, section: place.section })),
+    ]);
+}
+
+function placeAll(
   before: Places | null,
   all: readonly RequirementResponse[],
   lookFirst: boolean,
@@ -64,13 +100,13 @@ export function sectionsOf(places: Places, all: readonly RequirementResponse[]):
 // again: a run has read the tender (useRequirementsPage.ts, `order`).
 export function useSections(
   all: readonly RequirementResponse[],
-  { lookFirst, made }: { lookFirst: boolean; made: number },
+  { lookFirst, made, partOf }: { lookFirst: boolean; made: number; partOf?: PartOf },
 ): Section[] {
   const [kept, setKept] = useState<{ of: string; places: Places } | null>(null);
   const of = `${made} ${lookFirst}`;
   const before = kept?.of === of ? kept.places : null;
   // An empty list has no order to keep.
-  const places = placeRows(before?.length === 0 ? null : before, all, lookFirst);
+  const places = placeRows(before?.length === 0 ? null : before, all, lookFirst, partOf);
   if (
     kept?.of !== of ||
     places.length !== kept.places.length ||

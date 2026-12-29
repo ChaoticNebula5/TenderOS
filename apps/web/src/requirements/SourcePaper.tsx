@@ -28,10 +28,21 @@ interface SourcePaperProps {
   onAgain: () => Promise<unknown>;
   // Every version of the bid's files; null when they were not read.
   docs: readonly DocumentResponse[] | null;
+  // The pages of a file that a requirement came from. Not given while a run
+  // reads: the list is the old one then.
+  markedOf?: (documentId: string) => readonly number[];
   view?: DateView;
 }
 
-export function SourcePaper({ one, detail, failed, onAgain, docs, view }: SourcePaperProps) {
+export function SourcePaper({
+  one,
+  detail,
+  failed,
+  onAgain,
+  docs,
+  markedOf,
+  view,
+}: SourcePaperProps) {
   const [chosen, setChosen] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
 
@@ -74,6 +85,7 @@ export function SourcePaper({ one, detail, failed, onAgain, docs, view }: Source
       others={places.filter((each) => each !== place)}
       onShow={setChosen}
       docs={docs}
+      markedOf={markedOf}
       view={view}
     />
   );
@@ -85,6 +97,7 @@ function OnePlace({
   others,
   onShow,
   docs,
+  markedOf,
   view,
 }: {
   words: string;
@@ -92,9 +105,10 @@ function OnePlace({
   others: readonly SourceCitation[];
   onShow: (chunkId: string) => void;
   docs: readonly DocumentResponse[] | null;
+  markedOf: SourcePaperProps["markedOf"];
   view: DateView | undefined;
 }) {
-  const { text } = place;
+  const { text, page_num: here, page_count: count } = place;
   const line = useMemo(() => (text === null ? null : citedLine(words, text)), [words, text]);
   const opener = useOpenDocument(place);
 
@@ -135,6 +149,11 @@ function OnePlace({
         onShow: () => onShow(other.chunk_id),
       }))}
       newer={version}
+      pages={
+        markedOf === undefined || here == null || count == null || count < 2
+          ? null
+          : { count, marked: markedOf(place.document_id), here }
+      }
       opener={opener}
     />
   );

@@ -92,7 +92,12 @@ const CHECKED = [decidedReview(), otherReview("compliance_review")];
 const alerts = () => screen.queryAllByRole("alert").map((one) => one.textContent);
 const noAnswer = () => new TypeError("Failed to fetch");
 
-beforeEach(startPage);
+beforeEach(() => {
+  startPage();
+  // jsdom has none, and it draws nothing. Where the page stands is
+  // requirements-find.spec.ts's.
+  vi.stubGlobal("scrollTo", () => {});
+});
 afterEach(endPage);
 
 const TWO_LOOKS = () => [
@@ -148,7 +153,7 @@ describe("opening the page", () => {
     expect(openCodes()).toEqual(["ELIG-001"]);
   });
 
-  it("asks for those set aside too, seven reads and the role table's, and none at rest", async () => {
+  it("asks for those set aside too, eight reads and the role table's, and none at rest", async () => {
     await show();
     expect(api.listRequirements).toHaveBeenCalledWith("b1", { includeSetAside: true });
     const reads = () =>
@@ -162,11 +167,12 @@ describe("opening the page", () => {
         api.listDocuments,
         api.getOperation,
       ].map((one) => one.mock.calls.length);
-    // The bid and its reviews once more, as the run's stream opens.
-    expect(reads()).toEqual([2, 2, 1, 1, 1, 1, 0, 0]);
+    // The bid and its reviews once more, as the run's stream opens. The files
+    // once: the review waits, so the page says which pages gave nothing.
+    expect(reads()).toEqual([2, 2, 1, 1, 1, 1, 1, 0]);
     expect(api.listRolePermissions).toHaveBeenCalledTimes(1);
     await wait(60_000);
-    expect(reads()).toEqual([2, 2, 1, 1, 1, 1, 0, 0]);
+    expect(reads()).toEqual([2, 2, 1, 1, 1, 1, 1, 0]);
   });
 });
 
@@ -542,7 +548,45 @@ describe("changing one", () => {
     expect(alerts()).toEqual([
       "TenderOS did not answer, and the change is not on the bid. Try again.",
     ]);
+    // That button has gone, and focus is still in the row.
+    expect(focused()).toBe(row("EXP-002"));
+    // "Save" is where it was.
+    await pressAtOnce("Save");
     expect(api.patchRequirement).toHaveBeenCalledTimes(1);
+  });
+
+  it("is sent once more by one press after a refusal, also when that is a double click", async () => {
+    await open();
+    await type(WORDS, "Two works.");
+    api.patchRequirement.mockRejectedValue(new ApiError(500, {}));
+    await press("Save");
+    // The refusal came between the two presses.
+    await pressAtOnce("Save");
+    await pressAtOnce(row("TECH-001"));
+    expect(api.patchRequirement).toHaveBeenCalledTimes(1);
+    expect(openCodes()).toEqual(["EXP-002"]);
+    // Why it failed goes at the press, before there is an answer.
+    api.patchRequirement.mockImplementation(() => new Promise(() => {}));
+    await press("Save");
+    await pressAtOnce(row("TECH-001"));
+    expect(api.patchRequirement).toHaveBeenCalledTimes(2);
+    expect(openCodes()).toEqual(["EXP-002"]);
+  });
+
+  it("opens the next that needs a look once one is corrected, and the last stays in hand", async () => {
+    served.all = TWO_LOOKS();
+    await show();
+    await press("Correct it");
+    await type(WORDS, "Two works.");
+    await press("Save");
+    expect(openCodes()).toEqual(["STAFF-003"]);
+    expect(focused()).toBe(row("STAFF-003"));
+    await press("Change it");
+    await type(WORDS, "A site engineer.");
+    await press("Save");
+    expect(openCodes()).toEqual(["STAFF-003"]);
+    expect(focused()).toBe(row("STAFF-003"));
+    expect(said.at(-1)).toBe("Saved. Nothing is left to look at.");
   });
 });
 
@@ -764,7 +808,13 @@ describe("a requirement with no compliance answer", () => {
     // It can be found in a long list, and is no news in the title.
     expect(stateOf("ELIG-001")).toBe("No compliance answer");
     expect(stateOf("TECH-001")).toBe("Mandatory");
-    expect(actsOf("ELIG-001")).toEqual(["Check its compliance", "Change it", "Set it aside"]);
+    expect(actsOf("ELIG-001")).toEqual([
+      "Check its compliance",
+      "Change it",
+      "Split it",
+      "Join it",
+      "Set it aside",
+    ]);
     await press("Check its compliance");
     expect(api.checkCompliance).toHaveBeenCalledTimes(1);
     expect(rowItem("ELIG-001")).toHaveTextContent("This check is waiting its turn.");
@@ -817,7 +867,7 @@ describe("a requirement with no compliance answer", () => {
     expect(bar()).not.toBeNull();
     expect(rowItem("ELIG-001")).not.toHaveTextContent(SAYS);
     expect(stateOf("ELIG-001")).toBe("Brought back by you");
-    expect(actsOf("ELIG-001")).toEqual(["Change it", "Set it aside"]);
+    expect(actsOf("ELIG-001")).toEqual(["Change it", "Split it", "Join it", "Set it aside"]);
 
     served.bid = { ...served.bid, run: READING };
     served.gates = [...CHECKED, signOff, decidedReview("request_changes", again)];

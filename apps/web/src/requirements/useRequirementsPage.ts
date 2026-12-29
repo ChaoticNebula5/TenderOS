@@ -25,8 +25,9 @@ import { useListReads } from "../hooks/useListReads";
 import { pageMoment } from "./pageMoment";
 
 // The Requirements page's reads: the bid, its latest run's reviews and every
-// requirement. Three as the page opens, and none while it rests: the run's
-// stream says when something moved.
+// requirement. Three as the page opens, the bid's files as a fourth while the
+// review waits ("Did TenderOS miss anything?"), and none while it rests: the
+// run's stream says when something moved.
 //
 // Three people in one office share 100 requests a minute, so:
 // - a message on the stream reads the bid, once in 10 seconds at most; the
@@ -54,6 +55,20 @@ export interface Detail {
   at: number;
 }
 
+// What this page has split and joined since it was opened.
+export interface Made {
+  // Each new part, with the one it was cut from.
+  partOf: ReadonlyMap<string, string>;
+  // The codes that became part of a requirement.
+  joinedIn: ReadonlyMap<string, readonly string[]>;
+}
+const NOTHING_MADE: Made = { partOf: new Map(), joinedIn: new Map() };
+
+// Only a requirement read by itself has its page's text, and says why it was
+// checked as it was. In the list it has neither.
+const hasDetail = (one: RequirementResponse): one is RequirementDetailResponse =>
+  "check_reasoning" in one;
+
 interface Parts {
   bid?: boolean;
   gates?: boolean;
@@ -63,9 +78,12 @@ const EVERYTHING: Parts = { bid: true, gates: true, list: true };
 
 export interface RequirementsReads {
   shown: Shown | null;
-  // Every version of the bid's files, read when a requirement's file was
-  // replaced; null until then, and when they could not be read.
+  // Every version of the bid's files, read while the review waits and when a
+  // requirement's file was replaced; null until then, and when they could not
+  // be read.
   docs: readonly DocumentResponse[] | null;
+  docsFailed: boolean;
+  readDocs: () => Promise<void>;
   gone: boolean;
   // The first read failed.
   failed: boolean;
@@ -79,7 +97,12 @@ export interface RequirementsReads {
   now: (parts?: Parts) => Promise<void>;
   checkAgain: () => Promise<void>;
   // What this page changed itself, as the api answered.
-  putOne: (one: RequirementDetailResponse) => void;
+  putOne: (one: RequirementResponse) => void;
+  // The first part, then the new ones.
+  putSplit: (parts: readonly RequirementResponse[]) => void;
+  // `other` is part of it now, and is deleted.
+  putJoined: (one: RequirementResponse, other: RequirementResponse) => void;
+  made: Made;
   putGate: (gate: GateResponse) => void;
   // A requirement with its page's text: kept until the requirement changes.
   detailOf: (one: RequirementResponse) => Detail | null;
@@ -121,6 +144,10 @@ export function useRequirementsPage(tenderId: string): RequirementsReads {
   const [gone, setGone] = useState(false);
   const [trouble, setTrouble] = useState(false);
   const [details, setDetails] = useState<ReadonlyMap<string, Detail>>(new Map());
+  const [made, setMade] = useState(NOTHING_MADE);
+  // Deleted by a join of this page. A list that was asked for before the join
+  // still has them, and would put them back. An id never comes again.
+  const joinedAway = useRef(new Set<string>());
 
   const latest = useRef<Shown | null>(null);
   const here = useRef(true);
@@ -180,7 +207,9 @@ export function useRequirementsPage(tenderId: string): RequirementsReads {
         const all =
           answer === null
             ? (current?.all ?? [])
-            : reads.merge(answer.started, answer.fresh, [...(current?.all ?? [])]);
+            : reads
+                .merge(answer.started, answer.fresh, [...(current?.all ?? [])])
+                .filter((one) => !joinedAway.current.has(one.id));
         // A later round has answered already: only its list can still add
         // something, and useListReads.ts has settled that.
         if (current !== null && number < applied.current) {
@@ -277,6 +306,46 @@ export function useRequirementsPage(tenderId: string): RequirementsReads {
     REQUIREMENTS_POLL_FIRST_MS,
   );
 
+  // ---------------------------------------- the bid's files
+
+  // The review that waits. A file no requirement came from is in no citation,
+  // so only this list has it.
+  const moment = shown === null ? null : pageMoment(shown);
+  const waiting = moment?.is === "open" ? moment.gate.gate_id : "";
+  // The files of requirements whose own was replaced: the title says which day,
+  // and the paper opens the new one.
+  const replaced = (shown?.all ?? [])
+    .filter((one) => one.rejected_at === null && one.source_mark_reason === "replaced")
+    .flatMap((one) => (one.citations ?? []).map((place) => place.document_id));
+  const replacedKey = [...new Set(replaced)].sort().join(" ");
+  const [docs, setDocs] = useState<{
+    waiting: string;
+    replaced: string;
+    all: DocumentResponse[];
+  } | null>(null);
+  const [docsFailed, setDocsFailed] = useState(false);
+  const docsAsked = useRef(0);
+  const readDocs = useCallback(async () => {
+    const number = ++docsAsked.current;
+    try {
+      const all = await listDocuments(tenderId, true);
+      if (!here.current || number !== docsAsked.current) return;
+      // Only now: "Try again" is under a person's hand until there is an answer.
+      setDocsFailed(false);
+      setDocs({ waiting, replaced: replacedKey, all });
+    } catch {
+      // The words that need it are written to stand without it.
+      if (here.current && number === docsAsked.current) setDocsFailed(true);
+    }
+  }, [tenderId, waiting, replacedKey]);
+  // One read for both, and none again for what is known.
+  const docsKnown =
+    (waiting === "" || docs?.waiting === waiting) &&
+    (replacedKey === "" || docs?.replaced === replacedKey);
+  useEffect(() => {
+    if (!docsKnown) void readDocs();
+  }, [docsKnown, readDocs]);
+
   const lastQuiet = useRef(Number.NEGATIVE_INFINITY);
   useEffect(() => {
     function quietly() {
@@ -285,6 +354,7 @@ export function useRequirementsPage(tenderId: string): RequirementsReads {
       if (Date.now() < heldUntil.current) return;
       lastQuiet.current = Date.now();
       void now();
+      if (waiting !== "") void readDocs();
     }
     window.addEventListener("focus", quietly);
     document.addEventListener("visibilitychange", quietly);
@@ -292,7 +362,7 @@ export function useRequirementsPage(tenderId: string): RequirementsReads {
       window.removeEventListener("focus", quietly);
       document.removeEventListener("visibilitychange", quietly);
     };
-  }, [now]);
+  }, [now, waiting, readDocs]);
 
   const { stopped, checkAgain: pollAgain } = poll;
   const checkAgain = useCallback(async () => {
@@ -301,41 +371,67 @@ export function useRequirementsPage(tenderId: string): RequirementsReads {
     await now();
   }, [now, stopped, pollAgain]);
 
-  // ---------------------------------------- the file that took another's place
-
-  const replaced = (shown?.all ?? [])
-    .filter((one) => one.rejected_at === null && one.source_mark_reason === "replaced")
-    .flatMap((one) => (one.citations ?? []).map((place) => place.document_id));
-  const replacedKey = [...new Set(replaced)].sort().join(" ");
-  const [docs, setDocs] = useState<{ of: string; all: DocumentResponse[] } | null>(null);
-  const docsKnown = docs !== null && docs.of === replacedKey;
-  useEffect(() => {
-    if (replacedKey === "" || docsKnown) return;
-    let current = true;
-    listDocuments(tenderId, true).then(
-      (all) => {
-        if (current) setDocs({ of: replacedKey, all });
-      },
-      () => {
-        // The words that need it are written to stand without it.
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [replacedKey, docsKnown, tenderId]);
-
   // ---------------------------------------- one requirement
 
-  const putOne = useCallback(
-    (one: RequirementDetailResponse) => {
-      reads.changed(one.id);
-      setDetails((before) => new Map(before).set(one.id, { one, at: Date.now() }));
+  // These are as the api has them now. `into` puts them in the list.
+  const putRows = useCallback(
+    (
+      rows: readonly RequirementResponse[],
+      into: (all: readonly RequirementResponse[]) => readonly RequirementResponse[],
+    ) => {
+      const read = rows.filter(hasDetail);
+      for (const { id } of rows) reads.changed(id);
+      if (read.length > 0) {
+        setDetails((before) => {
+          const after = new Map(before);
+          for (const one of read) after.set(one.id, { one, at: Date.now() });
+          return after;
+        });
+      }
       const current = latest.current;
-      if (current === null) return;
-      put({ ...current, all: current.all.map((row) => (row.id === one.id ? one : row)) });
+      if (current !== null) put({ ...current, all: into(current.all) });
     },
     [reads, put],
+  );
+
+  const putOne = useCallback(
+    (one: RequirementResponse) =>
+      putRows([one], (all) => all.map((row) => (row.id === one.id ? one : row))),
+    [putRows],
+  );
+
+  const putSplit = useCallback(
+    (parts: readonly RequirementResponse[]) => {
+      const [first, ...later] = parts;
+      const isPart = new Set(later.map(({ id }) => id));
+      putRows(parts, (all) =>
+        all
+          .filter((row) => !isPart.has(row.id))
+          .flatMap((row) => (row.id === first.id ? parts : [row])),
+      );
+      setMade((before) => ({
+        ...before,
+        partOf: new Map([...before.partOf, ...later.map(({ id }) => [id, first.id] as const)]),
+      }));
+    },
+    [putRows],
+  );
+
+  const putJoined = useCallback(
+    (one: RequirementResponse, other: RequirementResponse) => {
+      joinedAway.current.add(other.id);
+      putRows([one], (all) =>
+        all.filter((row) => row.id !== other.id).map((row) => (row.id === one.id ? one : row)),
+      );
+      setMade((before) => ({
+        ...before,
+        joinedIn: new Map(before.joinedIn).set(one.id, [
+          ...(before.joinedIn.get(one.id) ?? []),
+          other.display_code,
+        ]),
+      }));
+    },
+    [putRows],
   );
 
   const putGate = useCallback(
@@ -380,6 +476,8 @@ export function useRequirementsPage(tenderId: string): RequirementsReads {
   return {
     shown,
     docs: docs?.all ?? null,
+    docsFailed,
+    readDocs,
     gone,
     failed: shown === null && trouble,
     stale: shown !== null && trouble,
@@ -388,6 +486,9 @@ export function useRequirementsPage(tenderId: string): RequirementsReads {
     now,
     checkAgain,
     putOne,
+    putSplit,
+    putJoined,
+    made,
     putGate,
     detailOf,
     readDetail,

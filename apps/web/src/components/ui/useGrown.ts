@@ -1,6 +1,12 @@
 import { useLayoutEffect } from "react";
 import type { RefObject } from "react";
 
+// Into a text area that has words in it already, after the last of them.
+export function focusAtEnd(area: HTMLTextAreaElement | null): void {
+  area?.focus();
+  area?.setSelectionRange(area.value.length, area.value.length);
+}
+
 // A text area as tall as its words, so a long requirement is read whole and not
 // through a slot three lines high. Never shorter than its `rows`, and no taller
 // than a max-height in its stylesheet. The stylesheet's own way (field-sizing)

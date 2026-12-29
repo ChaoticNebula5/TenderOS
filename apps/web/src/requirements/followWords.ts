@@ -99,12 +99,15 @@ export const READ_AGAIN = "Read it again before you decide.";
 
 // Who was here first, and what they did. `writing`: this person had the form
 // open. A mark on the source is not a person's doing: its file was replaced, or
-// is not read any more. Nor is a new answer from TenderOS's own check.
+// is not read any more. Nor is a new answer from TenderOS's own check. `code`:
+// what to call it where another requirement is the open one. It is built in and
+// never put in afterwards, because a name can have any word in it.
 export function changedMeanwhile(
   before: RequirementResponse,
   now: RequirementResponse,
   myId: string | null,
   writing: boolean,
+  code?: string,
 ): string {
   const when = writing ? "while you were writing." : "just now.";
   const byHand =
@@ -117,10 +120,16 @@ export function changedMeanwhile(
     const isMarked =
       (before.source_mark_reason ?? null) !== (now.source_mark_reason ?? null) ||
       (before.source_marked_at ?? null) !== (now.source_marked_at ?? null);
-    return isMarked ? `What it came from changed ${when}` : "TenderOS has checked it since.";
+    return isMarked
+      ? `What ${code ?? "it"} came from changed ${when}`
+      : `TenderOS has checked ${code ?? "it"} since.`;
   }
   const { last_review: last } = now;
-  const did = isAside ? "set this one aside" : isBack ? "brought this one back" : "changed this";
+  const did = isAside
+    ? `set ${code ?? "this one"} aside`
+    : isBack
+      ? `brought ${code ?? "this one"} back`
+      : `changed ${code ?? "this"}`;
   if (last != null && last.user_id === myId) return `You ${did} in another window.`;
   return `${last?.display_name ?? "Somebody"} ${did} ${when}`;
 }
@@ -143,6 +152,12 @@ export interface Refusal {
   toBid?: true;
   behind: Behind;
 }
+
+// It could not be read before it was sent, so nothing was.
+export const unreachable: Refusal = {
+  words: "TenderOS could not be reached. Nothing was saved. Try again.",
+  behind: null,
+};
 
 const BUSY = "TenderOS is busy. Try again in a minute.";
 

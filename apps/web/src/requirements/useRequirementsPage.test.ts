@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiClient from "../api/client";
 import { ApiError } from "../api/client";
 import type { GateResponse, RequirementResponse } from "../api/client";
+import { doc } from "../documents/page/testDocs";
 import { run } from "../home/testBids";
 import {
   REVIEWING,
@@ -124,6 +125,44 @@ describe("what is asked, and when", () => {
   });
 });
 
+describe("the bid's files", () => {
+  const files = () => api.listDocuments.mock.calls.length;
+
+  it("are read when the review opens, every version, and not before", async () => {
+    served.bid = { ...served.bid, run: at(29) };
+    served.gates = [];
+    const { result } = await open();
+    expect(files()).toBe(0);
+    expect(result.current.docs).toBeNull();
+    served.docs = [doc("tender.pdf")];
+    served.bid = { ...served.bid, run: REVIEWING };
+    served.gates = [openReview()];
+    await wait(10_000);
+    expect(api.listDocuments.mock.calls).toEqual([["b1", true]]);
+    expect(result.current.docs).toHaveLength(1);
+  });
+
+  it("are not read again as the review is decided, nor when the window comes back then", async () => {
+    const { result } = await open();
+    act(() => result.current.putGate(decidedReview()));
+    served.gates = [decidedReview()];
+    await wait(10_000);
+    await comeBack();
+    expect(files()).toBe(1);
+  });
+
+  it("stay as they were when a later read of them fails, and it is not tried by itself", async () => {
+    served.docs = [doc("tender.pdf")];
+    const { result } = await open();
+    api.listDocuments.mockRejectedValueOnce(new ApiError(503, {}));
+    await comeBack();
+    expect(result.current.docs).toHaveLength(1);
+    expect(files()).toBe(2);
+    await wait(60_000);
+    expect(files()).toBe(2);
+  });
+});
+
 describe("an answer that is old", () => {
   function held<Value>() {
     let answer: (value: Value) => void = () => {};
@@ -141,6 +180,34 @@ describe("an answer that is old", () => {
     act(() => result.current.putOne(requirement("ELIG-001", { requirement_text: "Mine." })));
     await act(async () => slow.answer([requirement("ELIG-001"), requirement("TECH-001")]));
     expect(result.current.shown!.all[0].requirement_text).toBe("Mine.");
+  });
+
+  it("a slow list neither brings back what was joined away nor drops a new part", async () => {
+    const { result } = await open();
+    const slow = held<RequirementResponse[]>();
+    api.listRequirements.mockReturnValueOnce(slow.promise);
+    act(() => void result.current.now({ list: true }));
+    const [one, other] = [requirement("ELIG-001"), requirement("TECH-001")];
+    act(() => {
+      result.current.putSplit([one, requirement("ELIG-002")]);
+      result.current.putJoined(one, other);
+    });
+    const codes = () => result.current.shown!.all.map((each) => each.display_code);
+    expect(codes()).toEqual(["ELIG-001", "ELIG-002"]);
+    expect([...result.current.made.partOf]).toEqual([["r-ELIG-002", "r-ELIG-001"]]);
+    expect([...result.current.made.joinedIn]).toEqual([["r-ELIG-001", ["TECH-001"]]]);
+    await act(async () => slow.answer([one, other]));
+    expect(codes()).toEqual(["ELIG-001", "ELIG-002"]);
+  });
+
+  it("only a requirement read by itself counts as read", async () => {
+    const { result } = await open();
+    const { check_reasoning, ...inList } = requirement("ELIG-001");
+    expect(check_reasoning).toBeNull();
+    act(() => result.current.putOne(inList));
+    expect(result.current.detailOf(inList)).toBeNull();
+    act(() => result.current.putOne(requirement("ELIG-001")));
+    expect(result.current.detailOf(inList)).not.toBeNull();
   });
 
   it("a review seen decided is not opened again", async () => {

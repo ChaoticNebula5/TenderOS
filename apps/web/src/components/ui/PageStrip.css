@@ -1,0 +1,58 @@
+/* A file's pages as a line (PageStrip.tsx). */
+
+.page-strip {
+  display: block;
+  padding: 5px 0 4px;
+}
+
+.page-strip--paper {
+  padding: 1px 0 4px;
+}
+
+.page-strip > svg {
+  display: block;
+  width: 100%;
+  height: 17px;
+  /* A mark on the first page or the last is half outside. */
+  overflow: visible;
+  fill: none;
+}
+
+/* The drawing is stretched to its width; the lines are not. */
+.page-strip path {
+  vector-effect: non-scaling-stroke;
+}
+
+.page-strip__line {
+  stroke: var(--ink-3);
+  stroke-width: 1.5px;
+}
+
+.page-strip__marks {
+  stroke: var(--ink-2);
+  stroke-width: 2px;
+}
+
+.page-strip__run {
+  fill: var(--slate-soft);
+}
+
+.page-strip--paper .page-strip__line {
+  stroke: var(--paper-2);
+  stroke-opacity: 0.5;
+}
+
+.page-strip--paper .page-strip__marks {
+  stroke: var(--paper-2);
+}
+
+.page-strip__here {
+  stroke: var(--paper-amber);
+  stroke-width: 4px;
+}
+
+@media (forced-colors: active) {
+  .page-strip path {
+    stroke: CanvasText;
+  }
+}

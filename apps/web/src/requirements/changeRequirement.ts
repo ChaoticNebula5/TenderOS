@@ -4,7 +4,7 @@ import type {
   RequirementDetailResponse,
   RequirementResponse,
 } from "../api/client";
-import { NOT_SAVED, changeRefused } from "./followWords";
+import { NOT_SAVED, changeRefused, unreachable } from "./followWords";
 import type { Refusal } from "./followWords";
 
 // One change to one requirement, step by step. Every change goes through here,
@@ -114,13 +114,7 @@ export async function changeRequirement(
     } catch (err) {
       return {
         kind: "refused",
-        refusal:
-          err instanceof ApiError
-            ? changeRefused(err)
-            : {
-                words: "TenderOS could not be reached. Nothing was saved. Try again.",
-                behind: null,
-              },
+        refusal: err instanceof ApiError ? changeRefused(err) : unreachable,
       };
     }
   }

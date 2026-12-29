@@ -1,0 +1,163 @@
+/* The search over a long list (FindRow.tsx; DESIGN.md, Screen patterns:
+   Requirements). Opaque, and with no shadow: the list goes under it, and it
+   lies over nothing a person could want there. */
+
+.find-row {
+  position: sticky;
+  top: var(--outcome-line-height, 0px);
+  z-index: 3;
+  /* Its own room over the box, and no gap to the line under it. */
+  margin: -14px 0 -36px;
+  padding: 14px 0 8px;
+  background: var(--bg);
+}
+
+/* With the line in it, its own room under the line is a part of the gap to the
+   chips, so they stand where they do with the line under it. */
+.find-row:has(> .find-row__line) {
+  margin-bottom: -8px;
+}
+
+/* index.css keeps room under the row for what has focus. While focus is in the
+   row itself there is nothing to keep clear, and with that room a browser would
+   move the page at each letter typed here. */
+html:has(.find-row:focus-within) {
+  scroll-padding-top: calc(var(--outcome-line-height, 0px) + var(--space-2));
+}
+
+/* On a phone held sideways, and at 400% zoom, it would take too much. */
+@media (max-height: 500px) {
+  .find-row {
+    position: static;
+  }
+}
+
+.find-row__controls {
+  position: relative;
+  display: flex;
+  gap: 10px;
+}
+
+.find-row__box {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.find-row__icon {
+  position: absolute;
+  top: 13px;
+  left: 14px;
+  width: 18px;
+  height: 18px;
+  color: var(--ink-2);
+  pointer-events: none;
+}
+
+/* .find-row__box first: index.css styles a bare input as strongly as (0,1,1). */
+.find-row__box .find-row__input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 44px 0 42px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-button);
+  background-color: var(--surface);
+  color: var(--ink);
+  font-size: var(--text-lead);
+  text-overflow: ellipsis;
+  appearance: none;
+}
+
+.find-row__input::placeholder {
+  color: var(--ink-2);
+}
+
+/* The page draws its own, large enough to press. */
+.find-row__input::-webkit-search-cancel-button {
+  display: none;
+}
+
+/* A phone zooms the page in on a box whose words are smaller than this. */
+@media (pointer: coarse) {
+  .find-row__box .find-row__input {
+    font-size: 1rem;
+  }
+}
+
+.find-row__box .find-row__clear {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 14px;
+}
+
+/* One line at every width from 380, and as high whichever it is. */
+.find-row__line {
+  display: flex;
+  height: 1.5em;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-lead);
+  line-height: 1.5;
+  /* Each part is a box of its own, and keeps the space at its end. */
+  white-space: pre;
+}
+
+.find-row .find-row__line {
+  max-width: none;
+  margin-top: 8px;
+}
+
+.find-row__line > * {
+  flex: none;
+}
+
+.find-row__line b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* What was typed gives way; the numbers and the way out do not. */
+.find-row__line > .find-row__cut {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 44px to press, in a line half as high. */
+.find-row__line .find-row__way {
+  height: 44px;
+  min-height: 44px;
+  margin: calc((1.5em - 44px) / 2) 0;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+/* Under that there are two lines, whichever is said. */
+@media (max-width: 379px) {
+  .find-row__line {
+    flex-wrap: wrap;
+    height: 3em;
+  }
+
+  .find-row__line--rest {
+    display: block;
+    white-space: normal;
+  }
+}

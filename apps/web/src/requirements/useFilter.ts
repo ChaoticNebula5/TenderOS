@@ -11,6 +11,10 @@ import type { Section } from "./sections";
 // or set aside stays until another chip is pressed: it matched as this one was
 // chosen, and its "Bring it back" must not leave with it. One that comes to
 // match later joins. A chip that runs empty goes, and the list shows all again.
+//
+// While something is typed in the search (useFind.ts) each chip counts what is
+// found under it, and one with nothing found stays: where there is none is an
+// answer too.
 
 export type Filter = "all" | "look" | "mandatory" | "optional" | "aside";
 
@@ -24,29 +28,50 @@ const MATCHES: Readonly<Record<Filter, (one: RequirementResponse) => boolean>> =
   aside: (one) => !isLive(one),
 };
 
-export function chipsOf(all: readonly RequirementResponse[], mode: RowMode): Chip<Filter>[] {
+export type Counts = Readonly<Record<Filter, number>>;
+
+export function countsUnder(all: readonly RequirementResponse[], mode: RowMode): Counts {
   const count = (filter: Filter) => all.filter(MATCHES[filter]).length;
-  const look = all.filter(needsLook);
   // While TenderOS reads, and once nobody can look any more, none asks for it.
   const asks = mode === "change" || mode === "look";
+  return {
+    all: count("all"),
+    look: asks ? count("look") : 0,
+    mandatory: count("mandatory"),
+    optional: count("optional"),
+    aside: count("aside"),
+  };
+}
+
+// Every one that needs a look needs it because of what became of its file.
+export const isAgain = (all: readonly RequirementResponse[]) =>
+  all.filter(needsLook).every(isMarked);
+
+// `found`: what the search leaves; all of them when nothing is typed.
+export function chipsOf(
+  all: readonly RequirementResponse[],
+  mode: RowMode,
+  found: readonly RequirementResponse[] = all,
+): Chip<Filter>[] {
+  const own = countsUnder(all, mode);
+  const counts = countsUnder(found, mode);
   const chips: Chip<Filter>[] = [
-    { value: "all", label: "All", count: count("all") },
-    {
-      value: "look",
-      label: look.every(isMarked) ? "Look again" : "Need a look",
-      count: asks ? look.length : 0,
-    },
-    { value: "mandatory", label: "Mandatory", count: count("mandatory") },
-    { value: "optional", label: "Optional", count: count("optional") },
-    { value: "aside", label: "Set aside", count: count("aside") },
+    { value: "all", label: "All" },
+    { value: "look", label: isAgain(all) ? "Look again" : "Need a look" },
+    { value: "mandatory", label: "Mandatory" },
+    { value: "optional", label: "Optional" },
+    { value: "aside", label: "Set aside" },
   ];
-  return chips.filter(({ value, count }) => value === "all" || count !== 0);
+  return chips
+    .filter(({ value }) => value === "all" || own[value] !== 0)
+    .map((chip) => ({ ...chip, count: counts[chip.value] }));
 }
 
 interface FilterNow {
-  chips: Chip<Filter>[];
   value: Filter;
   choose: (value: Filter) => void;
+  // These stay until another chip is pressed: a person has just made them.
+  keep: (ids: readonly string[]) => void;
   shownOf: (sections: readonly Section[]) => Section[];
 }
 
@@ -55,27 +80,30 @@ export function useFilter(all: readonly RequirementResponse[], mode: RowMode): F
     value: "all",
     ids: new Set(),
   });
-  const chips = chipsOf(all, mode);
-  if (!chips.some(({ value }) => value === chosen.value)) {
+  if (!chipsOf(all, mode).some(({ value }) => value === chosen.value)) {
     setChosen({ value: "all", ids: new Set() });
   }
   const { value, ids } = chosen;
   return {
-    chips,
     value,
     choose: (next) =>
       setChosen({
         value: next,
         ids: new Set(all.filter(MATCHES[next]).map((one) => one.id)),
       }),
+    keep: (more) => setChosen((now) => ({ ...now, ids: new Set([...now.ids, ...more]) })),
     shownOf: (sections) =>
       value === "all"
         ? [...sections]
-        : sections
-            .map(({ key, rows }) => ({
-              key,
-              rows: rows.filter((one) => ids.has(one.id) || MATCHES[value](one)),
-            }))
-            .filter(({ rows }) => rows.length > 0),
+        : narrowed(sections, (one) => ids.has(one.id) || MATCHES[value](one)),
   };
 }
+
+// The sections with only these rows; one left with none goes.
+export const narrowed = (
+  sections: readonly Section[],
+  isShown: (one: RequirementResponse) => boolean,
+): Section[] =>
+  sections
+    .map(({ key, rows }) => ({ key, rows: rows.filter(isShown) }))
+    .filter(({ rows }) => rows.length > 0);

@@ -65,8 +65,9 @@ function toFindings(rules: AxeRules, undecided: boolean): Finding[] {
   );
 }
 
-// floating: the selector of an open panel that lies over the page.
-export async function axeFindings(page: Page, floating?: string): Promise<Finding[]> {
+// floating: the selector of each part that lies over the page, an open panel or
+// a finish bar. No two of them lie over each other.
+export async function axeFindings(page: Page, ...floating: string[]): Promise<Finding[]> {
   // Off every control: axe cannot decide the contrast of a button whose hover
   // shading is showing.
   await page.mouse.move(0, 0);
@@ -88,22 +89,35 @@ export async function axeFindings(page: Page, floating?: string): Promise<Findin
     undecided("elmPartiallyObscured"),
     { body: ["min-width", "max-content"] },
   );
-  if (!floating) return findings;
+  if (floating.length === 0) return findings;
 
-  // Text the panel covers: asked again with the panel hidden.
-  const left = await lookAgain(page, findings, undecided("bgOverlap"), {
-    [floating]: ["visibility", "hidden"],
-  });
-  // The panel's own text that lies over more than one part of the page: asked
+  const each = (parts: readonly string[], visibility: string) =>
+    Object.fromEntries(
+      parts.map((part): [string, [string, string]] => [part, ["visibility", visibility]]),
+    );
+  // Text a panel covers: asked again with every panel hidden. Of text of one
+  // character, a chip's count, axe says that it is short and not that it is
+  // covered.
+  const left = await lookAgain(
+    page,
+    findings,
+    new Set([...undecided("bgOverlap"), ...undecided("shortTextContent")]),
+    each(floating, "hidden"),
+  );
+  // A panel's own text that lies over more than one part of the page: asked
   // again with the page hidden, which changes nothing under a solid panel.
-  const solid = await page.locator(floating).evaluate((el) => {
-    const { backgroundColor, opacity } = getComputedStyle(el);
-    return opacity === "1" && backgroundColor.startsWith("rgb(");
-  });
-  if (!solid) return left;
+  const solid: string[] = [];
+  for (const part of floating) {
+    const isSolid = await page.locator(part).evaluate((el) => {
+      const { backgroundColor, opacity } = getComputedStyle(el);
+      return opacity === "1" && backgroundColor.startsWith("rgb(");
+    });
+    if (isSolid) solid.push(part);
+  }
+  if (solid.length === 0) return left;
   return lookAgain(page, left, undecided("elmPartiallyObscuring"), {
     body: ["visibility", "hidden"],
-    [floating]: ["visibility", "visible"],
+    ...each(solid, "visible"),
   });
 }
 
@@ -446,7 +460,8 @@ export async function keyboardFindings(
   // composite (a menu, a radio group) the arrow keys move between items. A list
   // marked data-arrow-keys has a check of its own, below. Where its rows open,
   // each row's button is marked data-arrow-row, and what an open row holds is
-  // reached by Tab as anything else is.
+  // reached by Tab as anything else is. The cross in a search box is no stop
+  // either, as a browser's own is none: Escape in the box does it.
   const missed = await page.evaluate(() => {
     const visited = (window as unknown as { __visited?: Set<Element> }).__visited ?? new Set();
     const modal = document.querySelector("dialog:modal, [aria-modal='true']");
@@ -454,7 +469,7 @@ export async function keyboardFindings(
       "a[href], button, input:not([type='hidden']), select, textarea, summary, [tabindex='0']",
     );
     const composite =
-      "[role='menu'], [role='radiogroup'], [role='tablist'], [role='listbox'], [role='toolbar'], [data-arrow-keys]:not(:has([data-arrow-row])), [data-arrow-row]";
+      "[role='menu'], [role='radiogroup'], [role='tablist'], [role='listbox'], [role='toolbar'], [data-arrow-keys]:not(:has([data-arrow-row])), [data-arrow-row], [role='search'] input[type='search'] + button[tabindex='-1']";
     const radioReached = (el: HTMLElement) =>
       el instanceof HTMLInputElement &&
       el.type === "radio" &&
@@ -740,7 +755,7 @@ export async function stateFindings(
       await page.setViewportSize(viewport);
       await settle(page);
       const seenAt = `${theme} ${viewport.width}`;
-      const found = await axeFindings(page, state.floating);
+      const found = await axeFindings(page, ...(state.floating ?? []));
       if (viewport === PHONE) found.push(...(await widthFindings(page)));
       findings.push(...found.map((finding) => ({ ...finding, seenAt })));
       if (SHOTS_FOLDER) await saveShot(page, SHOTS_FOLDER, screen, state, theme, viewport.width);
