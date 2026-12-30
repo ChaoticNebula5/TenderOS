@@ -123,7 +123,7 @@ def test_an_e2e_shard_with_a_compose_file_of_its_own_fails(tree):
     line = next(li for li in text.splitlines() if li.strip().startswith("COMPOSE_FILE: "))
     files = line.split(": ", 1)[1]
     text = text.replace(line, "      COMPOSE_FILE: ${{ matrix.files }}")
-    for shard in ("screens", "rest"):
+    for shard in ("requirements-and-documents", "screens", "rest"):
         leg = f"          - shard: {shard}\n"
         assert text.count(leg) == 1
         text = text.replace(leg, f"{leg}            files: {files}\n")

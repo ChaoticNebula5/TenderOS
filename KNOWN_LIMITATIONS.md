@@ -13257,27 +13257,30 @@ Resolves the entry above, "A rate-limited request (429) is shown as
 
 ## [Phase 4 item 30, 2026-10-23, blocking since 2026-11-03 after 5 of 5 passed] The golden-path E2E runs in CI on a fake-provider stack
 
-- **Two shards since 2026-12-25.** The job had grown from one spec to 21
-  spec files run one after another, and took 29 min 17 s of its 40 minutes on
-  its slowest green run. It is now `e2e (screens)` and `e2e (rest)`, side by
-  side, each with its own images, stack and database, and a gate job named
-  `e2e` that passes only if both did. Below, "the job" is each shard, and the
-  two artifacts are `e2e-logs-<shard>` and `playwright-report-<shard>`. What
-  this leaves open:
-  - **The set-up is paid twice,** about 6 to 7 minutes on each of two
-    runners. After a lockfile change both shards build the images nearly cold.
+- **Three shards since 2026-12-30, two since 2026-12-25.** The job had grown
+  from one spec to 21 spec files run one after another, and took 29 min 17 s
+  of its 40 minutes on its slowest green run. Split in two, the longer half
+  was back at 27 to 30 minutes five days later. It is now
+  `e2e (requirements-and-documents)`, `e2e (screens)` and `e2e (rest)`, side
+  by side, each with its own images, stack and database, and a gate job named
+  `e2e` that passes only if all three did. Below, "the job" is each shard, and
+  each has two artifacts, `e2e-logs-<shard>` and `playwright-report-<shard>`.
+  What this leaves open:
+  - **The set-up is paid three times,** about 4 to 7 minutes on each of three
+    runners. After a lockfile change every shard builds the images nearly cold.
   - **Only `rest` writes the image cache.** If it stops before its builds
     end, the next run finds the older layers and pays for the difference.
-  - **The balance is from four runs on 2026-12-25** and is not kept by
-    anything. A new spec file always lands in `rest`, and a new screen state
-    in `screens`; when one is clearly the longer, a file is moved in
-    `SCREENS_SPECS` in `ci.yml`. **Moved on 2026-12-28:** the Requirements
-    page brought 50 states, so `harness-proofs.spec.ts` went to `rest`, and
-    the state with 300 rows is checked in light only. No CI run has timed
-    this balance yet.
-  - **The 40-minute limit has not been lowered yet.** It is about twice what
-    a shard is expected to take, and is set by the file's own rule once the
-    shards have run a few times.
+  - **The balance is worked out from two runs,** both of 2026-12-30: 966, 729
+    and 911 seconds of tests. No CI run has timed the three yet, and nothing
+    keeps them even. A new spec file always lands in `rest`, and a new page's
+    states in `screens`; when one is clearly the longest, names are moved into
+    or out of `PAGE_SPECS` and `SCREENS_SPECS` in `ci.yml`. The runners differ
+    too: the same 248 screen checks took 1,111 seconds on one and 1,470 on
+    another that day. The Requirements state with 300 rows is checked in light
+    only.
+  - **The 50-minute limit has not been lowered yet.** It is from the two
+    longer shards, and is set by the file's own rule once the three have
+    enough green runs.
   - **The step 11 timeline comes from `screens` only,** where
     `golden-path.spec.ts` runs. If that file is moved, the timeline's step
     has to move with it; nothing checks this.
