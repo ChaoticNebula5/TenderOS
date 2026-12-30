@@ -170,9 +170,22 @@ class ComplianceEntry(UUIDPrimaryKeyMixin, Base):
 
 
 class ComplianceEvidence(UUIDPrimaryKeyMixin, Base):
+    """The proof of an answer, in two sets (migration 067).
+
+    in_effect: the answer in effect (ComplianceEntry.status, whoever gave it)
+    rests on the link. cited_by_latest: TenderOS's latest answer cites it.
+    They are the same set until a person's answer stands and TenderOS answers
+    again; a link can be in both, so one column could not say it. A row in
+    neither set is deleted (ck_compliance_evidence_in_a_set).
+
+    Neither has a default: a writer has to say which set it means. What moves
+    them is ComplianceRepository.set_latest_evidence and the methods beside
+    it."""
+
     __tablename__ = "compliance_evidence"
     __table_args__ = (
         UniqueConstraint("compliance_entry_id", "evidence_link_id", name="uq_compliance_evidence"),
+        CheckConstraint("in_effect OR cited_by_latest", name="ck_compliance_evidence_in_a_set"),
     )
 
     compliance_entry_id: Mapped[uuid.UUID] = mapped_column(
@@ -181,3 +194,5 @@ class ComplianceEvidence(UUIDPrimaryKeyMixin, Base):
     evidence_link_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("evidence_links.id", ondelete="CASCADE"), nullable=False
     )
+    in_effect: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    cited_by_latest: Mapped[bool] = mapped_column(Boolean, nullable=False)

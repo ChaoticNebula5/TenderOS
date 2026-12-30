@@ -432,10 +432,11 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         # evaluate_evidence_coverage - that function reads Neo4j-projected
         # facts (deselection/knowledge-item status), which couples it to
         # graph freshness. This blocker asks a narrower, graph-independent
-        # question - does this compliance decision have ANY evidence_links
+        # question - does this compliance decision rest on ANY evidence_links
         # row that is itself verified+valid - and must stay answerable even
         # when blocker 7 (stale graph) is already true, not be silently
-        # entangled with it.
+        # entangled with it. Rest on: a valid proof that only an earlier
+        # answer cited, or only TenderOS's newer one, does not count.
         #
         # Same batching fix as blocker 1 above, for the sibling N+1: one
         # list_evidence_for_compliance_entries call for every compliance

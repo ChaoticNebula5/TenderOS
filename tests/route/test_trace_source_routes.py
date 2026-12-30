@@ -286,3 +286,34 @@ async def test_both_traces_serve_the_same_evidence_with_its_place_and_facts(
         return {entry["evidence_link_id"]: entry for entry in entries}
 
     assert keyed(compliance.json()["evidence"]) == keyed(claim.json()["evidence"])
+    # TenderOS's own answer is in effect, so its latest one cites the same.
+    assert compliance.json()["automated_evidence"] == compliance.json()["evidence"]
+
+
+@pytest.mark.asyncio
+async def test_a_persons_proof_and_the_newer_one_are_served_apart(
+    client: TestClient, register_actor
+):
+    """TenderOS answered after a person did, citing the certificate and the
+    page. The person's answer rests on the certificate and the project."""
+    headers, _, org_id = register_actor()
+    seeded = await _traced(org_id)
+    path = f"/compliance/{seeded['compliance_id']}"
+    before = client.get(f"{path}/trace", headers=headers).json()["evidence"]
+    own = {seeded["certificate"], seeded["project"]}
+    newer = {seeded["certificate"], seeded["page"]}
+    async with UnitOfWork() as uow:
+        entry_id = uuid.UUID(seeded["compliance_id"])
+        await uow.compliance.set_latest_evidence(
+            entry_id, {uuid.UUID(link) for link in own}, in_effect=True
+        )
+        await uow.compliance.set_latest_evidence(
+            entry_id, {uuid.UUID(link) for link in newer}, in_effect=False
+        )
+        await uow.commit()
+
+    trace = client.get(f"{path}/trace", headers=headers).json()
+
+    # Each entry as it was served before, in the same order.
+    assert trace["evidence"] == [e for e in before if e["evidence_link_id"] in own]
+    assert trace["automated_evidence"] == [e for e in before if e["evidence_link_id"] in newer]

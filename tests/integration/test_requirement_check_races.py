@@ -1,10 +1,11 @@
 """Two people, or a person and a write that ends something, at the moment a
-requirement's check is asked for (manual_analysis_service.
-request_requirement_check).
+requirement's check or its compliance check is asked for
+(manual_analysis_service.request_requirement_check, request_compliance_check).
 
-The request takes the bid's row lock before it reads a refusal, and holds it
-until the operation is stored. So of the two at the same moment the second
-waits for the first and is judged against what it committed:
+The two requests share one way in (_bid_for_check), so each test here runs
+for both kinds. It takes the bid's row lock before it reads a refusal, and
+holds it until the operation is stored. So of the two at the same moment the
+second waits for the first and is judged against what it committed:
 
 - two requests: one operation, one outbox event, one model call;
 - a close: the check is refused, or was asked for before the bid closed;
@@ -12,8 +13,8 @@ waits for the first and is judged against what it committed:
 
 No sleeps: the first writer is held inside its transaction, the second is
 started, and the test waits until Postgres shows it waiting on a lock
-(_lock_waits.py). What the check does when it runs is
-test_requirement_check_operation.py.
+(_lock_waits.py). What each check does when it runs is
+test_requirement_check_operation.py and test_compliance_check_operation.py.
 """
 
 import asyncio
@@ -47,10 +48,20 @@ from tenderos_worker.jobs.operations import run_operation
 pytestmark = pytest.mark.asyncio
 
 
-def _ask(world: dict, requirement_id: uuid.UUID):
-    return manual_analysis_service.request_requirement_check(
-        requirement_id, world["org"], world["actor"]
-    )
+REQUIREMENT, COMPLIANCE = "requirement_check", "compliance_check"
+_REQUESTS = {
+    REQUIREMENT: manual_analysis_service.request_requirement_check,
+    COMPLIANCE: manual_analysis_service.request_compliance_check,
+}
+
+
+@pytest.fixture(params=[REQUIREMENT, COMPLIANCE])
+def kind(request) -> str:
+    return request.param
+
+
+def _ask(kind: str, world: dict, requirement_id: uuid.UUID):
+    return _REQUESTS[kind](requirement_id, world["org"], world["actor"])
 
 
 def _close(world: dict):
@@ -65,15 +76,16 @@ def _set_aside(world: dict, requirement_id: uuid.UUID):
     )
 
 
-async def _written(world: dict, requirement_id: uuid.UUID) -> tuple[int, int, int]:
-    """The requirement's checks, their outbox events, their history rows."""
+async def _written(kind: str, world: dict, requirement_id: uuid.UUID) -> tuple[int, int, int]:
+    """The requirement's checks of this kind, their outbox events, their
+    history rows."""
     async with get_session() as session:
         ids = (
             (
                 await session.execute(
                     select(AsyncOperation.id).where(
                         AsyncOperation.tender_id == world["tender"],
-                        AsyncOperation.kind == "requirement_check",
+                        AsyncOperation.kind == kind,
                         AsyncOperation.target_id == requirement_id,
                     )
                 )
@@ -94,7 +106,7 @@ async def _written(world: dict, requirement_id: uuid.UUID) -> tuple[int, int, in
             .select_from(AuditEvent)
             .where(
                 AuditEvent.target_id == requirement_id,
-                AuditEvent.action == "requirement_check_request",
+                AuditEvent.action == f"{kind}_request",
             )
         )
     return len(ids), events, rows
@@ -104,25 +116,39 @@ def _waited_for_the_bid(waiting_sql: list[str]) -> bool:
     return any("tenders" in sql for sql in waiting_sql)
 
 
-async def test_two_requests_at_once_are_one_operation_and_one_model_call(monkeypatch):
-    world = await review_world.bid()
-    requirement_id = await review_world.requirement(world)
+async def _asked_twice_at_once(monkeypatch, kind: str, world: dict, requirement_id: uuid.UUID):
+    """Both requests' answers, once they are one operation."""
     reached, release = pause_once(
         monkeypatch, AsyncOperationRepository, "create_queued", after=True
     )
 
     first, second, waiting_sql = await first_then_second(
-        asyncio.create_task(_ask(world, requirement_id)),
+        asyncio.create_task(_ask(kind, world, requirement_id)),
         reached,
         release,
-        lambda: _ask(world, requirement_id),
+        lambda: _ask(kind, world, requirement_id),
         "the second request did not wait for the first",
     )
 
     assert _waited_for_the_bid(waiting_sql), waiting_sql
     assert (first.created, second.created) == (True, False), (first, second)
     assert first.operation.id == second.operation.id
-    assert await _written(world, requirement_id) == (1, 1, 1)
+    assert await _written(kind, world, requirement_id) == (1, 1, 1)
+    return first, second
+
+
+async def test_two_compliance_requests_at_once_are_one_operation(monkeypatch):
+    world = await review_world.bid()
+    requirement_id = await review_world.requirement(world)
+
+    await _asked_twice_at_once(monkeypatch, COMPLIANCE, world, requirement_id)
+
+
+async def test_two_requests_at_once_are_one_operation_and_one_model_call(monkeypatch):
+    world = await review_world.bid()
+    requirement_id = await review_world.requirement(world)
+
+    first, second = await _asked_twice_at_once(monkeypatch, REQUIREMENT, world, requirement_id)
 
     fake = FakeLLMClient()
     fake.script(
@@ -147,7 +173,7 @@ async def test_two_requests_at_once_are_one_operation_and_one_model_call(monkeyp
     assert (await review_world.stored(requirement_id)).verified is True
 
 
-async def test_a_check_that_meets_a_close_waits_for_it_and_is_refused(monkeypatch):
+async def test_a_check_that_meets_a_close_waits_for_it_and_is_refused(monkeypatch, kind):
     world = await review_world.bid()
     requirement_id = await review_world.requirement(world)
     reached, release = pause_once(monkeypatch, TenderRepository, "update", after=True)
@@ -156,7 +182,7 @@ async def test_a_check_that_meets_a_close_waits_for_it_and_is_refused(monkeypatc
         asyncio.create_task(_close(world)),
         reached,
         release,
-        lambda: _ask(world, requirement_id),
+        lambda: _ask(kind, world, requirement_id),
         "the check did not wait for the close",
     )
 
@@ -164,10 +190,10 @@ async def test_a_check_that_meets_a_close_waits_for_it_and_is_refused(monkeypatc
     assert closed.status == "submitted"
     assert isinstance(refused, BidClosedError), refused
     assert refused.status == "submitted"
-    assert await _written(world, requirement_id) == (0, 0, 0)
+    assert await _written(kind, world, requirement_id) == (0, 0, 0)
 
 
-async def test_a_close_that_meets_a_check_waits_for_it_and_the_check_is_there(monkeypatch):
+async def test_a_close_that_meets_a_check_waits_for_it_and_the_check_is_there(monkeypatch, kind):
     world = await review_world.bid()
     requirement_id = await review_world.requirement(world)
     reached, release = pause_once(
@@ -175,7 +201,7 @@ async def test_a_close_that_meets_a_check_waits_for_it_and_the_check_is_there(mo
     )
 
     asked, closed, waiting_sql = await first_then_second(
-        asyncio.create_task(_ask(world, requirement_id)),
+        asyncio.create_task(_ask(kind, world, requirement_id)),
         reached,
         release,
         lambda: _close(world),
@@ -185,13 +211,13 @@ async def test_a_close_that_meets_a_check_waits_for_it_and_the_check_is_there(mo
     assert _waited_for_the_bid(waiting_sql), waiting_sql
     assert asked.created is True
     assert closed.status == "submitted"
-    assert await _written(world, requirement_id) == (1, 1, 1)
+    assert await _written(kind, world, requirement_id) == (1, 1, 1)
     # Asked again on the closed bid: the one still active is the answer.
-    again = await _ask(world, requirement_id)
+    again = await _ask(kind, world, requirement_id)
     assert (again.created, again.operation.id) == (False, asked.operation.id)
 
 
-async def test_a_check_that_meets_a_set_aside_waits_for_it_and_is_refused(monkeypatch):
+async def test_a_check_that_meets_a_set_aside_waits_for_it_and_is_refused(monkeypatch, kind):
     """The requirement was read before the lock, still live. It is read
     again under it."""
     world = await review_world.bid()
@@ -202,18 +228,18 @@ async def test_a_check_that_meets_a_set_aside_waits_for_it_and_is_refused(monkey
         asyncio.create_task(_set_aside(world, requirement_id)),
         reached,
         release,
-        lambda: _ask(world, requirement_id),
+        lambda: _ask(kind, world, requirement_id),
         "the check did not wait for the set aside",
     )
 
     assert _waited_for_the_bid(waiting_sql), waiting_sql
     assert aside.rejected_at is not None
     assert isinstance(refused, RequirementSetAsideError), refused
-    assert await _written(world, requirement_id) == (0, 0, 0)
+    assert await _written(kind, world, requirement_id) == (0, 0, 0)
 
 
 async def test_a_set_aside_that_meets_a_check_waits_for_it_and_neither_blocks_the_other(
-    monkeypatch,
+    monkeypatch, kind
 ):
     """The set aside holds the requirement and waits for the bid; the check
     holds the bid and takes no lock on the requirement, so there is no
@@ -225,7 +251,7 @@ async def test_a_set_aside_that_meets_a_check_waits_for_it_and_neither_blocks_th
     )
 
     asked, aside, waiting_sql = await first_then_second(
-        asyncio.create_task(_ask(world, requirement_id)),
+        asyncio.create_task(_ask(kind, world, requirement_id)),
         reached,
         release,
         lambda: _set_aside(world, requirement_id),
@@ -235,4 +261,4 @@ async def test_a_set_aside_that_meets_a_check_waits_for_it_and_neither_blocks_th
     assert _waited_for_the_bid(waiting_sql), waiting_sql
     assert asked.created is True
     assert aside.rejected_at is not None
-    assert await _written(world, requirement_id) == (1, 1, 1)
+    assert await _written(kind, world, requirement_id) == (1, 1, 1)

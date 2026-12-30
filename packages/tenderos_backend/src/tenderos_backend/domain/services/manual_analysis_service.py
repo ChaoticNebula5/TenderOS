@@ -17,15 +17,16 @@ A request is answered in this order:
 3. The refusals, each a domain error the route turns into its status and
    code. Nothing is stored before them, so a refused request leaves no
    operation, no history row and no idempotency record.
-4. The operation is created (operation_service.request_operation), with one
-   history row in the same transaction.
+4. The operation is created (operation_service), with one history row in the
+   same transaction.
 
 The refusals save a wasted or unwanted model call. They are not what keeps
 the result correct: the compliance write's own locks do that
 (compliance_service.persist_compliance_decision), so a request that slips
-past one of them in a race is still judged rightly when it writes. The
-requirement check reads its refusals under the bid's row lock instead
-(request_requirement_check), because a closed bid is one of them.
+past one of them in a race is still judged rightly when it writes. The two
+checks read theirs under the bid's row lock all the same (_bid_for_check),
+because a closed bid is one of them. A re-run of a failed knowledge change
+is not refused on a closed bid.
 """
 
 import uuid
@@ -74,8 +75,9 @@ class RequirementSetAsideError(Exception):
 
 
 class BidClosedError(Exception):
-    """The bid is closed (CLOSED_TENDER_STATUSES), so a requirement of it is
-    not checked again. `status` is the one it holds."""
+    """The bid is closed (CLOSED_TENDER_STATUSES), so neither a requirement
+    of it nor that requirement's compliance is checked again. `status` is
+    the one it holds."""
 
     def __init__(self, status: str) -> None:
         super().__init__(status)
@@ -143,71 +145,95 @@ async def _refuse_unless_bid_can_take_one(
         raise ManualAnalysisLimitReachedError(limit)
 
 
+async def _bid_for_check(
+    uow: UnitOfWork, kind: str, requirement_id: uuid.UUID, *, answers_compliance: bool = True
+) -> tuple[uuid.UUID, AsyncOperation | None]:
+    """The requirement's bid, its row locked until this transaction ends, and
+    the requirement's active check of this kind. With no active one, every
+    refusal has been read and a new check may be stored.
+
+    The lock is held from before the first refusal is read until the caller
+    has stored its operation, as starting a run does (workflow_service.
+    create_workflow_run). So a bid is not closed between the check of its
+    status and the operation, and a second request waits here and is then
+    answered with the first one's operation: it reaches no refusal, the
+    daily cap included.
+
+    The requirement is read again under the lock. Setting one aside bumps
+    the bid's version, which takes the same lock, so a set aside is either
+    seen here or comes after the operation. Its row is not locked: a review
+    locks the requirement and then the bid, and this holds the bid."""
+    requirement = await uow.requirements.get(requirement_id)
+    if requirement is None:
+        raise RequirementNotFoundError()
+    # A requirement's bid never changes, so it is read before the lock.
+    tender_id = requirement.tender_id
+    tender = await uow.tenders.get_for_update(tender_id)
+    if tender is None:
+        raise RequirementNotFoundError()
+    uow.session.expire(requirement)
+    requirement = await uow.requirements.get(requirement_id)
+    if requirement is None:
+        raise RequirementNotFoundError()
+    active = await uow.operations.get_active(tender_id, kind, requirement_id)
+    if active is not None:
+        return tender_id, active
+    if requirement.rejected_at is not None:
+        raise RequirementSetAsideError()
+    if tender.status in CLOSED_TENDER_STATUSES:
+        raise BidClosedError(tender.status)
+    await _refuse_unless_bid_can_take_one(uow, tender_id, answers_compliance=answers_compliance)
+    return tender_id, None
+
+
 async def request_compliance_check(
     requirement_id: uuid.UUID, organization_id: uuid.UUID, requested_by: uuid.UUID
 ) -> OperationRequest:
     """Ask for this requirement's compliance to be checked again (also the
     first check of a requirement that has no answer yet). Returns the
-    operation to follow: a new one, or the requirement's active one.
+    operation to follow: a new one, or the requirement's active one. One
+    transaction, under the bid's row lock (_bid_for_check).
 
     Raises RequirementNotFoundError, RequirementSetAsideError,
-    ComplianceStepRunningError, CostCheckPendingError or
+    BidClosedError, ComplianceStepRunningError, CostCheckPendingError or
     ManualAnalysisLimitReachedError, having stored nothing."""
     async with UnitOfWork() as uow:
-        requirement = await uow.requirements.get(requirement_id)
-        if requirement is None:
-            raise RequirementNotFoundError()
-        tender_id = requirement.tender_id
-        active = await uow.operations.get_active(tender_id, COMPLIANCE_CHECK, requirement_id)
+        tender_id, active = await _bid_for_check(uow, COMPLIANCE_CHECK, requirement_id)
         if active is not None:
             return OperationRequest(operation=active, created=False)
-        if requirement.rejected_at is not None:
-            raise RequirementSetAsideError()
-        await _refuse_unless_bid_can_take_one(uow, tender_id)
-
-    async def _history(uow: UnitOfWork, operation: AsyncOperation) -> None:
-        # The person's request, in the transaction that creates the
-        # operation: a request answered with the active operation writes
-        # none, so a double click shows once. What the check then changed
-        # has its own rows (an approval cleared, written by the write).
-        await uow.audit.create(
-            organization_id=organization_id,
-            actor_type="user",
-            actor_id=str(requested_by),
-            action="compliance_check_request",
-            tender_id=tender_id,
-            target_type="requirement",
+        request = await operation_service.request_operation_in(
+            uow,
+            organization_id,
+            tender_id,
+            COMPLIANCE_CHECK,
+            requested_by,
             target_id=requirement_id,
-            metadata={"operation_id": str(operation.id)},
         )
-
-    return await operation_service.request_operation(
-        organization_id,
-        tender_id,
-        COMPLIANCE_CHECK,
-        requested_by,
-        target_id=requirement_id,
-        on_created=_history,
-    )
+        if request.created:
+            # The person's request, beside the operation it created: a request
+            # answered with the active operation writes none, so a double
+            # click shows once. What the check then changed has its own rows
+            # (an approval cleared, written by the write).
+            await uow.audit.create(
+                organization_id=organization_id,
+                actor_type="user",
+                actor_id=str(requested_by),
+                action="compliance_check_request",
+                tender_id=tender_id,
+                target_type="requirement",
+                target_id=requirement_id,
+                metadata={"operation_id": str(request.operation.id)},
+            )
+            await uow.commit()
+        return request
 
 
 async def request_requirement_check(
     requirement_id: uuid.UUID, organization_id: uuid.UUID, requested_by: uuid.UUID
 ) -> OperationRequest:
     """Ask for this requirement to be checked against its page again. Returns
-    the operation to follow: a new one, or the requirement's active one.
-
-    One transaction, holding the bid's row lock from before the first
-    refusal is read until the operation is stored, as starting a run does
-    (workflow_service.create_workflow_run). So a bid is not closed between
-    the check of its status and the operation, and a second request waits
-    here and is then answered with the first one's operation: it reaches no
-    refusal, the daily cap included.
-
-    The requirement is read again under the lock. Setting one aside bumps
-    the bid's version, which takes the same lock, so a set aside is either
-    seen here or comes after the operation. Its row is not locked: a review
-    locks the requirement and then the bid, and this holds the bid.
+    the operation to follow: a new one, or the requirement's active one. One
+    transaction, under the bid's row lock (_bid_for_check).
 
     Not refused while the run's compliance step is running: that step does
     not do this work.
@@ -216,26 +242,11 @@ async def request_requirement_check(
     BidClosedError, CostCheckPendingError or ManualAnalysisLimitReachedError,
     having stored nothing."""
     async with UnitOfWork() as uow:
-        requirement = await uow.requirements.get(requirement_id)
-        if requirement is None:
-            raise RequirementNotFoundError()
-        # A requirement's bid never changes, so it is read before the lock.
-        tender_id = requirement.tender_id
-        tender = await uow.tenders.get_for_update(tender_id)
-        if tender is None:
-            raise RequirementNotFoundError()
-        uow.session.expire(requirement)
-        requirement = await uow.requirements.get(requirement_id)
-        if requirement is None:
-            raise RequirementNotFoundError()
-        active = await uow.operations.get_active(tender_id, REQUIREMENT_CHECK, requirement_id)
+        tender_id, active = await _bid_for_check(
+            uow, REQUIREMENT_CHECK, requirement_id, answers_compliance=False
+        )
         if active is not None:
             return OperationRequest(operation=active, created=False)
-        if requirement.rejected_at is not None:
-            raise RequirementSetAsideError()
-        if tender.status in CLOSED_TENDER_STATUSES:
-            raise BidClosedError(tender.status)
-        await _refuse_unless_bid_can_take_one(uow, tender_id, answers_compliance=False)
         request = await operation_service.request_operation_in(
             uow,
             organization_id,

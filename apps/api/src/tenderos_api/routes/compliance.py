@@ -11,6 +11,7 @@ from tenderos_api.dependencies import (
     require_permission_with_org,
 )
 from tenderos_api.errors import (
+    BidClosedAPIError,
     ComplianceEntryChangedAPIError,
     ComplianceStepRunningAPIError,
     CostCheckPendingAPIError,
@@ -89,8 +90,8 @@ async def check_compliance(
     that same operation and writes no second history row.
 
     Refused, with nothing stored and the key released: 404; 409
-    REQUIREMENT_SET_ASIDE; 409 COMPLIANCE_STEP_RUNNING (the run is answering
-    every requirement itself); 409 COST_CHECK_PENDING; 429
+    REQUIREMENT_SET_ASIDE; 409 BID_CLOSED; 409 COMPLIANCE_STEP_RUNNING (the
+    run is answering every requirement itself); 409 COST_CHECK_PENDING; 429
     MANUAL_ANALYSIS_LIMIT_REACHED. Those who may approve a compliance answer
     may ask for one.
 
@@ -111,6 +112,10 @@ async def check_compliance(
         ) from exc
     except manual_analysis_service.RequirementSetAsideError as exc:
         raise RequirementSetAsideAPIError() from exc
+    except manual_analysis_service.BidClosedError as exc:
+        raise BidClosedAPIError(
+            exc.status, "This bid is closed, so its compliance cannot be checked again."
+        ) from exc
     except manual_analysis_service.ComplianceStepRunningError as exc:
         raise ComplianceStepRunningAPIError() from exc
     except manual_analysis_service.CostCheckPendingError as exc:

@@ -1227,7 +1227,8 @@ async def merge_requirements(
     other originals' attachments move to it, and then they are deleted:
 
     - compliance: one entry is kept, by _entry_to_keep's rule, and gains the
-      others' evidence; the others are dropped; differing decisions refuse;
+      others' evidence, each link in the sets it was in (ComplianceEvidence);
+      the others are dropped; differing decisions refuse;
     - claim links, role sources and citations: copied to the survivor where
       it lacks them, then the originals' own go with them;
     - clarifications: moved, all of them. Each keeps its fingerprint, which
