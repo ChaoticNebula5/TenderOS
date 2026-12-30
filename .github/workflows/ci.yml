@@ -364,51 +364,48 @@ jobs:
   # 30). Step 11 still depends on timing, so every run keeps writing its
   # timeline to the job summary and its shard's e2e-logs artifact.
   #
-  # Split in two (2026-12-25), as the test job is. One job ran every browser
-  # test, one after another, and had grown to 29 min 17 s of its 40. Each shard
-  # below is its own job with its own images, stack and database, and e2e-gate
-  # after it reports for both under the check name `e2e`. This job keeps the id
-  # `e2e`: scripts/check_ci_stays_fake.py reports by job id, and its tests name
-  # this job.
+  # Three shards side by side, each its own job with its own images, stack and
+  # database. e2e-gate after it reports for all of them under the check name
+  # `e2e`. This job keeps the id `e2e`: scripts/check_ci_stays_fake.py reports
+  # by job id, and its tests name this job.
   #
-  # `screens` takes the tests SCREENS_SPECS names and `rest` takes every test
-  # that pattern does not match, so no test can be in both or in neither,
-  # whatever the pattern says, and a new spec file runs in `rest` with nothing
-  # to add here. Playwright matches the pattern against each test's project,
-  # file name and title. On 2026-12-29 `--list` gave 214 + 259 = 473 tests, the
-  # same ones as the whole suite, none twice.
+  # - `requirements-and-documents`: every test PAGE_SPECS matches: the states of
+  #   those two pages in harness.spec.ts, and Requirements' own spec files.
+  # - `screens`: what SCREENS_SPECS matches and PAGE_SPECS does not: the golden
+  #   path, and every other screen's states, those of a new page included.
+  # - `rest`: what neither matches, so a new spec file runs here with nothing
+  #   to add.
   #
-  # The files are divided by time, not by number of tests. On 2026-12-25 that
-  # was 621 s for `screens` and 634 s for `rest` (the mean of four green runs).
-  # harness.spec.ts grows with every page that is rebuilt: the Requirements
-  # page brought 50 states, so on 2026-12-28 harness-proofs.spec.ts moved from
-  # `screens` to `rest`. The run of that day took 23 min 49 s for `screens` and
-  # 25 min 14 s for `rest`, setup included. Finding, splitting and joining on
-  # that page bring twelve more states, so on 2026-12-29 the gallery's 35 moved
-  # to `rest` as well: that is what the pattern's `(?!Gallery,)` does. No run
-  # here has timed the two since. To balance them again, move tests into or out
-  # of SCREENS_SPECS. Each shard must keep a test that follows a real run,
-  # because e2e_proxy_log_check.py fails on a log with no event stream in it:
-  # here golden-path.spec.ts, and in `rest` eight others.
+  # So no test can be in two shards or in none, whatever the patterns say.
+  # Playwright matches a pattern against each test's project, file name and
+  # title, and fails a shard that gets no test.
   #
-  # The limit is by the rule at the top of this file. Over the 8 green runs
-  # since the split (measured 2026-12-27) the slowest shard was `screens`, 23
-  # min 7 s; twice that is 46 min 14 s, rounded up to 50.
+  # Divided by time, not by number of tests: 966 s, 729 s and 911 s, worked out
+  # from the two runs of 2026-12-30, and about 5 minutes of setup on top of
+  # each. The longest is the one where nothing new lands by itself, the
+  # shortest the one that gets a new page's states. To balance them again, move
+  # names into or out of the two patterns. Each shard must keep a test that
+  # follows a real run, because e2e_proxy_log_check.py fails on a log with no
+  # event stream in it: requirements-page.spec.ts in the first,
+  # golden-path.spec.ts in the second, eight files in `rest`.
+  #
+  # The limit is from the two longer shards there were before. Lower it by the
+  # rule at the top of this file once these three have enough green runs.
   e2e:
     name: e2e (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 50
     strategy:
-      # Both shards run to their end, so one failure does not hide another.
+      # Every shard runs to its end, so one failure does not hide another.
       fail-fast: false
       matrix:
         include:
+          - shard: requirements-and-documents
           - shard: screens
-            pick: --grep
           - shard: rest
-            pick: --grep-invert
     env:
-      SCREENS_SPECS: '\s(golden-path\.spec\.ts\s|harness\.spec\.ts\s(?!Gallery,))'
+      PAGE_SPECS: '\s(requirements-find|requirements-page)\.spec\.ts\s|\sharness\.spec\.ts\s(Requirements|Documents),'
+      SCREENS_SPECS: '\s(golden-path|harness)\.spec\.ts\s'
       COMPOSE_PROJECT_NAME: tenderos
       # Every docker compose command in this job uses all four files. A
       # partial file list starts the stack with the wrong settings and still
@@ -463,9 +460,9 @@ jobs:
       # layer and everything after it, so those runs pay close to a cold
       # build.
       #
-      # Both shards build the same commit and read the cache; only `rest`
-      # writes it. Two writers would upload the same layers twice, to the same
-      # scope at the same time.
+      # Every shard builds the same commit and reads the cache; only `rest`
+      # writes it. A second writer would upload the same layers again, to the
+      # same scope at the same time.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the api image (api, migrate)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -551,11 +548,18 @@ jobs:
           npx playwright install --with-deps chromium
           df -h /
         working-directory: apps/web
+      # The first pattern that matches a test takes it; `rest` takes the others.
       - name: Run this shard's browser tests
         id: playwright
         env:
-          PICK: ${{ matrix.pick }}
-        run: npx playwright test "$PICK" "$SCREENS_SPECS"
+          SHARD: ${{ matrix.shard }}
+        run: |
+          case "$SHARD" in
+            requirements-and-documents) npx playwright test --grep "$PAGE_SPECS" ;;
+            screens) npx playwright test --grep "$SCREENS_SPECS" --grep-invert "$PAGE_SPECS" ;;
+            rest) npx playwright test --grep-invert "$PAGE_SPECS|$SCREENS_SPECS" ;;
+            *) echo "no tests are picked for the shard $SHARD"; exit 1 ;;
+          esac
         working-directory: apps/web
       - name: Save the stack's logs
         if: always()
@@ -569,7 +573,7 @@ jobs:
           docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -q' < scripts/e2e_outbox_export.sql > e2e-logs/outbox.tsv || true
       # $HOST_PYTHON, not `uv run`: inside the project, `uv run` would sync
       # the whole workspace (torch included) first.
-      # Only in the shard golden-path.spec.ts runs in. In the other one the
+      # Only in the shard golden-path.spec.ts runs in. In any other one the
       # script would take another test's approval for step 11's and report it.
       - name: Step 11 timeline
         if: always() && matrix.shard == 'screens'
@@ -612,10 +616,11 @@ jobs:
           if-no-files-found: ignore
 
   # The ruleset on main requires a check named exactly `e2e`. As test-gate
-  # does for `test`: the shards report as `e2e (screens)` and `e2e (rest)`,
-  # and this job, named `e2e`, passes only if both passed. if: always(),
-  # because without it a failed shard skips this job, and a required check
-  # that is skipped counts as passed.
+  # does for `test`: the shards report as `e2e (screens)` and so on, and this
+  # job, named `e2e`, passes only if every shard passed. needs.e2e.result is
+  # `success` only when every leg succeeded; `failure`, `cancelled` and
+  # `skipped` all fail here. if: always(), because without it a failed shard
+  # skips this job, and a required check that is skipped counts as passed.
   e2e-gate:
     name: e2e
     needs: e2e
@@ -623,7 +628,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Both e2e shards passed
+      - name: Every e2e shard passed
         env:
           SHARDS: ${{ needs.e2e.result }}
         run: |

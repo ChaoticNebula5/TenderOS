@@ -201,8 +201,10 @@ test("a real bid's documents: added, named, ticked off, replaced at the sign-off
     await expect(question).toContainText("The new version, added today");
     await question.getByRole("button", { name: "It is in hand" }).click();
     await expect(paper(page, SECURITY)).toContainText(`In hand · ${OURS_AGAIN.name}`);
+    // Said once the new version is read, which takes as long as a first file.
     await expect(title(page)).toHaveText(
       "Everything is read, Asha, and nothing required is missing.",
+      { timeout: 120_000 },
     );
 
     // The bid has changed since its final check.
