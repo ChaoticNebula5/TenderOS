@@ -276,6 +276,33 @@ describe("a row that needs none", () => {
     // An approver changes nothing here, and may ask for it.
     expect(acts(looked("A-1"), "look")).toEqual([ASK]);
   });
+
+  it("splitting and joining stand before 'Set it aside', on a row with no doubt on it", () => {
+    const acts = (
+      one: RequirementDetailResponse,
+      mode: RowMode = "change",
+      shapes: ("split" | "join")[] = ["split", "join"],
+    ) => rowButtons(one, mode, { shapes }).map(({ words }) => words);
+    expect(acts(requirement("A-1"))).toEqual([
+      "Change it",
+      "It is right as it is",
+      "Split it",
+      "Join it",
+      "Set it aside",
+    ]);
+    expect(acts(looked("A-1"))).toEqual(["Change it", "Split it", "Join it", "Set it aside"]);
+    expect(acts(looked("A-1"), "change", ["split"])).toEqual([
+      "Change it",
+      "Split it",
+      "Set it aside",
+    ]);
+    // Even when the page asks for them.
+    expect(acts(needing("A-1", "not_checked"))).not.toContain("Split it");
+    expect(acts(setAside("A-1"))).toEqual(["Bring it back"]);
+    for (const mode of ["look", "reading", "kept"] as const) {
+      expect(acts(looked("A-1"), mode)).toEqual([]);
+    }
+  });
 });
 
 describe("the line under the words", () => {

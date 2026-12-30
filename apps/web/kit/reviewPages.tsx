@@ -55,9 +55,10 @@ export function PaperPage() {
           opener={READY}
         />
       </Sample>
-      <Sample name="What a page is read against: its cited line, another place, an old version">
+      <Sample name="What a page is read against: its file's pages, its cited line, another place, an old version">
         <PaperFigure
           place={RFP}
+          pages={{ count: 240, marked: [9, 11, 12, 24, 67, 128, 140], here: 67 }}
           heading="6.1 Key personnel"
           text={CITED}
           cited={{ start: CITED.indexOf("The signalling"), end: CITED.indexOf(" Deputies") }}

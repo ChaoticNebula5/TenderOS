@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useParams } from "react-router-dom";
-import type { RequirementResponse } from "../api/client";
+import type { BidListItemResponse, RequirementResponse } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { BackToBid } from "../bid/BackToBid";
 import { BidLoading, BidNotHere, BidNotOpened } from "../bid/BidTrouble";
@@ -9,6 +10,7 @@ import { CHECK_AGAIN, POLL_STOPPED, STALE, whoMay } from "../bid/bidWords";
 import { useBidOrganisation } from "../bid/useBidOrganisation";
 import { useFocusKept } from "../bid/useFocusKept";
 import { said } from "../bid/wordParts";
+import type { Rich } from "../bid/wordParts";
 import { Button } from "../components/ui/Button";
 import { Chips } from "../components/ui/Chips";
 import { Notice } from "../components/ui/Notice";
@@ -21,15 +23,34 @@ import { useHeldStill } from "../hooks/useHeldStill";
 import { useWide } from "../hooks/useWide";
 import { useRoleTableOnce } from "../organisation/roleTableOnce";
 import { REVIEW, SEND_BACK, barSays, finishConsequence } from "../requirements/barWords";
+import { draftWords, isDraftTouched } from "../requirements/drafts";
+import { foundIn } from "../requirements/find";
+import { FindRow } from "../requirements/FindRow";
+import {
+  clearedWords,
+  foundLine,
+  hintWords,
+  linePlain,
+  nothingFound,
+  wayOut,
+} from "../requirements/findWords";
+import type { Way } from "../requirements/findWords";
 import { FollowCheck } from "../requirements/FollowCheck";
 import { NO_LONGER_BLOCKS } from "../requirements/followWords";
-import { isTouched, typedWords } from "../requirements/formWords";
+import { JumpTo } from "../requirements/JumpTo";
+import type { JumpLine } from "../requirements/JumpTo";
+import { Missed } from "../requirements/Missed";
+import { MISSED, WHERE_FROM, tenderSays } from "../requirements/missedWords";
+import type { Reader } from "../requirements/missedWords";
 import { complianceIsChecked, pageMoment, rowMode } from "../requirements/pageMoment";
-import type { PageMoment } from "../requirements/pageMoment";
+import type { PageMoment, RequirementGate } from "../requirements/pageMoment";
+import { givenFiles, markedPages } from "../requirements/pagesGiven";
 import { ReqsNow } from "../requirements/ReqsNow";
-import { RequirementForm } from "../requirements/RequirementForm";
 import { RequirementList } from "../requirements/RequirementList";
 import { RequirementRow, RowOpen, RowSays } from "../requirements/RequirementRow";
+import { RichWords } from "../requirements/RichWords";
+import { RowForm } from "../requirements/RowForm";
+import { MISSED_ID, headingId, rowId } from "../requirements/rowIds";
 import {
   checkingWords,
   hasNoAnswer,
@@ -41,11 +62,14 @@ import {
   rowMeta,
   rowState,
 } from "../requirements/rowWords";
-import { useSections } from "../requirements/sections";
+import { sectionTitle, useSections } from "../requirements/sections";
+import { joinedInWords, partsWords } from "../requirements/shapeWords";
 import { SourcePaper } from "../requirements/SourcePaper";
 import { countsOf, isRedo, titleWords } from "../requirements/titleWords";
 import { useChecks } from "../requirements/useChecks";
-import { useFilter } from "../requirements/useFilter";
+import { chipsOf, countsUnder, isAgain, narrowed, useFilter } from "../requirements/useFilter";
+import { useFind } from "../requirements/useFind";
+import { useListPlace } from "../requirements/useListPlace";
 import { useRequirementsPage } from "../requirements/useRequirementsPage";
 import type { RequirementsReads, Shown } from "../requirements/useRequirementsPage";
 import { useRowWork } from "../requirements/useRowWork";
@@ -64,6 +88,9 @@ import "./Requirements.css";
 //
 // - one row is open at a time, and its page of the tender is on the page once:
 //   beside the list, or in the row on a narrow window;
+// - a long list can be searched and jumped in (useFind.ts, useListPlace.ts), and
+//   under it, while the review waits, are the pages that gave a requirement and
+//   those that gave none (Missed.tsx);
 // - where focus goes when what had it is gone: to the title;
 // - what is read out when TenderOS or a colleague moved the bid.
 
@@ -136,7 +163,6 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
   // ---------------------------------------- focus, and what is read out
 
   const title = useRef<HTMLHeadingElement>(null);
-  const keepsFocus = useFocusKept(title);
   const focusFirst = (...ids: string[]) => {
     const found = ids.map((id) => document.getElementById(id)).find((one) => one !== null);
     (found ?? title.current)?.focus();
@@ -149,13 +175,25 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
   // is signed off or closed nobody can look any more.
   const lookFirst = mode === "change" || mode === "look";
   const filter = useFilter(all, mode);
-  const sections = filter.shownOf(useSections(all, { lookFirst, made: reads.order }));
+  const find = useFind(all, reads.order);
+  const isFinding = find.query !== null;
+  const place = useListPlace(isFinding);
+  // After the list's own place: a button of the search goes as it is pressed,
+  // and useListPlace.ts knows where focus belongs then. The title is for the
+  // rest, and would take the page to its top.
+  const keepsFocus = useFocusKept(title);
+  const { partOf, joinedIn } = reads.made;
+  const placed = filter.shownOf(useSections(all, { lookFirst, made: reads.order, partOf }));
+  const sections = isFinding ? narrowed(placed, find.isShown) : placed;
   const rows = sections.flatMap((section) => section.rows);
 
-  // The row that is open. A null id: closed by a press.
+  // The row that is open. A null id: closed by a press. One the search has
+  // taken off the page is still the one: it is there again, as it was, when the
+  // search is cleared.
   const [chosen, setChosen] = useState<{ id: string | null; of: number } | null>(null);
   function open(id: string | null) {
     setChosen({ id, of: reads.order });
+    place.opened(id);
     work.tidy(id);
   }
   // The second press of a double click must not answer the row that opened
@@ -166,6 +204,20 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
     pressed.current = id;
     still.letGo();
     open(id);
+  }
+
+  // The same where a press moves the page and brings other rows under the hand:
+  // a jump, "See all", "Clear the search". Typing, Escape and the cross do not:
+  // the hand is on the search then, and that is never held.
+  const moving = useHeldStill();
+  function jump(id: string) {
+    place.jump(id);
+    moving.changed();
+  }
+  // Written at once: the half second is from when they see it.
+  function putAnother(list: () => void) {
+    flushSync(list);
+    moving.changed();
   }
 
   // ---------------------------------------- what a person does to them
@@ -207,7 +259,21 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
     checks,
     onOpen: open,
     onChanged: still.changed,
+    onMoved: moving.changed,
+    onMade: (ids) => {
+      filter.keep(ids);
+      find.keep(ids);
+    },
     focus: focusFirst,
+    holdRow: (id) => {
+      const head = document.getElementById(rowId(id));
+      const active = document.activeElement;
+      // Not when they have gone on to something else.
+      const isHere = head?.closest("li")?.contains(active) || active === document.body;
+      if (isHere) head?.focus({ preventScroll: true });
+      place.holdRow(id);
+    },
+    isSearching: () => place.box.current !== null && document.activeElement === place.box.current,
   });
 
   // As the page opens it is the first that needs a look, else the first row,
@@ -218,8 +284,11 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
     chosen !== null &&
     (chosen.id === null || openOne !== null) &&
     (chosen.of === reads.order || (openOne !== null && work.draftOf(openOne.id) !== null));
-  // Held from then on: once it is settled, another is the first.
-  if (!isKept && first !== undefined) setChosen({ id: first.id, of: reads.order });
+  // Held from then on: once it is settled, another is the first. None opens by
+  // itself while they search: that would be a request for each letter.
+  if (!isKept && !isFinding && first !== undefined) {
+    setChosen({ id: first.id, of: reads.order });
+  }
 
   const openId = openOne?.id ?? null;
   const { changed } = still;
@@ -258,13 +327,101 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
         failed={unread === openOne.id}
         onAgain={() => readAgain(openOne.id)}
         docs={reads.docs}
+        markedOf={moment.is === "reading" ? undefined : (id) => markedPages(all, id)}
       />
     );
+
+  // ---------------------------------------- finding one in a long list
+
+  function type(words: string) {
+    // A row that is being saved, or was not saved, stays whatever is typed.
+    const held = rows
+      .map((one) => one.id)
+      .filter((id) => work.sending?.id === id || work.troubleOf(id) !== null);
+    const is = find.reads(words);
+    place.typing(isFinding, is);
+    find.type(words, held);
+    if (isFinding && !is) announce(clearedWords(counts.live));
+  }
+  const clear = () => {
+    // Nothing was looked for, so nothing on the page moves.
+    if (!isFinding) place.box.current?.focus({ preventScroll: true });
+    type("");
+  };
+  const matching = isFinding ? all.filter(find.matches) : all;
+  const facts =
+    find.query === null
+      ? null
+      : {
+          query: find.query,
+          filter: filter.value,
+          again: isAgain(all),
+          of: countsUnder(all, mode)[filter.value],
+          found: countsUnder(matching, mode),
+        };
+  // With nothing on the page the list's place says it, with the way out.
+  const nothing = facts !== null && rows.length === 0 ? nothingFound(facts, find.typed) : null;
+  const goTo = (way: Way) =>
+    putAnother(() => {
+      place.seeAll();
+      filter.choose(way.to);
+    });
+
+  // ---------------------------------------- which pages gave one
+
+  const isOpen = moment.is === "open";
+  const { docs } = reads;
+  const files = useMemo(
+    () => (isOpen && docs !== null ? givenFiles(docs, all) : null),
+    [isOpen, docs, all],
+  );
+  const hasMissed = isOpen && (files === null || files.length > 0);
+  const underPaper =
+    files === null || isFinding || (openOne !== null && work.draftOf(openOne.id) !== null)
+      ? null
+      : tenderSays(files);
+
+  const jumps: JumpLine[] = [
+    ...sections.map((section) => ({
+      id: headingId(section.key),
+      words: sectionTitle(section, { open: isOpen, myId }),
+      count: section.rows.length,
+    })),
+    ...(hasMissed ? [{ id: MISSED_ID, words: MISSED, count: null }] : []),
+  ];
 
   // ---------------------------------------- a row
 
   // Compliance was checked without it, and nothing will check it by itself.
   const isUnanswered = (one: RequirementResponse) => lookFirst && isChecked && hasNoAnswer(one);
+
+  // What this page made of it, said until the page is opened again: "The new part
+  // is EXP-009, right under it."
+  function madeOf(one: RequirementResponse): string {
+    const isPart = (each: RequirementResponse) => partOf.get(each.id) === one.id;
+    const parts = all.filter(isPart);
+    const at = rows.findIndex((each) => each.id === one.id);
+    const isUnder = rows.slice(at + 1, at + 1 + parts.length).every(isPart);
+    return [joinedInWords(joinedIn.get(one.id) ?? []), partsWords(parts, isUnder)]
+      .filter(Boolean)
+      .map((words) => ` ${words}`)
+      .join("");
+  }
+
+  // How it stands, or why it needs a look.
+  function saysOf(one: RequirementResponse, underAside: boolean): Rich | null {
+    const reasoning = detail?.one.check_reasoning ?? null;
+    const says = openWords(one, mode, myId, reasoning, { underAside });
+    const made = isLive(one) && mode !== "reading" ? madeOf(one) : "";
+    return made === "" ? says : [...(says ?? []), says === null ? made.trim() : made];
+  }
+
+  // Nothing is made of one that needs a look, or that TenderOS is checking.
+  function shapesOf(one: RequirementResponse): ("split" | "join")[] {
+    if (work.whyNot(one) !== null) return [];
+    const canJoin = all.some((each) => each.id !== one.id && work.whyNot(each) === null);
+    return canJoin ? ["split", "join"] : ["split"];
+  }
 
   function rowOpen(one: RequirementResponse, underAside: boolean): ReactNode {
     const check = checks.of(one.id);
@@ -282,11 +439,7 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
       <RowOpen
         id={one.id}
         bidId={bid.id}
-        says={
-          ofPage !== null
-            ? checkingWords(ofPage, "page")
-            : openWords(one, mode, myId, detail?.one.check_reasoning ?? null, { underAside })
-        }
+        says={ofPage !== null ? checkingWords(ofPage, "page") : saysOf(one, underAside)}
         paper={isWide ? null : paper}
         noAnswer={
           ofCompliance !== null
@@ -307,9 +460,10 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
             ? null
             : { ...check.end, toCompliance: check.kind === "compliance_check" && !check.end.failed }
         }
-        unsent={draft !== null && !canStand ? typedWords(draft.typed) : null}
+        unsent={draft !== null && !canStand ? draftWords(draft) : null}
         buttons={rowButtons(one, mode, {
           checking: ofPage,
+          shapes: shapesOf(one),
           asksCompliance: unanswered && mayAsk && ofCompliance === null,
         })}
         busy={busy === "save" ? null : busy}
@@ -318,17 +472,16 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
         trouble={trouble}
         form={
           draft !== null && canStand ? (
-            <RequirementForm
-              one={draft.base}
-              typed={draft.typed}
-              onType={(typed) => work.type(one.id, typed)}
-              moved={draft.moved}
+            <RowForm
+              one={one}
+              draft={draft}
+              work={work}
+              all={all}
+              isChecked={isChecked}
               isRead={mode === "reading"}
-              saving={busy === "save"}
+              // Its part can be shorter now, and the next row under the hand.
+              onShifted={moving.changed}
               trouble={trouble === null ? null : <RowSays trouble={trouble} bidId={bid.id} />}
-              onSave={() => work.save(one)}
-              onUseTheirs={() => work.leave(one.id)}
-              onLeave={() => work.leave(one.id)}
             />
           ) : null
         }
@@ -353,11 +506,12 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
         key={one.id}
         id={one.id}
         words={one.requirement_text}
+        found={find.query === null ? undefined : foundIn(find.query, one)}
         meta={rowMeta(one, state)}
         state={state}
         isAside={!isLive(one)}
         strong={lookFirst && needsLook(one)}
-        unsaved={!isOpen && draft !== null && isTouched(draft.typed)}
+        unsaved={!isOpen && draft !== null && isDraftTouched(draft)}
         open={isOpen}
         onPress={() => openByHand(isOpen ? null : one.id)}
         keys={keys}
@@ -381,7 +535,7 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
   return (
     <main className="reqs" {...keepsFocus.handlers}>
       <div className="frame">
-        <div className="reqs__page">
+        <div className="reqs__page" ref={place.page}>
           <div className="reqs__head">
             <BackToBid bidId={bid.id} name={bid.name} />
             <ReqsNow words={words} title={title} decided={decidedOf(moment)} />
@@ -418,23 +572,104 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
           )}
           {all.length > 0 && (
             <div className="reqs__columns">
-              <div className="reqs__list">
+              <div className="reqs__list" ref={place.list}>
+                {find.isThere && (
+                  <FindRow
+                    row={place.row}
+                    box={place.box}
+                    typed={find.typed}
+                    onType={type}
+                    onClear={clear}
+                    onDown={() => {
+                      if (rows.length > 0) focusFirst(rowId(rows[0].id));
+                    }}
+                    hint={hintWords(all)}
+                    found={
+                      facts === null
+                        ? null
+                        : {
+                            line: foundLine(facts),
+                            way: nothing === null ? wayOut(facts) : null,
+                            aloud:
+                              nothing === null
+                                ? linePlain(foundLine(facts))
+                                : `${nothing.heading} ${nothing.under}`,
+                          }
+                    }
+                    onWay={goTo}
+                  >
+                    {nothing === null && (
+                      <JumpTo
+                        lines={jumps}
+                        clearFrom={place.clearFrom}
+                        onJump={jump}
+                        onNoRoom={() => {
+                          place.toTop();
+                          moving.changed();
+                        }}
+                        held={moving.handlers}
+                      />
+                    )}
+                  </FindRow>
+                )}
                 <Chips
                   label="Show"
-                  chips={filter.chips}
+                  chips={chipsOf(all, mode, matching)}
                   value={filter.value}
-                  onChange={filter.choose}
+                  onChange={(value) => {
+                    place.chip();
+                    filter.choose(value);
+                  }}
                 />
-                <RequirementList
-                  sections={sections}
-                  openId={openOne?.id ?? null}
-                  open={moment.is === "open"}
-                  myId={myId}
-                  row={row}
-                />
+                {nothing === null ? (
+                  <RequirementList
+                    sections={sections}
+                    openId={openOne?.id ?? null}
+                    open={isOpen}
+                    myId={myId}
+                    row={row}
+                    held={moving.handlers}
+                  />
+                ) : (
+                  <div className="reqs__none" {...moving.handlers}>
+                    <h2 tabIndex={-1}>{nothing.heading}</h2>
+                    <p>{nothing.under}</p>
+                    <div>
+                      {nothing.way !== null && (
+                        <Button variant="primary" onClick={() => goTo(nothing.way!)}>
+                          {nothing.way.words}
+                        </Button>
+                      )}
+                      <Button onClick={() => putAnother(clear)}>Clear the search</Button>
+                    </div>
+                  </div>
+                )}
               </div>
-              {isWide && paper !== null && <div className="reqs__paper">{paper}</div>}
+              {isWide && paper !== null && (
+                <div className="reqs__paper">
+                  {paper}
+                  {underPaper !== null && (
+                    <p className="reqs__under">
+                      <RichWords words={underPaper} />{" "}
+                      <Button variant="text" onClick={() => jump(MISSED_ID)}>
+                        {WHERE_FROM}
+                      </Button>
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
+          )}
+
+          {hasMissed && moment.is === "open" && (
+            <Missed
+              files={files}
+              failed={reads.docsFailed}
+              onAgain={reads.readDocs}
+              reader={readerOf(moment.gate, bid.run)}
+              bidId={bid.id}
+              held={moving.handlers}
+            />
           )}
         </div>
       </div>
@@ -475,6 +710,17 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
       ))}
     </main>
   );
+}
+
+// What the person who reads can do about a page that gave nothing. As the bar
+// under it goes by (ReviewBar.tsx).
+function readerOf(gate: RequirementGate, run: BidListItemResponse["run"]): Reader {
+  const deciders = gate.deciders ?? [];
+  if (gate.can_decide !== true) return { can: "tell", deciders };
+  const sends =
+    gate.allowed_decisions.includes("request_changes") &&
+    (run === null || run.send_back_count < run.max_send_backs);
+  return { can: sends ? "send" : "decide", deciders };
 }
 
 // This review, while what came of it is still so: once it is decided, and while

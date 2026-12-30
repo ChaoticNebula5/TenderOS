@@ -71,6 +71,42 @@ export async function pressInRow(
   }, `"${name}" is done`).toPass({ timeout: 20_000 });
 }
 
+// Every request that is not a GET, from now on. Heard from the browser, and not
+// from a route: showRequirements puts its own over one that was there before.
+export function changesSent(page: Page): string[] {
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith("/api/") && request.method() !== "GET") {
+      sent.push(`${request.method()} ${request.postData()}`);
+    }
+  });
+  return sent;
+}
+
+// Two presses at one place on the screen, as a person's double click is: the
+// second lands on whatever the first has brought there. Gives that place.
+// `apart`: how long a hand takes between the two, for what comes with an answer.
+export async function pressTwice(
+  page: Page,
+  control: Locator,
+  across = 0.5,
+  apart = 0,
+): Promise<[x: number, y: number]> {
+  await expect(control).toBeInViewport();
+  const { x, y, width, height } = (await control.boundingBox())!;
+  const at: [number, number] = [x + width * across, y + height / 2];
+  if (apart === 0) {
+    await page.mouse.click(...at, { clickCount: 2 });
+    return at;
+  }
+  await page.mouse.click(...at);
+  await page.waitForTimeout(apart);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  return at;
+}
+
 // The api's requirements are on the page, each of them once, and no other is.
 // Gives their codes.
 async function everyOneIsHere(page: Page, tenderId: string): Promise<string[]> {
@@ -126,9 +162,10 @@ export const askToSendBack = (page: Page): Promise<Locator> =>
   askInBar(page, "Send back", "Send it back for another reading?");
 
 // The title says so only from the api's answer, so the decision is saved when
-// this returns.
-export async function finishRequirements(page: Page): Promise<void> {
+// this returns. `says`: words the question must have.
+export async function finishRequirements(page: Page, says = ""): Promise<void> {
   const question = await askToFinish(page);
+  await expect(question).toContainText(says);
   await question.getByRole("button", { name: "Finish and move on" }).click();
   await expect(pageTitle(page)).toHaveText(REQUIREMENTS_DONE, { timeout: 30_000 });
   await expect(requirementsBar(page)).toHaveCount(0);

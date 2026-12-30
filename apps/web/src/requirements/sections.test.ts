@@ -83,6 +83,53 @@ describe("the order", () => {
   });
 });
 
+describe("the new parts of a split", () => {
+  const partOf = new Map([
+    ["r-TECH-008", "r-EXP-002"],
+    ["r-TECH-009", "r-EXP-002"],
+  ]);
+  const show = (before: readonly RequirementResponse[]) =>
+    renderHook(({ all, made }) => useSections(all, { made, lookFirst: true, partOf }), {
+      initialProps: { all: before, made: 0 },
+    });
+  // The api has them at the end of their own group.
+  const eight = requirement("TECH-008");
+  const nine = needing("TECH-009");
+
+  it("stand right under the first, in its section, in the order they came", () => {
+    const { result, rerender } = show(ALL);
+    rerender({ all: [...ALL, eight, nine], made: 0 });
+    expect(codes(result.current)).toEqual([
+      ["look", "EXP-002", "TECH-008", "TECH-009", "STAFF-003"],
+      ["eligibility", "ELIG-001"],
+      ["technical", "TECH-001"],
+      ["aside", "SUB-004"],
+    ]);
+    // They keep that place, as any row does.
+    rerender({ all: [...ALL, nine, looked("TECH-008")], made: 0 });
+    expect(codes(result.current)[0]).toEqual([
+      "look",
+      "EXP-002",
+      "TECH-008",
+      "TECH-009",
+      "STAFF-003",
+    ]);
+  });
+
+  it("are rows like any other when the order is made again", () => {
+    const { result, rerender } = show(ALL);
+    rerender({ all: [...ALL, eight], made: 0 });
+    rerender({ all: [...ALL, eight], made: 1 });
+    expect(codes(result.current)).toContainEqual(["technical", "TECH-001", "TECH-008"]);
+  });
+
+  it("are last like any new row when the first has gone", () => {
+    const { result, rerender } = show(ALL);
+    rerender({ all: [...ALL.filter(({ id }) => id !== "r-EXP-002"), eight], made: 0 });
+    expect(codes(result.current)).toContainEqual(["technical", "TECH-001", "TECH-008"]);
+  });
+});
+
 describe("the heading over those that need a look", () => {
   const title = (rows: RequirementResponse[], open = true) =>
     sectionTitle({ key: "look", rows }, { open, myId: ASHA.id });

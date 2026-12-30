@@ -4,7 +4,7 @@ import type { RequirementResponse } from "../api/client";
 import { Button } from "../components/ui/Button";
 import { SelectField, TextAreaField } from "../components/ui/FormFields";
 import { Notice } from "../components/ui/Notice";
-import { useGrown } from "../components/ui/useGrown";
+import { focusAtEnd, useGrown } from "../components/ui/useGrown";
 import { Trouble } from "../documents/page/Question";
 import type { Edit } from "./changeRequirement";
 import { whatFollows } from "./followWords";
@@ -12,6 +12,7 @@ import { FIELD, MUST, isTouched } from "./formWords";
 import type { Moved } from "./formWords";
 import { RichWords } from "./RichWords";
 import { CATEGORIES, groupOf } from "./rowWords";
+import { TheirChange } from "./TheirChange";
 import "./RequirementForm.css";
 
 // Changing one requirement, in the place of its buttons: what it says, whether
@@ -61,20 +62,15 @@ export function RequirementForm({
   const touched = isTouched(typed);
 
   const field = useRef<HTMLTextAreaElement>(null);
-  const box = useRef<HTMLDivElement>(null);
   useGrown(field, words);
   const [problem, setProblem] = useState<"empty" | "nothing" | null>(null);
 
-  // Into the words, at their end.
+  // Into the words, at their end. What a colleague did meanwhile comes first
+  // (TheirChange.tsx).
+  const [toWords] = useState(moved === null);
   useLayoutEffect(() => {
-    const area = field.current;
-    area?.focus();
-    area?.setSelectionRange(area.value.length, area.value.length);
-  }, []);
-  const appeared = moved?.at ?? null;
-  useLayoutEffect(() => {
-    if (appeared !== null) box.current?.focus();
-  }, [appeared]);
+    if (toWords) focusAtEnd(field.current);
+  }, [toWords]);
 
   // A field set back to what it was is not a change.
   function type(next: Edit) {
@@ -173,44 +169,18 @@ export function RequirementForm({
           </div>
         </>
       ) : (
-        <div
-          ref={box}
-          tabIndex={-1}
-          role="group"
-          aria-labelledby={`${id}-moved`}
-          className="requirement-form__moved"
-        >
-          <p id={`${id}-moved`}>
-            <b>{moved.words}</b>
-          </p>
-          {moved.theirs.length > 0 && (
-            <dl>
-              {moved.theirs.map(({ label, words }) => (
-                <div key={label}>
-                  <dt>{label}</dt>
-                  <dd>{words}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          {trouble}
-          <div className="requirement-form__buttons">
-            {/* With nothing of mine that differs from theirs, there is nothing
-                to keep. */}
-            {touched && (
-              <Button variant="primary" busy={saving} busyLabel="Saving..." onClick={save}>
-                Keep mine and save
-              </Button>
-            )}
-            <Button
-              variant={touched ? "text" : "secondary"}
-              disabled={saving}
-              onClick={onUseTheirs}
-            >
-              {moved.theirs.length > 0 ? "Use theirs" : "Leave it as it was"}
+        <TheirChange moved={moved} trouble={trouble}>
+          {/* With nothing of mine that differs from theirs, there is nothing to
+              keep. */}
+          {touched && (
+            <Button variant="primary" busy={saving} busyLabel="Saving..." onClick={save}>
+              Keep mine and save
             </Button>
-          </div>
-        </div>
+          )}
+          <Button variant={touched ? "text" : "secondary"} disabled={saving} onClick={onUseTheirs}>
+            {moved.theirs.length > 0 ? "Use theirs" : "Leave it as it was"}
+          </Button>
+        </TheirChange>
       )}
     </div>
   );

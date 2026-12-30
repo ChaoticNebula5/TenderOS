@@ -8,6 +8,7 @@ import docx
 import pytest
 from httpx import ASGITransport, AsyncClient
 from tenderos_api.main import app
+from tenderos_backend.db.models.compliance import COMPLIANCE_ENTRY_STATUSES
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services.requirement_service import (
     RequirementDraft,
@@ -323,6 +324,60 @@ async def test_merging_requirements_with_different_decisions_answers_409_naming_
             check = await client.get(f"/requirements/{requirement['id']}", headers=headers)
             assert check.status_code == 200
             assert check.json()["requirement_text"] == requirement["text"]
+
+
+async def test_a_merge_conflict_says_each_answer_in_the_words_the_page_reads():
+    """The Requirements page takes the status and the approval out of each
+    sentence (DECISION in apps/web/src/requirements/shapeWords.ts) and says
+    them in its own words. With any other shape it leaves both answers out, so
+    the sentences are written out here, for every status and both approvals.
+    """
+    async with await _client() as client:
+        token, _tender_id, requirements = await _make_tender_with_requirements(
+            client,
+            "req-api-conflict@example.com",
+            "Req API Org Conflict",
+            ["Bidders must submit form L1.", "Bidders must submit form L2."],
+        )
+        headers = {"Authorization": f"Bearer {token}"}
+        entry_ids = []
+        async with UnitOfWork() as uow:
+            for requirement in requirements:
+                entry = await uow.compliance.create_compliance_entry(
+                    requirement_id=uuid.UUID(requirement["id"]), status="not_reviewed"
+                )
+                entry_ids.append(entry.id)
+            await uow.commit()
+        listed = [
+            (await client.get(f"/requirements/{r['id']}", headers=headers)).json()
+            for r in requirements
+        ]
+        first, second = (one["display_code"] for one in listed)
+
+        for status in COMPLIANCE_ENTRY_STATUSES:
+            async with UnitOfWork() as uow:
+                await uow.compliance.update_compliance_entry(
+                    entry_ids[0], status=status, decided_by="reviewer", human_approved=True
+                )
+                await uow.compliance.update_compliance_entry(entry_ids[1], status=status)
+                await uow.commit()
+
+            resp = await client.post(
+                "/requirements/merge",
+                json={
+                    "requirement_ids": [r["id"] for r in requirements],
+                    "merged_text": "Bidders must submit forms L1 and L2.",
+                    "category": "other",
+                    "mandatory": True,
+                },
+                headers=headers,
+            )
+
+            assert resp.status_code == 409, resp.text
+            assert resp.json()["error"]["details"] == {
+                first: f"{status}, decided by reviewer, approved",
+                second: f"{status}, decided by analysis, not approved",
+            }
 
 
 async def test_merging_one_requirement_with_itself_answers_400():

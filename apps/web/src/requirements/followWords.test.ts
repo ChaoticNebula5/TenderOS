@@ -152,6 +152,24 @@ describe("who was here first", () => {
     ).toBe("Vikram Menon brought this one back just now.");
   });
 
+  // A name can have "this" in it, so the code is never put in afterwards.
+  it.each(["Sathish Kumar", "Nithish Rao"])("names another one by its code, by %s", (name) => {
+    const who = { id: "u-x", name };
+    const told = (now: typeof before, was = before) =>
+      changedMeanwhile(was, now, ASHA.id, true, "ELIG-008");
+    expect(told(requirement("A-1", { mandatory: false, ...by("changed", who) }))).toBe(
+      `${name} changed ELIG-008 while you were writing.`,
+    );
+    expect(told(setAside("A-1", by("set_aside", who)))).toBe(
+      `${name} set ELIG-008 aside while you were writing.`,
+    );
+    expect(told(looked("A-1", "brought_back", who), setAside("A-1"))).toBe(
+      `${name} brought ELIG-008 back while you were writing.`,
+    );
+    expect(told(marked("A-1"))).toBe("What ELIG-008 came from changed while you were writing.");
+    expect(told(needing("A-1"))).toBe("TenderOS has checked ELIG-008 since.");
+  });
+
   it("says 'you' for this person, and 'Somebody' without a name", () => {
     const text = { requirement_text: "Other words." };
     expect(said(requirement("A-1", { ...text, ...by("changed", ASHA) }))).toBe(

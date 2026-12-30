@@ -166,6 +166,34 @@ export function LockIcon(props: IconProps) {
   );
 }
 
+// In a box that searches, before what is typed.
+export function SearchIcon(props: IconProps) {
+  return (
+    <Svg {...props} grid={18} strokeWidth={1.8}>
+      <circle cx="7.8" cy="7.8" r="5.3" />
+      <path d="M11.8 11.8 16 16" />
+    </Svg>
+  );
+}
+
+// Takes away what is typed.
+export function ClearIcon(props: IconProps) {
+  return (
+    <Svg {...props} grid={14} strokeWidth={1.8}>
+      <path d="M2 2l10 10M12 2 2 12" />
+    </Svg>
+  );
+}
+
+// After the words of a button that opens a panel under it.
+export function DownIcon(props: IconProps) {
+  return (
+    <Svg {...props} grid={12} strokeWidth={1.8}>
+      <path d="M2 4l4 4 4-4" />
+    </Svg>
+  );
+}
+
 const STATUS_ICONS: Record<StatusTone, (props: IconProps) => ReactElement> = {
   ready: ReadyIcon,
   running: RunningIcon,

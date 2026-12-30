@@ -1,0 +1,81 @@
+/* What "Split it" (SplitForm.tsx) and "Join it" (JoinForm.tsx) have over the
+   form that changes a requirement (RequirementForm.css): a question, parts that
+   can be taken away, and a choice of which one. */
+
+.shape-form__head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.shape-form__head h3 {
+  font-size: var(--text-quote-lg);
+  font-weight: 500;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+
+.shape-form__head p {
+  max-width: 56ch;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+/* "Take it away" stands under its own part. */
+.shape-form__part {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.shape-form__part > .form-field {
+  width: 100%;
+}
+
+.shape-form__part > .btn--text {
+  margin-left: calc(-1 * var(--space-1));
+}
+
+.shape-form__which {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.shape-form__choices {
+  font-size: var(--text-lead);
+}
+
+.shape-form__choices .docs-choice__note {
+  margin-top: 2px;
+  font-size: var(--text-body);
+}
+
+.shape-form__find {
+  max-width: 320px;
+}
+
+/* The browser's own cross is blue, and small. Escape clears this box. */
+.shape-form__find input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.shape-form__more {
+  color: var(--ink-2);
+}
+
+.shape-form__more:empty {
+  display: none;
+}
+
+.shape-form__yours {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 18px;
+}
+
+.shape-form__yours > .btn--text {
+  margin-left: calc(-1 * var(--space-1));
+}

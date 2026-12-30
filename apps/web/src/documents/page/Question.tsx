@@ -85,7 +85,7 @@ export function Question({
 }
 
 // Why a press did nothing, beside the press: read out when it appears.
-export function Trouble({ children }: { children: string }) {
+export function Trouble({ children }: { children: ReactNode }) {
   return (
     <p className="docs-question__error" role="alert">
       <StatusIcon tone="failed" className="docs-question__icon" />

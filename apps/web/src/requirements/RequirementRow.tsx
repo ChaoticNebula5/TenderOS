@@ -7,6 +7,8 @@ import { Pill } from "../components/ui/Pill";
 import type { ArrowRows } from "../components/ui/useArrowRows";
 import type { HeldStillHandlers } from "../hooks/useHeldStill";
 import { Trouble } from "../documents/page/Question";
+import type { Run } from "./find";
+import { FoundWords } from "./FoundWords";
 import { RichWords } from "./RichWords";
 import { actId, rowId } from "./rowIds";
 import type { RowAct, RowButton, RowMeta, RowState } from "./rowWords";
@@ -18,6 +20,8 @@ import type { RowAct, RowButton, RowMeta, RowState } from "./rowWords";
 interface RequirementRowProps {
   id: string;
   words: string;
+  // The words a search found in them.
+  found?: readonly Run[];
   meta: RowMeta;
   state: RowState;
   // Set aside: its words are struck through.
@@ -35,9 +39,12 @@ interface RequirementRowProps {
   children: ReactNode;
 }
 
+const NOTHING_FOUND: readonly Run[] = [];
+
 export function RequirementRow({
   id,
   words,
+  found = NOTHING_FOUND,
   meta,
   state,
   isAside,
@@ -75,7 +82,9 @@ export function RequirementRow({
         onClick={onPress}
       >
         <span className="requirement__words">
-          <span className="requirement__text">{words}</span>
+          <span className="requirement__text">
+            <FoundWords words={words} found={found} />
+          </span>
           <span className="requirement__meta">
             {meta.words}
             {meta.narrow !== null && <span className="requirement__narrow"> · {meta.narrow}</span>}
@@ -104,6 +113,10 @@ export function RequirementRow({
 
 export interface RowTrouble {
   words: string;
+  // What to know about it, after it.
+  more?: string;
+  // The Compliance page is where it is put right.
+  toCompliance?: true;
   // The bid's page has what it names.
   toBid?: true;
   // Given when nobody can say whether it was saved.
@@ -140,6 +153,8 @@ interface RowOpenProps {
 const BUSY: Readonly<Record<RowAct, string>> = {
   correct: "Opening...",
   change: "Opening...",
+  split: "Opening...",
+  join: "Opening...",
   confirm: "Saving...",
   optional: "Saving...",
   aside: "Setting aside...",
@@ -229,8 +244,12 @@ export function RowOpen({
 export function RowSays({ trouble, bidId }: { trouble: RowTrouble; bidId: string }) {
   return (
     <div className="requirement__trouble">
-      <Trouble>{trouble.words}</Trouble>
+      <Trouble>
+        {trouble.words}
+        {trouble.more !== undefined && <span className="requirement__more"> {trouble.more}</span>}
+      </Trouble>
       {trouble.toBid && <Link to={`/tenders/${bidId}`}>Go to the bid</Link>}
+      {trouble.toCompliance && <Link to={`/tenders/${bidId}/compliance`}>Go to compliance</Link>}
       {trouble.onCheckAgain && (
         <Button
           variant="text"

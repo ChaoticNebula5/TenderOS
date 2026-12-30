@@ -7,6 +7,7 @@ import type { DocumentOpener } from "../../documents/useOpenDocument";
 import { Button } from "./Button";
 import { Citation } from "./Citation";
 import type { NewerVersion } from "./Citation";
+import { PageStrip } from "./PageStrip";
 import "./Paper.css";
 import "./PaperFigure.css";
 
@@ -37,6 +38,9 @@ interface PaperFigureProps {
   also?: readonly OtherPlace[];
   // The version that took this one's place, when the page knows it.
   newer?: NewerVersion | null;
+  // The pages of its file that a requirement came from, drawn as a line under
+  // the file's name with this one taller (PageStrip.tsx).
+  pages?: { count: number; marked: readonly number[]; here: number } | null;
   // "rail" is for the narrow column beside the work, "page" for the paper a
   // page is read against.
   size?: "work" | "rail" | "page";
@@ -56,6 +60,7 @@ export function PaperFigure({
   contactHidden = false,
   also = NONE,
   newer = null,
+  pages = null,
   size = "work",
   opener,
 }: PaperFigureProps) {
@@ -78,6 +83,7 @@ export function PaperFigure({
             <span>{from}</span> <b>{where === null ? file : `${file} · ${where}`}</b>
           </>
         )}
+        {pages !== null && <PageStrip on="paper" {...pages} />}
       </p>
       {withheld || text === null ? (
         <p className="paper__note">

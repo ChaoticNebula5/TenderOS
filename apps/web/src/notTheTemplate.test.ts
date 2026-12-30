@@ -104,12 +104,19 @@ const ALLOWED = {
     // The overview's, which is about citing a source.
     "landing/src/chapters/Overview.tsx mark.cited",
   ],
-  // The words marked anywhere else: the line a requirement came from, on its paper.
-  marks: ["web/src/components/ui/PaperFigure.tsx mark.paper-figure__cited"],
+  // The words marked anywhere else.
+  marks: [
+    // The line a requirement came from, on its paper.
+    "web/src/components/ui/PaperFigure.tsx mark.paper-figure__cited",
+    // A word that a search found in a requirement: a line under it, and never the band.
+    "web/src/requirements/FoundWords.tsx mark.requirement__found",
+  ],
   // What floats: it lies over the page, or turns and can be thrown.
   shadow: [
     "web/src/shell/AccountMenu.css .account__panel",
     "web/src/components/TraceabilityDrawer.css .trace-drawer",
+    // The list that "Jump to" opens lies over the requirements, as the account menu's does.
+    "web/src/requirements/JumpTo.css .jump-to__panel",
     // A sheet of paper on a desk: the letter beside the sign-in form is a picture of one.
     "web/src/signin/Letter.css .letter__sheet",
     "landing/src/styles/documents.css .card",

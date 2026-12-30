@@ -51,6 +51,8 @@ export type MadeUpRequirement = {
   // Who looked at it last, what they did, and when: [days ago, "HH:MM" IST].
   last?: [Done, Person, [number, string]];
   aside?: true;
+  // Made by a split: nobody's name is on it, and nobody has to look at it.
+  part?: true;
   // Compliance has not been checked for it, though it has for the others.
   unanswered?: true;
   // Rises with each change, as updated_at does.
@@ -308,7 +310,7 @@ const CLAUSES: Record<string, { headings: string[]; text: string }> = {
   },
 };
 
-const THE_38: MadeUpRequirement[] = ROWS.map(([code, words, file, page, optional]) => ({
+const fromRow = ([code, words, file, page, optional]: Row): MadeUpRequirement => ({
   code,
   words,
   ...(optional ? { optional: true } : {}),
@@ -322,7 +324,8 @@ const THE_38: MadeUpRequirement[] = ROWS.map(([code, words, file, page, optional
       }),
     },
   ],
-}));
+});
+const THE_38: MadeUpRequirement[] = ROWS.map(fromRow);
 
 const PREFIX: Record<string, string> = {
   COM: "commercial",
@@ -464,6 +467,23 @@ const LONG_WAY = [
   "Part C: Obligations of the Contractor during the Defects Liability Period",
   "Records to be kept at the site",
 ];
+// As many as a list needs to be long, one to a page of Annexure A.
+const cableRoutes = (count: number, firstCode: number): MadeUpRequirement[] =>
+  Array.from({ length: count }, (_, n): MadeUpRequirement => {
+    const words = `Cable route ${n + 1} must be shown on a drawing with its length and its cable types.`;
+    return {
+      code: `TECH-${String(n + firstCode).padStart(3, "0")}`,
+      words,
+      ...(n % 3 === 0 ? { optional: true } : {}),
+      places: [
+        {
+          file: ANNEXURE_A,
+          page: 1 + (n % 58),
+          text: `${words.replace(" must ", " shall ")}\n\n${DRAWINGS}`,
+        },
+      ],
+    };
+  });
 const MANY: MadeUpRequirement[] = [
   ...THE_38,
   {
@@ -481,22 +501,78 @@ const MANY: MadeUpRequirement[] = [
     words: "The register of records must be handed over with the final invoice.",
     places: [{ file: ANNEXURE_B, headings: LONG_WAY, text: DRAWINGS }],
   },
-  ...Array.from({ length: 259 }, (_, n): MadeUpRequirement => {
-    const code = `TECH-${String(n + 14).padStart(3, "0")}`;
-    const words = `Cable route ${n + 1} must be shown on a drawing with its length and its cable types.`;
-    return {
-      code,
-      words,
-      ...(n % 3 === 0 ? { optional: true } : {}),
-      places: [
-        {
-          file: ANNEXURE_A,
-          page: 1 + (n % 58),
-          text: `${words.replace(" must ", " shall ")}\n\n${DRAWINGS}`,
-        },
-      ],
-    };
-  }),
+  ...cableRoutes(259, 14),
+];
+
+// 70, so that the list has a search. Six of them say "turnover": one of the
+// look's, and these, one of which is optional.
+const TURNOVER_ROWS: Row[] = [
+  [
+    "COM-005",
+    "An invoice over a tenth of the yearly turnover must be shown first.",
+    ANNEXURE_A,
+    46,
+  ],
+  ["ELIG-006", "The turnover must be certified by a chartered accountant with a UDIN.", TENDER, 18],
+  [
+    "ELIG-007",
+    "The lead member of a joint venture must have at least half of the turnover asked for.",
+    TENDER,
+    18,
+  ],
+  ["ELIG-008", "Turnover from trading must not be counted.", TENDER, 19],
+  [
+    "ELIG-009",
+    "The turnover of a parent company may be counted, with its guarantee.",
+    TENDER,
+    20,
+    "optional",
+  ],
+];
+const SEVENTY: MadeUpRequirement[] = [
+  ...TWO_TO_LOOK_AT,
+  ...TURNOVER_ROWS.map(fromRow),
+  ...cableRoutes(27, 13),
+];
+
+// A file in each state it can be in while the review waits.
+const QUANTITIES = "Quantities.xlsx";
+const NEW_CORRIGENDUM = "Corrigendum_1_R1.pdf";
+const EVERY_KIND_OF_FILE: MadeUpDocument[] = [
+  ...FILES.map((file) => (file.name === ANNEXURE_A ? { ...file, taken: "part" as const } : file)),
+  {
+    name: NEW_CORRIGENDUM,
+    kind: "amendment",
+    pages: 4,
+    by: "Rahul Sen",
+    on: on(23, "09:10"),
+    taken: "nothing yet",
+    replaces: CORRIGENDUM,
+  },
+  { name: "Corrigendum_2.pdf", kind: "amendment", pages: 3, by: "Rahul Sen", on: on(20, "10:00") },
+  {
+    name: "Corrigendum_3_scanned.pdf",
+    kind: "amendment",
+    pages: 2,
+    by: "Rahul Sen",
+    on: on(20, "10:05"),
+    taken: "no text in it",
+  },
+  {
+    name: "Drawings_volume_3.pdf",
+    kind: "annexure",
+    by: "Asha Rao",
+    on: on(20, "11:00"),
+    failure: "FILE_PROTECTED",
+  },
+  {
+    name: "Reply_to_queries.pdf",
+    kind: "clarification",
+    by: "Asha Rao",
+    on: on(23, "13:58"),
+    parsing: true,
+  },
+  { name: QUANTITIES, kind: "annexure", sheets: 2, by: "Asha Rao", on: on(20, "11:10") },
 ];
 
 const oneOf = (all: MadeUpRequirement[], code: string) => all.find((one) => one.code === code)!;
@@ -711,6 +787,23 @@ export const REQUIREMENTS_PAGES = {
   signedOff: { bid: BID_PAGES.signedOff, all: THE_38, answered: true },
   closed: { bid: BID_PAGES.closed, all: THE_38, answered: true },
   many: { bid: OPEN, all: MANY },
+  long: { bid: OPEN, all: SEVENTY },
+  everyKindOfFile: {
+    bid: OPEN,
+    files: EVERY_KIND_OF_FILE,
+    all: having(
+      THE_38.map((one) =>
+        one.places[0].file === CORRIGENDUM
+          ? { ...one, looks: "source_changed", marked: "replaced" }
+          : one,
+      ),
+      {
+        "SUB-003": {
+          places: [{ file: QUANTITIES, sheet: "Summary", text: "Give one soft copy if you can." }],
+        },
+      },
+    ),
+  },
 } satisfies Record<string, RequirementsPage>;
 
 // ---------------------------------------------------------------- the api's answers
@@ -778,7 +871,7 @@ function requirementOf(one: MadeUpRequirement, made: RequirementsPage, seen: See
     mandatory_language_supported: checked ? looks !== "not_mandatory_on_page" : null,
     needs_look: one.aside ? null : (looks ?? null),
     last_review: last ?? null,
-    human_reviewed: last !== undefined,
+    human_reviewed: last !== undefined || one.part === true,
     rejected_at: one.aside ? (last?.at ?? at(0)) : null,
     compliance_checked: made.answered === true && one.unanswered !== true,
     source_marked_at: one.marked ? on(21, "16:05") : null,
@@ -849,7 +942,60 @@ function patched(one: MadeUpRequirement, { action, ...fields }: Patch): MadeUpRe
   return next;
 }
 
-const answer = (code: string) => ({ error: { code, message: "", details: {} } });
+const answer = (code: string, details: Record<string, string> = {}) => ({
+  error: { code, message: "", details },
+});
+
+type Split = { expected_text: string; new_items: { requirement_text: string }[] };
+type Join = { requirement_ids: string[]; merged_text: string; mandatory: boolean };
+
+const JUST_NOW: [number, string] = [0, "14:00"];
+const once = (one: MadeUpRequirement) => ({ saves: (one.saves ?? 0) + 1 });
+
+// The first part is the old requirement with new words. Each of the others has
+// the next code of its kind, the same places, and no compliance answer. It needs
+// a look when their file was replaced, though the first was confirmed since.
+function splitUp(
+  all: MadeUpRequirement[],
+  one: MadeUpRequirement,
+  { new_items }: Split,
+  files: readonly MadeUpDocument[],
+) {
+  const isReplaced = one.places.some((place) => files.some((file) => file.replaces === place.file));
+  const prefix = one.code.split("-")[0];
+  const taken = all
+    .map((each) => each.code.split("-"))
+    .filter(([its]) => its === prefix)
+    .map(([, number]) => Number(number));
+  const next = Math.max(...taken) + 1;
+  return new_items.map(({ requirement_text: words }, n): MadeUpRequirement => {
+    if (n === 0) return { ...one, ...once(one), words, last: ["split", ASHA, JUST_NOW] };
+    const code = `${prefix}-${String(next + n - 1).padStart(3, "0")}`;
+    const { optional, places } = one;
+    return {
+      code,
+      words,
+      optional,
+      places,
+      part: true,
+      unanswered: true,
+      ...(isReplaced && { marked: "replaced", looks: "source_changed" }),
+    };
+  });
+}
+
+// The first with the words of both, and the places of both.
+const joinedUp = (
+  [first, ...others]: MadeUpRequirement[],
+  { merged_text: words, mandatory }: Join,
+): MadeUpRequirement => ({
+  ...first,
+  ...once(first),
+  words,
+  optional: mandatory ? undefined : true,
+  places: [first, ...others].flatMap((one) => one.places),
+  last: ["joined", ASHA, JUST_NOW],
+});
 
 // Opens the page again on this bid's requirements, and gives back the bid as
 // the api now has it: a test that changes it is a colleague at work.
@@ -857,6 +1003,7 @@ const answer = (code: string) => ({ error: { code, message: "", details: {} } })
 // `role` and `decide`: as in showBid.
 // `saves`: whether a change is saved, or answers a 500 and does nothing.
 // `checks`: what the api answers a press on "Check it again".
+// `differing`: the 409 of every join, with each code's compliance answer.
 // `first`: somebody else decides the review before this person's press: the
 // bid after it. The press is refused, as the api refuses it.
 export async function showRequirements(
@@ -866,11 +1013,13 @@ export async function showRequirements(
     role,
     saves = "works",
     checks = "queued",
+    differing,
     first,
   }: {
     role?: Role;
     saves?: "works" | "fails";
     checks?: Check;
+    differing?: Record<string, string>;
     first?: (made: RequirementsPage) => void;
   } = {},
 ): Promise<RequirementsPage> {
@@ -895,6 +1044,10 @@ export async function showRequirements(
     await page.route(
       (url) => url.pathname.startsWith(`/api/requirements/${BID_ID}-`),
       (route) => oneRequirement(route, seen),
+    );
+    await page.route(
+      (url) => url.pathname === "/api/requirements/merge",
+      (route) => join(route, seen),
     );
     await page.route(
       (url) => url.pathname === `/api/tenders/${BID_ID}/operations`,
@@ -934,6 +1087,19 @@ export async function showRequirements(
     const [code, asked] = new URL(route.request().url()).pathname.split(`${BID_ID}-`)[1].split("/");
     const at = made.all.findIndex((one) => one.code === code);
     if (at < 0) return route.fulfill({ status: 404, json: answer("NOT_FOUND") });
+    if (asked === "split") {
+      const body = route.request().postDataJSON() as Split;
+      if (saves === "fails") return route.fulfill({ status: 500, json: {} });
+      if (made.all[at].aside) {
+        return route.fulfill({ status: 409, json: answer("REQUIREMENT_REJECTED") });
+      }
+      if (body.expected_text !== made.all[at].words) {
+        return route.fulfill({ status: 409, json: answer("REQUIREMENT_TEXT_CHANGED") });
+      }
+      const parts = splitUp(made.all, made.all[at], body, made.files ?? FILES);
+      made.all.splice(at, 1, ...parts);
+      return route.fulfill({ json: parts.map((part) => requirementOf(part, made, seen)) });
+    }
     if (asked !== undefined) {
       const kind = asked === "verify" ? "requirement_check" : "compliance_check";
       return route.fulfill({ status: 202, json: operationOf(code, checks, kind, seen) });
@@ -943,6 +1109,31 @@ export async function showRequirements(
       made.all[at] = patched(made.all[at], route.request().postDataJSON() as Patch);
     }
     return route.fulfill({ json: requirementOf(made.all[at], made, seen) });
+  }
+
+  // The first stays, and the others are deleted.
+  function join(route: Route, seen: Seen) {
+    const body = route.request().postDataJSON() as Join;
+    const both = body.requirement_ids.map((id) =>
+      made.all.find((one) => requirementId(one.code) === id),
+    );
+    if (saves === "fails") return route.fulfill({ status: 500, json: {} });
+    if (both.some((one) => one === undefined)) {
+      return route.fulfill({ status: 404, json: answer("NOT_FOUND") });
+    }
+    const [first, ...others] = both as MadeUpRequirement[];
+    if (both.some((one) => one!.aside)) {
+      return route.fulfill({ status: 409, json: answer("REQUIREMENT_REJECTED") });
+    }
+    if (differing !== undefined) {
+      const conflict = answer("MERGE_COMPLIANCE_CONFLICT", differing);
+      return route.fulfill({ status: 409, json: conflict });
+    }
+    const one = joinedUp([first, ...others], body);
+    made.all = made.all
+      .filter((each) => !others.includes(each))
+      .map((each) => (each === first ? one : each));
+    return route.fulfill({ json: requirementOf(one, made, seen) });
   }
 
   await showBid(page, made.bid, { role, decide, also });
