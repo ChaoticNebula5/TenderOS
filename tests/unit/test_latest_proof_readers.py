@@ -90,6 +90,7 @@ def test_each_function_that_uses_the_junction_names_a_set():
         "list_evidence_for_compliance_entry",
         "list_evidence_link_ids_for_compliance_entry",
         "list_evidence_for_compliance_entries",
+        "list_proof_in_effect",
         "list_latest_evidence_link_ids",
     }
     reads = {name: function for name, function in using.items() if name.startswith("list_")}

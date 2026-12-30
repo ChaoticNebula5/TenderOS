@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type {
   BidListItemResponse,
   BidOpenGate,
+  ComplianceReviewSummary,
   DocumentResponse,
   GateDecider,
   GateResponse,
@@ -316,7 +317,7 @@ const compliance = (
     partially_compliant: 3,
     non_compliant: 1,
   },
-) => ({
+): ComplianceReviewSummary => ({
   compliance_entry_count: 38,
   pending_count: 0,
   high_risk_count: 0,
@@ -1499,8 +1500,7 @@ describe("a review this person can decide", () => {
 });
 
 describe("compliance: answers that still need this person", () => {
-  const mine = (summary: ReturnType<typeof compliance>) =>
-    atReview(open("compliance_review", summary));
+  const mine = (summary: ComplianceReviewSummary) => atReview(open("compliance_review", summary));
 
   it("none approved yet: the other four need your judgement", () => {
     const item = mine(compliance(4));
@@ -1547,6 +1547,83 @@ describe("compliance: answers that still need this person", () => {
     expect(said(now.line)).toBe("Asha, compliance is ready to confirm.");
     expect(plain(now.sentence)).toBe(
       "TenderOS answered 38 requirements from your library. All 38 are met.",
+    );
+  });
+
+  // Met answers can need a person too: opened again, or given for older words.
+  // `again` of the 34 do.
+  const withAgain = (left: number, again: number, status_counts?: Record<string, number>) => ({
+    ...compliance(left, status_counts),
+    met_needs_judgement_count: again,
+  });
+  const sentenceFor = (summary: ComplianceReviewSummary) => plain(words(mine(summary)).sentence);
+
+  it("some met answers need them too: the parts still add up to all of them", () => {
+    const item = mine(withAgain(5, 1));
+    const now = words(item);
+    expect(now.line).toEqual({ before: "Asha, ", marked: "five answers need you", after: "." });
+    expect(plain(now.sentence)).toBe(
+      "TenderOS answered 38 requirements from your library. 33 are met and need no judgement. The other five do.",
+    );
+    // The tally counts every met answer, whoever it needs.
+    expect(now.tally).toContainEqual({ label: "met", count: 34, tone: "amber" });
+    expect(now.buttons).toEqual([link("Review the five", to(item, "compliance"), true)]);
+  });
+
+  it("some met answers need them too, and some of the rest are approved", () => {
+    expect(sentenceFor(withAgain(3, 1))).toBe(
+      "TenderOS answered 38 requirements from your library. 33 are met and need no judgement, and two more are approved. Three still need your judgement.",
+    );
+    expect(sentenceFor(withAgain(4, 1))).toBe(
+      "TenderOS answered 38 requirements from your library. 33 are met and need no judgement, and one more is approved. Four still need your judgement.",
+    );
+  });
+
+  it("the only one left is a met answer", () => {
+    expect(sentenceFor(withAgain(1, 1, { fully_compliant: 38 }))).toBe(
+      "TenderOS answered 38 requirements from your library. 37 are met and need no judgement. The other one does.",
+    );
+  });
+
+  it("one met answer that needs nobody", () => {
+    expect(sentenceFor(withAgain(37, 1, { fully_compliant: 2, non_compliant: 36 }))).toBe(
+      "TenderOS answered 38 requirements from your library. One is met and needs no judgement. The other 37 do.",
+    );
+  });
+
+  it("every met answer needs them: it never says that none are met", () => {
+    expect(sentenceFor(withAgain(6, 2, { fully_compliant: 2, non_compliant: 36 }))).toBe(
+      "TenderOS answered 38 requirements from your library. Six still need your judgement.",
+    );
+    // None is met: said as before.
+    expect(sentenceFor(compliance(38, { non_compliant: 38 }))).toBe(
+      "TenderOS answered 38 requirements from your library. None are met. The other 38 need your judgement.",
+    );
+  });
+
+  it("nobody is needed, and something still blocks the sign-off", () => {
+    const blocked = (count: number | null, status_counts?: Record<string, number>) =>
+      mine({ ...compliance(0, status_counts), blocking_count: count });
+    const one = words(blocked(1));
+    // The review can be confirmed: it is the sign-off that stops.
+    expect(said(one.line)).toBe("Asha, compliance is ready to confirm.");
+    expect(plain(one.sentence)).toBe(
+      "TenderOS answered 38 requirements from your library. 34 are met and four more are approved. One requirement still blocks the sign-off.",
+    );
+    expect(plain(words(blocked(2, { fully_compliant: 38 })).sentence)).toBe(
+      "TenderOS answered 38 requirements from your library. All 38 are met. Two requirements still block the sign-off.",
+    );
+    // Nothing blocks, and a review stored before the count: not a word of it.
+    for (const none of [0, null]) {
+      expect(plain(words(blocked(none)).sentence)).toBe(
+        "TenderOS answered 38 requirements from your library. 34 are met and four more are approved.",
+      );
+    }
+  });
+
+  it("somebody is needed: what blocks is not said beside it", () => {
+    expect(sentenceFor({ ...compliance(4), blocking_count: 3 })).toBe(
+      "TenderOS answered 38 requirements from your library. 34 are met. The other four need your judgement.",
     );
   });
 
@@ -2444,6 +2521,22 @@ describe("standingRows: one row for each review so far", () => {
       { label: "Requirements", value: "Confirmed by Kiran Rao" },
       { label: "Compliance", value: "34 met, 3 to judge" },
     ]);
+  });
+
+  it("leaves a met answer that needs a person out of the met ones", () => {
+    const item = atReview(open("compliance_review", compliance(4), { can_decide: false }));
+    const compliant = (live: ComplianceReviewSummary) =>
+      standingRows(
+        factsOf(item, {
+          gates: [review("compliance_review", compliance(4), { live_summary: live })],
+          actions: TALENT,
+        }),
+      );
+    const again = { ...compliance(5), met_needs_judgement_count: 1 };
+    expect(compliant(again)).toEqual([{ label: "Compliance", value: "33 met, 5 to judge" }]);
+    // Every met one needs a person: "0 met" would say that none is.
+    const all = { ...compliance(38), met_needs_judgement_count: 34 };
+    expect(compliant(all)).toEqual([{ label: "Compliance", value: "38 answered" }]);
   });
 
   it("says Approved by for pricing", () => {

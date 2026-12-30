@@ -34,6 +34,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 from _lock_waits import first_then_second, pause_once
+from compliance_acts import approve, change
 from requirement_text import wording
 from sqlalchemy import select, text
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
@@ -56,8 +57,6 @@ from tenderos_backend.domain.services import (
 )
 from tenderos_backend.domain.services.compliance_service import (
     SufficiencyResult,
-    approve_compliance_entry,
-    override_compliance_entry,
     persist_compliance_decision,
 )
 
@@ -156,11 +155,9 @@ async def _decided(
     requirement_id = await _requirement(bid, code, wording, verified=verified)
     entry = await _evaluate(requirement_id)
     if reviewer:
-        await override_compliance_entry(
-            entry.id, uuid.uuid4(), status="non_compliant", reasoning_summary="Reviewer."
-        )
+        await change(entry.id, status="non_compliant", reason="Reviewer.")
     elif approved:
-        await approve_compliance_entry(entry.id, uuid.uuid4(), shown_status="non_compliant")
+        await approve(entry.id, shows="non_compliant")
     return requirement_id, entry.id
 
 
@@ -258,7 +255,7 @@ async def test_an_edit_of_an_approved_analysis_decisions_words_reopens_it_until_
     assert reopened == []
     assert counts["compliance_decisions_predating_edit"] == 1
 
-    await approve_compliance_entry(entry_id, uuid.uuid4(), shown_status="non_compliant")
+    await approve(entry_id, shows="non_compliant")
 
     row = await _entry(entry_id)
     assert row.human_approved is True
@@ -282,7 +279,7 @@ async def test_an_edit_of_a_reviewers_decision_gives_one_blocker_and_an_override
     assert reopened == [], "one blocker, this reason's, not item 121's as well"
     assert counts["compliance_decisions_reopened"] == 0
 
-    await override_compliance_entry(entry_id, uuid.uuid4(), status="non_compliant")
+    await change(entry_id, status="non_compliant")
 
     row = await _entry(entry_id)
     assert row.human_approved is True
@@ -528,9 +525,7 @@ async def test_an_approval_committing_before_the_edit_is_cleared_by_it(monkeypat
     )
 
     approval, edit, _ = await first_then_second(
-        asyncio.create_task(
-            approve_compliance_entry(entry_id, uuid.uuid4(), shown_status="non_compliant")
-        ),
+        asyncio.create_task(approve(entry_id, shows="non_compliant")),
         reached,
         release,
         lambda: _edit(bid, requirement_id, requirement_text=CHANGED),
@@ -545,12 +540,11 @@ async def test_an_approval_committing_before_the_edit_is_cleared_by_it(monkeypat
     assert event.before["human_approved"] is True
 
 
-async def test_an_approval_committing_after_the_edit_is_of_the_new_words_and_clears_the_mark(
-    monkeypatch,
-):
+async def test_an_approval_that_waited_for_the_edit_is_refused(monkeypatch):
     """The edit holds the entry's lock (taken first, before the
-    requirement); the approve waits for it, then approves the decision for
-    the new words."""
+    requirement); the approve waits for it. The status is the same as the one
+    the person saw, and the words are not: they approved the old ones, so
+    nothing is written and the mark stays."""
     bid = await _bid()
     requirement_id, entry_id = await _decided(bid, "ELIG-001", approved=False)
     reached, release = pause_once(
@@ -561,14 +555,15 @@ async def test_an_approval_committing_after_the_edit_is_of_the_new_words_and_cle
         asyncio.create_task(_edit(bid, requirement_id, requirement_text=CHANGED)),
         reached,
         release,
-        lambda: approve_compliance_entry(entry_id, uuid.uuid4(), shown_status="non_compliant"),
+        lambda: approve(entry_id, shows="non_compliant"),
         "the approval did not wait for the edit",
     )
 
     assert not isinstance(edit, BaseException), edit
-    assert not isinstance(approval, BaseException), approval
+    assert isinstance(approval, compliance_service.ComplianceEntryChangedError), approval
+    assert approval.current_status == "non_compliant"
     row = await _entry(entry_id)
-    assert (row.human_approved, _marked(row)) == (True, False)
+    assert (row.human_approved, _marked(row)) == (False, True)
 
 
 async def test_an_edit_and_a_merge_of_the_same_requirement_run_one_after_the_other(monkeypatch):
@@ -668,7 +663,7 @@ async def test_an_answer_for_the_old_words_reopens_an_entry_approved_again_after
 
     async def _edit_then_approve() -> None:
         await _edit(bid, requirement_id, requirement_text=CHANGED)
-        await approve_compliance_entry(entry_id, uuid.uuid4(), shown_status="non_compliant")
+        await approve(entry_id, shows="non_compliant")
         version_before_answer.append(await _version(bid["tender"]))
 
     given = _model_meanwhile(monkeypatch, _edit_then_approve)

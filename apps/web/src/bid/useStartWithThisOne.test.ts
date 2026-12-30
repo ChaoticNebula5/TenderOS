@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as apiClient from "../api/client";
 import type {
   BidOpenGate,
+  ComplianceBlock,
   ComplianceResponse,
   GateResponse,
   GateType,
@@ -78,7 +79,8 @@ function req(n: number, over: Partial<RequirementResponse> = {}): RequirementRes
 const optional = (n: number, over: Partial<RequirementResponse> = {}) =>
   req(n, { mandatory: false, ...over });
 
-// The answer to requirement n.
+// The answer to requirement n. What it blocks and why it needs a look are the
+// api's to say, so a test gives them: with neither, it needs nobody.
 function answer(
   n: number,
   status: string,
@@ -91,9 +93,14 @@ function answer(
     reasoning_summary: null,
     automated_status: status,
     automated_reasoning_summary: null,
+    automated_lowered_because: null,
+    question: null,
     decided_by: "analysis",
     confidence: 0.8,
     human_approved: false,
+    needs_look: null,
+    blocks: [],
+    last_decision: null,
     requirement_changed_at: null,
     last_evaluated_at: WHEN,
     updated_at: WHEN,
@@ -104,15 +111,47 @@ function answer(
 const met = (n: number, over: Partial<ComplianceResponse> = {}) =>
   answer(n, "fully_compliant", over);
 
-// The answers that block the sign-off on a mandatory requirement, as
-// readiness_service.py has them: blocker 1's three statuses, and blocker 14's
-// "not met". No answer at all is the fifth case.
-const BLOCKING_STATUSES = [
-  "not_reviewed",
-  "clarification_required",
-  "evidence_unavailable",
-  "non_compliant",
+// Not met, and nobody has approved it: on a requirement that blocks nothing.
+const notMet = (n: number, status: string, over: Partial<ComplianceResponse> = {}) =>
+  answer(n, status, { needs_look: "not_met", ...over });
+
+// The answers that block the sign-off on a mandatory requirement, with the
+// api's name for it. No answer at all is the fifth case.
+const BLOCKING: [status: string, block: ComplianceBlock][] = [
+  ["not_reviewed", "unresolved_mandatory_requirement"],
+  ["clarification_required", "unresolved_mandatory_requirement"],
+  ["evidence_unavailable", "unresolved_mandatory_requirement"],
+  ["non_compliant", "mandatory_requirement_not_met"],
 ];
+const BLOCKING_STATUSES = BLOCKING.map(([status]) => status);
+
+// One of those, not approved; and approved as it stands, when it needs nobody
+// and still blocks.
+const stops = (n: number, status: string, over: Partial<ComplianceResponse> = {}) =>
+  notMet(n, status, { blocks: [new Map(BLOCKING).get(status)!], ...over });
+const approvedStop = (n: number, status: string) =>
+  stops(n, status, { human_approved: true, needs_look: null });
+
+// Given for the words the requirement had before.
+const changed = (n: number) =>
+  met(n, {
+    requirement_changed_at: WHEN,
+    needs_look: "wording_changed",
+    blocks: ["compliance_decision_predates_edit"],
+  });
+
+// A person's answer that TenderOS opened again.
+const openedAgain = (n: number) =>
+  met(n, {
+    decided_by: "reviewer",
+    needs_look: "opened_again",
+    blocks: ["reopened_compliance_decision"],
+  });
+
+// Met, or partly, and none of its proof counts now: it needs nobody, and
+// blocks.
+const noProof = (n: number, over: Partial<ComplianceResponse> = {}) =>
+  met(n, { blocks: ["compliant_decision_without_valid_evidence"], ...over });
 
 const STOPS = "It can stop the sign-off";
 const FALSE_ALL_CLEAR = "Nothing here stops the sign-off";
@@ -124,7 +163,7 @@ describe("pickCompliance", () => {
   });
 
   it.each(BLOCKING_STATUSES)("starts with a mandatory requirement answered %s", (status) => {
-    const pick = pickCompliance([req(1), req(2)], [met(1), answer(2, status)]);
+    const pick = pickCompliance([req(1), req(2)], [met(1), stops(2, status)]);
     expect(pick).toMatchObject({
       requirement: { id: "req-2" },
       entry: { id: "ans-2" },
@@ -134,7 +173,7 @@ describe("pickCompliance", () => {
 
   it("takes the first of several that block, by the requirement's code", () => {
     const requirements = [req(1), req(2), req(3), req(4)];
-    const entries = [met(1), answer(2, "non_compliant"), answer(4, "not_reviewed")];
+    const entries = [met(1), stops(2, "non_compliant"), stops(4, "not_reviewed")];
     // REQ-002 is not met, REQ-003 has no answer, REQ-004 is not reviewed.
     expect(pickCompliance(requirements, entries)?.requirement.display_code).toBe("REQ-002");
   });
@@ -142,10 +181,10 @@ describe("pickCompliance", () => {
   it("puts one that blocks before every other reason, wherever it is in the list", () => {
     const requirements = [optional(1), req(2), req(3), req(4)];
     const entries = [
-      answer(1, "partially_compliant"),
-      met(2, { requirement_changed_at: WHEN }),
-      met(3, { decided_by: "reviewer" }),
-      answer(4, "evidence_unavailable"),
+      notMet(1, "partially_compliant"),
+      changed(2),
+      openedAgain(3),
+      stops(4, "evidence_unavailable"),
     ];
     expect(pickCompliance(requirements, entries)).toMatchObject({
       requirement: { id: "req-4" },
@@ -153,15 +192,33 @@ describe("pickCompliance", () => {
     });
   });
 
+  it("puts one whose proof no longer counts there too, optional or not, and says so", () => {
+    const pick = (one: ComplianceResponse) =>
+      pickCompliance([req(1), optional(2)], [changed(1), one]);
+    for (const over of [{}, { human_approved: true }, { status: "partially_compliant" }]) {
+      expect(pick(noProof(2, over))).toMatchObject({
+        requirement: { id: "req-2" },
+        why: "no_proof",
+      });
+    }
+  });
+
+  // What the api says decides, not what this file could work out from the
+  // status, the approval or the day the words changed.
+  it("goes by what the api says of an answer, and not by its other fields", () => {
+    const quiet = [
+      answer(1, "non_compliant"),
+      met(2, { requirement_changed_at: WHEN }),
+      met(3, { decided_by: "reviewer" }),
+    ];
+    expect(pickCompliance([req(1), req(2), req(3)], quiet)).toBeNull();
+  });
+
   // The api blocks on a mandatory answer that is not met whether or not it is
-  // approved. A person starts with one nobody has looked at yet, so the count
-  // in the large line and the item beside it are about the same answers.
+  // approved. A person starts with one nobody has looked at yet.
   it("takes one that blocks and is not approved before an earlier one that is approved", () => {
     const requirements = [req(1), req(2)];
-    const entries = [
-      answer(1, "non_compliant", { human_approved: true }),
-      answer(2, "not_reviewed"),
-    ];
+    const entries = [approvedStop(1, "non_compliant"), stops(2, "not_reviewed")];
     expect(pickCompliance(requirements, entries)).toMatchObject({
       requirement: { id: "req-2" },
       why: "blocks",
@@ -171,9 +228,9 @@ describe("pickCompliance", () => {
   it("takes an approved one that blocks when every one that blocks is approved, before any other reason", () => {
     const requirements = [req(1), req(2), req(3)];
     const entries = [
-      met(1, { requirement_changed_at: WHEN }),
-      answer(2, "non_compliant", { human_approved: true }),
-      answer(3, "evidence_unavailable", { human_approved: true }),
+      changed(1),
+      approvedStop(2, "non_compliant"),
+      approvedStop(3, "evidence_unavailable"),
     ];
     expect(pickCompliance(requirements, entries)).toMatchObject({
       requirement: { id: "req-2" },
@@ -183,24 +240,20 @@ describe("pickCompliance", () => {
 
   it("then takes an answer whose requirement changed since it was answered", () => {
     const requirements = [optional(1), req(2), req(3)];
-    const entries = [
-      answer(1, "partially_compliant"),
-      met(2, { decided_by: "reviewer" }),
-      met(3, { requirement_changed_at: WHEN }),
-    ];
+    const entries = [notMet(1, "partially_compliant"), openedAgain(2), changed(3)];
     expect(pickCompliance(requirements, entries)).toMatchObject({
       requirement: { id: "req-3" },
       why: "changed",
     });
   });
 
-  it("then one a reviewer decided that is not approved", () => {
+  it("then a reviewer's answer that was opened again", () => {
     const requirements = [optional(1), req(2), req(3)];
     const entries = [
-      answer(1, "partially_compliant"),
+      notMet(1, "partially_compliant"),
       // A reviewer's decision that is approved is settled.
       met(2, { decided_by: "reviewer", human_approved: true }),
-      met(3, { decided_by: "reviewer" }),
+      openedAgain(3),
     ];
     expect(pickCompliance(requirements, entries)).toMatchObject({
       requirement: { id: "req-3" },
@@ -210,22 +263,22 @@ describe("pickCompliance", () => {
 
   it("then the first answer that is not met", () => {
     const requirements = [req(1), req(2), optional(3)];
-    const entries = [met(1), answer(2, "partially_compliant"), answer(3, "non_compliant")];
+    const entries = [met(1), notMet(2, "partially_compliant"), notMet(3, "non_compliant")];
     expect(pickCompliance(requirements, entries)).toMatchObject({
       requirement: { id: "req-2" },
       why: "not_met",
     });
   });
 
-  it("never calls a partly met answer one that blocks, mandatory or not", () => {
-    expect(pickCompliance([req(1)], [answer(1, "partially_compliant")])?.why).toBe("not_met");
-    expect(pickCompliance([optional(1)], [answer(1, "partially_compliant")])?.why).toBe("not_met");
+  it("does not call a partly met answer whose proof counts one that blocks, mandatory or not", () => {
+    expect(pickCompliance([req(1)], [notMet(1, "partially_compliant")])?.why).toBe("not_met");
+    expect(pickCompliance([optional(1)], [notMet(1, "partially_compliant")])?.why).toBe("not_met");
   });
 
   it.each(BLOCKING_STATUSES)(
     "never calls an optional requirement answered %s one that blocks",
     (status) => {
-      expect(pickCompliance([optional(1)], [answer(1, status)])?.why).toBe("not_met");
+      expect(pickCompliance([optional(1)], [notMet(1, status)])?.why).toBe("not_met");
     },
   );
 
@@ -247,7 +300,8 @@ describe("pickCompliance", () => {
   it("does not look at a requirement that was set aside", () => {
     const aside = req(1, { rejected_at: WHEN });
     expect(pickCompliance([aside, req(2)], [met(2)])).toBeNull();
-    expect(pickCompliance([aside, req(2)], [answer(1, "non_compliant"), met(2)])).toBeNull();
+    // Even one read a moment before it was set aside.
+    expect(pickCompliance([aside, req(2)], [stops(1, "non_compliant"), met(2)])).toBeNull();
   });
 });
 
@@ -257,7 +311,7 @@ describe("complianceStart", () => {
       [req(1), req(2)],
       [
         met(1),
-        answer(2, "non_compliant", {
+        stops(2, "non_compliant", {
           reasoning_summary: "Nothing in your library names a subcontractor.",
         }),
       ],
@@ -282,7 +336,7 @@ describe("complianceStart", () => {
   });
 
   it("says the requirement changed, and not that it can stop the sign-off", () => {
-    const start = complianceStart([req(1)], [met(1, { requirement_changed_at: WHEN })]);
+    const start = complianceStart([req(1)], [changed(1)]);
     expect(start).toMatchObject({
       heading: "Start with this one. Its requirement changed after it was answered.",
       requirementId: "req-1",
@@ -291,17 +345,28 @@ describe("complianceStart", () => {
   });
 
   it("says a reviewer changed it and it is not approved, and not that it can stop the sign-off", () => {
-    const start = complianceStart([req(1)], [met(1, { decided_by: "reviewer" })]);
+    const start = complianceStart([req(1)], [openedAgain(1)]);
     expect(start).toMatchObject({
       heading: "Start with this one. A reviewer changed it, and it is not approved yet.",
       requirementId: "req-1",
     });
   });
 
+  it("says that the proof of a met answer no longer counts, beside a pill that says Met", () => {
+    const entries = [noProof(1, { reasoning_summary: "The ISO 9001 certificate covers it." })];
+    expect(complianceStart([req(1)], entries)).toEqual({
+      kind: "requirement",
+      heading: "Start with this one. None of its proof counts now, and that can stop the sign-off.",
+      requirementId: "req-1",
+      pill: { tone: "amber", label: "Met" },
+      words: "REQ-001, mandatory. The ISO 9001 certificate covers it.",
+    });
+  });
+
   it("has the plain heading for an answer that is only not met", () => {
     const start = complianceStart(
       [req(1), optional(2)],
-      [met(1), answer(2, "non_compliant", { reasoning_summary: "  No such certificate.  " })],
+      [met(1), notMet(2, "non_compliant", { reasoning_summary: "  No such certificate.  " })],
     );
     expect(start).toEqual({
       kind: "requirement",
@@ -313,20 +378,17 @@ describe("complianceStart", () => {
   });
 
   it("leaves a reason of spaces out of the words", () => {
-    const start = complianceStart(
-      [req(1)],
-      [answer(1, "not_reviewed", { reasoning_summary: " " })],
-    );
+    const start = complianceStart([req(1)], [stops(1, "not_reviewed", { reasoning_summary: " " })]);
     expect(start).toMatchObject({ words: "REQ-001, mandatory." });
   });
 
-  it("never says a partly met answer or an optional requirement can stop the sign-off", () => {
+  it("does not say an answer that blocks nothing can stop the sign-off", () => {
     const cases: [RequirementResponse, ComplianceResponse][] = [
-      [req(1), answer(1, "partially_compliant")],
-      [optional(1), answer(1, "partially_compliant")],
+      [req(1), notMet(1, "partially_compliant")],
+      [optional(1), notMet(1, "partially_compliant")],
       ...BLOCKING_STATUSES.map((status): [RequirementResponse, ComplianceResponse] => [
         optional(1),
-        answer(1, status),
+        notMet(1, status),
       ]),
     ];
     for (const [requirement, entry] of cases) {
@@ -344,7 +406,7 @@ describe("complianceStart", () => {
   });
 
   it("says an approved answer that blocks can still stop the sign-off, in its own words", () => {
-    const start = complianceStart([req(1)], [answer(1, "non_compliant", { human_approved: true })]);
+    const start = complianceStart([req(1)], [approvedStop(1, "non_compliant")]);
     expect(start).toMatchObject({
       kind: "requirement",
       heading: "This one can still stop the sign-off. It is approved as it stands.",
@@ -357,7 +419,7 @@ describe("complianceStart", () => {
   it("does not speak for the answer of a requirement that was set aside", () => {
     const aside = req(2, { rejected_at: WHEN });
     // The pick does not look at it, so "met or approved" would be untrue of it.
-    expect(complianceStart([req(1), aside], [met(1), answer(2, "non_compliant")])).toEqual({
+    expect(complianceStart([req(1), aside], [met(1), stops(2, "non_compliant")])).toEqual({
       kind: "clear",
       words: "Every answer is met.",
     });
@@ -371,8 +433,8 @@ describe("complianceStart", () => {
     });
   });
 
-  // A met answer with no valid evidence also blocks, and the panel does not
-  // read that, so it never says the sign-off is clear.
+  // The sign-off looks at more than the answers, so the panel never says that
+  // it is clear.
   it.each<[string, RequirementResponse[], ComplianceResponse[]]>([
     ["every answer met", [req(1), req(2)], [met(1), met(2)]],
     [
@@ -382,10 +444,11 @@ describe("complianceStart", () => {
     ],
     ["an optional requirement with no answer", [optional(1)], []],
     ["no requirements at all", [], []],
-    ["one that blocks", [req(1)], [answer(1, "non_compliant")]],
-    ["one that changed", [req(1)], [met(1, { requirement_changed_at: WHEN })]],
-    ["a reviewer's", [req(1)], [met(1, { decided_by: "reviewer" })]],
-    ["one not met", [optional(1)], [answer(1, "non_compliant")]],
+    ["one that blocks", [req(1)], [stops(1, "non_compliant")]],
+    ["one with no proof that counts", [req(1)], [noProof(1)]],
+    ["one that changed", [req(1)], [changed(1)]],
+    ["a reviewer's", [req(1)], [openedAgain(1)]],
+    ["one not met", [optional(1)], [notMet(1, "non_compliant")]],
   ])("never says the sign-off is clear: %s", (_case, requirements, entries) => {
     expect(JSON.stringify(complianceStart(requirements, entries))).not.toContain(FALSE_ALL_CLEAR);
   });
@@ -745,7 +808,7 @@ afterEach(() => {
 describe("useStartWithThisOne, the reads each review makes", () => {
   it("compliance: three when a requirement is picked, the third for its sentence", async () => {
     listRequirements.mockResolvedValue([req(1), req(2)]);
-    listCompliance.mockResolvedValue([met(1), answer(2, "non_compliant")]);
+    listCompliance.mockResolvedValue([met(1), stops(2, "non_compliant")]);
     getRequirement.mockResolvedValue(detail(2, [citation(1), citation(2)]));
 
     const { result } = renderStart("compliance_review");
@@ -893,7 +956,7 @@ describe("useStartWithThisOne, reading again", () => {
 
   it("makes all three compliance reads again when the counts change", async () => {
     listRequirements.mockResolvedValue([req(1)]);
-    listCompliance.mockResolvedValue([answer(1, "non_compliant")]);
+    listCompliance.mockResolvedValue([stops(1, "non_compliant")]);
     getRequirement.mockResolvedValue(detail(1, [citation(1)]));
     const { result, rerender } = renderStart("compliance_review");
     await waitFor(() => expect(result.current.start).not.toBeNull());
@@ -960,7 +1023,7 @@ describe("useStartWithThisOne, a read that fails", () => {
 
   it("shows the item without the tender's sentence when only the requirement's own read fails", async () => {
     listRequirements.mockResolvedValue([req(1)]);
-    listCompliance.mockResolvedValue([answer(1, "non_compliant")]);
+    listCompliance.mockResolvedValue([stops(1, "non_compliant")]);
     getRequirement.mockRejectedValue(new Error("no answer"));
     const { result } = renderStart("compliance_review");
     await waitFor(() => expect(result.current.start).not.toBeNull());

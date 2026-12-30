@@ -254,7 +254,7 @@ async def test_approve_compliance_entry_writes_audit_event():
     )
     actor_id = uuid.uuid4()
 
-    updated = await approve_compliance_entry(entry.id, actor_id, shown_status=entry.status)
+    updated = await approve_compliance_entry(entry.id, actor_id, shown_updated_at=entry.updated_at)
 
     assert updated.human_approved is True
     async with UnitOfWork() as uow:
@@ -287,7 +287,7 @@ async def test_persist_compliance_decision_clears_stale_approval_on_material_sta
     sufficiency = SufficiencyResult(status="fully_compliant", downgraded=False, reason="ok")
     entry = await persist_compliance_decision(requirement_id, proposal, sufficiency, [])
     actor_id = uuid.uuid4()
-    approved = await approve_compliance_entry(entry.id, actor_id, shown_status=entry.status)
+    approved = await approve_compliance_entry(entry.id, actor_id, shown_updated_at=entry.updated_at)
     assert approved.human_approved is True
 
     revised_proposal = ComplianceProposal(
@@ -334,7 +334,7 @@ async def test_persist_compliance_decision_preserves_approval_on_identical_statu
     )
     sufficiency = SufficiencyResult(status="fully_compliant", downgraded=False, reason="ok")
     entry = await persist_compliance_decision(requirement_id, proposal, sufficiency, [])
-    await approve_compliance_entry(entry.id, uuid.uuid4(), shown_status=entry.status)
+    await approve_compliance_entry(entry.id, uuid.uuid4(), shown_updated_at=entry.updated_at)
 
     reevaluated = await persist_compliance_decision(requirement_id, proposal, sufficiency, [])
 
@@ -372,7 +372,7 @@ async def test_approve_compliance_entry_bumps_tender_state_version():
     async with UnitOfWork() as uow:
         before_version = (await uow.tenders.get(tender_id)).state_version
 
-    await approve_compliance_entry(entry.id, uuid.uuid4(), shown_status=entry.status)
+    await approve_compliance_entry(entry.id, uuid.uuid4(), shown_updated_at=entry.updated_at)
 
     async with UnitOfWork() as uow:
         after_version = (await uow.tenders.get(tender_id)).state_version
@@ -398,7 +398,13 @@ async def test_override_compliance_entry_bumps_tender_state_version():
     async with UnitOfWork() as uow:
         before_version = (await uow.tenders.get(tender_id)).state_version
 
-    await override_compliance_entry(entry.id, uuid.uuid4(), status="non_compliant")
+    await override_compliance_entry(
+        entry.id,
+        uuid.uuid4(),
+        shown_updated_at=entry.updated_at,
+        status="non_compliant",
+        reasoning_summary="Reviewer confirmed a gap.",
+    )
 
     async with UnitOfWork() as uow:
         after_version = (await uow.tenders.get(tender_id)).state_version
@@ -418,7 +424,11 @@ async def test_override_compliance_entry_writes_audit_event_and_sets_status():
     actor_id = uuid.uuid4()
 
     updated = await override_compliance_entry(
-        entry.id, actor_id, status="non_compliant", reasoning_summary="Reviewer confirmed a gap."
+        entry.id,
+        actor_id,
+        shown_updated_at=entry.updated_at,
+        status="non_compliant",
+        reasoning_summary="Reviewer confirmed a gap.",
     )
 
     assert updated.status == "non_compliant"
@@ -588,7 +598,7 @@ async def test_a_refresh_alone_bumps_the_version_and_an_unchanged_retry_does_not
 
     entry, _ = await _evaluate(requirement_id, tender_id, results, "partially_compliant")
     assert entry.status == "partially_compliant"
-    await approve_compliance_entry(entry.id, uuid.uuid4(), shown_status=entry.status)
+    await approve_compliance_entry(entry.id, uuid.uuid4(), shown_updated_at=entry.updated_at)
     settled = await _tender_version(tender_id)
     await _evaluate(requirement_id, tender_id, results, "partially_compliant")
     assert await _tender_version(tender_id) == settled, "nothing changed: no refresh, no bump"

@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Collection
 
-from sqlalchemy import select
+from sqlalchemy import insert, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,6 +42,43 @@ class AuditRepository:
         self._session.add(event)
         await self._session.flush()
         return event
+
+    async def create_for_targets(
+        self,
+        organization_id: uuid.UUID,
+        actor_type: str,
+        actor_id: str,
+        action: str,
+        tender_id: uuid.UUID,
+        target_type: str,
+        target_ids: Collection[uuid.UUID],
+        before: dict,
+        after: dict,
+    ) -> None:
+        """One act by one actor on several targets of one bid, all of them in
+        the same state before it and after: a row for each target, so who did
+        it stays readable for each, sent to the database in one go. Nothing
+        for no targets."""
+        if not target_ids:
+            return
+        await self._session.execute(
+            insert(AuditEvent),
+            [
+                {
+                    "organization_id": organization_id,
+                    "tender_id": tender_id,
+                    "actor_type": actor_type,
+                    "actor_id": actor_id,
+                    "action": action,
+                    "target_type": target_type,
+                    "target_id": target_id,
+                    "before": before,
+                    "after": after,
+                    "event_metadata": {},
+                }
+                for target_id in target_ids
+            ],
+        )
 
     async def latest_per_target(
         self,

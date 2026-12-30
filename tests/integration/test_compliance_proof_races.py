@@ -3,7 +3,8 @@
 - A check and a person's change of one answer, and a check and a join, in
   both orders: the second waits for the first and is judged against what it
   committed, so a person's proof is never overwritten by a check that began
-  before they answered.
+  before they answered, and a change of an answer the check wrote meanwhile
+  is refused.
 - Two checks of different requirements that rewrite the same two proof rows:
   they take them by id, whatever order each answer cites them in. In the order
   cited, each held one and waited for the other, and Postgres ended one.
@@ -21,6 +22,7 @@ import uuid
 
 import pytest
 from _lock_waits import first_then_second, pause_once
+from compliance_acts import change
 from proof_world import (
     MET,
     NO_PROOF_FOUND,
@@ -28,7 +30,6 @@ from proof_world import (
     Bid,
     answer,
     certificate,
-    change,
     check,
     new_bid,
     offered,
@@ -83,7 +84,9 @@ async def test_a_check_that_meets_a_change_leaves_the_persons_proof_alone(monkey
     assert await proof(entry_id) == (["First"], ["Second"])
 
 
-async def test_a_change_that_meets_a_check_rests_on_what_the_check_left(monkeypatch):
+async def test_a_change_that_meets_a_check_is_refused(monkeypatch):
+    """The person read the answer before the check wrote: they never saw the
+    proof it left, although it says the same."""
     bid = await new_bid()
     requirement_id, entry_id, second = await _answered_once(bid)
     reached, release = pause_once(
@@ -99,9 +102,10 @@ async def test_a_change_that_meets_a_check_rests_on_what_the_check_left(monkeypa
     )
 
     assert checked == entry_id, checked
-    assert not isinstance(changed, BaseException), changed
+    assert isinstance(changed, compliance_service.ComplianceEntryChangedError), changed
+    assert changed.current_status == MET
     assert _waits_on(waiting_sql, "compliance_entries"), waiting_sql
-    assert (await stored(entry_id)).decided_by == "reviewer"
+    assert (await stored(entry_id)).decided_by == "analysis"
     assert await proof(entry_id) == (["Second"], ["Second"])
 
 

@@ -15,6 +15,7 @@ import uuid
 
 import pytest
 import pytest_asyncio
+from compliance_acts import seen
 from fastapi.testclient import TestClient
 from readiness_facts import add_parsed_document, project_and_review
 from regrounding_bid import check_claims_again
@@ -84,7 +85,7 @@ async def _approved_gap(client: TestClient, headers: dict, tender_id: uuid.UUID)
         [],
     )
     response = client.post(
-        f"/compliance/{entry.id}/approve", json={"status": "non_compliant"}, headers=headers
+        f"/compliance/{entry.id}/approve", json=seen(client, headers, entry.id), headers=headers
     )
     assert response.status_code == 200, response.text
     # PR 63: the analysis and the approval queued the bid's claim check, and

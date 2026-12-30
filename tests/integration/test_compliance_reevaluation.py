@@ -21,6 +21,7 @@ import uuid
 from datetime import date
 
 import pytest
+from compliance_acts import approve, change
 from sqlalchemy import select, text
 from tenderos_backend.agents.schemas.compliance import ComplianceProposal
 from tenderos_backend.core.ist import end_of_day_ist
@@ -34,8 +35,6 @@ from tenderos_backend.domain import readiness_wording
 from tenderos_backend.domain.services import compliance_service, readiness_service
 from tenderos_backend.domain.services.compliance_service import (
     SufficiencyResult,
-    approve_compliance_entry,
-    override_compliance_entry,
     persist_compliance_decision,
 )
 
@@ -174,9 +173,7 @@ async def _overridden(
     """An entry the analysis answered `analysis`, overridden to `decided`."""
     requirement_id = await _requirement(tender_id, chunk_id, code)
     entry = await _evaluate(requirement_id, analysis)
-    await override_compliance_entry(
-        entry.id, uuid.uuid4(), status=decided, reasoning_summary=REVIEWER_REASONING
-    )
+    await change(entry.id, status=decided, reason=REVIEWER_REASONING)
     return requirement_id, entry.id
 
 
@@ -193,7 +190,7 @@ async def test_t1_unchanged_answers_keep_85_overrides_and_4_approvals():
     for i in range(85, 89):
         requirement_id = await _requirement(tender_id, chunk_id, f"REQ-{i:03d}")
         entry = await _evaluate(requirement_id, "fully_compliant")
-        await approve_compliance_entry(entry.id, uuid.uuid4(), shown_status="fully_compliant")
+        await approve(entry.id, shows="fully_compliant")
         approved.append((requirement_id, entry.id))
 
     for requirement_id, _entry_id in overridden:
@@ -293,7 +290,7 @@ async def test_readiness_blocks_on_a_reopened_decision_only_until_it_is_approved
         "answer again or change it on the Compliance page."
     )
 
-    await approve_compliance_entry(reopened_entry, uuid.uuid4(), shown_status="fully_compliant")
+    await approve(reopened_entry, shows="fully_compliant")
 
     assert await _reopened(tender_id) == ([], 0)
     row = await _row(reopened_entry)
@@ -304,7 +301,7 @@ async def test_an_analysis_entry_keeps_an_approval_on_an_unchanged_answer_and_lo
     tender_id, chunk_id = await _tender()
     requirement_id = await _requirement(tender_id, chunk_id, "REQ-001")
     entry = await _evaluate(requirement_id, "fully_compliant")
-    await approve_compliance_entry(entry.id, uuid.uuid4(), shown_status="fully_compliant")
+    await approve(entry.id, shows="fully_compliant")
 
     await _evaluate(requirement_id, "fully_compliant", "Unchanged.")
     row = await _row(entry.id)
@@ -343,7 +340,7 @@ async def test_a_reasoning_only_override_keeps_its_reasoning_through_a_reevaluat
     tender_id, chunk_id = await _tender()
     requirement_id = await _requirement(tender_id, chunk_id, "REQ-001")
     entry = await _evaluate(requirement_id, "fully_compliant", "The analysis's first words.")
-    await override_compliance_entry(entry.id, uuid.uuid4(), reasoning_summary=REVIEWER_REASONING)
+    await change(entry.id, reason=REVIEWER_REASONING)
 
     await _evaluate(requirement_id, "fully_compliant", "The analysis's new words.")
 

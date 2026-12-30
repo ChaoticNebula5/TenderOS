@@ -25,6 +25,7 @@ from tenderos_backend.agents.llm.fake_client import FakeLLMClient
 from tenderos_backend.agents.schemas.redteam import RedteamCritique
 from tenderos_backend.core.bid_facts import Due
 from tenderos_backend.core.ist import end_of_day_ist
+from tenderos_backend.db.models.requirement import RAISED_BY_COMPLIANCE, RAISED_BY_EXTRACTION
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import (
     gate_summary_service,
@@ -376,6 +377,7 @@ async def test_a_rejected_requirements_clarification_leaves_the_gate_and_readine
                 tender_id=ids["tender"],
                 question=f"Which one? {uuid.uuid4().hex}",
                 content_fingerprint=uuid.uuid4().hex,
+                raised_by=RAISED_BY_COMPLIANCE if requirement_id else RAISED_BY_EXTRACTION,
                 requirement_id=requirement_id,
             )
         await uow.commit()

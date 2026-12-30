@@ -2,6 +2,7 @@ import type {
   BidListItemResponse,
   BidListState,
   BidOpenGate,
+  ComplianceReviewSummary,
   GateType,
   RolePermissionsResponse,
   RunFailureReason,
@@ -145,10 +146,14 @@ export function tallyOf(counts: Readonly<Record<string, number>>): TallyPart[] {
   }));
 }
 
-// What still needs the person on a compliance review: every answer not met.
-function complianceToReview(gate: BidOpenGate): number | null {
-  if (gate.gate_type !== "compliance_review" || !gate.summary.status_counts) return null;
-  return gate.summary.compliance_entry_count - (gate.summary.status_counts.fully_compliant ?? 0);
+// What needed the person when a compliance review opened: the api's own count.
+// On a review from before that count, every answer not met.
+function toJudge(summary: ComplianceReviewSummary): number | null {
+  if (!summary.status_counts) return null;
+  return (
+    summary.needs_judgement_count ??
+    summary.compliance_entry_count - (summary.status_counts.fully_compliant ?? 0)
+  );
 }
 
 // The card's sentence. Its counts are the snapshot taken when the review
@@ -166,11 +171,10 @@ export function reviewSentence(gate: BidOpenGate): string {
     }
     case "compliance_review": {
       const all = gate.summary.compliance_entry_count;
-      const counts = gate.summary.status_counts;
-      if (!counts)
+      const left = toJudge(gate.summary);
+      if (left === null)
         return `${opened} TenderOS had answered ${plural(all, "requirement", "requirements")}.`;
-      const met = counts.fully_compliant ?? 0;
-      const left = all - met;
+      const met = gate.summary.status_counts?.fully_compliant ?? 0;
       const judgement = left === 0 ? "none needed your judgement" : `${left} needed your judgement`;
       return `${opened} ${met} of ${plural(all, "requirement was", "requirements were")} met and ${judgement}.`;
     }
@@ -199,7 +203,7 @@ export function reviewSentence(gate: BidOpenGate): string {
 // "Review the four" on a compliance review with a count, else "Open the
 // review". The Bid page's button says the same with its own, live count.
 export function reviewButton(gate: BidOpenGate): string {
-  const left = complianceToReview(gate);
+  const left = gate.gate_type === "compliance_review" ? toJudge(gate.summary) : null;
   return left !== null && left > 0 ? reviewThe(left) : "Open the review";
 }
 

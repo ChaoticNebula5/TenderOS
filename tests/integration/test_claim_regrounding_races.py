@@ -33,6 +33,7 @@ import uuid
 
 import pytest
 import pytest_asyncio
+from compliance_acts import change
 from httpx import ASGITransport, AsyncClient
 from regrounding_bid import (
     Bid,
@@ -51,7 +52,6 @@ from tenderos_backend.db.session import get_session
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import (
     claim_regrounding,
-    compliance_service,
     operation_service,
     proposal_service,
     readiness_service,
@@ -199,7 +199,7 @@ async def _bid_with_a_drafted_claim() -> tuple[Bid, uuid.UUID, uuid.UUID]:
 async def test_drafting_holds_the_claim_and_the_job_waits(monkeypatch):
     bid, entry, claim = await _bid_with_a_drafted_claim()
     stale = await _status_map(bid)
-    await compliance_service.override_compliance_entry(entry, bid.actor, status="non_compliant")
+    await change(entry, bid.actor, status="non_compliant")
     operation = await _claimed(bid)
     _hold_after(monkeypatch, ProposalRepository, "get_proposal_claim_for_update")
     hold = (asyncio.Event(), asyncio.Event())
@@ -241,7 +241,7 @@ async def test_drafting_holds_the_claim_and_the_job_waits(monkeypatch):
 async def test_the_job_holds_the_claim_and_drafting_waits(monkeypatch):
     bid, entry, claim = await _bid_with_a_drafted_claim()
     stale = await _status_map(bid)
-    await compliance_service.override_compliance_entry(entry, bid.actor, status="non_compliant")
+    await change(entry, bid.actor, status="non_compliant")
     operation = await _claimed(bid)
     _hold_after(monkeypatch, ProposalRepository, "get_proposal_claim_for_update")
     hold = (asyncio.Event(), asyncio.Event())
@@ -284,7 +284,7 @@ async def test_a_new_claim_drafted_from_answers_read_before_a_change():
     stale = await _status_map(bid)
     # An override lands between two sections, and its operation finishes
     # quiet before the next section is written.
-    await compliance_service.override_compliance_entry(entry, bid.actor, status="non_compliant")
+    await change(entry, bid.actor, status="non_compliant")
     await run_operation(str(await _claimed_id(bid)))
     assert [op.status for op in await regroundings(bid.tender)] == ["succeeded"]
 
@@ -313,7 +313,7 @@ async def test_a_new_claim_drafted_from_the_answers_as_they_are_queues_nothing()
     section is drafted from the answers read after the change. Its claim is
     grounded on them already, and no check is requested."""
     bid, entry, _claim = await _bid_with_a_drafted_claim()
-    await compliance_service.override_compliance_entry(entry, bid.actor, status="non_compliant")
+    await change(entry, bid.actor, status="non_compliant")
     await run_operation(str(await _claimed_id(bid)))
     current = await _status_map(bid)
 
@@ -358,9 +358,7 @@ async def test_the_write_holds_the_bid_and_the_finish_passes_again(monkeypatch):
     async def record(seconds: float) -> None:
         waits.append(seconds)
 
-    write = asyncio.create_task(
-        compliance_service.override_compliance_entry(entry, bid.actor, status="non_compliant")
-    )
+    write = asyncio.create_task(change(entry, bid.actor, status="non_compliant"))
     job = None
     try:
         await asyncio.wait_for(bumped.wait(), WAIT_SECONDS)
@@ -394,9 +392,7 @@ async def test_the_finish_holds_the_bid_and_the_write_creates_a_new_operation(mo
     write = None
     try:
         await asyncio.wait_for(hold[0].wait(), WAIT_SECONDS)
-        write = asyncio.create_task(
-            compliance_service.override_compliance_entry(entry, bid.actor, status="non_compliant")
-        )
+        write = asyncio.create_task(change(entry, bid.actor, status="non_compliant"))
         assert await _someone_waits(write), "the write did not wait on the finish's lock"
         hold[1].set()
         outcome = await job
@@ -483,9 +479,7 @@ async def _sign_off_race(monkeypatch, hold_at: str, generate_after_the_write: bo
         approval = asyncio.create_task(_approve(client, bid, gate_id))
         try:
             await asyncio.wait_for(reached.wait(), WAIT_SECONDS)
-            await compliance_service.override_compliance_entry(
-                entry, bid.actor, status="non_compliant"
-            )
+            await change(entry, bid.actor, status="non_compliant")
             if generate_after_the_write:
                 # Someone generates readiness on the page meanwhile: stored at
                 # the write's version, so the approval's recompute matches it.

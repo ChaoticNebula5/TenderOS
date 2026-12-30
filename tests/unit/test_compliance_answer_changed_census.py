@@ -9,12 +9,12 @@ The regrounding is sound only while two things stay true together
   entry's requirement, its status and whether it is approved (the
   repository's listing leaves out set-aside requirements);
 - every write that changes one of those, or a requirement's scope, or which
-  requirement an entry and a claim's link name, calls the helper: the six
+  requirement an entry and a claim's link name, calls the helper: the eight
   writers below, each in its own function, after its bump of the bid.
 
 If grounding ever reads more of an entry (its evidence list, a source mark,
 its reasoning), the attribute check here fails, and the census grows with
-it. A seventh writer that calls the helper fails here too until it is
+it. A ninth writer that calls the helper fails here too until it is
 named, and a writer that calls it before its bump fails the order check.
 
 Drafting is the one place that grounds new claims on answers read earlier
@@ -41,11 +41,13 @@ REQUIREMENTS = "tenderos_backend/domain/services/requirement_service.py"
 PROPOSAL = "tenderos_backend/domain/services/proposal_service.py"
 HELPER = "note_compliance_answer_changed"
 
-# W1 to W6: (file, the function that calls the helper).
+# W1 to W8: (file, the function that calls the helper).
 CENSUS = {
     (COMPLIANCE, "persist_compliance_decision"),
     (COMPLIANCE, "approve_compliance_entry_in_uow"),
     (COMPLIANCE, "override_compliance_entry"),
+    (COMPLIANCE, "confirm_compliance_entries"),
+    (COMPLIANCE, "take_tenderos_answer"),
     (REQUIREMENTS, "patch_requirement"),
     (REQUIREMENTS, "merge_requirements"),
     (REQUIREMENTS, "split_requirement"),
@@ -60,7 +62,7 @@ STATUS_MAP = "_compliance_status_by_requirement"
 
 # Who requests the claim_regrounding check, (file, function).
 REQUESTERS = {
-    # The six writers, through the helper.
+    # The eight writers, through the helper.
     (REGROUNDING, "note_compliance_answer_changed"),
     # Check again (the route).
     (REGROUNDING, "request_claim_regrounding"),
@@ -113,7 +115,7 @@ def _visit(node: ast.AST, function: str | None, seen) -> None:
         _visit(child, inner, seen)
 
 
-def test_the_helper_is_called_by_the_six_writers_and_nowhere_else():
+def test_the_helper_is_called_by_the_eight_writers_and_nowhere_else():
     callers: set[tuple[str, str | None]] = set()
     for rel, tree in _sources():
         _visit(

@@ -76,7 +76,12 @@ const EVERY_KEY: Record<
   ],
   submission_item_changed: ["You updated a submission form.", "You updated 3 submission forms."],
   compliance_approved: ["You approved an answer.", "You approved 3 answers."],
+  compliance_confirmed_together: ["You confirmed an answer.", "You confirmed 3 answers at once."],
   compliance_overridden: ["You changed an answer.", "You changed 3 answers."],
+  compliance_tenderos_answer_taken: [
+    "You took TenderOS's answer.",
+    "You took TenderOS's answer for 3 requirements.",
+  ],
   compliance_approval_cleared_on_reevaluation: [
     "You took back an approval when it checked again.",
     "You took back 3 approvals when it checked again.",
@@ -131,7 +136,7 @@ describe("every key", () => {
       "review_decided",
       "review_sent_back",
     ] as HistoryActionKey[];
-    expect(every).toHaveLength(44);
+    expect(every).toHaveLength(46);
     expect(every.filter(isLarge)).toEqual([
       "bid_created",
       "bid_marked_submitted",
@@ -207,6 +212,24 @@ describe("how many", () => {
     );
     expect(say(added)).toBe("You added 12 documents.");
     expect(more(added)).toBe("Tender.pdf, Annexure A.pdf, Prices.xlsx and 9 more");
+  });
+
+  it("says a whole list confirmed at once in one line, and names three of them", () => {
+    const together = entry(
+      { compliance_confirmed_together: 34 },
+      { labels: { compliance_confirmed_together: codes("ELG-001", "ELG-002", "ELG-003") } },
+    );
+    expect(say(together)).toBe("You confirmed 34 answers at once.");
+    expect(more(together)).toBe("ELG-001, ELG-002, ELG-003 and 31 more");
+  });
+
+  it("does not count TenderOS's answers taken: one requirement's can be taken twice", () => {
+    // Taken, changed by a person and taken again.
+    const taken = entry(
+      { compliance_tenderos_answer_taken: 5 },
+      { labels: { compliance_tenderos_answer_taken: codes("REQ-014", "REQ-021", "REQ-030") } },
+    );
+    expect(say(taken)).toBe("You took TenderOS's answer for several requirements.");
   });
 
   it("says one answer when the same one was approved three times", () => {

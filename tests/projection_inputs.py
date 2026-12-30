@@ -141,6 +141,8 @@ PROJECTED_WRITERS = frozenset(
         "ComplianceRepository.refresh_evidence_link_signals",
         "ComplianceRepository.create_compliance_entry",
         "ComplianceRepository.update_compliance_entry",
+        # Many answers confirmed at once: human_approved, on the same node.
+        "ComplianceRepository.approve_compliance_entries",
         # Migration 067: the proof the answer in effect rests on is the
         # SUPPORTS edges, so what changes that set bumps.
         "ComplianceRepository.link_evidence",

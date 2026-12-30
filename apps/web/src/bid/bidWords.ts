@@ -1,6 +1,7 @@
 import type {
   BidListItemResponse,
   BidOpenGate,
+  ComplianceReviewSummary,
   DocumentResponse,
   GateResponse,
   GateType,
@@ -45,7 +46,7 @@ import { packWords } from "./packWords";
 import type { PackFacts } from "./packWords";
 import { RUN_ENDING } from "./runEndings";
 import type { SignOffNow } from "./signOffNow";
-import { STEP_PATH, latest, liveSummary, openAgainIn, redoSentence } from "./trail";
+import { STEP_PATH, latest, liveSummary, metForNobody, openAgainIn, redoSentence } from "./trail";
 import type { StepKey } from "./trail";
 import { act, link, mine, nothing, plain, recordTime, said, theirs } from "./wordParts";
 import type { Act, BidButton, LargeLine, Rich } from "./wordParts";
@@ -497,20 +498,16 @@ const countOf = (count: number, one: string, many: string) =>
 const ofThem = (count: number) => (count === 0 ? "none of them" : `${word(count)} of them`);
 
 // Compliance, by three counts: J still need a person (the api's live count,
-// which goes down as answers are approved), M are met, and A, the rest, are
-// approved though not met.
-function complianceWords(
-  now: {
-    compliance_entry_count: number;
-    status_counts?: Record<string, number> | null;
-    needs_judgement_count?: number | null;
-  },
-  facts: WordFacts,
-): ReviewWords {
+// which goes down as answers are approved), M are met and need nobody, and A,
+// the rest, are approved though not met. The tally beside it counts every met
+// answer, so when some of them are among the J the sentence says what is true
+// of the others: that they need no judgement.
+function complianceWords(now: ComplianceReviewSummary, facts: WordFacts): ReviewWords {
   const { bid, name } = facts;
   const all = now.compliance_entry_count;
   const counts = now.status_counts ?? null;
-  const met = counts === null ? null : (counts.fully_compliant ?? 0);
+  const met = metForNobody(now);
+  const someMetAreLeft = (now.met_needs_judgement_count ?? 0) > 0;
   const left = now.needs_judgement_count ?? null;
   const to = page(bid, "compliance");
   const answered = `TenderOS answered ${countOf(all, "requirement", "requirements")} from your library.`;
@@ -520,7 +517,9 @@ function complianceWords(
       ? ""
       : met === 0
         ? " None are met"
-        : ` ${Word(met)} ${met === 1 ? "is" : "are"} met`;
+        : met === 1
+          ? ` One is met${someMetAreLeft ? " and needs no judgement" : ""}`
+          : ` ${Word(met)} are met${someMetAreLeft ? " and need no judgement" : ""}`;
 
   // A snapshot with no live count: no number is claimed.
   if (left === null) {
@@ -536,28 +535,37 @@ function complianceWords(
   const more =
     approved === 0
       ? ""
-      : approved === 1
-        ? " and one more is approved"
-        : ` and ${word(approved)} more are approved`;
+      : `${someMetAreLeft ? "," : ""} and ${
+          approved === 1 ? "one more is approved" : `${word(approved)} more are approved`
+        }`;
 
   if (left === 0) {
     const sentence =
       met !== null && met === all && all > 0
         ? `${answered} ${all === 1 ? "It is met." : `All ${word(all)} are met.`}`
         : `${answered}${areMet}${areMet === "" ? "" : `${more}.`}`;
+    // Nobody is needed, and the sign-off still stops: at an answer approved
+    // though it is not met, at a met one whose proof has run out, or at a
+    // mandatory requirement with no answer.
+    const blocking = now.blocking_count ?? 0;
+    const blocks =
+      blocking === 0
+        ? ""
+        : ` ${Word(blocking)} ${blocking === 1 ? "requirement still blocks" : "requirements still block"} the sign-off.`;
     return {
       line: mine(name, "", "compliance is ready to confirm"),
-      sentence,
+      sentence: `${sentence}${blocks}`,
       tally,
       buttons: [link("Review compliance", to, true)],
     };
   }
 
+  // "33 are met and need no judgement. The other nine do."
   const judgement =
     approved === 0 && met !== null
       ? left === 1
-        ? " The other one needs your judgement."
-        : ` The other ${word(left)} need your judgement.`
+        ? ` The other one ${someMetAreLeft ? "does" : "needs your judgement"}.`
+        : ` The other ${word(left)} ${someMetAreLeft ? "do" : "need your judgement"}.`
       : left === 1
         ? " One still needs your judgement."
         : ` ${Word(left)} still need your judgement.`;
@@ -1303,9 +1311,9 @@ export function standingRows(facts: WordFacts): Row[] {
       case "compliance_review": {
         const now = liveSummary(type, gates, bid.open_gate);
         if (now === null) return "Waiting to be confirmed";
-        const met = now.status_counts?.fully_compliant;
+        const met = metForNobody(now);
         const left = now.needs_judgement_count;
-        if (met === undefined) return `${now.compliance_entry_count} answered`;
+        if (met === null) return `${now.compliance_entry_count} answered`;
         return left === null || left === undefined ? `${met} met` : `${met} met, ${left} to judge`;
       }
       case "resource_selection": {

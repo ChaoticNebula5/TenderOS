@@ -27,6 +27,7 @@ import uuid
 
 import pytest
 from _helpers import register_org_and_tender
+from compliance_acts import approve, change
 from sqlalchemy import select, text
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
 from tenderos_backend.agents.schemas.compliance import ComplianceProposal
@@ -37,6 +38,7 @@ from tenderos_backend.db.models.compliance import ComplianceEntry
 from tenderos_backend.db.session import get_session
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import (
+    compliance_answers,
     compliance_service,
     manual_analysis_service,
     operation_service,
@@ -45,8 +47,6 @@ from tenderos_backend.domain.services import (
 )
 from tenderos_backend.domain.services.compliance_service import (
     SufficiencyResult,
-    approve_compliance_entry,
-    override_compliance_entry,
     persist_compliance_decision,
 )
 from tenderos_backend.domain.services.requirement_service import wording_hash
@@ -212,7 +212,7 @@ async def _edit(bid: dict, requirement_id: uuid.UUID, wording: str) -> None:
 
 async def _flag(entry: ComplianceEntry) -> bool:
     """analysis_for_current_wording as the compliance routes serve it."""
-    return (await compliance_service.analysis_for_current_wording([entry]))[entry.id]
+    return (await compliance_answers.facts_for([entry]))[entry.id].analysis_for_current_wording
 
 
 # --- the ten transitions -----------------------------------------------------
@@ -250,7 +250,7 @@ async def test_2_and_4_the_same_answer_changes_nothing(monkeypatch, approved):
     requirement_id = await _requirement(bid)
     first = await _answered(requirement_id, NOT_MET)
     if approved:
-        await approve_compliance_entry(first.id, bid["user"], shown_status=NOT_MET)
+        await approve(first.id, bid["user"], shows=NOT_MET)
     version = await _version(bid["tender"])
     audit = await _audit_actions(first.id)
     _model_answers(monkeypatch, NOT_MET)
@@ -286,7 +286,7 @@ async def test_5_a_different_answer_clears_an_approval_of_the_analysis(monkeypat
     bid = await _bid()
     requirement_id = await _requirement(bid)
     first = await _answered(requirement_id, NOT_MET)
-    await approve_compliance_entry(first.id, bid["user"], shown_status=NOT_MET)
+    await approve(first.id, bid["user"], shows=NOT_MET)
     _model_answers(monkeypatch, NO_EVIDENCE)
 
     operation = await _check(bid, requirement_id)
@@ -307,9 +307,7 @@ async def test_6_the_analysis_repeating_itself_leaves_an_override_alone(monkeypa
     bid = await _bid()
     requirement_id = await _requirement(bid)
     first = await _answered(requirement_id, NOT_MET)
-    await override_compliance_entry(
-        first.id, bid["user"], status=NO_EVIDENCE, reasoning_summary="The reviewer's reason."
-    )
+    await change(first.id, bid["user"], status=NO_EVIDENCE, reason="The reviewer's reason.")
     version = await _version(bid["tender"])
     audit = await _audit_actions(first.id)
     _model_answers(monkeypatch, NOT_MET)
@@ -330,9 +328,7 @@ async def test_7_and_8_a_new_answer_reopens_an_override_once(monkeypatch):
     bid = await _bid()
     requirement_id = await _requirement(bid)
     first = await _answered(requirement_id, NOT_MET)
-    await override_compliance_entry(
-        first.id, bid["user"], status=NO_EVIDENCE, reasoning_summary="The reviewer's reason."
-    )
+    await change(first.id, bid["user"], status=NO_EVIDENCE, reason="The reviewer's reason.")
     _model_answers(monkeypatch, CLARIFY)
 
     # Row 7: the analysis now says something other than it said before.
@@ -373,7 +369,7 @@ async def test_9_a_check_of_new_wording_keeps_the_mark_and_says_it_was_analysed(
     bid = await _bid()
     requirement_id = await _requirement(bid)
     first = await _answered(requirement_id, NOT_MET)
-    await approve_compliance_entry(first.id, bid["user"], shown_status=NOT_MET)
+    await approve(first.id, bid["user"], shows=NOT_MET)
     await _edit(bid, requirement_id, CHANGED)
     marked = await _entry(requirement_id)
     assert marked.requirement_changed_at is not None
@@ -396,7 +392,7 @@ async def test_9_a_check_of_new_wording_keeps_the_mark_and_says_it_was_analysed(
     assert blocker["facts"]["analysed_for_new_wording"] is True
 
     # A person's approval is what clears it.
-    await approve_compliance_entry(entry.id, bid["user"], shown_status=NO_EVIDENCE)
+    await approve(entry.id, bid["user"], shows=NO_EVIDENCE)
     assert await _blockers(bid["tender"], PREDATES) == []
 
 
@@ -416,11 +412,9 @@ async def test_9_the_same_answer_for_new_wording_still_records_the_new_wording(
     first = await _answered(requirement_id, NOT_MET)
     assert first.analysed_text_hash == wording_hash(TEXT)
     if decided_by == "reviewer":
-        await override_compliance_entry(
-            first.id, bid["user"], status=NO_EVIDENCE, reasoning_summary="The reviewer's reason."
-        )
+        await change(first.id, bid["user"], status=NO_EVIDENCE, reason="The reviewer's reason.")
     else:
-        await approve_compliance_entry(first.id, bid["user"], shown_status=NOT_MET)
+        await approve(first.id, bid["user"], shows=NOT_MET)
     await _edit(bid, requirement_id, CHANGED)
     marked = await _entry(requirement_id)
     assert marked.analysed_text_hash == wording_hash(TEXT)
@@ -457,7 +451,7 @@ async def test_10_wording_changed_while_the_check_ran_marks_the_answer_and_fails
     bid = await _bid()
     requirement_id = await _requirement(bid)
     first = await _answered(requirement_id, NOT_MET)
-    await approve_compliance_entry(first.id, bid["user"], shown_status=NOT_MET)
+    await approve(first.id, bid["user"], shows=NOT_MET)
     calls = _model_answers(
         monkeypatch, NOT_MET, during=lambda: _edit_and_approve(bid, requirement_id, first.id)
     )
@@ -487,7 +481,7 @@ async def _edit_and_approve(bid: dict, requirement_id: uuid.UUID, entry_id: uuid
     """An edit, then a person's approval for the new words: the entry is
     unmarked again when the check's answer for the old words arrives."""
     await _edit(bid, requirement_id, CHANGED)
-    await approve_compliance_entry(entry_id, bid["user"], shown_status=NOT_MET)
+    await approve(entry_id, bid["user"], shows=NOT_MET)
 
 
 # --- D6 beyond the table -----------------------------------------------------

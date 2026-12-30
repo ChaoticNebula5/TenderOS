@@ -21,6 +21,7 @@ import uuid
 
 import docx
 import pytest
+from compliance_acts import change
 from reviewer_note_fence import INJECTION, assert_fenced_once
 from sqlalchemy import update
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
@@ -40,7 +41,7 @@ from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.models.workflow import ApprovalGate
 from tenderos_backend.db.session import get_session
 from tenderos_backend.db.unit_of_work import UnitOfWork
-from tenderos_backend.domain.services import compliance_service, document_service
+from tenderos_backend.domain.services import document_service
 from tenderos_backend.orchestration.gates import build_gate_payload, derive_gate_key
 from tenderos_backend.orchestration.nodes import compliance, requirement_extraction
 from tenderos_backend.orchestration.nodes.compliance import compliance_analysis_node
@@ -318,9 +319,7 @@ async def test_a_send_back_evaluates_every_requirement_again_with_the_note(monke
     )
     # A reviewer decides the first requirement.
     kept_entry = (await _entries(tender_id))[KEPT]
-    await compliance_service.override_compliance_entry(
-        kept_entry.id, uuid.uuid4(), status="partially_compliant", reasoning_summary="Reviewer."
-    )
+    await change(kept_entry.id, status="partially_compliant", reason="Reviewer.")
     gate_id = await _sent_back_gate(tender_id, run_id, note)
     at_send_back = await _state_version(tender_id)
     send_back_state = _state(tender_id, run_id, _send_back(gate_id))

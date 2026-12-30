@@ -225,6 +225,10 @@ const COMPLIANCE = {
     clarification_required: 1,
   },
   needs_judgement_count: 4,
+  met_needs_judgement_count: 0,
+  not_checked_count: 0,
+  // REQ-014 and REQ-021.
+  blocking_count: 2,
 };
 const TEAM = {
   role_count: 9,
@@ -1256,7 +1260,18 @@ function requirementOf(answer: MadeUpAnswer, seen: Seen) {
   };
 }
 
+// What the api says a mandatory requirement's answer blocks the sign-off with,
+// when its proof counts. A partly met one blocks nothing.
+const BLOCKS: Readonly<Record<string, string>> = {
+  not_reviewed: "unresolved_mandatory_requirement",
+  clarification_required: "unresolved_mandatory_requirement",
+  evidence_unavailable: "unresolved_mandatory_requirement",
+  non_compliant: "mandatory_requirement_not_met",
+};
+
+// TenderOS's own answer, that nobody has approved.
 function complianceOf(answer: MadeUpAnswer, seen: Seen) {
+  const block = answer.mandatory ? BLOCKS[answer.status] : undefined;
   return {
     id: `${requirementId(answer.code)}-answer`,
     requirement_id: requirementId(answer.code),
@@ -1264,9 +1279,14 @@ function complianceOf(answer: MadeUpAnswer, seen: Seen) {
     reasoning_summary: answer.why ?? null,
     automated_status: answer.status,
     automated_reasoning_summary: answer.why ?? null,
+    automated_lowered_because: null,
+    question: null,
     decided_by: "analysis",
     confidence: 0.9,
     human_approved: false,
+    needs_look: answer.status === "fully_compliant" ? null : "not_met",
+    blocks: block === undefined ? [] : [block],
+    last_decision: null,
     requirement_changed_at: null,
     analysis_for_current_wording: true,
     last_evaluated_at: istAt(seen.today, 0, "10:00"),

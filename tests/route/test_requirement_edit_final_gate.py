@@ -15,6 +15,7 @@ import uuid
 
 import pytest
 import pytest_asyncio
+from compliance_acts import seen
 from fastapi.testclient import TestClient
 from readiness_facts import add_parsed_document, project_and_review
 from regrounding_bid import check_claims_again
@@ -94,7 +95,7 @@ async def _approved_decision(
 
 def _approve_entry(client: TestClient, headers: dict, entry_id: uuid.UUID) -> dict:
     response = client.post(
-        f"/compliance/{entry_id}/approve", json={"status": "non_compliant"}, headers=headers
+        f"/compliance/{entry_id}/approve", json=seen(client, headers, entry_id), headers=headers
     )
     assert response.status_code == 200, response.text
     return response.json()

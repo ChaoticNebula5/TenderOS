@@ -30,6 +30,7 @@ from tenderos_backend.db.models.audit import AuditEvent
 from tenderos_backend.db.models.compliance import ComplianceEntry, ComplianceEvidence
 from tenderos_backend.db.models.proposal import ProposalClaimRequirement
 from tenderos_backend.db.models.requirement import (
+    RAISED_BY_COMPLIANCE,
     ClarificationItem,
     Requirement,
     RequirementCitation,
@@ -220,6 +221,7 @@ async def _clarification(ids: dict[str, Any], requirement_id: uuid.UUID) -> uuid
             tender_id=ids["tender"],
             question=f"Which certificate? {uuid.uuid4().hex[:6]}",
             content_fingerprint=uuid.uuid4().hex,
+            raised_by=RAISED_BY_COMPLIANCE,
             requirement_id=requirement_id,
         )
         await uow.commit()

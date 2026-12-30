@@ -154,7 +154,13 @@ HISTORY_ACTIONS: dict[str, Shown] = {
     "submission_item_status_change": Shown("submission_item_changed", "submission_items"),
     # Compliance
     "compliance_approve": Shown("compliance_approved", "compliance"),
+    # Several met answers approved in one act: a row for each, so each says
+    # who confirmed it, and its own key, so a page can say it was one act.
+    "compliance_confirm_many": Shown("compliance_confirmed_together", "compliance"),
     "compliance_override": Shown("compliance_overridden", "compliance"),
+    # A person gave up the answer in effect for TenderOS's own. Not an
+    # override: the answer is TenderOS's afterwards.
+    "compliance_take_tenderos_answer": Shown("compliance_tenderos_answer_taken", "compliance"),
     "compliance_approval_cleared_on_reevaluation": Shown(
         "compliance_approval_cleared_on_reevaluation", "compliance"
     ),

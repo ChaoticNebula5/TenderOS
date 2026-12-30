@@ -27,6 +27,7 @@ from datetime import datetime
 import docx
 import pytest
 import pytest_asyncio
+from compliance_acts import seen
 from fastapi.testclient import TestClient
 from readiness_facts import add_parsed_document, project_and_review
 from sqlalchemy import select, text
@@ -159,7 +160,13 @@ async def test_a_reviewers_own_answer_is_served_with_their_name_and_time(
     headers, user_id, _org, tender_id = _bid(client, register_actor)
     requirement_id, entry_id = await _answered(tender_id, mandatory=True, status="fully_compliant")
     overridden = client.patch(
-        f"/compliance/{entry_id}", json={"status": "non_compliant"}, headers=headers
+        f"/compliance/{entry_id}",
+        json={
+            **seen(client, headers, entry_id),
+            "status": "non_compliant",
+            "reasoning_summary": "It ran out last month.",
+        },
+        headers=headers,
     )
     assert overridden.status_code == 200, overridden.text
 
@@ -201,7 +208,7 @@ async def test_an_approved_analysis_answer_names_the_approver(client: TestClient
     headers, user_id, _org, tender_id = _bid(client, register_actor)
     _requirement_id, entry_id = await _answered(tender_id, mandatory=True)
     approved = client.post(
-        f"/compliance/{entry_id}/approve", json={"status": "non_compliant"}, headers=headers
+        f"/compliance/{entry_id}/approve", json=seen(client, headers, entry_id), headers=headers
     )
     assert approved.status_code == 200, approved.text
 
@@ -242,7 +249,7 @@ async def test_a_changed_wording_names_who_changed_it_and_survives_their_removal
     manager, manager_id = _member(register_actor, add_member_with_role, admin, org_id)
     requirement_id, entry_id = await _answered(tender_id, mandatory=False)
     approved = client.post(
-        f"/compliance/{entry_id}/approve", json={"status": "non_compliant"}, headers=admin
+        f"/compliance/{entry_id}/approve", json=seen(client, admin, entry_id), headers=admin
     )
     assert approved.status_code == 200, approved.text
     edited = client.patch(

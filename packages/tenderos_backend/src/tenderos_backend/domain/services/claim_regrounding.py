@@ -22,7 +22,8 @@ writer).
 
 The census: every write that changes one of the three, and only those,
 calls note_compliance_answer_changed in its own transaction, right after it
-bumps the bid. All six already bump for exactly that change (plan item 95):
+bumps the bid. All eight already bump for exactly that change (plan item
+95):
 
 - W1 compliance_service.persist_compliance_decision (materially_changed):
   the run's compliance step, a send-back's rerun, the compliance_check
@@ -34,7 +35,11 @@ bumps the bid. All six already bump for exactly that change (plan item 95):
   a text edit cleared an approval; not a category, mandatory or verdict
   change alone);
 - W5 requirement_service.merge_requirements;
-- W6 requirement_service.split_requirement.
+- W6 requirement_service.split_requirement;
+- W7 compliance_service.confirm_compliance_entries (newly approved, any
+  number at once, in one call that names them all);
+- W8 compliance_service.take_tenderos_answer (status changed, or newly
+  approved).
 
 What the call does: it writes a ComplianceAnswerChanged record and creates
 or joins the bid's claim_regrounding operation, in the writer's transaction,
@@ -95,6 +100,8 @@ CAUSE_RESTORE = "restore"
 CAUSE_REQUIREMENT_EDIT = "requirement_edit"
 CAUSE_MERGE = "merge"
 CAUSE_SPLIT = "split"
+CAUSE_CONFIRM_MANY = "confirm_many"
+CAUSE_TAKE = "take"
 CAUSES = (
     CAUSE_ANALYSIS,
     CAUSE_APPROVE,
@@ -104,6 +111,8 @@ CAUSES = (
     CAUSE_REQUIREMENT_EDIT,
     CAUSE_MERGE,
     CAUSE_SPLIT,
+    CAUSE_CONFIRM_MANY,
+    CAUSE_TAKE,
 )
 
 # The cap on one operation's passes, and the waits between them. Design
@@ -166,8 +175,10 @@ async def note_compliance_answer_changed(
 ) -> None:
     """Record a change grounding reads and leave the bid's claim_regrounding
     operation queued, in the caller's transaction, which commits both with
-    its change. Called by the six writers of the census (module docstring),
-    each right after its bump_state_version for that change.
+    its change. Called by the eight writers of the census (module docstring),
+    each right after its bump_state_version for that change, once in a
+    transaction with every requirement it changed: the record is keyed by
+    the bid's version, so a second call would write none.
 
     After the bump, not before: the bump holds the bid's tender row until
     commit, and the operation's finish takes that row before it reads the

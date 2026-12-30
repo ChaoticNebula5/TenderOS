@@ -1,5 +1,6 @@
 import logging
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -14,10 +15,11 @@ from tenderos_backend.core.evidence_validity import (
     REASON_UNVERIFIED,
     REASON_WITHDRAWN,
     ItemValidity,
-    today_utc,
 )
 from tenderos_backend.db.models.proposal import CLAIM_POSITION_EDITED
+from tenderos_backend.db.repositories.compliance import ProofLink
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain.compliance_look import ComplianceBlock, blocks
 
 # PR 55: what a blocker is made of and the report's hash are
 # domain/readiness_blockers.py; the words are domain/readiness_wording.py.
@@ -47,7 +49,12 @@ from tenderos_backend.domain.readiness_blockers import (
 )
 from tenderos_backend.domain.readiness_blockers import blocker as _blocker
 from tenderos_backend.domain.services.claim_regrounding import CLAIM_REGROUNDING_KIND
-from tenderos_backend.domain.services.compliance_service import analysed_current_wording
+from tenderos_backend.domain.services.compliance_proof import proof_in_effect
+from tenderos_backend.domain.services.compliance_service import (
+    APPROVAL_ACTIONS,
+    COMPLIANCE_OVERRIDE,
+    analysed_current_wording,
+)
 from tenderos_backend.domain.services.graph_service import (
     GraphStaleError,
     check_freshness_with_retry,
@@ -85,8 +92,10 @@ class TenderNotFoundError(Exception):
 # document that is there, but whose file was replaced or which is in review:
 # before it, such a bid could be signed off and the pack left the file out).
 
-_COMPLIANT_STATUSES = ("fully_compliant", "partially_compliant")
-_UNRESOLVED_COMPLIANCE_STATUSES = ("not_reviewed", "clarification_required", "evidence_unavailable")
+# Which answer, or missing answer, is one of the five compliance blockers is
+# domain/compliance_look.py's blocks, the rule the compliance responses serve
+# too. Here each gets its reason, its facts and the person behind it.
+#
 # Blocker 1's reason for each unresolved status (no entry is "not_checked").
 _UNRESOLVED_REASONS = {
     "not_reviewed": "not_reviewed",
@@ -96,13 +105,17 @@ _UNRESOLVED_REASONS = {
 
 # PR 55: the audit rows that say which person made the decision behind a
 # blocker. The rows readiness blocks on do not store the person.
-_OVERRIDE = "compliance_override"
-_APPROVE = "compliance_approve"
 _ROLE_SELECT = "role_select"
 _SUBMISSION_STATUS = "submission_item_status_change"
 _APPROVAL_CLEARED = "compliance_approval_cleared_on_requirement_edit"
 _WORDING_ACTIONS = ("requirement_edit", "requirement_merge", "requirement_split")
-_DECISION_ACTIONS = (_OVERRIDE, _APPROVE, _ROLE_SELECT, _SUBMISSION_STATUS, _APPROVAL_CLEARED)
+_DECISION_ACTIONS = (
+    COMPLIANCE_OVERRIDE,
+    *APPROVAL_ACTIONS,
+    _ROLE_SELECT,
+    _SUBMISSION_STATUS,
+    _APPROVAL_CLEARED,
+)
 
 
 def _person(row: Any) -> uuid.UUID | None:
@@ -128,14 +141,16 @@ def _decided(kind: str, row: Any) -> dict[str, Any]:
 def _compliance_decision(entry: Any, people: dict[tuple[str, uuid.UUID], Any]) -> dict[str, Any]:
     """Who gave the compliance answer in effect. A reviewer's own answer is
     their newest override; an approved analysis answer is its newest
-    approval; otherwise the answer is TenderOS's, at its last evaluation.
+    approval, given alone, with others or by taking it in place of a
+    person's; otherwise the answer is TenderOS's, at its last evaluation.
     That time is kept outside the report's hash (analysed_at): a
     re-evaluation that reaches the same answer changes nothing a person
     decided."""
     if entry.decided_by == "reviewer":
-        return _decided("decided", people.get((_OVERRIDE, entry.id)))
+        return _decided("decided", people.get((COMPLIANCE_OVERRIDE, entry.id)))
     if entry.human_approved:
-        return _decided("approved", people.get((_APPROVE, entry.id)))
+        given = [people[key] for a in APPROVAL_ACTIONS if (key := (a, entry.id)) in people]
+        return _decided("approved", max(given, key=lambda r: (r.created_at, r.id), default=None))
     if entry.status == "not_reviewed":
         # An entry nobody has answered, TenderOS included: no decision is
         # behind it, so its blocker says none.
@@ -180,15 +195,6 @@ def _result_from_report(report: Any) -> ReadinessResult:
     )
 
 
-def _evidence_counts(link: Any, live: dict[uuid.UUID, ItemValidity]) -> bool:
-    """Whether one evidence link counts now (plan items 89 and 91): a link
-    with a knowledge item counts when that item does, judged now; a document
-    excerpt (no item) by its stored values."""
-    if link.knowledge_item_id is not None:
-        return live[link.knowledge_item_id].counts
-    return bool(link.verified and link.validity_status == "valid")
-
-
 # Blocker 2's reason for each way a knowledge item stops counting.
 _EVIDENCE_REASONS = {
     REASON_EXPIRED: "expired",
@@ -198,7 +204,7 @@ _EVIDENCE_REASONS = {
 
 
 def _no_valid_evidence(
-    links: list, live: dict[uuid.UUID, ItemValidity]
+    links: list[ProofLink], live: Mapping[uuid.UUID, ItemValidity]
 ) -> tuple[str, dict[str, Any], list[dict[str, Any]]]:
     """Blocker 2's reason, its evidence facts and the evidence labels.
 
@@ -360,6 +366,12 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         entries_by_requirement = await uow.compliance.list_compliance_entries_by_requirement_ids(
             [r.id for r in requirements]
         )
+        compliance_entries = list(entries_by_requirement.values())
+        # What each answer in effect rests on, judged now: a date passing
+        # needs no bump to reach this, since every generate computes it
+        # afresh (plan item 93).
+        proof = await proof_in_effect(uow, [e.id for e in compliance_entries])
+        blocked: dict[uuid.UUID, list[ComplianceBlock]] = {}
         mandatory_unresolved = 0
         mandatory_not_met = 0
         requirements_completed = 0
@@ -370,30 +382,25 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
             entry = entries_by_requirement.get(requirement.id)
             if entry is None:
                 requirements_not_checked += 1
-            if not requirement.mandatory:
-                continue
+            blocks_on = blocks(
+                requirement,
+                entry,
+                has_valid_proof=entry is not None and proof.has_valid(entry.id),
+            )
+            blocked[requirement.id] = blocks_on
             labels: dict[str, Any] = {"requirement_code": requirement.display_code}
-            if entry is None:
+            if UNRESOLVED_MANDATORY_REQUIREMENT in blocks_on:
                 mandatory_unresolved += 1
                 blockers.append(
                     _blocker(
                         UNRESOLVED_MANDATORY_REQUIREMENT,
                         "requirement",
                         requirement.id,
-                        reason="not_checked",
+                        reason="not_checked"
+                        if entry is None
+                        else _UNRESOLVED_REASONS[entry.status],
                         labels=labels,
-                    )
-                )
-            elif entry.status in _UNRESOLVED_COMPLIANCE_STATUSES:
-                mandatory_unresolved += 1
-                blockers.append(
-                    _blocker(
-                        UNRESOLVED_MANDATORY_REQUIREMENT,
-                        "requirement",
-                        requirement.id,
-                        reason=_UNRESOLVED_REASONS[entry.status],
-                        labels=labels,
-                        **_compliance_decision(entry, people),
+                        **({} if entry is None else _compliance_decision(entry, people)),
                     )
                 )
             # Blocker 14 (plan item 131, Q1 a): a decision was made, and it
@@ -404,7 +411,7 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
             # affirmative answer everywhere else, and blocker 2 asks it for
             # valid evidence. A marked or reopened entry keeps its blocker 13
             # or 11 beside this one (Q4 a): they clear differently.
-            elif entry.status == "non_compliant":
+            elif entry is not None and MANDATORY_REQUIREMENT_NOT_MET in blocks_on:
                 mandatory_not_met += 1
                 blockers.append(
                     _blocker(
@@ -438,33 +445,11 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         # entangled with it. Rest on: a valid proof that only an earlier
         # answer cited, or only TenderOS's newer one, does not count.
         #
-        # Same batching fix as blocker 1 above, for the sibling N+1: one
-        # list_evidence_for_compliance_entries call for every compliance
-        # entry at once, instead of list_evidence_for_compliance_entry
-        # once per entry inside the loop.
+        # The proof was read above, for every answer at once (compliance_
+        # proof.proof_in_effect), with each library item judged as it is
+        # today: the same judgment the proposal's evidence filter and both
+        # traces make.
         # ------------------------------------------------------------
-        compliance_entries = await uow.compliance.list_compliance_entries_for_tender(tender_id)
-        evidence_by_entry = await uow.compliance.list_evidence_for_compliance_entries(
-            [e.id for e in compliance_entries]
-        )
-        # Plan items 89 and 91: a link's stored verified/validity_status are
-        # as of the last evaluation that cited it, and nothing rewrites them
-        # when its item is archived, its date passes or its profile review
-        # changes. So a link with a knowledge item counts only if the item
-        # does now (core/evidence_validity.py), read for every link at once
-        # (one query), the same judgment the proposal's evidence filter and
-        # both traces make. A document excerpt has no item and keeps its
-        # stored values. Every generate computes this afresh (plan item 93),
-        # so a date passing needs no bump to reach it.
-        live = await uow.knowledge.item_validity(
-            (
-                link.knowledge_item_id
-                for links in evidence_by_entry.values()
-                for link in links
-                if link.knowledge_item_id is not None
-            ),
-            today_utc(),
-        )
         awaiting_approval = 0
         without_valid_evidence = 0
         reopened = 0
@@ -482,9 +467,8 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
         for entry in compliance_entries:
             if not entry.human_approved:
                 awaiting_approval += 1
-            # No label when the requirement is not in the live list: the
-            # sentence then says "a requirement" and never shows an id.
-            labels = {"requirement_code": display_codes.get(entry.requirement_id)}
+            blocks_on = blocked[entry.requirement_id]
+            labels = {"requirement_code": display_codes[entry.requirement_id]}
             # Blocker 13 (plan item 127, Q1 a): the decision was made for
             # words the requirement no longer has. It blocks whoever decided
             # it: an analysis decision that is not approved blocks nothing
@@ -492,7 +476,7 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
             # this report. Only a person's approve or override clears it.
             # It takes the place of blocker 11 for a reviewer's decision, so
             # the entry has one blocker with the reason that applies.
-            if entry.requirement_changed_at is not None:
+            if COMPLIANCE_DECISION_PREDATES_EDIT in blocks_on:
                 predates_edit += 1
                 cleared = people.get((_APPROVAL_CLEARED, entry.id))
                 changed_by = next(
@@ -517,7 +501,7 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
                             # live wording, the rule the compliance
                             # responses serve.
                             "analysed_for_new_wording": analysed_current_wording(
-                                entry, wording.get(entry.requirement_id)
+                                entry, wording[entry.requirement_id]
                             ),
                         },
                         labels=labels,
@@ -531,7 +515,7 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
             # reviewer part-way through a review has no such entry. Unlike a
             # plain unapproved decision (only counted above), it blocks: its
             # status is the reviewer's, so blockers 1 and 2 may not see it.
-            elif entry.decided_by == "reviewer" and not entry.human_approved:
+            elif REOPENED_COMPLIANCE_DECISION in blocks_on:
                 reopened += 1
                 blockers.append(
                     _blocker(
@@ -543,16 +527,14 @@ async def _evaluate_readiness_once(tender_id: uuid.UUID) -> ReadinessResult | No
                             "automated_status": entry.automated_status,
                         },
                         labels=labels,
-                        **_decided("decided", people.get((_OVERRIDE, entry.id))),
+                        **_decided("decided", people.get((COMPLIANCE_OVERRIDE, entry.id))),
                     )
                 )
-            if entry.status not in _COMPLIANT_STATUSES:
-                continue
-            evidence = evidence_by_entry.get(entry.id, [])
-            has_valid = any(_evidence_counts(e, live) for e in evidence)
-            if not has_valid:
+            if COMPLIANT_DECISION_WITHOUT_VALID_EVIDENCE in blocks_on:
                 without_valid_evidence += 1
-                reason, evidence_facts, evidence_labels = _no_valid_evidence(evidence, live)
+                reason, evidence_facts, evidence_labels = _no_valid_evidence(
+                    proof.links[entry.id], proof.live
+                )
                 blockers.append(
                     _blocker(
                         COMPLIANT_DECISION_WITHOUT_VALID_EVIDENCE,

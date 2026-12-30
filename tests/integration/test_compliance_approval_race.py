@@ -6,9 +6,11 @@ it could end up on a status the person never saw, both closed here:
 - a re-evaluation read the entry unapproved, the approval committed, then the
   re-evaluation wrote its new status and kept the approval (its clear rule
   judged the stale read). All three writers now read the entry FOR UPDATE.
-- a screen loaded before a re-evaluation: the approve request now carries the
-  status the screen showed, compared under the entry's row lock; a different
-  status is refused (409 COMPLIANCE_ENTRY_CHANGED) and nothing is written.
+- a screen loaded before a re-evaluation: a person's act names the answer the
+  screen showed by its updated_at, compared under the entry's row lock;
+  another time is refused (409 COMPLIANCE_ENTRY_CHANGED) and nothing is
+  written. Each act after each write that can come between is in
+  test_compliance_old_page.py.
 
 Lock order for every path that writes an entry and bumps its tender in one
 transaction: the entry, then the tender.
@@ -23,6 +25,7 @@ import uuid
 from datetime import date
 
 import pytest
+from compliance_acts import approve, change
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 from tenderos_backend.agents.schemas.compliance import ComplianceProposal
@@ -178,54 +181,45 @@ async def test_a_reevaluation_clears_an_approval_that_landed_while_it_ran():
     assert await _actions(entry_id) == ["compliance_approval_cleared_on_reevaluation"]
 
 
-async def test_an_approval_of_a_status_the_screen_no_longer_shows_is_refused():
-    _tender_id, _requirement_id, entry_id = await _entry("fully_compliant")
-
-    with pytest.raises(compliance_service.ComplianceEntryChangedError) as refused:
-        await compliance_service.approve_compliance_entry(
-            entry_id, uuid.uuid4(), shown_status="partially_compliant"
-        )
-
-    assert refused.value.current_status == "fully_compliant"
-    assert await _row(entry_id) == ("fully_compliant", False)
-    assert await _actions(entry_id) == []
+# What a re-evaluation writes to an entry whose status changes: the product's
+# own writes all move updated_at (the column's onupdate), which SQL does not.
+_A_REEVALUATION_WRITES = text(
+    "UPDATE compliance_entries SET status = 'non_compliant', updated_at = now() WHERE id = :id"
+)
 
 
-async def test_an_approval_judges_the_shown_status_under_the_entry_lock():
-    """A re-evaluation is writing a new status while the person approves the
-    old one: the approval waits for it, then sees the new status and is
-    refused. Compared before the lock, it would approve the old status's
-    read and land on the new one."""
-    tender_id, requirement_id, entry_id = await _entry("fully_compliant")
+@pytest.mark.parametrize("act", ["approve", "change"])
+async def test_an_act_judges_the_shown_answer_under_the_entry_lock(act: str):
+    """A re-evaluation is writing a new status while the person acts on the
+    old one: the act waits for it, then sees another answer and is refused.
+    Compared before the lock, it would judge the old answer's read and land
+    on the new one."""
+    tender_id, _requirement_id, entry_id = await _entry("fully_compliant")
     version_before = await _state_version(tender_id)
 
     async with UnitOfWork() as holder:
-        await holder.session.execute(
-            text("UPDATE compliance_entries SET status = 'non_compliant' WHERE id = :id"),
-            {"id": entry_id},
+        await holder.session.execute(_A_REEVALUATION_WRITES, {"id": entry_id})
+        person = asyncio.create_task(
+            approve(entry_id, shows="fully_compliant")
+            if act == "approve"
+            else change(entry_id, status="partially_compliant")
         )
-        approval = asyncio.create_task(
-            compliance_service.approve_compliance_entry(
-                entry_id, uuid.uuid4(), shown_status="fully_compliant"
-            )
-        )
-        await _waiting_on(_ENTRY_WAITING, approval, "the approval never waited for the entry")
+        await _waiting_on(_ENTRY_WAITING, person, f"the {act} never waited for the entry")
         await holder.commit()
 
-    with pytest.raises(compliance_service.ComplianceEntryChangedError):
-        await asyncio.wait_for(approval, timeout=10)
+    with pytest.raises(compliance_service.ComplianceEntryChangedError) as refused:
+        await asyncio.wait_for(person, timeout=10)
+    assert refused.value.current_status == "non_compliant"
     assert await _row(entry_id) == ("non_compliant", False)
     assert await _actions(entry_id) == []
     assert await _state_version(tender_id) == version_before
 
 
-async def test_an_approval_of_the_shown_status_is_written():
+async def test_an_approval_of_the_shown_answer_is_written():
     tender_id, _requirement_id, entry_id = await _entry("fully_compliant")
     version_before = await _state_version(tender_id)
 
-    approved = await compliance_service.approve_compliance_entry(
-        entry_id, uuid.uuid4(), shown_status="fully_compliant"
-    )
+    approved = await approve(entry_id, shows="fully_compliant")
 
     assert approved.human_approved is True
     assert await _row(entry_id) == ("fully_compliant", True)
@@ -259,13 +253,9 @@ async def test_every_entry_writer_takes_the_entry_before_the_tender(writer):
 
     async def write():
         if writer == "approve":
-            return await compliance_service.approve_compliance_entry(
-                entry_id, uuid.uuid4(), shown_status="fully_compliant"
-            )
+            return await approve(entry_id, shows="fully_compliant")
         if writer == "override":
-            return await compliance_service.override_compliance_entry(
-                entry_id, uuid.uuid4(), status="partially_compliant"
-            )
+            return await change(entry_id, status="partially_compliant")
         proposal, sufficiency = _reevaluation("non_compliant")
         return await compliance_service.persist_compliance_decision(
             requirement_id, proposal, sufficiency, []
@@ -281,35 +271,3 @@ async def test_every_entry_writer_takes_the_entry_before_the_tender(writer):
         await holder.commit()
 
     await asyncio.wait_for(task, timeout=10)
-
-
-async def test_an_override_audits_the_status_it_replaced_as_it_was_when_written():
-    """A re-evaluation is writing a new status while the person overrides:
-    the override waits for it, and its audit row's "before" is the status it
-    actually replaced. Read before the lock, it named the older status."""
-    _tender_id, _requirement_id, entry_id = await _entry("fully_compliant")
-
-    async with UnitOfWork() as holder:
-        await holder.session.execute(
-            text("UPDATE compliance_entries SET status = 'non_compliant' WHERE id = :id"),
-            {"id": entry_id},
-        )
-        override = asyncio.create_task(
-            compliance_service.override_compliance_entry(
-                entry_id, uuid.uuid4(), status="partially_compliant"
-            )
-        )
-        await _waiting_on(_ENTRY_WAITING, override, "the override never waited for the entry")
-        await holder.commit()
-
-    await asyncio.wait_for(override, timeout=10)
-    assert await _row(entry_id) == ("partially_compliant", True)
-    async with get_session() as session:
-        before = (
-            await session.execute(
-                select(AuditEvent.before).where(
-                    AuditEvent.target_id == entry_id, AuditEvent.action == "compliance_override"
-                )
-            )
-        ).scalar_one()
-    assert before["status"] == "non_compliant"

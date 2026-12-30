@@ -20,13 +20,14 @@ from datetime import date, datetime
 import pytest
 import pytest_asyncio
 from claim_rows import NOT_LOCATED
+from compliance_acts import approve
 from sqlalchemy import text
 from tenderos_backend.core.ist import END_OF_DAY, IST, end_of_day_ist
 from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.session import get_session
 from tenderos_backend.db.unit_of_work import UnitOfWork
-from tenderos_backend.domain.services import compliance_service, graph_service
+from tenderos_backend.domain.services import graph_service
 from tenderos_backend.graph_projection import queries
 from tenderos_backend.graph_projection.driver import get_session as get_neo4j_session
 from tenderos_backend.graph_projection.projector import ProjectionIntegrityError
@@ -644,9 +645,7 @@ async def test_stale_projection_raises_graph_stale_after_real_mutation():
     # approve_compliance_entry - the exact call site that bumps
     # tenders.state_version in the same transaction (B7/B8's own fix) - not
     # a manual UPDATE on tenders.state_version in this test fixture.
-    await compliance_service.approve_compliance_entry(
-        entry_id, actor_user_id=uuid.uuid4(), shown_status="fully_compliant"
-    )
+    await approve(entry_id, shows="fully_compliant")
 
     with pytest.raises(graph_service.GraphStaleError):
         await graph_service.preview_impact(tender_id, employee_id)

@@ -19,6 +19,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date
 
+import compliance_acts
 import pytest
 from sqlalchemy import select, text
 from tenderos_backend.core.bid_facts import Due
@@ -283,9 +284,7 @@ async def test_an_approval_and_a_resolve_on_one_bid_do_not_deadlock(monkeypatch)
         try:
             await asyncio.wait_for(reached.wait(), timeout=10)
             approve = asyncio.create_task(
-                compliance_service.approve_compliance_entry(
-                    bid.entries[0], user_id, shown_status="fully_compliant"
-                )
+                compliance_acts.approve(bid.entries[0], user_id, shows="fully_compliant")
             )
             await _waiting(approve, "the approval never waited for the resolve")
         finally:
@@ -305,19 +304,18 @@ async def test_two_approvals_on_one_bid_do_not_deadlock(monkeypatch):
     bid = await _bid()
     user_id = uuid.uuid4()
     before = await _state_version(bid.tender_id)
+    shown = await compliance_acts.shown_at(bid.entries[0])
     async with UnitOfWork() as first:
         reached, release = _pause_before_bump(first, monkeypatch)
         one = asyncio.create_task(
             compliance_service.approve_compliance_entry_in_uow(
-                first, bid.entries[0], user_id, shown_status="fully_compliant"
+                first, bid.entries[0], user_id, shown_updated_at=shown
             )
         )
         try:
             await asyncio.wait_for(reached.wait(), timeout=10)
             two = asyncio.create_task(
-                compliance_service.approve_compliance_entry(
-                    bid.entries[1], user_id, shown_status="fully_compliant"
-                )
+                compliance_acts.approve(bid.entries[1], user_id, shows="fully_compliant")
             )
             await _finished_or_waiting(two, "the second approval")
         finally:
@@ -343,6 +341,7 @@ async def test_a_bump_counts_a_version_committed_after_its_tender_was_read(monke
     one of the two changes moved no version (observed on main)."""
     bid = await _bid()
     before = await _state_version(bid.tender_id)
+    shown = await compliance_acts.shown_at(bid.entries[0])
     async with UnitOfWork() as approver:
         reached, release = asyncio.Event(), asyncio.Event()
         create_audit = approver.audit.create
@@ -355,7 +354,7 @@ async def test_a_bump_counts_a_version_committed_after_its_tender_was_read(monke
         monkeypatch.setattr(approver.audit, "create", paused)
         approve = asyncio.create_task(
             compliance_service.approve_compliance_entry_in_uow(
-                approver, bid.entries[0], uuid.uuid4(), shown_status="fully_compliant"
+                approver, bid.entries[0], uuid.uuid4(), shown_updated_at=shown
             )
         )
         try:

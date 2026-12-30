@@ -2,13 +2,15 @@
 operation queued, in its own transaction, and a write grounding does not
 read leaves none.
 
-The six writers of claim_regrounding's census, each through its real service
-function, against real Postgres:
+The eight writers of claim_regrounding's census, each through its real
+service function, against real Postgres:
 
 - W1 an analysis that changes an answer (persist_compliance_decision);
 - W2 approve; W3 override (a status change, and a first approval);
 - W4 set aside, restore, and a text edit that clears an approval;
-- W5 merge; W6 split.
+- W5 merge; W6 split;
+- W7 confirming many at once: one record that names them all;
+- W8 taking TenderOS's answer.
 
 Each writes one ComplianceAnswerChanged record (its requirements, its cause,
 the bid's new state version) and creates the operation, or joins the active
@@ -23,6 +25,7 @@ import uuid
 
 import pytest
 import pytest_asyncio
+from compliance_acts import approve, change, shown_at, take
 from regrounding_bid import (
     Bid,
     answer_changes,
@@ -120,9 +123,7 @@ async def test_w2_approve():
     requirement = bid.requirements[0]
     entry = await make_entry(requirement, approved=False)
 
-    await compliance_service.approve_compliance_entry(
-        entry, bid.actor, shown_status="fully_compliant"
-    )
+    await approve(entry, bid.actor, shows="fully_compliant")
 
     await _one_change(bid, claim_regrounding.CAUSE_APPROVE, requirement)
 
@@ -132,12 +133,8 @@ async def test_w3_override_a_status_and_a_first_approval():
     status_change = await make_entry(bid.requirements[0])
     first_approval = await make_entry(bid.requirements[1], approved=False)
 
-    await compliance_service.override_compliance_entry(
-        status_change, bid.actor, status="non_compliant"
-    )
-    await compliance_service.override_compliance_entry(
-        first_approval, bid.actor, reasoning_summary="Checked by hand."
-    )
+    await change(status_change, bid.actor, status="non_compliant")
+    await change(first_approval, bid.actor, reason="Checked by hand.")
 
     changes = await answer_changes(bid.tender)
     assert [(c["cause"], c["requirement_ids"]) for c in changes] == [
@@ -153,9 +150,7 @@ async def test_w3_a_reasoning_only_override_of_an_approved_entry_writes_nothing(
     entry = await make_entry(bid.requirements[0])
     before = await version(bid.tender)
 
-    await compliance_service.override_compliance_entry(
-        entry, bid.actor, reasoning_summary="Reworded."
-    )
+    await change(entry, bid.actor, reason="Reworded.")
 
     assert await version(bid.tender) == before
     await _nothing(bid)
@@ -251,6 +246,76 @@ async def test_w6_split():
     await _one_change(bid, claim_regrounding.CAUSE_SPLIT, *[p.id for p in parts])
 
 
+async def _met_with_proof(bid: Bid, requirement: uuid.UUID) -> uuid.UUID:
+    """A met answer of TenderOS's that nobody has approved and whose proof
+    counts: one that can be confirmed with others."""
+    entry = await make_entry(requirement, approved=False)
+    async with UnitOfWork() as uow:
+        await uow.compliance.set_latest_evidence(entry, {bid.evidence}, in_effect=True)
+        await uow.commit()
+    return entry
+
+
+async def test_w7_confirming_many_writes_one_record_that_names_them_all():
+    bid = await make_bid()
+    entries = [await _met_with_proof(bid, r) for r in bid.requirements]
+    shown = {entry: await shown_at(entry) for entry in entries}
+    before = await version(bid.tender)
+
+    done = await compliance_service.confirm_compliance_entries(bid.tender, bid.actor, shown)
+
+    assert ([e.id for e in done.confirmed], done.left_out) == (entries, [])
+    assert await version(bid.tender) == before + 1
+    await _one_change(bid, claim_regrounding.CAUSE_CONFIRM_MANY, *bid.requirements)
+
+
+async def test_w7_confirming_none_writes_nothing():
+    bid = await make_bid()
+    entry = await make_entry(bid.requirements[0], status="non_compliant", approved=False)
+    shown = {entry: await shown_at(entry)}
+    before = await version(bid.tender)
+
+    done = await compliance_service.confirm_compliance_entries(bid.tender, bid.actor, shown)
+
+    assert (done.confirmed, [one.reason for one in done.left_out]) == ([], ["not_met"])
+    assert await version(bid.tender) == before
+    await _nothing(bid)
+
+
+async def _persons_answer(requirement: uuid.UUID, *, tenderos: str) -> uuid.UUID:
+    """A person's approved "met", beside this answer of TenderOS's."""
+    entry = await make_entry(requirement)
+    async with UnitOfWork() as uow:
+        await uow.compliance.update_compliance_entry(
+            entry, decided_by="reviewer", automated_status=tenderos
+        )
+        await uow.commit()
+    return entry
+
+
+async def test_w8_taking_another_answer():
+    bid = await make_bid()
+    entry = await _persons_answer(bid.requirements[0], tenderos="non_compliant")
+
+    await take(entry, bid.actor)
+
+    await _one_change(bid, claim_regrounding.CAUSE_TAKE, bid.requirements[0])
+
+
+async def test_w8_taking_an_answer_that_says_the_same_writes_nothing():
+    """Only whose answer it is changes, which neither the graph nor grounding
+    reads."""
+    bid = await make_bid()
+    entry = await _persons_answer(bid.requirements[0], tenderos="fully_compliant")
+    before = await version(bid.tender)
+
+    taken = await take(entry, bid.actor)
+
+    assert (taken.decided_by, taken.human_approved) == ("analysis", True)
+    assert await version(bid.tender) == before
+    await _nothing(bid)
+
+
 async def test_a_failure_after_the_helper_leaves_neither(monkeypatch):
     bid = await make_bid()
     entry = await make_entry(bid.requirements[0])
@@ -263,7 +328,7 @@ async def test_a_failure_after_the_helper_leaves_neither(monkeypatch):
 
     monkeypatch.setattr(claim_regrounding, "note_compliance_answer_changed", then_fail)
     with pytest.raises(RuntimeError, match="injected"):
-        await compliance_service.override_compliance_entry(entry, bid.actor, status="non_compliant")
+        await change(entry, bid.actor, status="non_compliant")
 
     assert await version(bid.tender) == before
     await _nothing(bid)
