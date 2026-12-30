@@ -137,11 +137,15 @@ PROJECTION_SCOPE: dict[str, str] = {
 PROJECTED_WRITERS = frozenset(
     {
         "ComplianceRepository.create_evidence_link",
+        "ComplianceRepository.find_or_create_evidence_link",
         "ComplianceRepository.refresh_evidence_link_signals",
         "ComplianceRepository.create_compliance_entry",
         "ComplianceRepository.update_compliance_entry",
+        # Migration 067: the proof the answer in effect rests on is the
+        # SUPPORTS edges, so what changes that set bumps.
         "ComplianceRepository.link_evidence",
-        "ComplianceRepository.unlink_all_evidence",
+        "ComplianceRepository.set_latest_evidence",
+        "ComplianceRepository.rest_on_latest_evidence",
         # Plan item 126: merge's evidence union and dropped entries.
         "ComplianceRepository.copy_evidence",
         "ComplianceRepository.delete_compliance_entry",

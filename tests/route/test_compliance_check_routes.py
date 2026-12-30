@@ -6,9 +6,10 @@
   target is the requirement, and one history row. A second request while
   that operation is active, from anyone allowed, gets the same operation and
   writes no second row.
-- Each refusal (404, set aside, the run's compliance step running, a cost
-  check pending, the daily limit) stores nothing and releases its key: once
-  the cause is gone, the same key is accepted.
+- Each refusal (404, set aside, a closed bid, the run's compliance step
+  running, a cost check pending, the daily limit) stores nothing and releases
+  its key: once the cause is gone, the same key is accepted. An active check
+  is answered before any of them.
 - The daily limit at its edge: it counts both manual kinds on this bid in
   the last 24 hours, and nothing else.
 
@@ -29,6 +30,7 @@ from tenderos_backend.core.enums import Role
 from tenderos_backend.db.models.async_operation import AsyncOperation
 from tenderos_backend.db.models.audit import AuditEvent
 from tenderos_backend.db.models.idempotency import IdempotencyRecord
+from tenderos_backend.db.models.tender import CLOSED_TENDER_STATUSES
 from tenderos_backend.db.models.workflow import ApprovalGate, WorkflowTask
 from tenderos_backend.db.session import get_session
 from tenderos_backend.db.unit_of_work import UnitOfWork
@@ -291,6 +293,89 @@ async def test_a_requirement_set_aside_while_its_check_is_active_still_answers_w
         "history": 1,
         "keys": 2,
     }
+
+
+@pytest.mark.parametrize("status", CLOSED_TENDER_STATUSES)
+async def test_a_closed_bid_refuses_until_it_is_opened_again(
+    client: TestClient, register_actor, status: str
+):
+    headers, _, org_id = register_actor()
+    bid = await _bid(org_id, count=2)
+    asked, other = bid["requirements"]
+    first = _check(client, asked, headers)
+    assert first.status_code == 202, first.text
+    path, key = f"/tenders/{bid['tender']}", str(uuid.uuid4())
+    closed = client.patch(path, json={"status": status}, headers=headers)
+    assert closed.status_code == 200, closed.text
+
+    refused = _check(client, other, headers, key)
+
+    assert refused.status_code == 409, refused.text
+    error = refused.json()["error"]
+    assert (error["code"], error["message"]) == (
+        "BID_CLOSED",
+        "This bid is closed, so its compliance cannot be checked again.",
+    )
+    assert error["details"] == {"status": status}
+    assert await _stored(bid["tender"]) == ONE
+    # The check asked for before the bid closed is still the answer.
+    again = _check(client, asked, headers)
+    assert (again.status_code, again.json()["operation_id"]) == (
+        202,
+        first.json()["operation_id"],
+    )
+
+    opened = client.patch(path, json={"status": "created"}, headers=headers)
+    assert opened.status_code == 200, opened.text
+    accepted = _check(client, other, headers, key)
+
+    assert accepted.status_code == 202, accepted.text
+    stored = await _stored(bid["tender"])
+    assert (stored["operations"], stored["history"]) == (2, 2)
+
+
+async def test_the_refusals_come_in_their_order(client: TestClient, register_actor, monkeypatch):
+    """Everything that refuses, true at once. As each cause is lifted, the
+    next one answers."""
+    headers, _, org_id = register_actor()
+    bid = await _bid(org_id, count=2)
+    asked, other = bid["requirements"]
+    assert _check(client, asked, headers).status_code == 202
+    monkeypatch.setattr(settings, "manual_analysis_daily_limit", 1)
+    run_id = await active_run(bid["tender"])
+    task_id = await task(run_id, "compliance_analysis", running=True)
+    gate_id = await gate(bid["tender"], run_id, "cost_budget")
+    tender_id = uuid.UUID(bid["tender"])
+
+    async def write(statement: str, target: uuid.UUID) -> None:
+        # Directly: the routes may refuse some of these while the run is
+        # active.
+        async with get_session() as session:
+            await session.execute(text(statement), {"id": target})
+            await session.commit()
+
+    def refusal() -> str:
+        return _check(client, other, headers).json()["error"]["code"]
+
+    await write("UPDATE requirements SET rejected_at = now() WHERE id = :id", uuid.UUID(other))
+    await write("UPDATE tenders SET status = 'submitted' WHERE id = :id", tender_id)
+
+    assert refusal() == "REQUIREMENT_SET_ASIDE"
+    await write("UPDATE requirements SET rejected_at = NULL WHERE id = :id", uuid.UUID(other))
+    assert refusal() == "BID_CLOSED"
+    await write("UPDATE tenders SET status = 'created' WHERE id = :id", tender_id)
+    assert refusal() == "COMPLIANCE_STEP_RUNNING"
+    await write(
+        "UPDATE workflow_tasks SET status = 'completed', completed_at = now() WHERE id = :id",
+        task_id,
+    )
+    assert refusal() == "COST_CHECK_PENDING"
+    await write(
+        "UPDATE approval_gates SET status = 'approved', decided_at = now() WHERE id = :id", gate_id
+    )
+    assert refusal() == "MANUAL_ANALYSIS_LIMIT_REACHED"
+    monkeypatch.setattr(settings, "manual_analysis_daily_limit", 2)
+    assert _check(client, other, headers).status_code == 202
 
 
 async def test_a_check_is_refused_while_the_runs_compliance_step_is_running(

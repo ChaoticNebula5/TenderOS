@@ -173,29 +173,35 @@ async def materialize_evidence(
     A reused row is returned with this evaluation's fresh signals, not its
     stored ones (MaterializedEvidence above); the row is not written here.
     A new row is created from the fresh signals, so the two agree.
+
+    Two checks of one bid can need the same new proof at the same moment (a
+    library change is checked again on the workflow worker while a person's
+    check runs on the operations worker). The second waits for the first and
+    reuses its row (find_or_create_evidence_link), and every call takes its
+    rows in fingerprint order, so two calls that cite the same proofs in
+    different orders cannot wait for each other.
     """
     by_label = {p.label: p for p in prepared}
-    materialized: list[MaterializedEvidence] = []
+    # A label that was never in the model's own prompt is a
+    # malformed-output-shaped failure that call_with_repair's schema
+    # validation can't catch (evidence_refs is just list[str], any string is
+    # schema-valid). Skipped rather than a row fabricated for something that
+    # was never retrieved.
+    cited = [
+        (
+            _fingerprint(str(tender_id), str(p.result.knowledge_item_id), str(p.result.chunk_id)),
+            p,
+        )
+        for p in (by_label.get(label) for label in cited_labels)
+        if p is not None
+    ]
+    link_ids: dict[str, uuid.UUID] = {}
     async with UnitOfWork() as uow:
         created_any = False
-        for label in cited_labels:
-            p = by_label.get(label)
-            if p is None:
-                # The model cited a label that was never in its own prompt -
-                # a malformed-output-shaped failure that call_with_repair's
-                # schema validation can't catch (evidence_refs is just
-                # list[str], any string is schema-valid). Skip rather than
-                # fabricate a row for something that was never retrieved.
+        for fingerprint, p in sorted(cited, key=lambda one: one[0]):
+            if fingerprint in link_ids:
                 continue
-            fingerprint = _fingerprint(
-                str(tender_id), str(p.result.knowledge_item_id), str(p.result.chunk_id)
-            )
-            fresh = (p.signals.verified, p.signals.validity_status)
-            existing = await uow.compliance.get_evidence_link_by_fingerprint(tender_id, fingerprint)
-            if existing is not None:
-                materialized.append(MaterializedEvidence(existing.id, *fresh))
-                continue
-            link = await uow.compliance.create_evidence_link(
+            link_ids[fingerprint], created = await uow.compliance.find_or_create_evidence_link(
                 tender_id=tender_id,
                 source_kind=p.result.item_type,
                 content_fingerprint=fingerprint,
@@ -206,14 +212,17 @@ async def materialize_evidence(
                 verified=p.signals.verified,
                 validity_status=p.signals.validity_status,
             )
-            materialized.append(MaterializedEvidence(link.id, *fresh))
-            created_any = True
+            created_any = created_any or created
         if created_any:
             # Evidence links are graph nodes, with a PROVIDES edge from their
             # fact (plan item 95). In a run this is before project_graph.
             await uow.tenders.bump_state_version(tender_id)
         await uow.commit()
-    return materialized
+    # In the order the answer cited them.
+    return [
+        MaterializedEvidence(link_ids[fingerprint], p.signals.verified, p.signals.validity_status)
+        for fingerprint, p in cited
+    ]
 
 
 # ----------------------------------------------------------------------
@@ -315,16 +324,24 @@ async def persist_compliance_decision(
     evaluated_text: str | None = None,
 ) -> ComplianceEntry:
     """Writes (or re-writes, on retry) the one compliance_entries row a
-    requirement is allowed to have (requirement_id UNIQUE), attaches every
-    materialized evidence link, and generates a ClarificationItem when the
-    proposal flagged one - independent of status per E4's own example
-    (a partially_compliant proposal can still need clarification on one
-    point). Idempotent: re-running this for the same requirement updates
-    the existing row in place rather than violating the UNIQUE constraint,
-    and link_evidence/create_clarification_item are both themselves
-    idempotent (ON CONFLICT DO NOTHING / fingerprint lookup), so a retry
-    after a crash produces the same end state, not duplicates - satisfying
-    the stop-gate's "retry does not duplicate evidence or compliance" test.
+    requirement is allowed to have (requirement_id UNIQUE), makes the
+    materialized evidence links the proof of TenderOS's latest answer, and
+    generates a ClarificationItem when the proposal flagged one - independent
+    of status per E4's own example (a partially_compliant proposal can still
+    need clarification on one point). Idempotent: re-running this for the
+    same requirement updates the existing row in place rather than violating
+    the UNIQUE constraint, and set_latest_evidence/create_clarification_item
+    are both themselves idempotent (it writes the same set again /
+    fingerprint lookup), so a retry after a crash produces the same end
+    state, not duplicates - satisfying the stop-gate's "retry does not
+    duplicate evidence or compliance" test.
+
+    The proof (migration 067): an answer rests on what it cites and on
+    nothing an earlier one cited. When TenderOS's own answer is the one in
+    effect, approved or not, the links given here become its proof and the
+    older ones are let go. A person's answer keeps the proof it was given
+    on: these links are then only TenderOS's latest, which the trace serves
+    beside it.
 
     evaluated_text is the requirement's text the decision was made for
     (evaluate_compliance_for_requirement passes the text it gave the model).
@@ -359,10 +376,12 @@ async def persist_compliance_decision(
         # "did this call actually change something" rather than "did a
         # write statement run" - a brand-new entry is always a real change;
         # a reevaluation of an existing one only is if its status differs
-        # or it attaches evidence that wasn't already linked (link_evidence
-        # is itself an ON CONFLICT DO NOTHING upsert, so re-attaching
-        # already-linked evidence is a legitimate no-op, not new evidence).
+        # or, below, the proof the answer in effect rests on does.
         materially_changed = existing is None
+        # Plan item 121: a reviewer's override stays the decision in effect;
+        # only the analysis's own columns, and its own set of proof, take the
+        # new answer.
+        reviewer_decided = existing is not None and existing.decided_by == "reviewer"
         # PR 56 (D6): which wording this answer is for, written on every
         # call, on a new entry and an existing one, whether or not anything
         # else changes: an edit followed by a check that gives the same
@@ -376,20 +395,11 @@ async def persist_compliance_decision(
         # bid for a change no finding depends on.
         analysed_text_hash = wording_hash(evaluated_text) if evaluated_text is not None else None
         if existing is not None:
-            already_linked_ids = {
-                e.id for e in await uow.compliance.list_evidence_for_compliance_entry(existing.id)
-            }
-            new_evidence_ids = {e.id for e in materialized_evidence}
-            # Plan item 121: a reviewer's override stays the decision in
-            # effect; only the analysis's own columns take the new answer.
-            reviewer_decided = existing.decided_by == "reviewer"
             shown_status = existing.status if reviewer_decided else sufficiency.status
             # The confidence is on the graph's Compliance node too (plan item
             # 95), and a re-evaluation rewrites it every time.
-            materially_changed = (
-                existing.status != shown_status
-                or not new_evidence_ids.issubset(already_linked_ids)
-                or not _same_real(existing.confidence, proposal.confidence)
+            materially_changed = existing.status != shown_status or not _same_real(
+                existing.confidence, proposal.confidence
             )
 
         if existing is None:
@@ -489,14 +499,23 @@ async def persist_compliance_decision(
         # entries and claims in this bid may cite the same row, and the link
         # is projected into the bid's graph. The stored value now means "as
         # of the last evaluation that cited it".
-        for evidence in materialized_evidence:
+        # By id, not in the order cited: the rows are shared by the bid's
+        # answers, and two checks that cite the same two in opposite orders
+        # would each hold one and wait for the other.
+        for evidence in sorted(materialized_evidence, key=lambda one: one.id):
             if await uow.compliance.refresh_evidence_link_signals(
                 evidence.id, evidence.verified, evidence.validity_status
             ):
                 materially_changed = True
 
-        for evidence in materialized_evidence:
-            await uow.compliance.link_evidence(entry.id, evidence.id)
+        # Migration 067: TenderOS's latest answer cites these and no other.
+        # The answer in effect takes them too unless it is a person's. A
+        # proof it no longer rests on is a change as much as a new one: the
+        # graph has an edge for each.
+        if await uow.compliance.set_latest_evidence(
+            entry.id, {e.id for e in materialized_evidence}, in_effect=not reviewer_decided
+        ):
+            materially_changed = True
 
         # Part C's state-version invariant, same "compliance change"/
         # "evidence change" pair approve_compliance_entry/override_compliance_entry
@@ -505,12 +524,13 @@ async def persist_compliance_decision(
         # (materialize_evidence + this function, called from
         # evaluate_compliance_for_requirement), which B8's fix never covered.
         # One bump per decision write, not per evidence link, matching that
-        # same precedent. Gated on materially_changed (computed above,
-        # before either write branch ran) - every consumer of state_version
-        # (graph freshness, targeted-replan no-progress checks) reads a
-        # bump as "something real changed," so an identical semantic retry
-        # (same status, no new evidence) bumping anyway would falsely mark
-        # an otherwise-fresh graph stale for no actual change.
+        # same precedent. Gated on materially_changed - every consumer of
+        # state_version (graph freshness, targeted-replan no-progress checks)
+        # reads a bump as "something real changed," so an identical semantic
+        # retry (same status, same evidence) bumping anyway would falsely
+        # mark an otherwise-fresh graph stale for no actual change. Other
+        # proof under a person's answer is not one either: no graph edge and
+        # no reader but the trace has it.
         if materially_changed:
             await uow.tenders.bump_state_version(tender_id)
             # PR 63 (W1 of claim_regrounding's census): the status or the
@@ -752,6 +772,12 @@ async def override_compliance_entry(
     where a second click showed a second override). A pending text change
     means the entry is not approved (approve's docstring), so clearing it
     is always counted as a change here.
+
+    What the answer rests on afterwards (migration 067): what TenderOS's
+    latest answer cites, when the status changes or the answer had been
+    opened again (_opened_again). When the latest cites nothing, the proof
+    in effect stays: a person does not lose valid proof by answering. A new
+    reason alone, on an answer not opened again, leaves the proof as it is.
     """
     async with UnitOfWork() as uow:
         entry = await uow.compliance.get_compliance_entry_for_update(compliance_entry_id)
@@ -786,7 +812,14 @@ async def override_compliance_entry(
         if reasoning_summary is not None:
             fields["reasoning_summary"] = reasoning_summary
 
+        # Read before the update: it writes the approval and who decided onto
+        # this same row.
+        opened_again = _opened_again(entry, requirement.requirement_text)
         updated = await uow.compliance.update_compliance_entry(compliance_entry_id, **fields)
+        if (
+            opened_again or before["status"] != updated.status
+        ) and await uow.compliance.list_latest_evidence_link_ids(entry.id):
+            await uow.compliance.rest_on_latest_evidence(entry.id)
         after = {
             "status": updated.status,
             "reasoning_summary": updated.reasoning_summary,
@@ -808,7 +841,9 @@ async def override_compliance_entry(
         # See approve_compliance_entry's own comment - same invariant, same
         # fix. The graph's Compliance node carries the status and the
         # approval, not the reasoning, so a reasoning-only override of an
-        # approved entry changes no graph (plan item 95).
+        # approved entry changes no graph (plan item 95). The proof above
+        # moves only with one of the two: an answer opened again is not
+        # approved.
         if before["status"] != updated.status or not before["human_approved"]:
             await uow.tenders.bump_state_version(tender.id)
             # PR 63 (W3): the status or the approval grounding reads moved.
@@ -847,6 +882,23 @@ def analysed_current_wording(entry: ComplianceEntry, current_text: str | None) -
     if entry.analysed_text_hash is None or current_text is None:
         return False
     return entry.analysed_text_hash == wording_hash(current_text)
+
+
+def _opened_again(entry: ComplianceEntry, current_text: str) -> bool:
+    """Whether TenderOS answered again after a person did, and the person's
+    answer then waits for them.
+
+    A person's answer is always approved when it is given, so one that is not
+    was reopened: by another answer of TenderOS's, or by a change of the
+    requirement's words. After a change of the words it counts only once
+    TenderOS has answered the words there are now. Until then its latest
+    answer is for the older ones, and nothing new stands beside the
+    person's."""
+    return (
+        entry.decided_by == "reviewer"
+        and not entry.human_approved
+        and analysed_current_wording(entry, current_text)
+    )
 
 
 async def answer_is_for_current_wording(requirement_id: uuid.UUID) -> bool:
@@ -891,11 +943,16 @@ class ComplianceTrace:
     reasoning_summary: str | None
     human_approved: bool
     # PR 53: the shape both traces share (cited_sources.EvidenceSource).
+    # What the answer in effect rests on.
     evidence: list[EvidenceSource]
     # Plan item 121: the analysis's own answer and whose decision is shown.
     automated_status: str
     automated_reasoning_summary: str | None
     decided_by: str
+    # Migration 067: what the analysis's latest answer cites. The same as
+    # `evidence` unless a person's answer is in effect and TenderOS has
+    # answered since.
+    automated_evidence: list[EvidenceSource]
 
 
 async def get_compliance_trace(
@@ -912,7 +969,8 @@ async def get_compliance_trace(
     read through cited_sources.evidence_sources_in_uow, the builder the
     claim trace uses too: its excerpt by the caller's role, its item judged
     now (plan items 89 and 91, through item_validity there), and a fixed
-    number of statements however many links the entry has.
+    number of statements however many links the entry has: both sets of
+    proof are read through it in one go, by the same role.
     """
     async with UnitOfWork() as uow:
         entry = await uow.compliance.get_compliance_entry(compliance_entry_id)
@@ -923,8 +981,8 @@ async def get_compliance_trace(
             raise RequirementNotFoundError()
 
         link_ids = await uow.compliance.list_evidence_link_ids_for_compliance_entry(entry.id)
-        sources = await evidence_sources_in_uow(uow, link_ids, access=access)
-        evidence_entries = [sources[link_id] for link_id in link_ids if link_id in sources]
+        latest_ids = await uow.compliance.list_latest_evidence_link_ids(entry.id)
+        sources = await evidence_sources_in_uow(uow, {*link_ids, *latest_ids}, access=access)
 
     return ComplianceTrace(
         requirement_id=requirement.id,
@@ -933,8 +991,9 @@ async def get_compliance_trace(
         status=entry.status,
         reasoning_summary=entry.reasoning_summary,
         human_approved=entry.human_approved,
-        evidence=evidence_entries,
+        evidence=[sources[link_id] for link_id in link_ids if link_id in sources],
         automated_status=entry.automated_status,
         automated_reasoning_summary=entry.automated_reasoning_summary,
         decided_by=entry.decided_by,
+        automated_evidence=[sources[link_id] for link_id in latest_ids if link_id in sources],
     )

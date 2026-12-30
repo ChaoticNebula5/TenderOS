@@ -358,17 +358,18 @@ async def test_every_b5a_response_serves_text_by_the_callers_role(
                 problems.append(f"{label} as {role}: carries source text")
             _check_workbook_citation(problems, label, role, item["location"], with_text=False)
 
-        # Both traces: the resume's excerpt and the two pricing notes.
-        for key, path, lists in (
+        # Both traces: the resume's excerpt and the two pricing notes. The
+        # compliance trace serves them in each of its two lists.
+        for key, path, groups in (
             (
                 ("GET", "/compliance/{compliance_id}/trace"),
                 f"/compliance/{world.read.compliance_id}/trace",
-                ("evidence",),
+                (("evidence",), ("automated_evidence",)),
             ),
             (
                 ("GET", "/proposal/claims/{claim_id}/trace"),
                 f"/proposal/claims/{world.read.claim_id}/trace",
-                ("evidence", "currently_in_scope_evidence"),
+                (("evidence", "currently_in_scope_evidence"),),
             ),
         ):
             called.add(key)
@@ -379,8 +380,11 @@ async def test_every_b5a_response_serves_text_by_the_callers_role(
                 problems, label, role, response.text, [NOTE_MARKER, OTHER_NOTE_MARKER]
             )
             _check_resume_text(problems, label, role, response.text)
-            evidence = [entry for name in lists for entry in response.json()[name]]
-            _check_trace_evidence(problems, label, role, evidence, world)
+            for lists in groups:
+                evidence = [entry for name in lists for entry in response.json()[name]]
+                _check_trace_evidence(
+                    problems, f"{label} {' and '.join(lists)}", role, evidence, world
+                )
 
     assert called == WALKED, "the walk and its list of routes disagree"
     assert problems == [], f"{len(problems)} problems:\n" + "\n".join(problems)

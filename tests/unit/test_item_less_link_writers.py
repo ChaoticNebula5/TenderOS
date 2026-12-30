@@ -9,9 +9,10 @@ exact only if nothing else ever writes those two values on such a link, so
 "every item-less link on the version's chunks" is exactly the set the
 replace changed. This reads the source of packages/ and apps/ and holds it:
 
-- an EvidenceLink row is built in one place, the repository's
-  create_evidence_link, and every caller of that passes a knowledge item,
-  except the pricing note's, which writes valid and verified;
+- an EvidenceLink row is built in two places, the repository's
+  create_evidence_link and find_or_create_evidence_link, and every caller of
+  either passes a knowledge item, except the pricing note's, which writes
+  valid and verified;
 - the two values are updated by two statements: refresh_evidence_link_signals
   (called only by compliance evaluation, for links it materialised from
   knowledge items) and set_item_less_links_on_document (called only by
@@ -72,30 +73,41 @@ def _keyword(call: ast.Call, name: str) -> ast.expr | None:
     return next((k.value for k in call.keywords if k.arg == name), None)
 
 
-def test_a_link_is_built_in_one_place():
+def test_a_link_is_built_in_two_places():
+    """As an object, or as an INSERT statement naming the model."""
     builders = {
         name
         for name, function in _functions()
         for node in ast.walk(function)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)
-        and node.func.id == "EvidenceLink"
+        and (
+            node.func.id == "EvidenceLink"
+            or (
+                node.func.id in {"insert", "pg_insert"}
+                and node.args
+                and isinstance(node.args[0], ast.Name)
+                and node.args[0].id == "EvidenceLink"
+            )
+        )
     }
+    repository = "packages/tenderos_backend/src/tenderos_backend/db/repositories/compliance.py"
     assert builders == {
-        "packages/tenderos_backend/src/tenderos_backend/db/repositories/compliance.py"
-        "::create_evidence_link"
+        f"{repository}::create_evidence_link",
+        f"{repository}::find_or_create_evidence_link",
     }
 
 
 def test_every_link_created_has_a_knowledge_item_but_the_pricing_notes():
-    callers = _callers("create_evidence_link")
     service = "packages/tenderos_backend/src/tenderos_backend/domain/services"
-    assert set(callers) == {
-        f"{service}/compliance_service.py::materialize_evidence",
+    creates = _callers("create_evidence_link")
+    assert set(creates) == {
         f"{service}/talent_service.py::evaluate_role_match",
         f"{service}/commercial_service.py::{PRICING_NOTE}",
     }
-    for name, calls in callers.items():
+    finds = _callers("find_or_create_evidence_link")
+    assert set(finds) == {f"{service}/compliance_service.py::materialize_evidence"}
+    for name, calls in {**creates, **finds}.items():
         for call in calls:
             if name.endswith(f"::{PRICING_NOTE}"):
                 assert _keyword(call, "knowledge_item_id") is None

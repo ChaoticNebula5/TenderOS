@@ -803,9 +803,10 @@ class WorkflowRunActiveAPIError(APIError):
 
 
 class BidClosedAPIError(APIError):
-    """A run, or a requirement's check, was asked for on a closed bid. The
-    bid's status is in error.details.status. Opened again, the bid can do
-    both. The code is the same; the sentence is the asker's own."""
+    """A run, a requirement's check or its compliance check was asked for on
+    a closed bid. The bid's status is in error.details.status. Opened again,
+    the bid can do all three. The code is the same; the sentence is the
+    asker's own."""
 
     def __init__(
         self, bid_status: str, message: str = "This bid is closed, so a run cannot start."

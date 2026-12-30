@@ -449,7 +449,9 @@ async def project_tender(
             # directly (already joined through compliance_evidence), unlike
             # list_evidence_for_claim which returns the junction row itself
             # - so `link` here IS the evidence link; .id, not
-            # .evidence_link_id.
+            # .evidence_link_id. Only what the answer in effect rests on has
+            # an edge: not what an earlier answer cited, nor what only
+            # TenderOS's latest cites under a person's.
             {"evidence_id": str(link.id), "compliance_id": str(entry_id)}
             for entry_id, links in compliance_evidence_by_entry.items()
             for link in links

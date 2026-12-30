@@ -90,7 +90,14 @@ class ComplianceTraceResponse(BaseModel):
     status: str
     reasoning_summary: str | None
     human_approved: bool
+    # What the answer in effect (status, reasoning_summary) rests on. An
+    # earlier answer's proof is not here once a later one stopped citing it.
     evidence: list[EvidenceTraceResponse] = Field(default_factory=list)
     automated_status: str
     automated_reasoning_summary: str | None
     decided_by: str
+    # What TenderOS's latest answer (automated_status) cites. The same as
+    # evidence unless decided_by is 'reviewer' and TenderOS has answered
+    # since: then the person's proof and the new one can be read side by
+    # side. The same fields, by the same role rules.
+    automated_evidence: list[EvidenceTraceResponse] = Field(default_factory=list)

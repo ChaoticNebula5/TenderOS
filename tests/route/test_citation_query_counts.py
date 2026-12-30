@@ -282,6 +282,7 @@ async def test_the_compliance_trace_costs_the_same_for_3_links_as_for_30(
             client, f"/compliance/{seeded.compliance_id}/trace", headers
         )
         _assert_masked_evidence(body["evidence"], rows)
+        _assert_masked_evidence(body["automated_evidence"], rows)
         counts[rows] = statements
     assert counts[30] == counts[3], counts
 

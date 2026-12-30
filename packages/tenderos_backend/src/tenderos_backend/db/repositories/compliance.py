@@ -94,6 +94,56 @@ class ComplianceRepository:
         await self._session.flush()
         return link
 
+    async def find_or_create_evidence_link(
+        self,
+        tender_id: uuid.UUID,
+        source_kind: str,
+        content_fingerprint: str,
+        *,
+        knowledge_item_id: uuid.UUID,
+        source_chunk_id: uuid.UUID | None,
+        excerpt: str | None,
+        confidence: float | None,
+        verified: bool,
+        validity_status: str,
+    ) -> tuple[uuid.UUID, bool]:
+        """The bid's link with this fingerprint, and whether this call made
+        it. A row that exists is left as it is.
+
+        For a proof two checks may need at the same moment. Looking first and
+        inserting after lets both look and find nothing, and the second
+        insert then breaks uq_evidence_link_fingerprint. ON CONFLICT DO
+        NOTHING waits for the other transaction instead: if that commits,
+        nothing is inserted and its row is read back; if it rolls back, this
+        one is inserted. A caller that needs several takes them in
+        fingerprint order, or two such calls can wait for each other."""
+        inserted = await self._session.execute(
+            pg_insert(EvidenceLink)
+            .values(
+                tender_id=tender_id,
+                knowledge_item_id=knowledge_item_id,
+                source_chunk_id=source_chunk_id,
+                source_kind=source_kind,
+                excerpt=excerpt,
+                confidence=confidence,
+                verified=verified,
+                validity_status=validity_status,
+                content_fingerprint=content_fingerprint,
+            )
+            .on_conflict_do_nothing(constraint="uq_evidence_link_fingerprint")
+            .returning(EvidenceLink.id)
+        )
+        created_id = inserted.scalar_one_or_none()
+        if created_id is not None:
+            return created_id, True
+        existing = await self._session.execute(
+            select(EvidenceLink.id).where(
+                EvidenceLink.tender_id == tender_id,
+                EvidenceLink.content_fingerprint == content_fingerprint,
+            )
+        )
+        return existing.scalar_one(), False
+
     async def set_item_less_links_on_document(self, document_id: uuid.UUID, *, valid: bool) -> int:
         """PR 57b: the evidence links on the document's chunks that have no
         knowledge item (a resolved pricing finding's note is the only kind
@@ -273,23 +323,48 @@ class ComplianceRepository:
     async def copy_evidence(
         self, from_entry_ids: list[uuid.UUID], to_entry_id: uuid.UUID
     ) -> list[uuid.UUID]:
-        """Attach to `to_entry_id` every evidence link of these entries it
-        lacks (plan item 126: the entry a merge keeps gains the dropped
-        entries' evidence). Returns the links added."""
+        """Give `to_entry_id` every evidence link of these entries (plan item
+        126: the entry a merge keeps gains the dropped entries' evidence).
+        Returns the links it did not have.
+
+        Each of the two sets (ComplianceEvidence) becomes the union of the
+        entries' own: a link is in effect when any of them rested on it, and
+        cited by the latest answer when any latest one cites it, also for a
+        link `to_entry_id` already had. The caller holds the entries' rows,
+        so what it has is read before the insert."""
         if not from_entry_ids:
             return []
+        held = await self._session.execute(
+            select(ComplianceEvidence.evidence_link_id).where(
+                ComplianceEvidence.compliance_entry_id == to_entry_id
+            )
+        )
+        held_ids = set(held.scalars().all())
         source = (
-            select(literal(to_entry_id, UUID(as_uuid=True)), ComplianceEvidence.evidence_link_id)
+            select(
+                literal(to_entry_id, UUID(as_uuid=True)),
+                ComplianceEvidence.evidence_link_id,
+                sa.func.bool_or(ComplianceEvidence.in_effect),
+                sa.func.bool_or(ComplianceEvidence.cited_by_latest),
+            )
             .where(ComplianceEvidence.compliance_entry_id.in_(from_entry_ids))
-            .distinct()
+            .group_by(ComplianceEvidence.evidence_link_id)
+        )
+        insert = pg_insert(ComplianceEvidence).from_select(
+            ["compliance_entry_id", "evidence_link_id", "in_effect", "cited_by_latest"], source
         )
         result = await self._session.execute(
-            pg_insert(ComplianceEvidence)
-            .from_select(["compliance_entry_id", "evidence_link_id"], source)
-            .on_conflict_do_nothing(constraint="uq_compliance_evidence")
-            .returning(ComplianceEvidence.evidence_link_id)
+            insert.on_conflict_do_update(
+                constraint="uq_compliance_evidence",
+                set_={
+                    "in_effect": or_(ComplianceEvidence.in_effect, insert.excluded.in_effect),
+                    "cited_by_latest": or_(
+                        ComplianceEvidence.cited_by_latest, insert.excluded.cited_by_latest
+                    ),
+                },
+            ).returning(ComplianceEvidence.evidence_link_id)
         )
-        return sorted(result.scalars().all())
+        return sorted(set(result.scalars().all()) - held_ids)
 
     async def delete_compliance_entry(self, compliance_entry_id: uuid.UUID) -> None:
         """Plan item 126: a merge drops the entries it does not keep. Its
@@ -391,45 +466,140 @@ class ComplianceRepository:
 
     # ------------------------------------------------------------------
     # compliance_evidence (junction)
+    #
+    # Two sets per entry (ComplianceEvidence): what the answer in effect
+    # rests on, and what TenderOS's latest answer cites. The reads return the
+    # first, so a reader that names no set gets the proof that counts.
+    # list_latest_evidence_link_ids is the one read of the second, and
+    # tests/unit/test_latest_proof_readers.py pins who calls it.
     # ------------------------------------------------------------------
 
     async def link_evidence(
-        self, compliance_entry_id: uuid.UUID, evidence_link_id: uuid.UUID
+        self,
+        compliance_entry_id: uuid.UUID,
+        evidence_link_id: uuid.UUID,
+        *,
+        in_effect: bool = True,
     ) -> None:
-        # ON CONFLICT DO NOTHING on uq_compliance_evidence - re-running
-        # compliance analysis for a requirement that already has this exact
-        # evidence attached (retry) must not raise IntegrityError, and must
-        # not create a second row either. Same idempotent-retry shape B6's
-        # relationship import needed for uq_knowledge_relationship_fingerprint.
-        stmt = (
-            pg_insert(ComplianceEvidence)
-            .values(compliance_entry_id=compliance_entry_id, evidence_link_id=evidence_link_id)
-            .on_conflict_do_nothing(constraint="uq_compliance_evidence")
+        """TenderOS's latest answer cites this link and, with `in_effect`,
+        the answer in effect rests on it too. A link the entry already has
+        joins the set it was not in; nothing leaves a set here, and a retry
+        makes no second row."""
+        insert = pg_insert(ComplianceEvidence).values(
+            compliance_entry_id=compliance_entry_id,
+            evidence_link_id=evidence_link_id,
+            in_effect=in_effect,
+            cited_by_latest=True,
         )
-        await self._session.execute(stmt)
-        await self._session.flush()
+        await self._session.execute(
+            insert.on_conflict_do_update(
+                constraint="uq_compliance_evidence",
+                set_={
+                    "in_effect": or_(ComplianceEvidence.in_effect, insert.excluded.in_effect),
+                    "cited_by_latest": True,
+                },
+            )
+        )
+
+    async def set_latest_evidence(
+        self,
+        compliance_entry_id: uuid.UUID,
+        evidence_link_ids: Collection[uuid.UUID],
+        *,
+        in_effect: bool,
+    ) -> bool:
+        """TenderOS has answered again: its latest answer cites these links
+        and no other. `in_effect` says its answer is the one in effect, which
+        then rests on exactly these too. Under a person's answer it is False,
+        and the proof that answer rests on is left alone.
+
+        True when the proof in effect changed, a dropped link included: the
+        graph has an edge for each such link, so the caller bumps the bid's
+        version. The caller holds the entry's row."""
+        cited = set(evidence_link_ids)
+        before = set(await self.list_evidence_link_ids_for_compliance_entry(compliance_entry_id))
+        no_longer_cited = sa.and_(
+            ComplianceEvidence.compliance_entry_id == compliance_entry_id,
+            ComplianceEvidence.evidence_link_id.not_in(cited),
+        )
+        if not in_effect:
+            # What the person's answer rests on stays, in that set only.
+            await self._session.execute(
+                update(ComplianceEvidence)
+                .where(no_longer_cited, ComplianceEvidence.in_effect)
+                .values(cited_by_latest=False)
+                .execution_options(synchronize_session=False)
+            )
+            no_longer_cited = sa.and_(no_longer_cited, sa.not_(ComplianceEvidence.in_effect))
+        await self._session.execute(
+            delete(ComplianceEvidence)
+            .where(no_longer_cited)
+            .execution_options(synchronize_session=False)
+        )
+        for link_id in sorted(cited):
+            await self.link_evidence(compliance_entry_id, link_id, in_effect=in_effect)
+        return in_effect and before != cited
+
+    async def rest_on_latest_evidence(self, compliance_entry_id: uuid.UUID) -> None:
+        """The answer in effect now rests on what TenderOS's latest answer
+        cites, and on nothing else: also when that is nothing. Whether it
+        should is the caller's rule. The caller holds the entry's row."""
+        await self._session.execute(
+            delete(ComplianceEvidence)
+            .where(
+                ComplianceEvidence.compliance_entry_id == compliance_entry_id,
+                sa.not_(ComplianceEvidence.cited_by_latest),
+            )
+            .execution_options(synchronize_session=False)
+        )
+        await self._session.execute(
+            update(ComplianceEvidence)
+            .where(ComplianceEvidence.compliance_entry_id == compliance_entry_id)
+            .values(in_effect=True)
+            .execution_options(synchronize_session=False)
+        )
 
     async def list_evidence_for_compliance_entry(
         self, compliance_entry_id: uuid.UUID
     ) -> list[EvidenceLink]:
+        """The proof the answer in effect rests on."""
         result = await self._session.execute(
             select(EvidenceLink)
             .join(ComplianceEvidence, ComplianceEvidence.evidence_link_id == EvidenceLink.id)
-            .where(ComplianceEvidence.compliance_entry_id == compliance_entry_id)
+            .where(
+                ComplianceEvidence.compliance_entry_id == compliance_entry_id,
+                ComplianceEvidence.in_effect,
+            )
         )
         return list(result.scalars().all())
 
     async def list_evidence_link_ids_for_compliance_entry(
         self, compliance_entry_id: uuid.UUID
     ) -> list[uuid.UUID]:
-        """The entry's evidence, as ids only (PR 53): the trace reads each
-        link's excerpt through evidence_sources, by the caller's role, so it
-        does not load the rows and their excerpts here. In the order the
-        links were made, so the trace lists them the same way each time."""
+        """The proof the answer in effect rests on, as ids only (PR 53): the
+        trace reads each link's excerpt through evidence_sources, by the
+        caller's role, so it does not load the rows and their excerpts here.
+        In the order the links were made, so the trace lists them the same
+        way each time."""
+        return await self._evidence_link_ids(compliance_entry_id, ComplianceEvidence.in_effect)
+
+    async def list_latest_evidence_link_ids(
+        self, compliance_entry_id: uuid.UUID
+    ) -> list[uuid.UUID]:
+        """What TenderOS's latest answer cites, as ids, in the same order.
+        The answer in effect may be a person's that rests on other proof: a
+        reader that judges the bid's answers wants the read above."""
+        return await self._evidence_link_ids(
+            compliance_entry_id, ComplianceEvidence.cited_by_latest
+        )
+
+    async def _evidence_link_ids(
+        self, compliance_entry_id: uuid.UUID, in_set: sa.ColumnExpressionArgument[bool]
+    ) -> list[uuid.UUID]:
         result = await self._session.execute(
             select(EvidenceLink.id)
             .join(ComplianceEvidence, ComplianceEvidence.evidence_link_id == EvidenceLink.id)
-            .where(ComplianceEvidence.compliance_entry_id == compliance_entry_id)
+            .where(ComplianceEvidence.compliance_entry_id == compliance_entry_id, in_set)
             .order_by(EvidenceLink.created_at, EvidenceLink.id)
         )
         return list(result.scalars().all())
@@ -551,29 +721,18 @@ class ComplianceRepository:
         # every requested id is present in the returned dict, even with an
         # empty list, so a caller doesn't need `.get(id, [])` at every
         # call site to tell "no evidence" from "id not in the batch."
+        # The proof each answer in effect rests on, as the single read above.
         result: dict[uuid.UUID, list[EvidenceLink]] = {cid: [] for cid in compliance_entry_ids}
         if not compliance_entry_ids:
             return result
         rows = await self._session.execute(
             select(ComplianceEvidence.compliance_entry_id, EvidenceLink)
             .join(EvidenceLink, EvidenceLink.id == ComplianceEvidence.evidence_link_id)
-            .where(ComplianceEvidence.compliance_entry_id.in_(compliance_entry_ids))
+            .where(
+                ComplianceEvidence.compliance_entry_id.in_(compliance_entry_ids),
+                ComplianceEvidence.in_effect,
+            )
         )
         for compliance_entry_id, evidence_link in rows.all():
             result[compliance_entry_id].append(evidence_link)
         return result
-
-    async def unlink_all_evidence(self, compliance_entry_id: uuid.UUID) -> None:
-        # Used when a re-evaluation (e.g. an on-demand re-run after the
-        # requirement's evidence selection changed) needs to replace the
-        # entry's evidence set rather than accumulate stale links from a
-        # previous run alongside new ones - delete-then-relink rather than
-        # trying to diff old vs. new.
-        result = await self._session.execute(
-            select(ComplianceEvidence).where(
-                ComplianceEvidence.compliance_entry_id == compliance_entry_id
-            )
-        )
-        for row in result.scalars().all():
-            await self._session.delete(row)
-        await self._session.flush()

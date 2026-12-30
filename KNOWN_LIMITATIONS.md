@@ -4428,13 +4428,14 @@ edits, not code bugs.
   (part of major finding #6): a compliance reevaluation adds new
   `evidence_links`/`compliance_evidence` rows via fingerprinted upsert but
   never removes the old ones a prior evaluation attached - superseded
-  evidence stays linked to the compliance entry indefinitely. Doesn't
-  corrupt correctness the way a stale `human_approved` did (D7's coverage
-  check and this pass's own reevaluation fix both operate on current
-  status/evidence rows), but it's a real data-hygiene gap with no
-  natural home in the current B12-B17 block list - flagging for a
-  product/build-order decision rather than assigning it to a block that
-  doesn't actually own it.
+  evidence stays linked to the compliance entry indefinitely. **This entry
+  said that it does not corrupt correctness. That was wrong.** The sign-off,
+  drafting, the submission pack and the graph read every link an answer had:
+  a certificate that had run out did not block the sign-off while an older
+  one, which the answer no longer used, was still valid, and an older one
+  that ran out was reported as backing the answer. **Closed on 2026-12-30
+  for every answer given from then on** (migration 067): an answer rests on
+  what it cites. What stays open is in that date's entry.
 - **LLM-inferred `WORKED_ON`/`DEMONSTRATES` relationships carry no
   `source_chunk_id`** (major finding #12, `knowledge_service.py`'s
   relationship persistence, contrary to this project's own provenance
@@ -13972,7 +13973,7 @@ Two background operations, each on one row of a bid. `POST /requirements/{id}/co
 - **A re-run applies the item's state as it is now,** not as it was at the failed change: the graph is projected at the bid's current version and the item's present impact is worked out again. The attempt keeps the failed change's state version only as its identity.
 - **Any failed evaluation fails the whole attempt.** A reanalysis (first attempt or re-run) in which one requirement's evaluation or one claim's regrounding raised ends `EVALUATION_FAILED`, also when the others worked and their answers were written; readiness blocks and the change is applied again as a whole. A requirement deleted while the job ran is not such a failure (only a merge deletes one; a split keeps the original as its first part): it is skipped with one info line and not counted, so a job in which nothing else failed completes, as the run's compliance step skips it and a check ends `REQUIREMENT_GONE`. Its survivor is not evaluated by this job unless the item affected it too: the merge moves the kept answer and its evidence to the survivor and reopens the decision when the wording changed, and the job's last step projects the graph again and runs its checks on the bid as it is by then. A proposal claim has no such case: nothing deletes one, so a claim the graph names that has no row is counted as a failure.
 - **A taken-over delivery's second event is dropped.** The reanalysis job's `ComplianceChanged` and `ProposalChanged` events are written insert-if-absent on their key, so a delivery that takes over a lapsed claim does not write a second event for a requirement or claim the first delivery already reported, even when its result differs. Nothing reads either event's payload today (no dispatcher route, no stream, no screen); a future consumer must read the current rows, as the comment in `outbox_events.py` says.
-- **No compliance write reads whether the bid is closed or signed off.** Approve, override, a check and a re-run all work on a bid whose status is `submitted`, `withdrawn`, `won` or `lost`, and on one whose final review was approved. An answer can therefore change after the sign-off: the entry and the bid's state version move, readiness read live shows the new state, and the sign-off's record (the report approved, the blockers waived) stays as it was. A knowledge selection change and a new run could already do this before PR 56. What a closed bid should refuse is one rule for all of them and is not decided here. Since 2026-12-26 a new run is refused on a closed bid (409 `BID_CLOSED`); the rest is as it was.
+- **No compliance write reads whether the bid is closed or signed off.** Approve, override, a check and a re-run all work on a bid whose status is `submitted`, `withdrawn`, `won` or `lost`, and on one whose final review was approved. An answer can therefore change after the sign-off: the entry and the bid's state version move, readiness read live shows the new state, and the sign-off's record (the report approved, the blockers waived) stays as it was. A knowledge selection change and a new run could already do this before PR 56. What a closed bid should refuse is one rule for all of them and is not decided here. Since 2026-12-26 a new run is refused on a closed bid (409 `BID_CLOSED`), and since 2026-12-30 a compliance check, under the bid's row lock. Approve, override and a re-run are as they were.
 - **A final gate approval can record a blocker one check behind.** A check that analyses new wording with the same status changes readiness's fact (`analysed_for_new_wording`) and sentence without moving the bid's state version. The approval recomputes readiness and compares report ids, so a check that finished before it is seen (`READINESS_CHANGED`); one that finishes between the recompute and the decision's write is not, and the decision records the blocker as the approver was shown it.
 - **An operation's failure message is fixed per code.** `REQUIREMENT_GONE`, `REQUIREMENT_TEXT_CHANGED`, `BID_KEPT_CHANGING` and `EVALUATION_FAILED` join the six that existed; a claim's failure is one of four codes with its own fixed sentence. Neither says which requirement or which provider error was behind it; the worker's log does.
 
@@ -14445,7 +14446,7 @@ What this leaves open:
 - **A .pdf or .docx corrigendum about prices is an amendment.** `Corrigendum_2_BOQ.pdf` was called a pricing workbook, and was then neither read nor priced. It is read for requirements now. An .xlsx one stays the pricing workbook, and one in any other format is called what it was before.
 - **Every member can open a .pdf or .docx corrigendum, prices and all.** By its pricing word, `Corrigendum_2_BOQ.pdf` was a pricing workbook, which only the roles with `view_pricing` can open. It is an amendment now, open like the rest of the tender, as an addendum already was. A corrigendum is the client's own paper, and one left unread could lose a requirement. A file of the bidder's own that holds prices is open to every member under such a name, and it cannot be given the pricing kind afterwards: that kind takes only an .xlsx.
 - **An .xlsx named as an addendum or an amendment is called an amendment,** because the name is checked before the extension. It is read for requirements and not priced until a person corrects its kind. Older than this change. The corrigendum rule does not have this gap, but a workbook whose name says both, such as `Corrigendum_to_Addendum_1.xlsx`, does.
-- **Only a new run is refused on a closed bid** (and since 2026-12-28 a requirement's check). Other requests can still start paid work on one: a final check, a proposal draft, a compliance check, a pricing check, a failed knowledge change applied again, and a change to the bid's knowledge, which works its answers out again. So can a decision at a review of a run that was going when the bid was closed. What each should do is one rule and is not decided here.
+- **Only a new run is refused on a closed bid** (and since 2026-12-28 a requirement's check, since 2026-12-30 a compliance check). Other requests can still start paid work on one: a final check, a proposal draft, a pricing check, a failed knowledge change applied again, and a change to the bid's knowledge, which works its answers out again. So can a decision at a review of a run that was going when the bid was closed. What each should do is one rule and is not decided here.
 - **`final_check_current` is one more read on each answer of the readiness report,** and it says nothing about what the check found. A check can be current on a bid with an open critical problem.
 
 ## [Phase 4 screens, 2026-12-26] The Documents page: what stays open
@@ -14514,7 +14515,7 @@ What this leaves open:
 
 - **A colleague's edit is seen only when the page reads.** The api sends no message for one. The page reads the list when the window comes back and when a question in the review's bar opens, and it reads a requirement again before a change when its copy is older than 10 seconds.
 - **Two changes in the same seconds can still cross, and the last one wins.** The api keeps no version of a requirement, so nothing can refuse the second.
-- **A closed bid's requirements can still be changed through the api,** and a signed-off bid's too. The page is read only on both. The check of one requirement is refused on a closed bid.
+- **A closed bid's requirements can still be changed through the api,** and a signed-off bid's too. The page is read only on both. The check of one requirement is refused on a closed bid, and since 2026-12-30 its compliance check too.
 - **The api accepts empty wording,** in a change, a split and a join. Only the page stops it.
 - **A requirement whose file changed after the sign-off cannot be settled.** The page is read only there, and the Bid page has no button for a new run on a signed-off bid.
 - **The cited line is worked out by the page, from words.** The api has no position in the text. It is marked only when one line is clearly the closest, so some requirements have no line marked: one worded very differently from its page, and a long one whose text stops halfway. On 27 texts and 126 wordings by somebody who had not written the rule, it finds 177 of 206 lines (86%; each text as it is and with its lines broken at 80 characters), marks none that is wrong, and marks nothing for the 23 wordings that have no line. The first figure, 96%, was on wordings by the rule's own author, and the rule had found only 69% of these before it was changed for them; so a third set by somebody else can come out lower than 86%. When a requirement cites a place that does not hold it, a near twin there can be marked: 16 of 4,110 tries on the synthetic tender's own wording, and more often in other words (60 of 11,128 over four wordings).
@@ -14534,3 +14535,18 @@ What this leaves open:
 - **For a file read in part, the page cannot say which pages were not read.** The api gives the number of parts that are left and not their pages, so no run of pages is named there.
 - **A long run of pages with no requirement can be right:** general conditions, drawings. The page says that none came from there, and not that one was missed.
 - **Not tried:** a screen reader, a real iPhone or Safari, a phone's own keyboard under the search box (the browser test takes its height away instead), and a list from a tender of several hundred pages read by a live model.
+
+## [Phase 4 api, 2026-12-30] What an answer rests on: what stays open
+
+A compliance answer lets go of the proof an earlier one cited. TenderOS's own answer rests on what its latest answer cites. A person's rests on what was in effect when they gave it, and a later check neither adds to it nor takes from it. The trace serves both: `evidence` for the answer in effect, `automated_evidence` for TenderOS's latest. The sign-off, drafting, the pack and the graph read the first. A compliance check is refused on a closed bid. Migration 067.
+
+What this leaves open:
+
+- **An answer given before this keeps its old proof until its requirement is checked again.** Nothing stored says which answer cited a link, so migration 067 puts every link an answer had in both sets. Until then such an answer can still pass the sign-off on a proof it no longer uses. No check is started for it: each costs a model call.
+- **A person's answer given before this keeps it for longer.** A check does not touch a person's proof. It goes when they change the answer's status, or change the answer in any way after it was opened again, and TenderOS's latest answer cites something.
+- **A confirmed answer can come to rest on proof the person did not see.** When a later check says the same from other proof, TenderOS's answer follows the new proof and stays confirmed. A renewed certificate then costs nobody a click.
+- **Proof that only TenderOS's newer answer cites, under a person's, is not in the graph.** So a change of that item in the library does not check the requirement again, and the impact preview does not name it. The trace still judges the item as it is on the day.
+- **A new reason alone does not move the proof while TenderOS has not answered the requirement's new words.** Its latest answer is then for the older ones.
+- **A joined requirement's answer rests on both answers' proof** until it is checked.
+- **A proof row that no answer cites any more stays,** and the graph keeps its node with no edge to an answer. A claim may cite it.
+- **No screen shows either set yet.** The Compliance page does not read the trace.

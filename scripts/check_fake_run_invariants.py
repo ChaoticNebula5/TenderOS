@@ -14,8 +14,8 @@ depend on, for one tender (the sixth is listed at the end):
   1b. at least one role was extracted (E2E step 7 selects candidates per
       role; roles only come from staffing-category requirements);
   2. an affirmed compliance decision (fully_ or partially_compliant - the
-     same set as proposal_service._AFFIRMATIVE_COMPLIANCE_STATUSES) has at
-     least one compliance_evidence row behind it;
+     same set as proposal_service._AFFIRMATIVE_COMPLIANCE_STATUSES) rests on
+     at least one compliance_evidence row (in_effect);
   3. at least one proposal claim is grounding_status = 'grounded';
   4. Neo4j holds a DIRECTED path from an Employee to one of this tender's
      Requirements (D2's edges all point downstream, e.g. Employee
@@ -70,6 +70,7 @@ _SQL_CHECKS = {
         "select count(distinct ce.id) from compliance_entries ce "
         "join requirements r on r.id = ce.requirement_id "
         "join compliance_evidence cev on cev.compliance_entry_id = ce.id "
+        "and cev.in_effect "
         "where r.tender_id = :t "
         "and ce.status in ('fully_compliant', 'partially_compliant')",
         "an affirmed compliance decision with non-empty evidence",
