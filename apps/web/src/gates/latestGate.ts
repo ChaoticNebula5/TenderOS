@@ -7,8 +7,9 @@ import type { GateResponse, GateType } from "../api/client";
 // opened, so the last is the same one; the number says so without relying on
 // that order.
 //
-// Its own file because two readers ask it: useLatestRunGate.ts for the pages not
-// yet rebuilt, and the Requirements page, which reads the run's reviews itself.
+// Its own file because several readers ask it: useLatestRunGate.ts for the pages not
+// yet rebuilt, and the Requirements and Compliance pages, which read the run's
+// reviews themselves.
 export function latestGate<Kind extends GateType>(
   gates: readonly GateResponse[],
   kind: Kind,
@@ -24,3 +25,15 @@ export function latestGate<Kind extends GateType>(
       null,
     );
 }
+
+// A decision is never taken back, so a review a page has seen decided is not
+// opened again by a read that began before it.
+export const keepDecided = (
+  fresh: readonly GateResponse[],
+  before: readonly GateResponse[],
+): readonly GateResponse[] =>
+  fresh.map((gate) => {
+    if (gate.status !== "pending") return gate;
+    const was = before.find((one) => one.gate_id === gate.gate_id);
+    return was !== undefined && was.status !== "pending" ? was : gate;
+  });

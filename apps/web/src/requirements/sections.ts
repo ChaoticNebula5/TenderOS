@@ -1,24 +1,21 @@
-import { useState } from "react";
 import type { RequirementResponse } from "../api/client";
-import { keepOrder } from "../hooks/useStillOrder";
-import { groupName, groupOf, groupRank, isLive, isMarked, needsLook } from "./rowWords";
+import { groupName, groupOf, groupRank } from "../requirementList/groups";
+import {
+  placeRows as placeAll,
+  sectionsOf,
+  useStillPlaces,
+} from "../requirementList/stillSections";
+import type { Places, Section as SectionOf } from "../requirementList/stillSections";
+import { isLive, isMarked, needsLook } from "./rowWords";
 
 // The list in its sections: those that need a look, then the groups, then those
-// set aside. It is put in order once and keeps still: a row that is settled
-// stays where it was, with what was done in its state, so the page never moves
-// under a person's hand.
-//
-// hooks/useStillOrder.ts keeps one list still. Here a row also stays in its
-// section, though what put it there has changed.
+// set aside. It is put in order once and keeps still, a settled row in its
+// section too (requirementList/stillSections.ts). What is this page's own is
+// which section a row starts in, what the sections are called, and where the new
+// part of a split goes.
 
-export interface Section {
-  // "look", "aside", or the category of a group.
-  key: string;
-  rows: RequirementResponse[];
-}
-
-// Where each row was put, in the page's order.
-export type Places = readonly { id: string; section: string }[];
+// "look", "aside", or the category of a group.
+export type Section = SectionOf<RequirementResponse>;
 
 const LOOK = "look";
 export const ASIDE = "aside";
@@ -39,7 +36,12 @@ export function placeRows(
   lookFirst: boolean,
   partOf: PartOf = NO_PARTS,
 ): Places {
-  const places = placeAll(before, all, lookFirst);
+  const places = placeAll(before, all, {
+    sectionOf: (one) => sectionOf(one, lookFirst),
+    sectionRank,
+    // Within "Look at these first", in the order of the groups they are from.
+    rankWithin: (one) => groupRank(one.category),
+  });
   // As the order is made a new part is a row like any other.
   return before === null ? places : partsUnder(before, places, partOf);
 }
@@ -65,56 +67,16 @@ function partsUnder(before: Places, places: Places, partOf: PartOf): Places {
     ]);
 }
 
-function placeAll(
-  before: Places | null,
-  all: readonly RequirementResponse[],
-  lookFirst: boolean,
-): Places {
-  const placed = new Map(before?.map(({ id, section }) => [id, section]));
-  const byId = new Map(all.map((one) => [one.id, one]));
-  // Within "Look at these first", in the order of the groups they are from.
-  const rank = (one: RequirementResponse) =>
-    sectionRank(sectionOf(one, lookFirst)) * 100 + groupRank(one.category);
-  return keepOrder(before?.map(({ id }) => id) ?? null, all, (one) => one.id, rank).map((id) => ({
-    id,
-    section: placed.get(id) ?? sectionOf(byId.get(id)!, lookFirst),
-  }));
-}
-
-export function sectionsOf(places: Places, all: readonly RequirementResponse[]): Section[] {
-  const byId = new Map(all.map((one) => [one.id, one]));
-  const sections = new Map<string, RequirementResponse[]>();
-  for (const { id, section } of places) {
-    const one = byId.get(id);
-    if (one === undefined) continue;
-    const rows = sections.get(section);
-    if (rows === undefined) sections.set(section, [one]);
-    else rows.push(one);
-  }
-  return [...sections]
-    .map(([key, rows]) => ({ key, rows }))
-    .sort((a, b) => sectionRank(a.key) - sectionRank(b.key));
-}
-
 // `made` is another value when the list is another list, and its order is made
 // again: a run has read the tender (useRequirementsPage.ts, `order`).
 export function useSections(
   all: readonly RequirementResponse[],
   { lookFirst, made, partOf }: { lookFirst: boolean; made: number; partOf?: PartOf },
 ): Section[] {
-  const [kept, setKept] = useState<{ of: string; places: Places } | null>(null);
-  const of = `${made} ${lookFirst}`;
-  const before = kept?.of === of ? kept.places : null;
-  // An empty list has no order to keep.
-  const places = placeRows(before?.length === 0 ? null : before, all, lookFirst, partOf);
-  if (
-    kept?.of !== of ||
-    places.length !== kept.places.length ||
-    places.some(({ id }, at) => id !== kept.places[at].id)
-  ) {
-    setKept({ of, places });
-  }
-  return sectionsOf(places, all);
+  const places = useStillPlaces(`${made} ${lookFirst}`, (before) =>
+    placeRows(before, all, lookFirst, partOf),
+  );
+  return sectionsOf(places, all, sectionRank);
 }
 
 // ------------------------------------------------------------ their headings

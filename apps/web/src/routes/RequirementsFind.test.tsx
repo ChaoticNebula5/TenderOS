@@ -5,7 +5,7 @@ import * as apiClient from "../api/client";
 import type { RequirementDetailResponse } from "../api/client";
 import { doc } from "../documents/page/testDocs";
 import { bid, run } from "../home/testBids";
-import { SAY_AFTER_MS } from "../requirements/FindRow";
+import { SAY_AFTER_MS } from "../requirementList/FindRow";
 import { FIELD } from "../requirements/formWords";
 import {
   REVIEWING,

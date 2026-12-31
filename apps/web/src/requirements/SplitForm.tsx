@@ -6,8 +6,9 @@ import { Button } from "../components/ui/Button";
 import { TextAreaField } from "../components/ui/FormFields";
 import { Notice } from "../components/ui/Notice";
 import { focusAtEnd, useGrown } from "../components/ui/useGrown";
-import type { Moved } from "./formWords";
-import { RichWords } from "./RichWords";
+import { RichWords } from "../requirementList/RichWords";
+import { TheirChange } from "../requirementList/TheirChange";
+import type { Moved } from "../requirementList/TheirChange";
 import {
   MOST_PARTS,
   WAITS,
@@ -18,8 +19,7 @@ import {
   splitTitle,
   takeAwayName,
 } from "./shapeWords";
-import { TheirChange } from "./TheirChange";
-import "./RequirementForm.css";
+import "../requirementList/RowForm.css";
 import "./ShapeForms.css";
 
 // "Split it": one requirement becomes two or more, in the place of its buttons.

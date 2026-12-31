@@ -27,7 +27,7 @@ html {
      and sets its own height here while it does (components/ui/FinishBar.tsx). */
   scroll-padding-bottom: calc(var(--finish-bar-height, 0px) + var(--space-2));
   /* And below the outcome lines, which lie over the head of it, and the search
-     over a long list, which lies under those (requirements/FindRow.tsx). */
+     over a long list, which lies under those (requirementList/FindRow.tsx). */
   scroll-padding-top: calc(
     var(--outcome-line-height, 0px) + var(--find-row-height, 0px) + var(--space-2)
   );

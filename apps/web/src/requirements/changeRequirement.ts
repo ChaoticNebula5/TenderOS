@@ -4,8 +4,8 @@ import type {
   RequirementDetailResponse,
   RequirementResponse,
 } from "../api/client";
+import type { Refusal } from "../requirementList/checkWords";
 import { NOT_SAVED, changeRefused, unreachable } from "./followWords";
-import type { Refusal } from "./followWords";
 
 // One change to one requirement, step by step. Every change goes through here,
 // a bare "It is right as it is" too: that puts a person's name on the words, so

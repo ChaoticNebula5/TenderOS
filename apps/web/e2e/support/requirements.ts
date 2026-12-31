@@ -5,8 +5,9 @@ import { apiGet, waitForReview } from "./bid.js";
 
 // The Requirements page of a real bid (routes/Requirements.tsx), as the specs
 // that have to get past its review use it: every requirement confirmed, some set
-// aside, and the review finished. The other reviews still have a panel
-// (bid.ts); this one has a bar at the foot of its page.
+// aside, and the review finished. This review has a bar at the foot of its page,
+// as the compliance review has (compliance.ts, on the parts below that both lists
+// share); the others still have a panel (bid.ts).
 //
 // What has just appeared under a person's hand takes no press for half a second
 // (src/hooks/useHeldStill.ts): a question that has opened, the buttons that come
@@ -16,7 +17,7 @@ import { apiGet, waitForReview } from "./bid.js";
 
 export const REQUIREMENTS_DONE = "The requirements are confirmed.";
 
-const HELD_MS = 550;
+export const HELD_MS = 550;
 
 export const requirementsBar = (page: Page): Locator =>
   page.getByRole("region", { name: "Finish the review" });
@@ -26,13 +27,14 @@ const list = (page: Page): Locator =>
   page.getByRole("group", { name: "Requirements", exact: true });
 
 // The button that opens a row holds its code.
-const opener = (within: Page | Locator, code: string): Locator =>
+export const opener = (within: Page | Locator, code: string): Locator =>
   within.getByRole("button", { name: new RegExp(`\\b${code}\\b`) });
-export const requirementRow = (page: Page, code: string): Locator =>
-  list(page)
+export const rowIn = (rows: Locator, code: string): Locator =>
+  rows
     .getByRole("listitem")
     // Looked for from inside each row.
-    .filter({ has: opener(page, code) });
+    .filter({ has: opener(rows.page(), code) });
+export const requirementRow = (page: Page, code: string): Locator => rowIn(list(page), code);
 
 // The review is open by the api, and the person on this page can finish it.
 export async function openRequirements(page: Page, tenderId: string): Promise<void> {
@@ -46,8 +48,9 @@ export async function openRequirements(page: Page, tenderId: string): Promise<vo
 
 // Opens a row, or leaves it open. Settling one opens the next by itself, so a
 // press may meet a row that has just opened and close it: it is pressed again.
-export async function openRow(page: Page, code: string): Promise<Locator> {
-  const row = requirementRow(page, code);
+export const openRow = (page: Page, code: string): Promise<Locator> => openRowIn(list(page), code);
+export async function openRowIn(rows: Locator, code: string): Promise<Locator> {
+  const row = rowIn(rows, code);
   await expect(row, `${code} is on the page once`).toHaveCount(1);
   const button = opener(row, code);
   await expect(async () => {
@@ -107,16 +110,32 @@ export async function pressTwice(
   return at;
 }
 
+// The same on a made-up page, whose clock stands still until it is told to go on.
+export const heldIsOver = (page: Page): Promise<void> => page.clock.fastForward(HELD_MS);
+
+// Tab until this has focus, as somebody without a mouse goes there.
+export async function tabTo(control: Locator): Promise<void> {
+  const isThere = () =>
+    control.evaluate((element) => element === document.activeElement).catch(() => false);
+  for (let press = 0; press < 80; press += 1) {
+    if (await isThere()) return;
+    await control.page().keyboard.press("Tab");
+  }
+  throw new Error(`Tab does not reach ${control}`);
+}
+
 // The api's requirements are on the page, each of them once, and no other is.
 // Gives their codes.
-async function everyOneIsHere(page: Page, tenderId: string): Promise<string[]> {
-  const all = await apiGet<{ display_code: string }[]>(page, `/tenders/${tenderId}/requirements`);
+export async function everyOneIsIn(rows: Locator, tenderId: string): Promise<string[]> {
+  const at = `/tenders/${tenderId}/requirements`;
+  const all = await apiGet<{ display_code: string }[]>(rows.page(), at);
   const codes = all.map((one) => one.display_code).sort();
   expect(codes.length, "the run found at least one requirement").toBeGreaterThan(0);
-  const rows = list(page).getByRole("listitem");
-  await expect(rows, "a row for each requirement the API has").toHaveCount(codes.length);
+  await expect(rows.getByRole("listitem"), "a row for each requirement the API has").toHaveCount(
+    codes.length,
+  );
   for (const code of codes) {
-    await expect(requirementRow(page, code), `${code} is on the page once`).toHaveCount(1);
+    await expect(rowIn(rows, code), `${code} is on the page once`).toHaveCount(1);
   }
   return codes;
 }
@@ -131,7 +150,7 @@ export async function confirmEach(
   tenderId: string,
   onEach: () => void = () => {},
 ): Promise<void> {
-  for (const code of await everyOneIsHere(page, tenderId)) {
+  for (const code of await everyOneIsIn(list(page), tenderId)) {
     onEach();
     const row = await openRow(page, code);
     await pressInRow(row, IT_IS_RIGHT, row.getByText(/^Confirmed by you\b/).first());

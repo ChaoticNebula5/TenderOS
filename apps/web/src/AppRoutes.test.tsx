@@ -20,14 +20,16 @@ import { bid } from "./home/testBids";
 // once signed in, comes back to that link - with the shell and workflow
 // nav around it.
 //
-// The compliance screen's two load calls are stubbed (it is the deep-link
-// target), the bid list's, and the role table Home reads for a member with no
-// first step to take; nothing else here reaches the network. The bid's own
-// read and its documents are stubbed for the two pages at a bid's address.
+// The team screen's two load calls are stubbed (it is the deep-link target), the
+// compliance page's own two, the bid list's, and the role table Home reads for a
+// member with no first step to take; nothing else here reaches the network. The
+// bid's own read and its documents are stubbed for the pages at a bid's address.
 vi.mock("./api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./api/client")>();
   return {
     ...actual,
+    listRoles: vi.fn().mockResolvedValue([]),
+    listRequirements: vi.fn().mockResolvedValue([]),
     listCompliance: vi.fn().mockResolvedValue([]),
     listWorkflowRuns: vi.fn().mockResolvedValue([]),
     listTenders: vi.fn().mockResolvedValue([]),
@@ -76,7 +78,7 @@ describe("AppRoutes: the shell's layout route keeps deep links", () => {
   it("redirects an unauthenticated deep link to the sign-in page, then returns to it after sign-in", async () => {
     const user = userEvent.setup();
     render(
-      <MemoryRouter initialEntries={["/tenders/t1/compliance"]}>
+      <MemoryRouter initialEntries={["/tenders/t1/team"]}>
         <AuthHarness>
           <AppRoutes />
         </AuthHarness>
@@ -89,16 +91,13 @@ describe("AppRoutes: the shell's layout route keeps deep links", () => {
 
     await user.click(screen.getByText("simulate sign-in"));
 
-    // Back on the compliance screen, inside the shell, with its step current.
+    // Back on the team screen, inside the shell, with its step current.
     expect(
-      await screen.findByRole("heading", { level: 1, name: "Compliance matrix" }),
+      await screen.findByRole("heading", { level: 1, name: "Team workspace" }),
     ).toBeInTheDocument();
     const workflow = screen.getByRole("navigation", { name: "Tender workflow" });
-    expect(workflow.querySelector('[aria-current="page"]')).toHaveTextContent("Compliance");
-    expect(screen.getByRole("link", { name: "Compliance" })).toHaveAttribute(
-      "href",
-      "/tenders/t1/compliance",
-    );
+    expect(workflow.querySelector('[aria-current="page"]')).toHaveTextContent("Team");
+    expect(screen.getByRole("link", { name: "Team" })).toHaveAttribute("href", "/tenders/t1/team");
   });
 });
 
@@ -142,7 +141,7 @@ describe("AppRoutes: signing in and signing up", () => {
 
     await user.click(screen.getByText("simulate sign-in"));
     expect(
-      await screen.findByRole("heading", { level: 1, name: "Compliance matrix" }),
+      await screen.findByRole("heading", { level: 1, name: "Nothing is checked yet." }),
     ).toBeInTheDocument();
   });
 });
@@ -189,13 +188,26 @@ describe("AppRoutes: a bid's address", () => {
     expect(screen.getAllByRole("main")).toHaveLength(1);
   });
 
-  it("keeps a page not yet rebuilt inside the workflow nav", async () => {
+  it("opens the compliance page one step under it, with the way back and no workflow nav", async () => {
     await open("/tenders/t1/compliance");
     expect(
-      await screen.findByRole("heading", { level: 1, name: "Compliance matrix" }),
+      await screen.findByRole("heading", { level: 1, name: "Nothing is checked yet." }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Harbour lighting" })).toHaveAttribute(
+      "href",
+      "/tenders/t1",
+    );
+    expect(screen.queryByRole("navigation", { name: "Tender workflow" })).toBeNull();
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+  });
+
+  it("keeps a page not yet rebuilt inside the workflow nav", async () => {
+    await open("/tenders/t1/team");
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Team workspace" }),
     ).toBeInTheDocument();
     const workflow = screen.getByRole("navigation", { name: "Tender workflow" });
-    expect(workflow.querySelector('[aria-current="page"]')).toHaveTextContent("Compliance");
+    expect(workflow.querySelector('[aria-current="page"]')).toHaveTextContent("Team");
     // The first link goes back to the bid, and is never the current page.
     const links = [...workflow.querySelectorAll("a")];
     expect(links[0]).toHaveTextContent("The bid");
@@ -213,11 +225,13 @@ describe("AppRoutes: how wide each page is", () => {
     ["/", "Welcome, Pat.", "frame frame--home"],
     ["/bids", "Bids", "frame"],
     ["/tenders/new", "New bid", "frame"],
-    // The Bid page and its documents are in the frame; the bid pages not yet
+    // The Bid page and its documents are in the frame; a page that ends in a
+    // review's bar puts the frame around what is above it; the bid pages not yet
     // rebuilt keep the old width.
     ["/tenders/t1", "Harbour lighting", "frame"],
     ["/tenders/t1/documents", "This bid has no documents yet.", "frame"],
-    ["/tenders/t1/compliance", "Compliance matrix", "page page--bid"],
+    ["/tenders/t1/compliance", "Nothing is checked yet.", "frame-window"],
+    ["/tenders/t1/team", "Team workspace", "page page--bid"],
   ])("%s", async (path, heading, className) => {
     const user = userEvent.setup();
     const { container } = render(

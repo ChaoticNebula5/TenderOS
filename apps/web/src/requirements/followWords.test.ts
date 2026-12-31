@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client";
 import type { Rich } from "../bid/wordParts";
+import { checkRefused } from "../requirementList/checkWords";
 import {
   changeRefused,
   changedMeanwhile,
   checkEnded,
-  checkRefused,
   didWords,
   saysTheSame,
   whatFollows,

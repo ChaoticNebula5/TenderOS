@@ -1,21 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { RequirementDetailResponse, RequirementNeedsLook } from "../api/client";
 import type { Rich } from "../bid/wordParts";
+import { CATEGORIES, groupName, groupRank } from "../requirementList/groups";
+import { placeWords, shortName } from "../requirementList/places";
 import {
-  CATEGORIES,
   checkingWords,
   doneWords,
-  groupName,
-  groupRank,
   hasNoAnswer,
   noAnswerWords,
   nothingChecked,
   openWords,
-  placeWords,
   rowButtons,
   rowMeta,
   rowState,
-  shortName,
 } from "./rowWords";
 import type { RowMode } from "./rowWords";
 import {

@@ -1,0 +1,40 @@
+/* "Confirm all 34" under the heading of the met answers, and its question in the
+   same place (ConfirmAll.tsx). */
+
+.confirm-all {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.confirm-all__question {
+  margin-top: 16px;
+  padding: 20px 22px;
+  border-radius: 8px;
+  background: var(--sunk);
+}
+
+/* The title and what a yes does are one thing; the buttons stand apart from it. */
+.confirm-all__question .docs-question {
+  gap: 4px;
+  font-size: var(--text-lead);
+  line-height: 1.55;
+}
+
+.confirm-all__question h3 {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.3;
+}
+
+.confirm-all__question .docs-question__buttons {
+  margin-top: 10px;
+}
+
+@media (max-width: 640px) {
+  .confirm-all__question {
+    padding: 16px;
+  }
+}

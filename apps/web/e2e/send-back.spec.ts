@@ -3,6 +3,15 @@ import type { Locator, Page } from "@playwright/test";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  answers,
+  askToSendComplianceBack,
+  everyAnswerIsHere,
+  finishCompliance,
+  openAnswer,
+  openCompliance,
+  openForm,
+} from "./support/compliance.js";
 import { addDocuments } from "./support/documents.js";
 import { signUpOn } from "./support/people.js";
 import { finishRequirements, openRequirements } from "./support/requirements.js";
@@ -18,8 +27,9 @@ import type { GateRow, RunRow, TaskRow } from "./support/runWait.js";
 // PR 59 (B10): a review sent back for changes, through the product's own
 // screens on the fake stack. One Compliance send-back with a note: the
 // compliance step runs again as its own task, the reopened Compliance review
-// says it was sent back and shows who sent it and the note, it is approved,
-// and the run goes on through Team and Pricing to sign-off.
+// says it was sent back and shows who sent it and the note, an answer a person
+// changed before is still theirs, it is finished, and the run goes on through
+// Team and Pricing to sign-off.
 //
 // golden-path.spec.ts is unchanged (decision 0141). The few helpers below
 // are copies of its own (gatePanel, approveGate, apiGet, waitForGate), kept
@@ -34,6 +44,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SYNTHETIC_DIR = path.resolve(__dirname, "../../../data/synthetic/tender_a");
 const DISPLAY_NAME = "E2E Person";
 const NOTE = "Check the insurance and certification evidence again.";
+const REASON = "Our insurance ends before the work does.";
 
 const LIVE_PROVIDER = isLiveProviderRun(process.env);
 const GATE_WAIT_LIMITS = runWaitLimits(LIVE_PROVIDER);
@@ -179,20 +190,27 @@ test("send-back (PR 59): a Compliance review sent back with a note runs again an
   await openRequirements(page, tenderId);
   await finishRequirements(page);
 
-  // The Compliance review: sent back with a note.
-  await waitForGate(page, tenderId, "compliance_review", "compliance", "Compliance review gate");
-  const firstCompliance = gatePanel(page, "Compliance review gate");
-  await expect(
-    firstCompliance.getByText(/Request changes sends this review back to be done again/),
-  ).toBeVisible();
-  await firstCompliance.getByLabel("Notes (optional)").fill(NOTE);
+  // The Compliance review: one answer changed by a person, then sent back with a
+  // note.
+  await openCompliance(page, tenderId);
+  const codes = await everyAnswerIsHere(page, tenderId);
+  const changed = await openAnswer(page, codes[0]);
+  const form = await openForm(changed);
+  await form.getByRole("radio", { name: "Not met" }).check();
+  await form.getByLabel("Why?").fill(REASON);
+  await form.getByRole("button", { name: "Save the answer" }).click();
+  await expect(changed).toContainText("changed by you");
+  const question = await askToSendComplianceBack(page);
+  await expect(question).toContainText(/TenderOS checks .+ again with your note\./);
+  await expect(question).toContainText("An answer somebody changed stays.");
+  await question.getByLabel("What to look at again").fill(NOTE);
   const decided = page.waitForResponse(
     (resp) =>
       resp.request().method() === "POST" &&
       /\/gates\/[0-9a-f-]{36}\/decision$/.test(new URL(resp.url()).pathname),
     { timeout: 30_000 },
   );
-  await firstCompliance.getByRole("button", { name: "Request changes" }).click();
+  await question.getByRole("button", { name: "Send back" }).click();
   const decision = await decided;
   expect(decision.ok(), `the send-back answered ${decision.status()}`).toBe(true);
   const sentBack = (await decision.json()) as GateDetail;
@@ -200,7 +218,7 @@ test("send-back (PR 59): a Compliance review sent back with a note runs again an
   expect(sentBack.decision_payload?.notes, "the send-back keeps the note").toBe(NOTE);
 
   // The compliance step runs again, and the review opens again.
-  await waitForGate(page, tenderId, "compliance_review", "compliance", "Compliance review gate");
+  await openCompliance(page, tenderId);
   const afterRerun = await runState(page, tenderId);
   const complianceGates = afterRerun.gates.filter((g) => g.gate_type === "compliance_review");
   expect(
@@ -222,16 +240,19 @@ test("send-back (PR 59): a Compliance review sent back with a note runs again an
   ]);
   expect(afterRerun.run.send_back_count, "the run counts one send-back").toBe(1);
 
-  const reopenedPanel = gatePanel(page, "Compliance review gate");
-  await expect(
-    reopenedPanel.getByText("Sent back for changes and opened again (send-back 1)."),
-  ).toBeVisible();
-  const sentBackBy = reopenedPanel.getByText(`Sent back by ${DISPLAY_NAME} with this note:`);
-  await expect(sentBackBy).toBeVisible({ timeout: 15_000 });
-  await expect(reopenedPanel.getByText(NOTE, { exact: false })).toBeVisible();
+  // The page says who sent it back and why, and its list is there again with the
+  // person's own answer in it.
+  const main = page.getByRole("main");
+  await expect(main.getByText("You sent this review back with this note:")).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(main.getByText(NOTE, { exact: false })).toBeVisible();
+  expect(await everyAnswerIsHere(page, tenderId)).toEqual(codes);
+  await expect(answers(page).getByText(REASON)).toBeVisible();
+  await expect(await openAnswer(page, codes[0])).toContainText("changed by you");
 
-  // Approved; Team and Pricing follow as on a run with no send-back.
-  await approveGate(reopenedPanel);
+  // Finished; Team and Pricing follow as on a run with no send-back.
+  await finishCompliance(page);
   await waitForGate(page, tenderId, "resource_selection", "team", "Resource selection gate");
   await approveGate(gatePanel(page, "Resource selection gate"));
   await waitForGate(

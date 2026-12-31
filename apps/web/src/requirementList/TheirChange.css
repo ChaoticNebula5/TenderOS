@@ -1,0 +1,40 @@
+/* What a colleague wrote meanwhile, over the two ways on (TheirChange.tsx), and
+   a form's row of buttons, which it takes the place of. */
+
+.requirement-form__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 14px;
+}
+
+.requirement-form__moved {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 18px;
+  border-top: 1px solid var(--rule);
+}
+
+.requirement-form__moved:focus {
+  outline: none;
+}
+
+.requirement-form__moved dl {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+}
+
+.requirement-form__moved dt {
+  color: var(--ink-2);
+  font-size: var(--text-body);
+}
+
+.requirement-form__moved dd {
+  margin: 0;
+  font-size: var(--text-lead);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

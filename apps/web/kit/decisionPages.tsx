@@ -22,7 +22,7 @@ const VERDICTS: readonly Answer<Verdict>[] = [
   { value: "met", label: "Met", tone: "amber" },
   { value: "partly", label: "Partly met", tone: "slate" },
   { value: "not", label: "Not met", tone: "alarm" },
-  { value: "none", label: "No evidence", tone: "alarm" },
+  { value: "none", label: "No proof", tone: "alarm" },
   { value: "reply", label: "Needs a pre-bid reply", tone: "neutral" },
 ];
 const reasonFor = (verdict: Verdict): AnswerNote | null =>
@@ -154,7 +154,7 @@ export function OutcomePage() {
     <>
       <Sample name="Finished">
         <Outcome
-          words={{ title: "The compliance check is confirmed.", by: null, note: null }}
+          words={{ title: "The compliance review is finished.", by: null, note: null }}
           actions={
             <>
               <Button variant="primary">Confirm the team</Button>

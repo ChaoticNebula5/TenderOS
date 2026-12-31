@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { formatDate } from "../format/date";
 import { closedWhileWriting, endWords, lineWords } from "./decisionWords";
-import { nameDeciders } from "./people";
+import { nameDeciders, whoConfirms } from "./people";
 import type { DecisionEnd } from "./settleDecision";
 import { DECIDED_AT, ME, closedGate, decidedGate, decider } from "./testGates";
 
@@ -33,6 +33,17 @@ describe("the people who may decide", () => {
 
   it("has no You where nobody is known to be reading", () => {
     expect(nameDeciders([PAT], null)).toBe("Pat Person");
+  });
+
+  const ROLES = "A bid manager or an admin";
+  it.each([
+    ["two of them", [ASHA, VIKRAM], ROLES, 4, "Asha Rao or Vikram Menon confirms them."],
+    ["one, for one answer", [ASHA], ROLES, 1, "Asha Rao confirms it."],
+    ["many", many(4), ROLES, 2, "Person 1, Person 2, Person 3 and 1 other confirm them."],
+    ["by their role, where the review names nobody", [], ROLES, 2, `${ROLES} confirms them.`],
+    ["nobody at all", [], null, 2, null],
+  ])("confirm the answers, said to somebody who may not: %s", (_case, who, may, count, words) => {
+    expect(whoConfirms(who, "u-somebody", may, count)).toBe(words);
   });
 });
 

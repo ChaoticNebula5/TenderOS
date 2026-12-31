@@ -185,10 +185,11 @@ rebuilt.
    Beside its form is the one thing they are here for, a bid that goes out
    under their own name: a letter of bid with their organisation at its head
    and their name under its signature line (Screen patterns).
-4. **The band marks words in five places only:** in Home's title, in the Bid
-   page's large line, in the Documents page's title and in the Requirements
-   page's, what needs the person; and a cited line, on the landing page's
-   documents and on the Requirements page's paper. **One exception, on the Bid
+4. **The band marks words in two kinds of place only:** what needs the person,
+   in Home's title, in the Bid page's large line, and in the titles of the
+   Documents, the Requirements and the Compliance page; and a cited line, on the
+   landing page's documents and on the paper with the tender's own words, on the
+   Requirements and the Compliance page. **One exception, on the Bid
    page: a win.** "Your team won this one." has "won this one" in the band, for every
    member, though nothing is asked of them. It is the one piece of news a team
    works weeks for. Every other screen shows importance by size, order and
@@ -226,8 +227,8 @@ matches anything fails. **Review** is a person: no test can see it.
 | An icon above every heading | None. An icon is in a button, a notice or a state | Review |
 | One radius and one space for everything | A radius for each kind of box; more space between two things than inside one | Review |
 | Inter or Roboto; a mono face "for code" | Archivo and Newsreader, and nothing else. One exception: the signature on the sign-in letter (Typography) | Review |
-| A heading with one word italic or in colour | One face, one colour, no italic anywhere. Five headings mark words, each in the band a cited line has: Home's, the Documents page's and the Requirements page's, what needs the person; the Bid page's, what needs the person, or a win; the landing page's first, what names a citation (Emphasis) | Test |
-| A large thin serif for a calm, edited look | The serif is never under 400, and a title is 32px at most in the app, 42px for the five that speak to a person (Title steps), and 48px on the landing page | Test for the weight and where the serif is, review for the size |
+| A heading with one word italic or in colour | One face, one colour, no italic anywhere. Six headings mark words, each in the band a cited line has: Home's, the Documents page's, the Requirements page's and the Compliance page's, what needs the person; the Bid page's, what needs the person, or a win; the landing page's first, what names a citation (Emphasis) | Test |
+| A large thin serif for a calm, edited look | The serif is never under 400, and a title is 32px at most in the app, 42px for the six that speak to a person (Title steps), and 48px on the landing page | Test for the weight and where the serif is, review for the size |
 | Tracked capitals, a small label above a heading | No capitals and no tracking; the heading stands alone. One exception: the two rubber stamps on the sign-in letter, "SIGNATURE DIFFERS" and the organisation's name round the seal's ring, in capitals in the text itself and not tracked | Test for the type, review for the label |
 | Text too small to read | 12px is the smallest. The documents in the landing page's world are pictures of pages, and what a reader needs from them is in the text too | Review |
 | A centred hero over three cards; a row of big numbers; a pill above the headline | None. The landing page's first screen is a sentence, what the product does, and one button | Review |
@@ -288,7 +289,7 @@ tick uses `--control-border` (3.14 to 3.45, measured), meeting WCAG 1.4.11.
 |---|---|---|---|
 | `--amber` | `#855620` | `#D9A05E` | Met, approved, verified; links; the "OS" of the wordmark; the focus ring |
 | `--slate` | `#3B5E64` | `#93B7BC` | Partly met, needs review, TenderOS working |
-| `--alarm` | `#A03B27` | `#E58068` | Not met, no evidence, failed; the destructive button's fill |
+| `--alarm` | `#A03B27` | `#E58068` | Not met, no proof, failed; the destructive button's fill |
 
 Each has a soft fill for the ground of its pill: `--amber-soft` (light
 10%, dark 20%), `--slate-soft` (13%, 17%) and `--alarm-soft` (12%, 18%),
@@ -315,6 +316,7 @@ an evidence slip.
 | Token | Value | For |
 |---|---|---|
 | `--paper` | `#FBF6EC` | The paper ground |
+| `--paper-top` | `#FFFDF8` | A sheet that lies on another one: "You have", on the Compliance page |
 | `--paper-ink` | `#221B12` | Text on paper |
 | `--paper-ink-2` | `#3A3024` | Secondary text on paper |
 | `--paper-2` | `#6E604E` | Meta text on paper |
@@ -335,7 +337,8 @@ in the app they are read all day.
 
 **A theme colour is never used on paper.** In dark, `--amber`, `--slate`
 and `--alarm` are light colours and measure 2.00 to 2.56 on paper
-(measured). On paper, use the paper constants (6.26 to 6.64, measured).
+(measured). On paper, use the paper constants (6.26 to 6.64, measured; 6.63 to
+7.04 on `--paper-top`, computed).
 
 ### Named Rules
 
@@ -382,7 +385,7 @@ has no hue. Today's screens also show the tone as an icon
 | Task | Done | Queued, Running, Blocked, Retrying | Failed | Skipped |
 | Finding | Resolved | | Critical, Major | Minor |
 | Claim | Grounded | Needs review | Unsupported | Not required |
-| Compliance | Met | Partly met | Not met, No evidence | Clarification needed, Not reviewed |
+| Compliance | Met | Partly met | Not met, No proof | Ask the client, Not checked |
 | Import item | Approved | Queued, Extracted, Needs review | Rejected, Failed | |
 | Import batch | Done | Queued, Processing, Needs review, Done with failures | Failed | |
 | Proposal section | Approved | In review | | Draft |
@@ -393,7 +396,6 @@ has no hue. Today's screens also show the tone as an icon
 | Readiness | Ready | | Not ready | |
 | Evidence, mandatory requirement | Verified | Not verified | | |
 | Evidence, optional requirement | Verified | | | Not verified |
-| Compliance decision | Approved | Reopened, Text changed | | Not approved |
 | Chosen person or item | Selected | | Removed from roster | Not selected |
 | Graph | Fresh | Stale | | |
 
@@ -522,7 +524,7 @@ weight under 400. A new rule is added there with the component.
 
 | Step | Size | Leading | Tracking | Weight | For |
 |---|---|---|---|---|---|
-| `--text-home-title` | 30 to 42px | 1.2 | -0.01em | 400 | Home's title, First time's, the Documents page's, the Requirements page's and the Bid page's large line, and no other |
+| `--text-home-title` | 30 to 42px | 1.2 | -0.01em | 400 | Home's title, First time's, the Documents page's, the Requirements page's, the Compliance page's and the Bid page's large line, and no other |
 | `--text-page-title` | 2rem (32px) | 1.15 | -0.01em | 400 | A page's title, an outcome |
 | `--text-section` | 1.375rem (22px) | 1.25 | 0 | 400 | A section's heading, the wordmark |
 | `--text-subsection` | 1.0625rem (17px) | 1.35 | 0 | 500 | A card's title, an empty state's |
@@ -533,14 +535,15 @@ that is a label is not one of them (The serif). The weights are
 Archivo 600 labels round it. A title on the canvas, whatever its size there,
 takes the step for what it is.
 
-**The four titles that speak to a person** are larger than the 32px a title in
+**The five titles that speak to a person** are larger than the 32px a title in
 the app is held to: Home's ("Good afternoon, Asha. Two things need you today."),
 First time's ("Welcome, Asha."), the Documents page's ("Asha, three things are
-still missing.") and the Requirements page's ("Asha, two requirements need a
-look."). They say what needs the person, and that is the most important thing the
-app has to say, so it has to look it. The last two are their page's `<h1>` and
-change as the bid moves; the way back over each has the bid's name, and the
-browser's tab says "Documents" or "Requirements". They go from 30px on a phone to
+still missing."), the Requirements page's ("Asha, two requirements need a
+look.") and the Compliance page's ("Asha, four answers need you."). They say what
+needs the person, and that is the most important thing the app has to say, so it
+has to look it. The last three are their page's `<h1>` and change as the bid
+moves; the way back over each has the bid's name, and the browser's tab says
+"Documents", "Requirements" or "Compliance". They go from 30px on a phone to
 42px from 1240px up (`clamp(1.875rem, 1.54rem + 1.4vw, 2.625rem)`), in the same
 face at 400, upright, with a leading that suits two lines.
 
@@ -563,16 +566,16 @@ At most one thing on a screen is emphasised, and only if it is one of these:
 - **a state:** its pill or its word, in its colour (Meaning colours);
 - **an action needed:** what is waiting for this person, the "Needs you" pill,
   or the band in Home's title, in the Bid page's large line, and in the titles of
-  the Documents page and the Requirements page;
+  the Documents, the Requirements and the Compliance page;
 - **a win:** "won this one" in the Bid page's large line, and nowhere else;
 - **a deadline** that is near;
 - **a citation:** the line an answer rests on, in the amber band.
 
 It is never decoration, and never a word made to look better. In the app a
-title is plain, but for Home's, the Documents page's, the Requirements page's and
-the Bid page's large line: if a word in it matters most, the sentence is written
-so that it says so. No italic, anywhere, and no italic face is loaded; a quotation
-has its quotation marks and its paper.
+title is plain, but for Home's, the Documents page's, the Requirements page's, the
+Compliance page's and the Bid page's large line: if a word in it matters most, the
+sentence is written so that it says so. No italic, anywhere, and no italic face is
+loaded; a quotation has its quotation marks and its paper.
 
 **A row's own state is not the screen's emphasis.** A `Pill` in every row of a
 list is one, and so is a near deadline in a bid's row on Home and Bids: the
@@ -628,9 +631,19 @@ review has it: a file was replaced while the run goes on, and "23 requirements
 need another look".
 `requirements/titleWords.test.ts` holds it over every case.
 
-**The cited line on that page's paper is in the band too, and this is the one
-screen with two.** The title says what needs the person, and the line is what it
-rests on: a task and its proof. A line is marked only when it is clearly the one
+**The Compliance page's title** is drawn by the same part, and marks what needs the
+person only when they may confirm answers: "four answers need you", "one
+requirement was not checked", "you have been through all of them", "one still blocks
+the sign-off", "all 38 are met", "the review needs your yes". It has no mark while
+TenderOS checks, before that, on a bid that is signed off or closed, and for a
+person who may only look. After the review it has one only while an answer needs a
+look again. `compliance/titleWords.test.ts` holds it over every case.
+
+**The cited line on the paper with the tender's words is in the band too, and these
+are the two screens with two.** The title says what needs the person, and the line is
+what it rests on: a task and its proof. On the Compliance page the line of the
+company's own document has no band: tried on 65 pairs, the rule marked a wrong one.
+A line is marked only when it is clearly the one
 (`documents/citedLine.ts`): it holds at least 0.5 of the requirement's words by
 weight, is 0.2 ahead of the next line and shares three words with it. Otherwise
 nothing is marked, because a wrong line is worse than none. On texts and wordings
@@ -649,9 +662,9 @@ it ends the same band appears on one document's cited line: a statement and its
 source, which is what TenderOS does. It does not run again on scrolling back.
 With reduced motion both are there from the start.
 
-No other heading may mark words, and none of these five more than one set. The
-test lists the five classes, and the one of the cited line on the paper: a mark
-anywhere else fails it.
+No other heading may mark words, and none of these six more than one set. The
+test lists their five classes (the Requirements and the Compliance page share one),
+and the one of the cited line on the paper: a mark anywhere else fails it.
 
 ### Text steps
 
@@ -764,8 +777,8 @@ for nothing else. It is never italic and never under 400.
   Newsreader 400 at `--text-section`, "OS" in `--amber`. It links to Home.
 - **Page widths:** 1120px for a page (`--width-page`, the `.frame` class):
   the five pages outside a bid, and inside one the Bid page, Edit details, the
-  full history, the Documents page and the Requirements page. 1360px for a review
-  page (`--width-review`), which the review layout brings itself.
+  full history, the Documents, the Requirements and the Compliance page. 1360px for a
+  review page (`--width-review`), which the review layout brings itself.
 - **Space around a page** (built): `--page-top` 36px above the title, 56px
   on Home (`--page-top-home`), and `--page-bottom` 96px below.
 - **Gutters:** `--page-gutter`, 3% of the window and never less than 16px,
@@ -774,8 +787,9 @@ for nothing else. It is never italic and never under 400.
   between 24px and 64px, round the form and the letter.
 - **Breakpoints:** the new screens change layout at **760px**, and a review
   page also at **1240px**, from where its rail stands beside the work. The
-  Requirements page puts its paper beside the list from **960px**. A media query
-  cannot read a custom property, so these are documented constants, not tokens.
+  Requirements and the Compliance page put their paper beside the list from
+  **960px**. A media query cannot read a custom property, so these are documented
+  constants, not tokens.
 - **Phone layout:** one column, no sideways page scroll at 380px. A rail
   is under the work; a finish bar stops being sticky. Tables keep their
   `<table>` markup and scroll inside their own region.
@@ -808,10 +822,10 @@ scroll.
 The page is flat. What parts one thing from another is its ground and a 1px
 line: a card and the open queue row have `--rule`, paper has `--paper-line`.
 
-**A shadow means one thing: this lies over the page.** Three things do, the
-account menu's panel, the list that "Jump to" opens on the Requirements page, and
-the trace drawer, and all three use `--shadow`. On the
-landing page the documents that turn, overlap and can be thrown have one
+**A shadow means one thing: this lies over something else.** Four things do, the
+account menu's panel, the list that "Jump to" opens, the trace drawer, and the sheet
+"You have" on the Compliance page, which lies over the sheet "They ask". All four use
+`--shadow`. On the landing page the documents that turn, overlap and can be thrown have one
 too, and a deeper one while held. **One exception:** the sheet of the sign-in
 letter has `--shadow`. It is a picture of a sheet of paper lying on a desk,
 and without it the sheet and the one under it read as two flat boxes. Nothing
@@ -1017,6 +1031,12 @@ TenderOS's own that stands in for the source's words ("No text was
 recorded.") is small, in Archivo and in `--paper-2`, so it is not taken for a
 quote.
 
+**A sheet on a sheet** (built, `compliance/Sheets.css`): the one on top has
+`--paper-top` and the shadow. A strip on it says what is wrong with a proof, before
+its words: `--paper-alarm` on the same colour at 14% (5.34, computed), in both themes.
+A sheet that is not there has a dashed outline of 2px in `--ink-3`, no paper and no
+shadow, and a heading that says so.
+
 Text a role may not read is replaced by who can ("Only pricing roles can
 read this text."), and there is then no button, because the file is refused
 to the same people. The words are in `src/documents/sourceWords.ts`.
@@ -1036,6 +1056,11 @@ radius; a line with the file and the place in it ("RFP.pdf", "p. 67 of
 words in Newsreader at `--text-quote-lg`, with the document's line breaks; a
 citation under them. In a rail it is tighter, at `--text-quote`. It is a
 `figure` named by its file and place, with a `blockquote`.
+
+**One of two sheets that lie together** (`title`, the Compliance page) has a heading
+that says what it is, "They ask", with the place beside it. The file's name stands at
+its foot, with a short button: "Open p. 50". For a screen reader that button names the
+file too, and the sheet is a `group` named by its heading, not a `figure`.
 
 **The paper a page is read against** (`size="page"`, the Requirements page) can
 have the clause's own heading over the words, when the place has one, and the line
@@ -1086,8 +1111,8 @@ that counts them ("4 need your judgement") and names the list.
   move between rows and open nothing; Enter or Space opens one. Tab then
   goes on to the work. The list's description says so to a screen reader,
   and the rows are plain buttons, so its own keys reach them all. The keys are
-  a part of their own (`components/ui/useArrowRows.ts`): the Requirements page's
-  list has them too, and is not a queue.
+  a part of their own (`components/ui/useArrowRows.ts`): the lists of the
+  Requirements and the Compliance page have them too, and are not queues.
 - **Focus after a decision** goes to the next item to do, once the server
   has accepted: to its row, or at 760px and below, where the queue is above
   the work, to the item's own heading. With nothing left it goes to the
@@ -1159,7 +1184,14 @@ undone, so each opens a question in the bar, in the place of the buttons.
   question stands where the buttons were, and its own answer can stand under
   the pointer. As it closes, the buttons come back there. For half a second
   after each, a press in the bar does nothing and takes no focus
-  (`hooks/useHeldStill.ts`).
+  (`hooks/useHeldStill.ts`). As a question closes the bar gets lower, and as the
+  review is decided it goes, so for the same half second nothing else on the page
+  takes a press of the mouse or a finger either (`hooks/holdPointer.ts`). The
+  keyboard is not held by that: it goes to where focus is.
+- **The question that finishes can have one box to tick,** for something to be done
+  first: "Confirm the 34 met ones too. Nobody has yet." It is never ticked for the
+  person. When that part fails, or leaves one out, nothing is finished: the question
+  stays open and says what was saved and what was not.
 - **A send-back needs a note,** "What to look at again". The box grows with it,
   up to 30% of the window's height, and then scrolls. Sign-off also asks which
   step the bid goes back to, and proposes the last.
@@ -1197,8 +1229,8 @@ The sentences are in `src/gates/outcomeWords.ts`.
   was on it.
 - **On a page that stays after its review** there is no second heading: the
   page's own title is the sentence, and the same lines stand under it
-  (`components/ui/OutcomeFacts.tsx`, `gates/GateOutcome.tsx`). The Requirements
-  page is one.
+  (`components/ui/OutcomeFacts.tsx`, `gates/GateOutcome.tsx`). The Requirements and
+  the Compliance page are two of them.
 
 ### Outcome line
 
@@ -1468,7 +1500,7 @@ out.
   the button. Tabbing out or pressing anywhere else closes it too, and so
   does a change of page under it, by Back or Forward for one. What opens and
   closes it is `components/ui/useDisclosure.ts`, which "Jump to" on the
-  Requirements page shares.
+  Requirements and the Compliance page shares.
 - **Initials:** two for a name in Latin, Greek or Cyrillic letters; one
   written letter, vowel sign and joined consonants included, for any other
   script, because two can read as a word.
@@ -1976,6 +2008,10 @@ page it came from, and the review that confirms them.
   is on the screen. On a phone the keyboard covers the results, so at 760px wide
   and below the box goes to the top of the window when the first found would be
   under the keyboard.
+- **When what has focus goes,** out of the open row or off its paper ("Try again" that
+  worked, a button a colleague's change took away), focus goes to that row's own
+  button and the page does not move. When the row has gone too, or it stood anywhere
+  else, focus goes to the title and the page goes up to it (`bid/useFocusKept.ts`).
 - **"Did TenderOS miss anything?"** stands under the list while the review waits:
   each file of the client's, a mark on each page a requirement came from, and in
   bold what gave none. "No requirement came from" is said only of a file that was
@@ -2002,9 +2038,72 @@ page it came from, and the review that confirms them.
 - **A role that may only look** has the same list, states and paper, can search it
   and jump in it, reads who confirms them, and has no button that changes anything.
 
+**Compliance** (built, `routes/Compliance.tsx`, the parts in `compliance/`, at
+`/tenders/:id/compliance`): each requirement beside what the company can show for it,
+and the review that confirms the answers. The order that keeps still, one open row,
+the chips, the search, "Jump to", the half second, where focus goes and a role that
+may only look are as on Requirements, from the same code (`requirementList/`).
+
+- **Two sheets of paper answer the page's question.** "They ask" has the tender's
+  words, with the line a requirement came from in the band. "You have" lies over its
+  lower edge, 30px to the right, with the company's own. Under 960px both stand in the
+  open row, over its buttons. With no proof the second is dashed and empty, "You have
+  nothing yet", so a gap looks like a gap in both themes.
+- **What is wrong with a proof stands before its words,** on a strip: it ran out,
+  nobody has verified it, it was archived, it is not in the library any more. A file
+  that was replaced, or a text that is no longer in its file, is said without the
+  strip, because that proof still counts.
+- **Where an answer and TenderOS's latest one rest on different proof,** the sheet has
+  two parts, "Your answer rests on this" and "TenderOS now goes by this".
+- **The title goes by what is left to do,** and the bold sentence under it by what it
+  costs: "Three of the other four block the sign-off." "Met" here is met with proof
+  that counts, so it can be fewer than on the Bid page. With nothing left to answer
+  the page still says what blocks, and why.
+- **The list goes by what an answer costs the bid:** those that need a person again,
+  those not checked, those that block the sign-off, those that need a look and block
+  nothing, then the met ones by the groups of the Requirements page. A row that is
+  settled stays where it was, so a heading counts only those it is still true of.
+- **The pills are for whoever has to act.** "Met" is a word with no pill, or 34 of them
+  would be louder than the four that need a person. "Not met", "No proof" and "No
+  valid proof" are in alarm. "Partly met", "Look again", "Ask the client" and "Not
+  checked" are in slate: here the last two ask somebody to do something, and elsewhere
+  in the app they only tell, with no hue (Status mapping).
+- **In a row that needs a person the sentence is the news:** 19px in the serif, in
+  `--ink`. In a met row it is small. A closed row has as many whole sentences as fit in
+  180 characters, and is never cut beside a number or an amount.
+- **What blocks is the api's word** (`blocks`). The page works it out in one place
+  only, the form, for an answer that is not saved yet (`compliance/consequence.ts`),
+  and `consequenceCases.json` holds that to the api from both sides.
+- **The consequence stands over the buttons,** and a button names what it confirms:
+  "Confirm it is not met", "Keep my answer, met". The bold one is the act that settles
+  the row. Where two acts are offered, it is the one that leaves nothing blocking.
+  Where a proof is missing or does not count, it is the way to one.
+- **The buttons never change places as the proof arrives,** only which one is bold.
+- **"Change the answer"** opens in the place of the buttons: the five answers, with
+  TenderOS's own marked, a reason, and what the picked one would mean for the
+  sign-off, before it is saved. "Met" without proof that counts says that it still
+  blocks. When TenderOS's own is picked, no reason is asked. What stands under the
+  reason is as large as the rest of the form (15px), not a field's small help.
+- **Where TenderOS and a person say different things** both are on the page, with the
+  name and the day. When a check comes to say the same as the person did, both acts
+  are still there, because the proof behind the two can differ.
+- **"Confirm all" confirms what the person saw:** the met ones that need nobody, as they
+  were when the question opened. A read that comes meanwhile takes some out and adds
+  none. What was left out is named with its reason, in plain words and not in alarm:
+  it is what came of it, and no failure.
+- **"What to ask the client"** has the question on `--sunk`, and copies it. When the
+  browser refuses, the words are selected instead. TenderOS sends nothing to anybody,
+  and nothing here sounds as if it did.
+- **"Add the proof" goes to the library,** and Back comes to the same row, open and with
+  focus. The dashed sheet says what the library takes today, and what to do with a
+  proof it does not.
+- **When another answer is there than the one that was pressed,** it is shown, what
+  happened stands over the buttons, and nothing is sent again by itself. A form stays
+  with what was typed.
+
 Today's screens keep their patterns until rebuilt:
 
-- **Register tables** (compliance, findings, talent): status
+- **Register tables** (findings, talent): status
   after the identifier, row actions in the last column, a count line above
   the table (`.count-line`) from data the response already carries.
 - **Gates:** a pending gate's heading and panel sit at the top of the
@@ -2347,10 +2446,11 @@ in force are restated here with their numbers, because code cites them.
     browser is in another zone sees "IST" after the time. Days left count
     IST calendar days, so the number changes at midnight in India.
 23. **What a colour means decides a status's colour,** not how the status
-    was grouped before: no evidence, a major finding, a bid that is not
+    was grouped before: no proof, a major finding, a bid that is not
     ready and a person removed from the roster are alarm, because each is
-    something wrong, not something unfinished. A clarification needed has no
-    hue. The compliance answers read Met, Partly met and Not met.
+    something wrong, not something unfinished. "Ask the client" has no
+    hue. The compliance answers read Met, Partly met, Not met, No proof, Ask the
+    client and Not checked, on every page.
 24. **A confirm is a group, not an alert dialog** as the canvas marks it. An
     alert dialog tells a screen reader that the rest of the page is out of
     reach, and here it is not.
@@ -2440,3 +2540,8 @@ first written, can be read in this file at commit `a9b4186`.
 "Paper trail" itself first had thin serif titles with an amber italic word and
 cards on a shadow. Decision 31 took them out; the text before it is in this
 file at commit `f084667`.
+
+The Compliance page was a register table until 2026-12-31, with a status box and
+"Approve" in each row and an "Approved" column of its own. "No proof", "Ask the
+client" and "Not checked" were "No evidence", "Clarification needed" and "Not
+reviewed" until then.

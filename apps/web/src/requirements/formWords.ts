@@ -1,6 +1,7 @@
 import type { RequirementResponse } from "../api/client";
+import { groupName } from "../requirementList/groups";
+import type { Moved } from "../requirementList/TheirChange";
 import type { Edit } from "./changeRequirement";
-import { groupName } from "./rowWords";
 
 // The words of the form that changes a requirement (RequirementForm.tsx), and
 // what it says when a colleague was there first. Apart from the form, because
@@ -16,15 +17,6 @@ export const FIELD = {
 export const MUST = { yes: "Yes, it is mandatory", no: "No, it is optional" } as const;
 
 const must = (mandatory: boolean) => (mandatory ? MUST.yes : MUST.no);
-
-export interface Moved {
-  // "Vikram Menon changed this while you were writing."
-  words: string;
-  // What they changed, field by field, as it is now.
-  theirs: { label: string; words: string }[];
-  // performance.now() as it appeared.
-  at: number;
-}
 
 // What a colleague changed, in the form's own words.
 export function theirChanges(

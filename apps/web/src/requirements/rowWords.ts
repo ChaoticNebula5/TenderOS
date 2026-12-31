@@ -2,19 +2,19 @@ import type {
   RequirementLastReview,
   RequirementNeedsLook,
   RequirementResponse,
-  SourceLocation,
   SourceMarkReason,
 } from "../api/client";
-import { placeInFile } from "../documents/sourceWords";
 import type { PillTone } from "../components/ui/Pill";
 import type { Rich } from "../bid/wordParts";
 import { formatWhen } from "../format/date";
 import type { DateView } from "../format/date";
-import { countWord } from "../home/homeWords";
+import type { CheckNow } from "../requirementList/checkWords";
+import { whereWords } from "../requirementList/places";
 
-// One requirement in the list, in words: its group, where it came from, how it
-// stands and what can be done with it. RequirementRow.tsx draws what is said
-// here and works nothing out.
+// One requirement in the list, in words: how it stands and what can be done with
+// it. RequirementRow.tsx draws what is said here and works nothing out. Its
+// group and where it came from are requirementList/'s, because the Compliance
+// page says them too.
 //
 // What needs a look is the api's answer (needs_look), in one place for every
 // screen. Nothing here goes back to the fields behind it.
@@ -30,78 +30,12 @@ export const needsLook = (one: RequirementResponse) => isLive(one) && one.needs_
 export const isMarked = (one: RequirementResponse) =>
   isLive(one) && one.needs_look === "source_changed";
 
-// ------------------------------------------------------------ groups
-
-// In this order. "other" is last, with any the page does not know.
-const GROUPS = [
-  ["eligibility", "Who may bid"],
-  ["experience", "What you have done before"],
-  ["technical", "The work itself"],
-  ["staffing", "Your people"],
-  ["commercial", "Money"],
-  ["legal", "Legal"],
-  ["security", "Security"],
-  ["submission", "How to send it"],
-  ["other", "Everything else"],
-] as const;
-
-export const CATEGORIES: readonly { value: string; words: string }[] = GROUPS.map(
-  ([value, words]) => ({ value, words }),
-);
-
-export const groupOf = (category: string): string =>
-  GROUPS.some(([value]) => value === category) ? category : "other";
-
-export const groupName = (category: string): string =>
-  GROUPS.find(([value]) => value === groupOf(category))![1];
-
-export const groupRank = (category: string): number =>
-  GROUPS.findIndex(([value]) => value === groupOf(category));
-
-// ------------------------------------------------------------ places
-
-const LONGEST_SHORT_NAME = 24;
-
-// "Annexure_A_technical.pdf" is "Annexure A", "Corrigendum_1.pdf" is
-// "Corrigendum 1". The api has the file's name only. A name that does not start
-// this way is said whole: a guess at it could be of another file.
-export function shortName(filename: string): string {
-  const words = filename.replace(/\.[a-z0-9]{2,4}$/i, "").replace(/[\s_-]+/g, " ");
-  const found =
-    /^(annexure|appendix|corrigendum|addendum|amendment|schedule|volume|part)( no\.?)? ([a-z]|\d{1,3}|[ivx]{1,4})\b/i.exec(
-      words,
-    );
-  if (found === null || found[0].length > LONGEST_SHORT_NAME) return filename;
-  const [, kind, , which] = found;
-  return `${kind[0].toUpperCase()}${kind.slice(1).toLowerCase()} ${which.toUpperCase()}`;
-}
-
-// The tender itself is not named: nearly every row is from it.
-const isTheTender = (place: SourceLocation) => place.document_kind === "rfp";
-
-// "p. 17", "Annexure A, p. 4", "Annexure B, Form 2 › Declaration".
-export function placeWords(place: SourceLocation): string {
-  const where =
-    place.page_num !== null ? `p. ${place.page_num}` : placeInFile({ ...place, page_count: null });
-  if (isTheTender(place) && where !== null) return where;
-  return [shortName(place.document_filename), where].filter(Boolean).join(", ");
-}
-
-export function whereWords(one: RequirementResponse): string | null {
-  const [first, ...others] = one.citations ?? [];
-  if (first === undefined) return null;
-  const more = others.length === 0 ? "" : ` and ${countWord(others.length)} more`;
-  return `${placeWords(first)}${more}`;
-}
-
 // ------------------------------------------------------------ the row
 
 // What the page is to this person now. "reading": a run is reading the tender,
 // and until it has, nothing of a requirement's state is known. "kept": the bid
 // is signed off or closed, and its list can only be read.
 export type RowMode = "change" | "look" | "reading" | "kept";
-
-export type CheckNow = "queued" | "running";
 
 export interface RowState {
   words: string;

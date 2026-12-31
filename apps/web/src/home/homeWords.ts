@@ -123,9 +123,9 @@ const COMPLIANCE_PARTS: readonly [string, string, TallyPart["tone"]][] = [
   ["fully_compliant", "met", "amber"],
   ["partially_compliant", "partly met", "slate"],
   ["non_compliant", "not met", "alarm"],
-  ["evidence_unavailable", "no evidence", "alarm"],
-  ["clarification_required", "clarification needed", "neutral"],
-  ["not_reviewed", "not reviewed", "neutral"],
+  ["evidence_unavailable", "no proof", "alarm"],
+  ["clarification_required", "ask the client", "neutral"],
+  ["not_reviewed", "not checked", "neutral"],
 ];
 
 // The tally on a compliance card, or null when the review has no counts by

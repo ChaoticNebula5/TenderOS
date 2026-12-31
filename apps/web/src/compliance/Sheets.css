@@ -1,0 +1,158 @@
+/* The two sheets of an open row (DESIGN.md, Screen patterns: Compliance). The
+   second lies over the lower edge of the first, a little to the right. */
+
+.sheets {
+  min-width: 0;
+}
+
+/* What the second one covers. */
+.sheets > .paper:first-child {
+  padding-bottom: 30px;
+}
+
+.have-sheet,
+.have-none {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: -14px 0 0 30px;
+  padding: 20px var(--space-5) var(--space-4);
+  border-radius: var(--radius-paper);
+}
+
+/* Over .paper, which this stylesheet comes after or not: a sheet of its own
+   colour, and one of the four things that throw a shadow. */
+.paper.have-sheet {
+  background: var(--paper-top);
+  box-shadow: var(--shadow);
+}
+
+.have-sheet--wait {
+  min-height: 220px;
+}
+
+/* Nothing there: no ground of its own and no shadow. */
+.have-none {
+  min-height: 176px;
+  justify-content: center;
+  gap: 10px;
+  border: 2px dashed var(--ink-3);
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.have-none > h3 {
+  margin: 0;
+  font-size: 1.3125rem;
+  line-height: 1.3;
+}
+
+.have-none > p {
+  max-width: 40ch;
+  color: var(--ink-2);
+  font-size: var(--text-lead);
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+/* "Check it again", where nothing else on the sheet can be pressed. Its words
+   start where the sheet's do. */
+.have-none > .btn {
+  align-self: flex-start;
+  margin-left: calc(-1 * var(--space-1));
+}
+
+/* ------------------------------------------------------- the proofs on it */
+
+.have-sheet__part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* Between two parts, and between two proofs. */
+.have-sheet__part + .have-sheet__part,
+.proof + .proof {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--paper-line);
+}
+
+.have-sheet__whose {
+  margin: 0;
+  font-size: var(--text-lead);
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.proof {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* Why it does not count, before what it says. */
+.proof__not {
+  padding: 9px var(--space-3);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--paper-alarm) 14%, var(--paper-top));
+  color: var(--paper-alarm);
+  font-size: var(--text-lead);
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+/* What has become of one that counts. */
+.proof__since {
+  font-size: var(--text-lead);
+  line-height: 1.45;
+}
+
+.proof__quote {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.125rem;
+  line-height: 1.6;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+/* Who can read it is news to whoever cannot. */
+.have-sheet .paper__note {
+  color: var(--paper-ink-2);
+  font-size: var(--text-lead);
+}
+
+/* 44px to press, and drawn as close as lines of text are. */
+.proof__more.btn {
+  align-self: flex-start;
+  min-height: 44px;
+  margin: -12px 0;
+  padding: 0;
+  color: var(--paper-ink);
+  font-size: var(--text-body);
+  text-decoration-color: var(--paper-line);
+}
+
+.have-sheet .citation__file > * {
+  display: block;
+}
+
+.have-sheet .citation__file > b {
+  color: var(--paper-ink);
+  font-weight: 600;
+}
+
+.have-sheet .citation__open.btn {
+  margin-block: -12px;
+  padding-inline: 0;
+  font-size: var(--text-body);
+}
+
+@media (max-width: 760px) {
+  .have-sheet,
+  .have-none {
+    margin-left: 14px;
+  }
+}

@@ -43,6 +43,11 @@ export function openWords(place: DocumentPlace): string {
   return isPdf(place) ? "Open the document" : "Download the document";
 }
 
+// Where the file's name stands beside the button: "Open p. 4". For a screen
+// reader the button's own name has the file too (components/ui/Citation.tsx).
+export const shortOpenWords = (place: DocumentPlace): string =>
+  place.page_num != null ? `Open p. ${place.page_num}` : openWords(place);
+
 // The same, beside a button that opens the version that took its place.
 export function openOldWords(place: DocumentPlace): string {
   if (place.page_num != null) return `Open p. ${place.page_num} of the old version`;

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useParams } from "react-router-dom";
@@ -6,7 +6,7 @@ import type { BidListItemResponse, RequirementResponse } from "../api/client";
 import { useAuth } from "../auth/useAuth";
 import { BackToBid } from "../bid/BackToBid";
 import { BidLoading, BidNotHere, BidNotOpened } from "../bid/BidTrouble";
-import { CHECK_AGAIN, POLL_STOPPED, STALE, whoMay } from "../bid/bidWords";
+import { whoMay } from "../bid/bidWords";
 import { useBidOrganisation } from "../bid/useBidOrganisation";
 import { useFocusKept } from "../bid/useFocusKept";
 import { said } from "../bid/wordParts";
@@ -22,10 +22,28 @@ import type { Actions } from "../home/bidState";
 import { useHeldStill } from "../hooks/useHeldStill";
 import { useWide } from "../hooks/useWide";
 import { useRoleTableOnce } from "../organisation/roleTableOnce";
+import { foundIn } from "../requirementList/find";
+import { FindRow } from "../requirementList/FindRow";
+import type { Way } from "../requirementList/findWords";
+import { FollowCheck } from "../requirementList/FollowCheck";
+import { JumpTo } from "../requirementList/JumpTo";
+import type { JumpLine } from "../requirementList/JumpTo";
+import { ListToCome } from "../requirementList/ListToCome";
+import { NothingFound } from "../requirementList/NothingFound";
+import { ReqsNow } from "../requirementList/ReqsNow";
+import { RichWords } from "../requirementList/RichWords";
+import { focusFirst, holdRow } from "../requirementList/rowFocus";
+import { MISSED_ID, headingId, ofRow, rowButtonOf, rowId } from "../requirementList/rowIds";
+import { RowSays } from "../requirementList/RowSays";
+import { SourcePaper } from "../requirementList/SourcePaper";
+import { StaleNotice } from "../requirementList/StaleNotice";
+import { narrowed } from "../requirementList/stillSections";
+import { useChecks } from "../requirementList/useChecks";
+import { useFind } from "../requirementList/useFind";
+import { useListPlace } from "../requirementList/useListPlace";
+import { useOpenRow } from "../requirementList/useOpenRow";
 import { REVIEW, SEND_BACK, barSays, finishConsequence } from "../requirements/barWords";
 import { draftWords, isDraftTouched } from "../requirements/drafts";
-import { foundIn } from "../requirements/find";
-import { FindRow } from "../requirements/FindRow";
 import {
   clearedWords,
   foundLine,
@@ -34,23 +52,16 @@ import {
   nothingFound,
   wayOut,
 } from "../requirements/findWords";
-import type { Way } from "../requirements/findWords";
-import { FollowCheck } from "../requirements/FollowCheck";
-import { NO_LONGER_BLOCKS } from "../requirements/followWords";
-import { JumpTo } from "../requirements/JumpTo";
-import type { JumpLine } from "../requirements/JumpTo";
+import { NO_LONGER_BLOCKS, checkEnded } from "../requirements/followWords";
 import { Missed } from "../requirements/Missed";
 import { MISSED, WHERE_FROM, tenderSays } from "../requirements/missedWords";
 import type { Reader } from "../requirements/missedWords";
 import { complianceIsChecked, pageMoment, rowMode } from "../requirements/pageMoment";
 import type { PageMoment, RequirementGate } from "../requirements/pageMoment";
 import { givenFiles, markedPages } from "../requirements/pagesGiven";
-import { ReqsNow } from "../requirements/ReqsNow";
 import { RequirementList } from "../requirements/RequirementList";
-import { RequirementRow, RowOpen, RowSays } from "../requirements/RequirementRow";
-import { RichWords } from "../requirements/RichWords";
+import { RequirementRow, RowOpen } from "../requirements/RequirementRow";
 import { RowForm } from "../requirements/RowForm";
-import { MISSED_ID, headingId, rowId } from "../requirements/rowIds";
 import {
   checkingWords,
   hasNoAnswer,
@@ -64,18 +75,15 @@ import {
 } from "../requirements/rowWords";
 import { sectionTitle, useSections } from "../requirements/sections";
 import { joinedInWords, partsWords } from "../requirements/shapeWords";
-import { SourcePaper } from "../requirements/SourcePaper";
 import { countsOf, isRedo, titleWords } from "../requirements/titleWords";
-import { useChecks } from "../requirements/useChecks";
-import { chipsOf, countsUnder, isAgain, narrowed, useFilter } from "../requirements/useFilter";
-import { useFind } from "../requirements/useFind";
-import { useListPlace } from "../requirements/useListPlace";
+import { chipsOf, countsUnder, isAgain, useFilter } from "../requirements/useFilter";
+import type { Filter } from "../requirements/useFilter";
 import { useRequirementsPage } from "../requirements/useRequirementsPage";
 import type { RequirementsReads, Shown } from "../requirements/useRequirementsPage";
 import { useRowWork } from "../requirements/useRowWork";
 import { useAnnounce } from "../shell/announce";
 import { usePageTitle } from "../shell/usePageTitle";
-import "./Requirements.css";
+import "../requirementList/ListPage.css";
 
 // What the tender asks of the bidder, at /tenders/:tenderId/requirements
 // (DESIGN.md, Screen patterns: Requirements): each requirement with the page it
@@ -91,7 +99,8 @@ import "./Requirements.css";
 // - a long list can be searched and jumped in (useFind.ts, useListPlace.ts), and
 //   under it, while the review waits, are the pages that gave a requirement and
 //   those that gave none (Missed.tsx);
-// - where focus goes when what had it is gone: to the title;
+// - where focus goes when what had it is gone: to the row it stood in, else to
+//   the title;
 // - what is read out when TenderOS or a colleague moved the bid.
 
 // From here the paper stands beside the list: 900px of content and the frame's
@@ -163,10 +172,6 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
   // ---------------------------------------- focus, and what is read out
 
   const title = useRef<HTMLHeadingElement>(null);
-  const focusFirst = (...ids: string[]) => {
-    const found = ids.map((id) => document.getElementById(id)).find((one) => one !== null);
-    (found ?? title.current)?.focus();
-  };
   useSaidAsItMoves(moment, said(words.line), myId);
 
   // ---------------------------------------- which rows, and which is open
@@ -179,32 +184,18 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
   const isFinding = find.query !== null;
   const place = useListPlace(isFinding);
   // After the list's own place: a button of the search goes as it is pressed,
-  // and useListPlace.ts knows where focus belongs then. The title is for the
-  // rest, and would take the page to its top.
-  const keepsFocus = useFocusKept(title);
+  // and useListPlace.ts knows where focus belongs then. What stood in the open row
+  // or on its paper leaves it to the row, where the person is. The title is for
+  // the rest, and would take the page to its top.
+  const keepsFocus = useFocusKept(title, rowButtonOf);
   const { partOf, joinedIn } = reads.made;
   const placed = filter.shownOf(useSections(all, { lookFirst, made: reads.order, partOf }));
   const sections = isFinding ? narrowed(placed, find.isShown) : placed;
   const rows = sections.flatMap((section) => section.rows);
 
-  // The row that is open. A null id: closed by a press. One the search has
-  // taken off the page is still the one: it is there again, as it was, when the
-  // search is cleared.
-  const [chosen, setChosen] = useState<{ id: string | null; of: number } | null>(null);
-  function open(id: string | null) {
-    setChosen({ id, of: reads.order });
-    place.opened(id);
-    work.tidy(id);
-  }
   // The second press of a double click must not answer the row that opened
-  // between the two. One they opened themselves is ready at once.
+  // between the two (useOpenRow.ts).
   const still = useHeldStill();
-  const pressed = useRef<string | null>(null);
-  function openByHand(id: string | null) {
-    pressed.current = id;
-    still.letGo();
-    open(id);
-  }
 
   // The same where a press moves the page and brings other rows under the hand:
   // a jump, "See all", "Clear the search". Typing, Escape and the cross do not:
@@ -244,6 +235,7 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
     tenderId: bid.id,
     look,
     readOne: reads.readDetail,
+    ended: checkEnded,
     onGone: () => void reads.now({ list: true }),
     onEnded: (id, ended) => {
       const code = all.find((one) => one.id === id)?.display_code;
@@ -257,45 +249,32 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
     mode,
     myId,
     checks,
-    onOpen: open,
+    onOpen: (id) => openRow.open(id),
     onChanged: still.changed,
     onMoved: moving.changed,
     onMade: (ids) => {
       filter.keep(ids);
       find.keep(ids);
     },
-    focus: focusFirst,
-    holdRow: (id) => {
-      const head = document.getElementById(rowId(id));
-      const active = document.activeElement;
-      // Not when they have gone on to something else.
-      const isHere = head?.closest("li")?.contains(active) || active === document.body;
-      if (isHere) head?.focus({ preventScroll: true });
-      place.holdRow(id);
-    },
+    focus: (...ids) => focusFirst(ids, title.current),
+    holdRow: (id) => holdRow(id, place),
     isSearching: () => place.box.current !== null && document.activeElement === place.box.current,
   });
 
-  // As the page opens it is the first that needs a look, else the first row,
-  // and so again when it is another list; but a form that is open stays open.
-  const first = (lookFirst ? rows.find(needsLook) : undefined) ?? rows.find(isLive) ?? rows[0];
-  const openOne = rows.find((one) => one.id === chosen?.id) ?? null;
-  const isKept =
-    chosen !== null &&
-    (chosen.id === null || openOne !== null) &&
-    (chosen.of === reads.order || (openOne !== null && work.draftOf(openOne.id) !== null));
-  // Held from then on: once it is settled, another is the first. None opens by
-  // itself while they search: that would be a request for each letter.
-  if (!isKept && !isFinding && first !== undefined) {
-    setChosen({ id: first.id, of: reads.order });
-  }
-
-  const openId = openOne?.id ?? null;
-  const { changed } = still;
-  useLayoutEffect(() => {
-    if (openId !== null && openId !== pressed.current) changed();
-    pressed.current = null;
-  }, [openId, changed]);
+  const openRow = useOpenRow({
+    rows,
+    first: (lookFirst ? rows.find(needsLook) : undefined) ?? rows.find(isLive) ?? rows[0],
+    order: reads.order,
+    isFinding,
+    stays: (id) => work.draftOf(id) !== null,
+    still,
+    onOpen: (id) => {
+      place.opened(id);
+      work.tidy(id);
+    },
+  });
+  const { openId, openByHand } = openRow;
+  const openOne = rows.find((one) => one.id === openId) ?? null;
 
   // ---------------------------------------- the page the open row came from
 
@@ -361,7 +340,7 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
         };
   // With nothing on the page the list's place says it, with the way out.
   const nothing = facts !== null && rows.length === 0 ? nothingFound(facts, find.typed) : null;
-  const goTo = (way: Way) =>
+  const goTo = (way: Way<Filter>) =>
     putAnother(() => {
       place.seeAll();
       filter.choose(way.to);
@@ -524,13 +503,6 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
 
   // ---------------------------------------- the page
 
-  const [checking, setChecking] = useState(false);
-  async function checkAgain() {
-    setChecking(true);
-    await reads.checkAgain();
-    setChecking(false);
-  }
-
   const isWaiting = moment.is === "reading" && all.length === 0;
   return (
     <main className="reqs" {...keepsFocus.handlers}>
@@ -541,21 +513,11 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
             <ReqsNow words={words} title={title} decided={decidedOf(moment)} />
           </div>
 
-          {(reads.stale || reads.stopped) && (
-            <div className="reqs__notice">
-              <Notice variant={reads.stale ? "warning" : "info"} status>
-                {reads.stale ? STALE : POLL_STOPPED}
-              </Notice>
-              <Button
-                variant="text"
-                busy={checking}
-                busyLabel="Checking"
-                onClick={() => void checkAgain()}
-              >
-                {CHECK_AGAIN}
-              </Button>
-            </div>
-          )}
+          <StaleNotice
+            stale={reads.stale}
+            stopped={reads.stopped}
+            onCheckAgain={reads.checkAgain}
+          />
           {work.gone !== null && (
             <Notice variant="info" status>
               {work.gone.words}
@@ -563,13 +525,7 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
             </Notice>
           )}
 
-          {isWaiting && (
-            <div className="reqs__wait" aria-hidden="true">
-              <div />
-              <div />
-              <div />
-            </div>
-          )}
+          {isWaiting && <ListToCome />}
           {all.length > 0 && (
             <div className="reqs__columns">
               <div className="reqs__list" ref={place.list}>
@@ -581,7 +537,7 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
                     onType={type}
                     onClear={clear}
                     onDown={() => {
-                      if (rows.length > 0) focusFirst(rowId(rows[0].id));
+                      if (rows.length > 0) focusFirst([rowId(rows[0].id)], title.current);
                     }}
                     hint={hintWords(all)}
                     found={
@@ -631,23 +587,17 @@ function RequirementsPage({ shown, reads, actions }: PageProps & { actions: Acti
                     held={moving.handlers}
                   />
                 ) : (
-                  <div className="reqs__none" {...moving.handlers}>
-                    <h2 tabIndex={-1}>{nothing.heading}</h2>
-                    <p>{nothing.under}</p>
-                    <div>
-                      {nothing.way !== null && (
-                        <Button variant="primary" onClick={() => goTo(nothing.way!)}>
-                          {nothing.way.words}
-                        </Button>
-                      )}
-                      <Button onClick={() => putAnother(clear)}>Clear the search</Button>
-                    </div>
-                  </div>
+                  <NothingFound
+                    nothing={nothing}
+                    onWay={goTo}
+                    onClear={() => putAnother(clear)}
+                    held={moving.handlers}
+                  />
                 )}
               </div>
-              {isWide && paper !== null && (
+              {isWide && openOne !== null && (
                 <div className="reqs__paper">
-                  {paper}
+                  <div {...ofRow(openOne.id)}>{paper}</div>
                   {underPaper !== null && (
                     <p className="reqs__under">
                       <RichWords words={underPaper} />{" "}

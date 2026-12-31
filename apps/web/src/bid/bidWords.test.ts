@@ -1563,7 +1563,7 @@ describe("compliance: answers that still need this person", () => {
     const now = words(item);
     expect(now.line).toEqual({ before: "Asha, ", marked: "five answers need you", after: "." });
     expect(plain(now.sentence)).toBe(
-      "TenderOS answered 38 requirements from your library. 33 are met and need no judgement. The other five do.",
+      "TenderOS answered 38 requirements from your library. 33 are met and need nothing from you. The other five need your judgement.",
     );
     // The tally counts every met answer, whoever it needs.
     expect(now.tally).toContainEqual({ label: "met", count: 34, tone: "amber" });
@@ -1572,22 +1572,22 @@ describe("compliance: answers that still need this person", () => {
 
   it("some met answers need them too, and some of the rest are approved", () => {
     expect(sentenceFor(withAgain(3, 1))).toBe(
-      "TenderOS answered 38 requirements from your library. 33 are met and need no judgement, and two more are approved. Three still need your judgement.",
+      "TenderOS answered 38 requirements from your library. 33 are met and need nothing from you, and two more are approved. Three still need your judgement.",
     );
     expect(sentenceFor(withAgain(4, 1))).toBe(
-      "TenderOS answered 38 requirements from your library. 33 are met and need no judgement, and one more is approved. Four still need your judgement.",
+      "TenderOS answered 38 requirements from your library. 33 are met and need nothing from you, and one more is approved. Four still need your judgement.",
     );
   });
 
   it("the only one left is a met answer", () => {
     expect(sentenceFor(withAgain(1, 1, { fully_compliant: 38 }))).toBe(
-      "TenderOS answered 38 requirements from your library. 37 are met and need no judgement. The other one does.",
+      "TenderOS answered 38 requirements from your library. 37 are met and need nothing from you. The other one needs your judgement.",
     );
   });
 
   it("one met answer that needs nobody", () => {
     expect(sentenceFor(withAgain(37, 1, { fully_compliant: 2, non_compliant: 36 }))).toBe(
-      "TenderOS answered 38 requirements from your library. One is met and needs no judgement. The other 37 do.",
+      "TenderOS answered 38 requirements from your library. One is met and needs nothing from you. The other 37 need your judgement.",
     );
   });
 

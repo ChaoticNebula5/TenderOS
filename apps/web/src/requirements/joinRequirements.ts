@@ -6,9 +6,9 @@ import {
   mergeRequirements,
 } from "../api/client";
 import type { RequirementDetailResponse, RequirementResponse } from "../api/client";
+import type { Refusal } from "../requirementList/checkWords";
 import { hasMoved } from "./changeRequirement";
 import { changeRefused, unreachable } from "./followWords";
-import type { Refusal } from "./followWords";
 import { whyNotJoin } from "./joinWith";
 import type { WhyNot } from "./joinWith";
 import { needsLook } from "./rowWords";

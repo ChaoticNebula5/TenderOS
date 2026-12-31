@@ -8,9 +8,9 @@ import {
   splitRequirement as sendSplit,
 } from "../api/client";
 import type { RequirementResponse } from "../api/client";
+import type { Refusal } from "../requirementList/checkWords";
 import { hasMoved } from "./changeRequirement";
 import { changeRefused, unreachable } from "./followWords";
-import type { Refusal } from "./followWords";
 import { SPLIT_LOST } from "./shapeWords";
 
 // One split, step by step, as changeRequirement.ts does one change:

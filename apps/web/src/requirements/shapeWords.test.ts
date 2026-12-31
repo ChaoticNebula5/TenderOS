@@ -159,9 +159,9 @@ describe("two compliance answers that differ", () => {
   it.each([
     ["fully_compliant", "Met"],
     ["partially_compliant", "Partly met"],
-    ["clarification_required", "Clarification needed"],
-    ["evidence_unavailable", "No evidence"],
-    ["not_reviewed", "Not reviewed"],
+    ["clarification_required", "Ask the client"],
+    ["evidence_unavailable", "No proof"],
+    ["not_reviewed", "Not checked"],
   ])("%s is said as the Compliance page says it", (status, label) => {
     const details = {
       "A-1": `${status}, decided by reviewer, approved`,

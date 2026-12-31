@@ -501,7 +501,7 @@ const ofThem = (count: number) => (count === 0 ? "none of them" : `${word(count)
 // which goes down as answers are approved), M are met and need nobody, and A,
 // the rest, are approved though not met. The tally beside it counts every met
 // answer, so when some of them are among the J the sentence says what is true
-// of the others: that they need no judgement.
+// of the others: that they need nothing from this person.
 function complianceWords(now: ComplianceReviewSummary, facts: WordFacts): ReviewWords {
   const { bid, name } = facts;
   const all = now.compliance_entry_count;
@@ -518,8 +518,8 @@ function complianceWords(now: ComplianceReviewSummary, facts: WordFacts): Review
       : met === 0
         ? " None are met"
         : met === 1
-          ? ` One is met${someMetAreLeft ? " and needs no judgement" : ""}`
-          : ` ${Word(met)} are met${someMetAreLeft ? " and need no judgement" : ""}`;
+          ? ` One is met${someMetAreLeft ? " and needs nothing from you" : ""}`
+          : ` ${Word(met)} are met${someMetAreLeft ? " and need nothing from you" : ""}`;
 
   // A snapshot with no live count: no number is claimed.
   if (left === null) {
@@ -560,12 +560,12 @@ function complianceWords(now: ComplianceReviewSummary, facts: WordFacts): Review
     };
   }
 
-  // "33 are met and need no judgement. The other nine do."
+  // "33 are met and need nothing from you. The other nine need your judgement."
   const judgement =
     approved === 0 && met !== null
       ? left === 1
-        ? ` The other one ${someMetAreLeft ? "does" : "needs your judgement"}.`
-        : ` The other ${word(left)} ${someMetAreLeft ? "do" : "need your judgement"}.`
+        ? " The other one needs your judgement."
+        : ` The other ${word(left)} need your judgement.`
       : left === 1
         ? " One still needs your judgement."
         : ` ${Word(left)} still need your judgement.`;

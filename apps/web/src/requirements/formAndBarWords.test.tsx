@@ -1,9 +1,9 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { DocumentResponse } from "../api/client";
+import { newerOf } from "../requirementList/newerVersion";
 import { barSays, finishConsequence } from "./barWords";
 import { isTouched, theirChanges, typedWords } from "./formWords";
-import { newerOf } from "./newerVersion";
 import { pageMoment, rowMode } from "./pageMoment";
 import { requirement } from "./testRequirements";
 import { bid } from "../home/testBids";

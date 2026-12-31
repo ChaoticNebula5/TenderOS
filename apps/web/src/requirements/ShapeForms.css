@@ -1,5 +1,5 @@
 /* What "Split it" (SplitForm.tsx) and "Join it" (JoinForm.tsx) have over the
-   form that changes a requirement (RequirementForm.css): a question, parts that
+   form of a row (requirementList/RowForm.css): a question, parts that
    can be taken away, and a choice of which one. */
 
 .shape-form__head {

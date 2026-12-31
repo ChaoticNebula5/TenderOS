@@ -69,6 +69,8 @@ export type RequirementsPage = {
   files?: MadeUpDocument[];
   // Checks that are going as the page opens, by the requirement's code.
   going?: Record<string, Check>;
+  // They are of its compliance. Left out: of the requirement against its page.
+  goingIsCompliance?: true;
 };
 
 // ---------------------------------------------------------------- the look's 38
@@ -80,7 +82,7 @@ const CORRIGENDUM = "Corrigendum_1.pdf";
 const PRICES = "Price_schedule.xlsx";
 const PAGES: Record<string, number> = { [TENDER]: 212, [ANNEXURE_A]: 58, [CORRIGENDUM]: 4 };
 
-const VIKRAM: Person = { ...MENON, role: "solution_architect" };
+export const VIKRAM: Person = { ...MENON, role: "solution_architect" };
 
 const ORIGINALS =
   "The Employer may ask for the originals of any document submitted. Conditional offers shall be summarily rejected.";
@@ -325,7 +327,7 @@ const fromRow = ([code, words, file, page, optional]: Row): MadeUpRequirement =>
     },
   ],
 });
-const THE_38: MadeUpRequirement[] = ROWS.map(fromRow);
+export const THE_38: MadeUpRequirement[] = ROWS.map(fromRow);
 
 const PREFIX: Record<string, string> = {
   COM: "commercial",
@@ -339,7 +341,7 @@ const PREFIX: Record<string, string> = {
 };
 
 // Those of `all` that are named, with these fields in place of their own.
-const having = (
+export const having = (
   all: MadeUpRequirement[],
   changes: Record<string, Partial<MadeUpRequirement>>,
 ): MadeUpRequirement[] => all.map((one) => ({ ...one, ...changes[one.code] }));
@@ -385,7 +387,7 @@ const reviewOpen = (over: Partial<MadeUpReview> = {}): MadeUpReview => ({
   ...YES,
   ...over,
 });
-const reviewDecided = (over: Partial<MadeUpReview> = {}): MadeUpReview => ({
+export const reviewDecided = (over: Partial<MadeUpReview> = {}): MadeUpReview => ({
   type: "requirement_review",
   status: "approved",
   summary: REQUIREMENTS,
@@ -808,7 +810,7 @@ export const REQUIREMENTS_PAGES = {
 
 // ---------------------------------------------------------------- the api's answers
 
-const requirementId = (code: string) => `${BID_ID}-${code}`;
+export const requirementId = (code: string) => `${BID_ID}-${code}`;
 
 const RESTRICTED = "pricing";
 
@@ -1003,9 +1005,12 @@ const joinedUp = (
 // `role` and `decide`: as in showBid.
 // `saves`: whether a change is saved, or answers a 500 and does nothing.
 // `checks`: what the api answers a press on "Check it again".
+// `paper`: whether one requirement can be read, with the words of its page.
 // `differing`: the 409 of every join, with each code's compliance answer.
 // `first`: somebody else decides the review before this person's press: the
 // bid after it. The press is refused, as the api refuses it.
+// `decides`: the bid after this person's own decision, which is taken.
+// `also`: what else the api answers of them (madeUpCompliance.ts).
 export async function showRequirements(
   page: Page,
   given: RequirementsPage,
@@ -1013,18 +1018,26 @@ export async function showRequirements(
     role,
     saves = "works",
     checks = "queued",
+    paper = () => "works",
     differing,
     first,
+    decides,
+    also: more,
   }: {
     role?: Role;
     saves?: "works" | "fails";
     checks?: Check;
+    paper?: (code: string) => "works" | "fails";
     differing?: Record<string, string>;
     first?: (made: RequirementsPage) => void;
+    decides?: (made: RequirementsPage) => void;
+    also?: (seen: Seen) => Promise<void>;
   } = {},
 ): Promise<RequirementsPage> {
   const made = structuredClone(given);
-  const decide = first && (() => first(made));
+  const decided = first ?? decides;
+  const decide = decided && (() => decided(made));
+  const goingKind = made.goingIsCompliance ? "compliance_check" : "requirement_check";
   const also = async (seen: Seen) => {
     const files = () => made.files ?? FILES;
     await page.route(
@@ -1053,7 +1066,7 @@ export async function showRequirements(
       (url) => url.pathname === `/api/tenders/${BID_ID}/operations`,
       (route) => {
         const kind = new URL(route.request().url()).searchParams.get("kind")!;
-        const going = kind === "requirement_check" ? Object.entries(made.going ?? {}) : [];
+        const going = kind === goingKind ? Object.entries(made.going ?? {}) : [];
         return route.fulfill({
           json: going.map(([code, status]) => operationOf(code, status, kind, seen)),
         });
@@ -1070,10 +1083,11 @@ export async function showRequirements(
         if (pathname.endsWith("/events/stream")) return;
         const code = pathname.split(`${BID_ID}-`)[1].replace(/-check$/, "");
         const status = made.going?.[code] ?? "queued";
-        return route.fulfill({ json: operationOf(code, status, "requirement_check", seen) });
+        return route.fulfill({ json: operationOf(code, status, goingKind, seen) });
       },
     );
-    if (decide === undefined) return;
+    await more?.(seen);
+    if (decide === undefined || first === undefined) return;
     await page.route(
       (url) => /^\/api\/gates\/[^/]+\/decision$/.test(url.pathname),
       (route) => {
@@ -1107,7 +1121,7 @@ export async function showRequirements(
     if (route.request().method() === "PATCH") {
       if (saves === "fails") return route.fulfill({ status: 500, json: {} });
       made.all[at] = patched(made.all[at], route.request().postDataJSON() as Patch);
-    }
+    } else if (paper(code) === "fails") return route.fulfill({ status: 500, json: {} });
     return route.fulfill({ json: requirementOf(made.all[at], made, seen) });
   }
 

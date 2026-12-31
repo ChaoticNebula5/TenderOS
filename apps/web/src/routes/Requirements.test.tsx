@@ -5,7 +5,7 @@ import * as apiClient from "../api/client";
 import { ApiError } from "../api/client";
 import type { RequirementDetailResponse } from "../api/client";
 import { bid, outcome, run } from "../home/testBids";
-import { actId, rowId } from "../requirements/rowIds";
+import { actId, rowId } from "../requirementList/rowIds";
 import {
   REVIEWING,
   actsOf,
@@ -210,6 +210,24 @@ describe("the open row", () => {
     expect(alerts()).toEqual(["The page could not be read."]);
     await press("Try again");
     expect(document.querySelectorAll(".paper-figure")).toHaveLength(1);
+  });
+
+  // jsdom does not scroll: that the page stays is a browser's test.
+  it.each([
+    ["beside the list", true],
+    ["in the row", false],
+  ])("keeps focus when what had it on the paper %s is gone", async (_where, matches) => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    await show();
+    api.getRequirement.mockRejectedValueOnce(new ApiError(503, {}));
+    await press(row("TECH-001"));
+    await press("Try again");
+    expect(alerts()).toEqual([]);
+    expect(focused()).toBe(row("TECH-001"));
   });
 
   it("is one Tab stop with the arrow keys running over every group", async () => {

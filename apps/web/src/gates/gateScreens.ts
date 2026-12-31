@@ -29,12 +29,7 @@ export const GATE_SCREENS: Readonly<Record<GateType, GateScreen>> = {
   // gate-screens:begin (one key per line; read by test_every_gate_has_a_screen.py)
   requirement_review: { path: "requirements", label: "Requirement review", shows: "bar" },
   cost_budget: { path: "", label: "Cost budget", shows: "bid" },
-  compliance_review: {
-    path: "compliance",
-    label: "Compliance review",
-    shows: "panel",
-    heading: "Compliance review gate",
-  },
+  compliance_review: { path: "compliance", label: "Compliance review", shows: "bar" },
   resource_selection: {
     path: "team",
     label: "Resource selection",

@@ -1,0 +1,235 @@
+{
+  "about": "What each act on a compliance answer leaves blocking the sign-off. Read by apps/web/src/compliance/consequence.test.ts and by a test of the api, so the page's rule and the api's stay one. A proof is 'counts', 'fails' or 'none'. 'opened_again' and 'words_changed' are of a person's answer that is not confirmed any more; 'answered' is whether TenderOS has answered the words there are now.",
+  "after_a_change": [
+    { "to": "fully_compliant", "mandatory": true, "proof": "counts", "blocks": [] },
+    { "to": "fully_compliant", "mandatory": false, "proof": "counts", "blocks": [] },
+    {
+      "to": "fully_compliant",
+      "mandatory": true,
+      "proof": "none",
+      "blocks": ["compliant_decision_without_valid_evidence"]
+    },
+    {
+      "to": "fully_compliant",
+      "mandatory": false,
+      "proof": "none",
+      "blocks": ["compliant_decision_without_valid_evidence"]
+    },
+    { "to": "partially_compliant", "mandatory": true, "proof": "counts", "blocks": [] },
+    { "to": "partially_compliant", "mandatory": false, "proof": "counts", "blocks": [] },
+    {
+      "to": "partially_compliant",
+      "mandatory": true,
+      "proof": "none",
+      "blocks": ["compliant_decision_without_valid_evidence"]
+    },
+    {
+      "to": "partially_compliant",
+      "mandatory": false,
+      "proof": "none",
+      "blocks": ["compliant_decision_without_valid_evidence"]
+    },
+    {
+      "to": "non_compliant",
+      "mandatory": true,
+      "proof": "counts",
+      "blocks": ["mandatory_requirement_not_met"]
+    },
+    { "to": "non_compliant", "mandatory": false, "proof": "counts", "blocks": [] },
+    {
+      "to": "non_compliant",
+      "mandatory": true,
+      "proof": "none",
+      "blocks": ["mandatory_requirement_not_met"]
+    },
+    { "to": "non_compliant", "mandatory": false, "proof": "none", "blocks": [] },
+    {
+      "to": "evidence_unavailable",
+      "mandatory": true,
+      "proof": "counts",
+      "blocks": ["unresolved_mandatory_requirement"]
+    },
+    { "to": "evidence_unavailable", "mandatory": false, "proof": "counts", "blocks": [] },
+    {
+      "to": "evidence_unavailable",
+      "mandatory": true,
+      "proof": "none",
+      "blocks": ["unresolved_mandatory_requirement"]
+    },
+    { "to": "evidence_unavailable", "mandatory": false, "proof": "none", "blocks": [] },
+    {
+      "to": "clarification_required",
+      "mandatory": true,
+      "proof": "counts",
+      "blocks": ["unresolved_mandatory_requirement"]
+    },
+    { "to": "clarification_required", "mandatory": false, "proof": "counts", "blocks": [] },
+    {
+      "to": "clarification_required",
+      "mandatory": true,
+      "proof": "none",
+      "blocks": ["unresolved_mandatory_requirement"]
+    },
+    { "to": "clarification_required", "mandatory": false, "proof": "none", "blocks": [] }
+  ],
+  "which_proof": [
+    {
+      "name": "another reason alone keeps the proof it has",
+      "now": {
+        "status": "fully_compliant",
+        "own": "counts",
+        "automated": "partially_compliant",
+        "latest": "fails"
+      },
+      "act": { "act": "change", "status": "fully_compliant" },
+      "blocks": []
+    },
+    {
+      "name": "and does not take TenderOS's newer one",
+      "now": {
+        "status": "fully_compliant",
+        "own": "fails",
+        "automated": "partially_compliant",
+        "latest": "counts"
+      },
+      "act": { "act": "change", "status": "fully_compliant" },
+      "blocks": ["compliant_decision_without_valid_evidence"]
+    },
+    {
+      "name": "another status rests on TenderOS's latest proof",
+      "now": {
+        "status": "non_compliant",
+        "own": "fails",
+        "automated": "partially_compliant",
+        "latest": "counts"
+      },
+      "act": { "act": "change", "status": "fully_compliant" },
+      "blocks": []
+    },
+    {
+      "name": "also when that does not count and the old one does",
+      "now": {
+        "status": "partially_compliant",
+        "own": "counts",
+        "automated": "partially_compliant",
+        "latest": "fails"
+      },
+      "act": { "act": "change", "status": "fully_compliant" },
+      "blocks": ["compliant_decision_without_valid_evidence"]
+    },
+    {
+      "name": "TenderOS cites nothing now, so another status keeps the old proof",
+      "now": {
+        "status": "partially_compliant",
+        "own": "counts",
+        "automated": "evidence_unavailable",
+        "latest": "none"
+      },
+      "act": { "act": "change", "status": "fully_compliant" },
+      "blocks": []
+    },
+    {
+      "name": "opened again, and kept: the person's old proof stays",
+      "now": {
+        "status": "fully_compliant",
+        "own": "none",
+        "automated": "fully_compliant",
+        "latest": "counts",
+        "opened_again": true
+      },
+      "act": { "act": "keep" },
+      "blocks": ["compliant_decision_without_valid_evidence"]
+    },
+    {
+      "name": "opened again, and the same status with a reason: TenderOS's latest",
+      "now": {
+        "status": "fully_compliant",
+        "own": "none",
+        "automated": "fully_compliant",
+        "latest": "counts",
+        "opened_again": true
+      },
+      "act": { "act": "change", "status": "fully_compliant" },
+      "blocks": []
+    },
+    {
+      "name": "opened again, and TenderOS's taken: its proof comes with it",
+      "now": {
+        "status": "fully_compliant",
+        "own": "none",
+        "automated": "fully_compliant",
+        "latest": "counts",
+        "opened_again": true
+      },
+      "act": { "act": "take" },
+      "blocks": []
+    },
+    {
+      "name": "taken with no proof at all: the old one does not stay",
+      "now": {
+        "status": "fully_compliant",
+        "own": "counts",
+        "automated": "evidence_unavailable",
+        "latest": "none",
+        "opened_again": true
+      },
+      "act": { "act": "take" },
+      "blocks": ["unresolved_mandatory_requirement"]
+    },
+    {
+      "name": "its words changed and TenderOS has answered them: the latest proof",
+      "now": {
+        "status": "fully_compliant",
+        "own": "none",
+        "automated": "fully_compliant",
+        "latest": "counts",
+        "words_changed": true,
+        "answered": true
+      },
+      "act": { "act": "change", "status": "fully_compliant" },
+      "blocks": []
+    },
+    {
+      "name": "its words changed and TenderOS has not answered them: the proof it has",
+      "now": {
+        "status": "fully_compliant",
+        "own": "none",
+        "automated": "partially_compliant",
+        "latest": "counts",
+        "words_changed": true,
+        "answered": false
+      },
+      "act": { "act": "change", "status": "fully_compliant" },
+      "blocks": ["compliant_decision_without_valid_evidence"]
+    }
+  ],
+  "from_no_proof_to_nothing_blocking": {
+    "about": "TenderOS finds no proof, a person says met, the proof comes in and TenderOS says met too. Keeping the person's answer keeps its empty proof; only taking TenderOS's clears the last block.",
+    "mandatory": true,
+    "steps": [
+      {
+        "who": "tenderos",
+        "says": "evidence_unavailable",
+        "proof": "none",
+        "blocks": ["unresolved_mandatory_requirement"]
+      },
+      {
+        "who": "person",
+        "act": { "act": "change", "status": "fully_compliant" },
+        "blocks": ["compliant_decision_without_valid_evidence"]
+      },
+      {
+        "who": "tenderos",
+        "says": "fully_compliant",
+        "proof": "counts",
+        "blocks": ["reopened_compliance_decision", "compliant_decision_without_valid_evidence"]
+      },
+      {
+        "who": "person",
+        "act": { "act": "keep" },
+        "blocks": ["compliant_decision_without_valid_evidence"]
+      },
+      { "who": "person", "act": { "act": "take" }, "blocks": [] }
+    ]
+  }
+}

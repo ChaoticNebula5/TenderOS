@@ -1,6 +1,7 @@
 import type { RequirementResponse } from "../api/client";
-import { finds, prefixesOf, readTyped } from "./find";
-import { groupOf, isLive, needsLook } from "./rowWords";
+import { finds, prefixesOf, readTyped } from "../requirementList/find";
+import { groupOf } from "../requirementList/groups";
+import { isLive, needsLook } from "./rowWords";
 
 // Which requirements are offered to join one with, and in what order.
 //

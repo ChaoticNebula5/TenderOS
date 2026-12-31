@@ -8,7 +8,7 @@ afterEach(() => {
 });
 
 const CONFIRMED = {
-  title: "The compliance check is confirmed.",
+  title: "The compliance review is finished.",
   by: "Asha Rao finished this review, 16 Dec, 08:25.",
   note: null,
 };

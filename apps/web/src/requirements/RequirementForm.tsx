@@ -6,14 +6,14 @@ import { SelectField, TextAreaField } from "../components/ui/FormFields";
 import { Notice } from "../components/ui/Notice";
 import { focusAtEnd, useGrown } from "../components/ui/useGrown";
 import { Trouble } from "../documents/page/Question";
+import { CATEGORIES, groupOf } from "../requirementList/groups";
+import { RichWords } from "../requirementList/RichWords";
+import { TheirChange } from "../requirementList/TheirChange";
+import type { Moved } from "../requirementList/TheirChange";
 import type { Edit } from "./changeRequirement";
 import { whatFollows } from "./followWords";
 import { FIELD, MUST, isTouched } from "./formWords";
-import type { Moved } from "./formWords";
-import { RichWords } from "./RichWords";
-import { CATEGORIES, groupOf } from "./rowWords";
-import { TheirChange } from "./TheirChange";
-import "./RequirementForm.css";
+import "../requirementList/RowForm.css";
 
 // Changing one requirement, in the place of its buttons: what it says, whether
 // it is a must, and what it is about. It opens with today's words, because

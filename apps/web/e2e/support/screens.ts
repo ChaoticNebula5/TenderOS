@@ -12,6 +12,8 @@ import {
   showBids,
 } from "./madeUpBids.js";
 import type { MadeUpBid } from "./madeUpBids.js";
+import { COMPLIANCE_PAGES, colleagueAnswers, showCompliance } from "./madeUpCompliance.js";
+import type { CompliancePage } from "./madeUpCompliance.js";
 import { DOCUMENTS_PAGES, isClients, showDocuments } from "./madeUpDocuments.js";
 import type { DocumentsPage } from "./madeUpDocuments.js";
 import { LONG_NAMES, showMembers, WITH_ANOTHER_ADMIN } from "./madeUpMembers.js";
@@ -30,7 +32,7 @@ import {
   smallPdf,
 } from "./madeUpUploads.js";
 import { registerPerson, signInAs } from "./people.js";
-import type { SignedInAs } from "./people.js";
+import type { Role, SignedInAs } from "./people.js";
 
 // The screens under the harness: every rebuilt screen, with each state that
 // looks or behaves differently. A PR that rebuilds a screen adds it here.
@@ -285,7 +287,7 @@ const VERDICT_STOPS = [
   'button "Met"',
   'button "Partly met Suggested" [pressed]',
   'button "Not met"',
-  'button "No evidence"',
+  'button "No proof"',
   'button "Needs a pre-bid reply"',
   'button "Confirm"',
 ];
@@ -973,6 +975,205 @@ async function joinWith(page: Page, code: string, words: string): Promise<void> 
   await page.getByRole("radio", { name: code }).check();
   await page.getByLabel(JOIN_THE_TWO).fill(words);
 }
+
+// The Compliance page. As on Requirements the list is one Tab stop, the row that
+// is open, and a row's name says how it stands. Then what can be done with it, the
+// button that confirms all the met ones, and the buttons of its two sheets. On a
+// phone the sheets stand in the row, over its buttons.
+type ComplianceStops = {
+  title?: string[];
+  // The search over a list of more than 60, and whether something is typed.
+  find?: "empty" | "typed";
+  // How many each chip counts: all, that need a person, that block, met. One
+  // that counts none is not there, except while something is typed.
+  chips?: [number, number, number, number];
+  // This person can only look, so the chip says "Need a person".
+  looks?: true;
+  row?: { words: string; state: string; says: string; at: string };
+  // What to ask the client can be copied, over the buttons.
+  question?: string[];
+  // What can be done with the open row, or its form.
+  buttons?: string[];
+  // Under the heading of the met ones, which is over the open row when that is one
+  // of them.
+  confirmAll?: string[];
+  isMetRow?: true;
+  // The buttons of "They ask", then those of "You have".
+  ask?: string[];
+  have?: string[];
+  // Empty: the review's bar is there, and this person has no button in it. Null:
+  // the review is over or has not opened. Left out: the bar's three.
+  bar?: string[] | null;
+};
+
+const complianceState = (
+  id: string,
+  reach: ScreenState["reach"],
+  {
+    title = [],
+    find,
+    chips,
+    looks,
+    row,
+    question = [],
+    buttons = [],
+    confirmAll = [],
+    isMetRow,
+    ask = [],
+    have = [],
+    bar = BAR_STOPS,
+  }: ComplianceStops,
+): ScreenState => {
+  const [all = 0, need = 0, blocks = 0, met = 0] = chips ?? [];
+  const each: [string, number][] = [
+    ["All", all],
+    [looks ? "Need a person" : "Need you", need],
+    ["Block the sign-off", blocks],
+    ["Met", met],
+  ];
+  const before = [
+    ...title,
+    ...(find === undefined ? [] : ['searchbox "Find a requirement"', 'button "Jump to"']),
+    ...(chips === undefined
+      ? []
+      : each
+          .filter(([name, count]) => count > 0 || find === "typed" || name === "All")
+          .map(
+            ([name, count]) => `button "${name} ${count}"${name === "All" ? " [pressed]" : ""}`,
+          )),
+    ...(isMetRow ? confirmAll : []),
+    ...(row === undefined
+      ? []
+      : [`button "${row.words} ${row.state} ${row.says} ${row.at}" [expanded]`]),
+  ];
+  const sheets = [...ask, ...have];
+  const inRow = [...question, ...buttons];
+  const after = isMetRow ? [] : confirmAll;
+  return {
+    ...underBid(id, reach, [...before, ...inRow, ...after, ...sheets, ...(bar ?? [])]),
+    phoneStops: underBid(id, reach, [...before, ...sheets, ...inRow, ...after, ...(bar ?? [])])
+      .stops,
+    floating: bar === null ? [] : [".finish-bar"],
+  };
+};
+
+// A button of a sheet is named by its file too.
+const sheetOpens = (page: number, file: string) => `button "Open p. ${page}, ${file}"`;
+const ANNEXURE_FILE = "Annexure_A_technical.pdf";
+const STATEMENT_FILE = "Capability_statement_2026.pdf";
+const METRO_FILE = "Capability_metro_2025.pdf";
+
+const GUARANTEE_ROW = {
+  words: "The bidder must give bid security of ₹96 lakh as a bank guarantee valid for 225 days.",
+  state: "No proof",
+  says: "Nothing in your library shows a bank guarantee for ₹96 lakh.",
+  at: "p. 14 · ELIG-005 · Mandatory",
+};
+const LOGS_ROW = {
+  words:
+    "All access to the signalling network must be logged, and the logs kept for at least one year.",
+  state: "Not met",
+  says: "Your security policy keeps access logs for 180 days. They ask for a year.",
+  at: "Annexure A, p. 50 · SEC-001 · Mandatory",
+};
+const ASK_FOR_GUARANTEE = [sheetOpens(14, LOOK_TENDER)];
+const CHANGE_ANSWER = 'button "Change the answer"';
+const ADD_PROOF = 'button "Add the proof"';
+const confirms = (answer: string) => `button "Confirm ${answer}"`;
+// As the page opens on the look's bid: on the first that needs this person,
+// which has no proof, so the empty sheet has "Check it again".
+const ANSWERING: ComplianceStops = {
+  chips: [38, 4, 3, 34],
+  row: GUARANTEE_ROW,
+  buttons: [ADD_PROOF, confirms("there is no proof"), CHANGE_ANSWER],
+  confirmAll: [confirms("all 34")],
+  ask: ASK_FOR_GUARANTEE,
+  have: [CHECK_IT],
+};
+const NOT_MET: ComplianceStops = {
+  ...ANSWERING,
+  row: LOGS_ROW,
+  buttons: [confirms("it is not met"), CHANGE_ANSWER, CHECK_IT],
+  ask: [sheetOpens(50, ANNEXURE_FILE)],
+  have: [sheetOpens(14, STATEMENT_FILE)],
+};
+const ASK_THE_CLIENT: ComplianceStops = {
+  ...ANSWERING,
+  row: {
+    words: "Platform screen doors must operate within 0.5 seconds of the train doors.",
+    state: "Ask the client",
+    says: "Your doors start to open 0.4 seconds after the command. The tender does not say what its 0.5 seconds is counted from.",
+    at: "Corrigendum 1, p. 2 · TECH-005 · Mandatory",
+  },
+  question: ['button "Copy the question"'],
+  buttons: [confirms("we have to ask"), CHANGE_ANSWER],
+  ask: [sheetOpens(2, "Corrigendum_1.pdf")],
+  have: [sheetOpens(25, STATEMENT_FILE)],
+};
+// A person has said yes to it, and it still blocks.
+const YES_TO_NO_PROOF: ComplianceStops = {
+  ...ANSWERING,
+  chips: [38, 0, 3, 34],
+  row: { ...GUARANTEE_ROW, at: `${GUARANTEE_ROW.at} · confirmed by you` },
+  buttons: [CHANGE_ANSWER, ADD_PROOF],
+};
+// The five answers are one Tab stop, the one that is picked.
+const formStops = (picked: string, save = "Save the answer") => [
+  `radio "${picked}" [checked]`,
+  'textbox "Why?"',
+  `button "${save}"`,
+  'button "Leave it as it was"',
+];
+const FINISH_BOX = 'checkbox "Confirm the 34 met ones too. Nobody has yet." [checked]';
+const FINISH_ASKED = ['button "Not yet"', 'button "Finish and move on"'];
+// Two proofs from two files.
+const PARTLY: ComplianceStops = {
+  ...ANSWERING,
+  buttons: [confirms("it is partly met"), CHANGE_ANSWER, CHECK_IT],
+  row: {
+    words:
+      "At least 20 route km of the bidder's CBTC must have been in revenue service for two years.",
+    state: "Partly met",
+    says: "13.5 km in Nagpur has run for over two years. The 11.2 km in Pune only opened in August 2025.",
+    at: "Annexure A, p. 4 · EXP-003 · Mandatory",
+  },
+  ask: [sheetOpens(4, ANNEXURE_FILE)],
+  have: [sheetOpens(37, STATEMENT_FILE), sheetOpens(4, METRO_FILE)],
+};
+
+// Gives the bid as the api now has it.
+async function complianceWith(
+  page: Page,
+  made: CompliancePage,
+  options?: Parameters<typeof showCompliance>[2],
+): Promise<CompliancePage> {
+  const now = await showCompliance(page, made, options);
+  // A proof that is still being read stays busy.
+  if (options?.proof !== "never") await requirementsRead(page);
+  return now;
+}
+// The same, with another row than the one it opens on.
+async function complianceAt(page: Page, made: CompliancePage, code: string, role?: Role) {
+  const now = await complianceWith(page, made, { role });
+  await openRequirement(page, code);
+  return now;
+}
+
+// "Change the answer" on the open row: another one picked, and a reason written.
+async function answerWith(page: Page, answer: string, why: string): Promise<void> {
+  await pressUntil(page, "Change the answer", page.getByText("What is the answer?"));
+  // The form takes no press either for half a second.
+  await page.clock.fastForward(550);
+  await page.getByRole("radio", { name: answer, exact: true }).check();
+  await page.getByLabel("Why?").fill(why);
+}
+
+const YEAR_OF_LOGS = "The new log server keeps them for a year from January.";
+// Vikram Menon changes one of the met ones while this person is looking.
+const TURNOVER_FELL = {
+  status: "partially_compliant",
+  why: "The certificate for the last year has no UDIN yet.",
+} as const;
 
 // A person writes a note for sending the review back.
 async function askToSendBack(page: Page, note: string): Promise<void> {
@@ -3375,6 +3576,15 @@ export const SCREENS: Screen[] = [
           paper: openAt(9),
         },
       ),
+      // On paper in both themes, so its button is too.
+      requirementsState(
+        "page-not-read",
+        async (page) => {
+          await requirementsWith(page, REQUIREMENTS_PAGES.needsALook, { paper: () => "fails" });
+          await page.getByText("The page could not be read.").waitFor();
+        },
+        { ...LOOKING, paper: ['button "Try again"'] },
+      ),
       requirementsState(
         "word-file",
         async (page) => void (await requirementsWith(page, REQUIREMENTS_PAGES.wordFile)),
@@ -3553,6 +3763,374 @@ export const SCREENS: Screen[] = [
           ],
           bar: BAR_STOPS,
         },
+      ),
+    ],
+    exceptions: [],
+  },
+  // What the company can show for each of them, and the review that confirms the
+  // answers. The answers and their proofs are made up (madeUpCompliance.ts). The
+  // moments that are a title and a sentence are in Compliance.test.tsx.
+  {
+    id: "compliance",
+    name: "Compliance",
+    path: `${BID_PATH}/compliance`,
+    heading: "This bid is not here",
+    skipLink: SKIP_LINK,
+    signedInAs: "one organisation",
+    states: [
+      // Nothing in the library shows it: the second sheet is a gap.
+      complianceState(
+        "no-proof",
+        async (page) => void (await complianceWith(page, COMPLIANCE_PAGES.needsYou)),
+        ANSWERING,
+      ),
+      complianceState(
+        "not-met",
+        async (page) => void (await complianceAt(page, COMPLIANCE_PAGES.needsYou, "SEC-001")),
+        NOT_MET,
+      ),
+      complianceState(
+        "ask-the-client",
+        async (page) => void (await complianceAt(page, COMPLIANCE_PAGES.needsYou, "TECH-005")),
+        ASK_THE_CLIENT,
+      ),
+      // This browser copies nothing, so the words are selected instead.
+      complianceState(
+        "question-not-copied",
+        async (page) => {
+          await complianceAt(page, COMPLIANCE_PAGES.needsYou, "TECH-005");
+          await page.evaluate(() => {
+            navigator.clipboard.writeText = () => Promise.reject(new Error("refused"));
+          });
+          await pressUntil(
+            page,
+            "Copy the question",
+            page.getByText("The question is selected.").first(),
+          );
+        },
+        ASK_THE_CLIENT,
+      ),
+      // It needs a person and blocks nothing.
+      complianceState(
+        "partly-met",
+        async (page) => void (await complianceAt(page, COMPLIANCE_PAGES.needsYou, "EXP-003")),
+        PARTLY,
+      ),
+      // TenderOS lowered its answer, so the row does not say what it found.
+      complianceState(
+        "proof-ran-out",
+        async (page) => void (await complianceAt(page, COMPLIANCE_PAGES.expired, "STAFF-002")),
+        {
+          chips: [38, 5, 4, 33],
+          row: {
+            words:
+              "The safety manager must have taken a CBTC line through independent safety certification.",
+            state: "No proof",
+            says: "What TenderOS found as proof has run out.",
+            at: "Annexure A, p. 39 · STAFF-002 · Mandatory",
+          },
+          buttons: [ADD_PROOF, confirms("there is no proof"), CHANGE_ANSWER, CHECK_IT],
+          confirmAll: [confirms("all 33")],
+          ask: [sheetOpens(39, ANNEXURE_FILE)],
+          have: ['button "Download the document, Certificates_2026.xlsx"'],
+        },
+      ),
+      // An approver does not read the employee list, nor open it.
+      complianceState(
+        "proof-withheld",
+        async (page) =>
+          void (await complianceAt(page, COMPLIANCE_PAGES.withheld, "STAFF-003", "approver")),
+        {
+          ...ANSWERING,
+          row: {
+            words: "Site staff who speak the local language are preferred.",
+            state: "Met",
+            says: "Eleven of your site staff speak Kannada.",
+            at: "Annexure A, p. 40 · STAFF-003 · Optional",
+          },
+          isMetRow: true,
+          buttons: [confirms("it is met"), CHANGE_ANSWER],
+          ask: [sheetOpens(40, ANNEXURE_FILE)],
+          have: [],
+        },
+      ),
+      // Those that count first: a file that was replaced still does, and a
+      // profile nobody has verified does not.
+      complianceState(
+        "several-proofs",
+        async (page) => void (await complianceAt(page, COMPLIANCE_PAGES.severalProofs, "EXP-002")),
+        {
+          ...ANSWERING,
+          row: {
+            words:
+              "The bidder must have completed at least two similar works in the last seven years.",
+            state: "Met",
+            says: "You finished two: Nagpur in June 2023 and Kochi in March 2021.",
+            at: "p. 17 · EXP-002 · Mandatory",
+          },
+          isMetRow: true,
+          buttons: [confirms("it is met"), CHANGE_ANSWER],
+          ask: [sheetOpens(17, LOOK_TENDER)],
+          have: [
+            sheetOpens(37, STATEMENT_FILE),
+            sheetOpens(7, METRO_FILE),
+            'button "Download the document, CV_Meenal_Joshi.docx"',
+          ],
+        },
+      ),
+      // Both say met, and only one of the two answers has a proof.
+      complianceState(
+        "both-say-met",
+        async (page) => void (await complianceWith(page, COMPLIANCE_PAGES.bothSets)),
+        {
+          chips: [38, 1, 3, 34],
+          row: {
+            ...GUARANTEE_ROW,
+            state: "Look again",
+            says: "You said met on 19 Dec. TenderOS says met now too: Your bank has given a guarantee of ₹96 lakh for 225 days.",
+          },
+          buttons: [
+            'button "Keep my answer, met"',
+            `button "Use TenderOS's answer and its proof"`,
+            CHANGE_ANSWER,
+          ],
+          ask: ASK_FOR_GUARANTEE,
+          have: [sheetOpens(10, STATEMENT_FILE)],
+        },
+      ),
+      complianceState(
+        "reading-the-proof",
+        async (page) => {
+          await complianceWith(page, COMPLIANCE_PAGES.needsYou, { proof: "never" });
+          await page.locator(".have-sheet--wait").waitFor();
+          await page.locator(".paper-figure").waitFor();
+        },
+        { ...ANSWERING, have: [] },
+      ),
+      complianceState(
+        "proof-not-read",
+        async (page) => {
+          await complianceWith(page, COMPLIANCE_PAGES.needsYou, { proof: "fails" });
+          await page.getByText("The proof could not be read.").waitFor();
+        },
+        // Nobody knows whether the sheet is empty, so the row has it.
+        {
+          ...ANSWERING,
+          buttons: [...ANSWERING.buttons!, CHECK_IT],
+          have: ['button "Try again"'],
+        },
+      ),
+      // A person has said yes to the four, and three still block.
+      complianceState(
+        "settled",
+        async (page) => void (await complianceWith(page, COMPLIANCE_PAGES.settled)),
+        YES_TO_NO_PROOF,
+      ),
+      // TenderOS checked it again since, and says something else.
+      complianceState(
+        "opened-again",
+        async (page) => void (await complianceWith(page, COMPLIANCE_PAGES.moved)),
+        {
+          chips: [38, 1, 4, 33],
+          row: {
+            words:
+              "Each station must have at least eight hours of battery backup for the signalling equipment.",
+            state: "Look again",
+            says: "You said met on 19 Dec. TenderOS now says partly met: Two of the stations have six hours of battery.",
+            at: "Annexure A, p. 19 · TECH-006 · Mandatory",
+          },
+          buttons: ['button "Keep my answer, met"', 'button "Take partly met"', CHANGE_ANSWER],
+          ask: [sheetOpens(19, ANNEXURE_FILE)],
+          have: [sheetOpens(24, STATEMENT_FILE), sheetOpens(23, STATEMENT_FILE)],
+        },
+      ),
+      complianceState(
+        "words-changed",
+        async (page) => void (await complianceWith(page, COMPLIANCE_PAGES.words)),
+        {
+          chips: [38, 1, 4, 33],
+          row: {
+            words:
+              "The bidder must have an average annual turnover of at least ₹60 crore over the last three financial years.",
+            state: "Look again",
+            says: "Its words changed after it was answered. Your turnover averaged ₹61 crore over the last three years.",
+            at: "Corrigendum 1, p. 2 · ELIG-002 · Mandatory",
+          },
+          buttons: [CHECK_IT, 'button "It is still met"', CHANGE_ANSWER],
+          ask: [sheetOpens(2, "Corrigendum_1.pdf")],
+          have: [sheetOpens(8, STATEMENT_FILE)],
+        },
+      ),
+      complianceState(
+        "not-checked",
+        async (page) => void (await complianceWith(page, COMPLIANCE_PAGES.unchecked)),
+        {
+          chips: [38, 1, 4, 33],
+          row: {
+            words:
+              "The project manager must have at least 15 years in signalling and live at the site.",
+            state: "Not checked",
+            says: "TenderOS has not checked it yet.",
+            at: "Annexure A, p. 38 · STAFF-001 · Mandatory",
+          },
+          buttons: ['button "Check it"'],
+          ask: [sheetOpens(38, ANNEXURE_FILE)],
+        },
+      ),
+      // TenderOS is at one of them, so nobody answers it now.
+      complianceState(
+        "checking-one",
+        async (page) => {
+          await complianceAt(
+            page,
+            { ...COMPLIANCE_PAGES.needsYou, going: { "SEC-001": "running" } },
+            "SEC-001",
+          );
+          await page.getByText("TenderOS is checking it.").waitFor();
+        },
+        { ...NOT_MET, row: { ...LOGS_ROW, state: "Checking" }, buttons: [] },
+      ),
+      // Another answer, whose proof counts.
+      complianceState(
+        "answering",
+        async (page) => {
+          await complianceAt(page, COMPLIANCE_PAGES.needsYou, "SEC-001");
+          await answerWith(page, "Partly met", YEAR_OF_LOGS);
+          await page.getByText("It does not block the sign-off.").waitFor();
+        },
+        { ...NOT_MET, buttons: formStops("Partly met") },
+      ),
+      // Met without proof: the form says it before anything is saved.
+      complianceState(
+        "answering-without-proof",
+        async (page) => {
+          await complianceWith(page, COMPLIANCE_PAGES.needsYou);
+          await answerWith(page, "Met", "The bank sends the guarantee on Monday.");
+          await page.getByText("Met without proof that counts still blocks").waitFor();
+        },
+        { ...ANSWERING, buttons: formStops("Met"), have: [] },
+      ),
+      // Vikram Menon saved another answer a minute before this press.
+      complianceState(
+        "changed-by-a-colleague",
+        async (page) => {
+          const made = await complianceAt(page, COMPLIANCE_PAGES.needsYou, "SEC-001");
+          await answerWith(page, "Met", YEAR_OF_LOGS);
+          colleagueAnswers(made, "SEC-001", {
+            status: "partially_compliant",
+            why: "They take 180 days for the depot, and a year for the line.",
+          });
+          await pressIn(page, "Save the answer");
+          await page.getByText("while you were writing.").waitFor();
+          await requirementsRead(page);
+        },
+        {
+          ...NOT_MET,
+          chips: [38, 3, 2, 34],
+          row: {
+            ...LOGS_ROW,
+            state: "Partly met",
+            says: "They take 180 days for the depot, and a year for the line.",
+            at: `${LOGS_ROW.at} · changed by Vikram Menon`,
+          },
+          buttons: formStops("Met", "Keep mine and save"),
+        },
+      ),
+      // One press asks, and only its answer confirms them.
+      complianceState(
+        "confirm-all-asked",
+        async (page) => {
+          await complianceWith(page, COMPLIANCE_PAGES.needsYou);
+          await pressIn(page, "Confirm all 34");
+          await page.getByText("Confirm all 34 as met?").waitFor();
+        },
+        { ...ANSWERING, confirmAll: ['button "Not yet"', confirms("all 34")] },
+      ),
+      complianceState(
+        "one-left-out",
+        async (page) => {
+          const made = await complianceWith(page, COMPLIANCE_PAGES.needsYou);
+          await pressIn(page, "Confirm all 34");
+          colleagueAnswers(made, "ELIG-002", TURNOVER_FELL);
+          await pressUntil(
+            page,
+            "Confirm all 34",
+            page.getByText("33 are confirmed. ELIG-002").first(),
+          );
+          await requirementsRead(page);
+        },
+        { ...ANSWERING, chips: [38, 4, 3, 33], confirmAll: [] },
+      ),
+      complianceState(
+        "finish-asked",
+        async (page) => {
+          await complianceWith(page, COMPLIANCE_PAGES.needsYou);
+          await pressIn(page, "Finish review");
+          await page.clock.fastForward(550);
+          await page.getByRole("checkbox").check();
+        },
+        { ...ANSWERING, bar: [FINISH_BOX, ...FINISH_ASKED] },
+      ),
+      // One was left out, so nothing is finished, and one more press does it.
+      complianceState(
+        "not-finished-yet",
+        async (page) => {
+          const made = await complianceWith(page, COMPLIANCE_PAGES.needsYou);
+          await pressIn(page, "Finish review");
+          await page.clock.fastForward(550);
+          await page.getByRole("checkbox").check();
+          colleagueAnswers(made, "ELIG-002", TURNOVER_FELL);
+          await pressIn(page, "Finish and move on");
+          await page.getByText("The review is not finished yet.").waitFor();
+          await requirementsRead(page);
+        },
+        { ...ANSWERING, chips: [38, 4, 3, 33], confirmAll: [], bar: FINISH_ASKED },
+      ),
+      complianceState(
+        "send-back-asked",
+        async (page) => {
+          await complianceWith(page, COMPLIANCE_PAGES.needsYou);
+          await askToSendBack(
+            page,
+            "The new statement on access logs is in the library now. Check against that.",
+          );
+        },
+        { ...ANSWERING, bar: SEND_BACK_STOPS },
+      ),
+      // The same list and sheets for somebody who cannot answer.
+      complianceState(
+        "can-only-look",
+        async (page) =>
+          void (await complianceAt(
+            page,
+            COMPLIANCE_PAGES.limited,
+            "SEC-001",
+            "commercial_reviewer",
+          )),
+        { ...NOT_MET, looks: true, buttons: [], confirmAll: [], bar: [] },
+      ),
+      // The answers can still be read, and changed.
+      complianceState(
+        "finished",
+        async (page) => void (await complianceWith(page, COMPLIANCE_PAGES.finished)),
+        { ...YES_TO_NO_PROOF, title: ['link "Go to the team"'], confirmAll: [], bar: null },
+      ),
+      // Sent back: every answer is being worked out again, so none is shown.
+      complianceState(
+        "checking-again",
+        async (page) => void (await complianceWith(page, COMPLIANCE_PAGES.checkingAgain)),
+        { bar: null },
+      ),
+      // The tender does not name Nagpur: it is in TenderOS's sentences only.
+      complianceState(
+        "searching",
+        async (page) => {
+          await complianceWith(page, COMPLIANCE_PAGES.seventy);
+          await findRequirement(page, "nagpur", "6 of 70 say “nagpur”.");
+          await openRequirement(page, "EXP-003");
+        },
+        // Who sees five of them must not confirm all.
+        { ...PARTLY, find: "typed", chips: [6, 1, 0, 5], confirmAll: [] },
       ),
     ],
     exceptions: [],
@@ -3858,7 +4436,7 @@ export const SCREENS: Screen[] = [
           'button "Met"',
           'button "Partly met Suggested"',
           'button "Not met" [pressed]',
-          'button "No evidence"',
+          'button "No proof"',
           'button "Needs a pre-bid reply"',
           'textbox "Your reason" [invalid]',
           'button "Confirm"',

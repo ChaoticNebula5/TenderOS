@@ -4,7 +4,7 @@
 // must not take the focus from it either, which a mouse does as it goes down:
 // the caller stops that press too (preventDefault on mousedown).
 
-const TOO_SOON_MS = 500;
+export const TOO_SOON_MS = 500;
 
 // `appearedAt` is performance.now() as it appeared, or null when nothing did.
 export const tooSoon = (appearedAt: number | null): boolean =>

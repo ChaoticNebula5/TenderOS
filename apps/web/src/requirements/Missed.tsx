@@ -6,11 +6,11 @@ import { SkeletonLines } from "../components/ui/SkeletonLines";
 import { Trouble } from "../documents/page/Question";
 import { useOpenDocument } from "../documents/useOpenDocument";
 import type { HeldStillHandlers } from "../hooks/useHeldStill";
+import { RichWords } from "../requirementList/RichWords";
+import { MISSED_ID } from "../requirementList/rowIds";
 import { FILES_FAILED, MISSED, inOrder, missedLead } from "./missedWords";
 import type { FileSays, Reader } from "./missedWords";
 import type { GivenFile } from "./pagesGiven";
-import { RichWords } from "./RichWords";
-import { MISSED_ID } from "./rowIds";
 import "./Missed.css";
 
 // "Did TenderOS miss anything?", under the list while the review waits: each of

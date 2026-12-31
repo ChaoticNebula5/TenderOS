@@ -7,10 +7,11 @@ import { TextAreaField, TextField } from "../components/ui/FormFields";
 import { Notice } from "../components/ui/Notice";
 import { useGrown } from "../components/ui/useGrown";
 import { Trouble } from "../documents/page/Question";
-import type { Moved } from "./formWords";
+import { whereWords } from "../requirementList/places";
+import { RichWords } from "../requirementList/RichWords";
+import { TheirChange } from "../requirementList/TheirChange";
+import type { Moved } from "../requirementList/TheirChange";
 import { offered } from "./joinWith";
-import { RichWords } from "./RichWords";
-import { whereWords } from "./rowWords";
 import {
   CHOOSE_ONE,
   JOIN_TITLE,
@@ -22,8 +23,7 @@ import {
   joinFollows,
   moreMatch,
 } from "./shapeWords";
-import { TheirChange } from "./TheirChange";
-import "./RequirementForm.css";
+import "../requirementList/RowForm.css";
 import "./ShapeForms.css";
 
 // "Join it": this requirement and another become one, in the place of its

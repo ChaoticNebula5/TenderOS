@@ -16,12 +16,14 @@ import type {
 } from "../api/client";
 import { isGone } from "../bid/bidReader";
 import { runIsGoing } from "../documents/page/titleWords";
-import { latestGate } from "../gates/latestGate";
+import { keepDecided, latestGate } from "../gates/latestGate";
 import { QUIET_READ_FLOOR_MS } from "../home/useBidList";
 import { useBoundedPoll } from "../hooks/useBoundedPoll";
 import { useEventStream } from "../hooks/useEventStream";
 import type { StreamRead } from "../hooks/useEventStream";
 import { useListReads } from "../hooks/useListReads";
+import { detailNow, hasDetail } from "../requirementList/detail";
+import type { Detail } from "../requirementList/detail";
 import { pageMoment } from "./pageMoment";
 
 // The Requirements page's reads: the bid, its latest run's reviews and every
@@ -49,12 +51,6 @@ export interface Shown {
   all: readonly RequirementResponse[];
 }
 
-export interface Detail {
-  one: RequirementDetailResponse;
-  // When this page last had it from the api (Date.now()).
-  at: number;
-}
-
 // What this page has split and joined since it was opened.
 export interface Made {
   // Each new part, with the one it was cut from.
@@ -63,11 +59,6 @@ export interface Made {
   joinedIn: ReadonlyMap<string, readonly string[]>;
 }
 const NOTHING_MADE: Made = { partOf: new Map(), joinedIn: new Map() };
-
-// Only a requirement read by itself has its page's text, and says why it was
-// checked as it was. In the list it has neither.
-const hasDetail = (one: RequirementResponse): one is RequirementDetailResponse =>
-  "check_reasoning" in one;
 
 interface Parts {
   bid?: boolean;
@@ -122,18 +113,6 @@ const isWriting = (bid: BidListItemResponse) =>
   (bid.run!.step === null ||
     bid.run!.step === "planning" ||
     bid.run!.step === "extracting_requirements");
-
-// A decision is never taken back, so a review this page has seen decided is not
-// opened again by a read that began before it.
-const keepDecided = (
-  fresh: readonly GateResponse[],
-  before: readonly GateResponse[],
-): readonly GateResponse[] =>
-  fresh.map((gate) => {
-    if (gate.status !== "pending") return gate;
-    const was = before.find((one) => one.gate_id === gate.gate_id);
-    return was !== undefined && was.status !== "pending" ? was : gate;
-  });
 
 export const isReadingNow = ({ bid, all, gates }: Shown) =>
   pageMoment({ bid, all, gates }).is === "reading";
@@ -462,14 +441,7 @@ export function useRequirementsPage(tenderId: string): RequirementsReads {
   );
 
   const detailOf = useCallback(
-    (one: RequirementResponse) => {
-      const kept = details.get(one.id);
-      const isSame =
-        kept !== undefined &&
-        kept.one.updated_at === one.updated_at &&
-        (kept.one.source_marked_at ?? null) === (one.source_marked_at ?? null);
-      return isSame ? kept : null;
-    },
+    (one: RequirementResponse) => detailNow(details.get(one.id), one),
     [details],
   );
 

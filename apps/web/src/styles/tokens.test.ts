@@ -194,6 +194,8 @@ const LINE_PAIRS = on(
   ["--amber", "--slate", "--alarm", "--ink-3", "--control-border", "--alarm-fill"],
   3,
 );
+// The two papers: a sheet can lie over another one.
+const PAPERS = ["--paper", "--paper-top"];
 // The pen and the seal are on screen for a second and a half, once the letter
 // is signed, which no state of the harness holds still. They are held here.
 const PAPER_PAIRS = on(
@@ -208,7 +210,7 @@ const PAPER_PAIRS = on(
     "--paper-seal",
   ],
   4.5,
-  ["--paper"],
+  PAPERS,
 );
 
 describe("tokens.css structure", () => {
@@ -320,9 +322,20 @@ describe("contrast on paper, which is the same in both themes", () => {
     expect(failures("light", PAPER_PAIRS)).toEqual([]);
   });
 
-  it("the line a requirement came from meets 4.5:1 on its band", () => {
-    const band = [{ fg: "--paper-ink", bg: "--cited", under: "--paper", min: 4.5 }];
+  it("a cited line meets 4.5:1 on its band, on either paper", () => {
+    const band = PAPERS.map((under) => ({ fg: "--paper-ink", bg: "--cited", under, min: 4.5 }));
     expect(THEMES.flatMap((theme) => failures(theme, band))).toEqual([]);
+  });
+
+  // The ground is the paper's own alarm colour mixed into it, by the
+  // stylesheet, so its share is read from there.
+  it("why a proof does not count meets 4.5:1 on its strip", () => {
+    const css = stripComments(readFileSync(join(SRC, "compliance", "Sheets.css"), "utf8"));
+    const share = /color-mix\(in srgb, var\(--paper-alarm\) (\d+)%, var\(--paper-top\)\)/.exec(css);
+    const words = painted("light", "--paper-alarm");
+    const [r, g, b] = words;
+    const strip = over([r, g, b, Number(share?.[1]) / 100], painted("light", "--paper-top"));
+    expect(ratio(words, strip)).toBeGreaterThanOrEqual(4.5);
   });
 });
 

@@ -101,16 +101,18 @@ const grounding: FamilyMap = {
   not_required: { tone: "neutral", label: "Not required" },
 };
 
-// Compliance entry - db/models/compliance.py:53-56
+// Compliance entry - db/models/compliance.py:53-56. The Compliance page's own
+// words for its rows (compliance/rowWords.ts) are these, so that an answer has
+// one name wherever it stands.
 const compliance: FamilyMap = {
   fully_compliant: { tone: "ready", label: "Met" },
   partially_compliant: { tone: "warning", label: "Partly met" },
   non_compliant: { tone: "failed", label: "Not met" },
-  clarification_required: { tone: "neutral", label: "Clarification needed" },
+  clarification_required: { tone: "neutral", label: "Ask the client" },
   // Failed: a requirement with nothing behind it counts against the bid as one
   // that is not met does.
-  evidence_unavailable: { tone: "failed", label: "No evidence" },
-  not_reviewed: { tone: "neutral", label: "Not reviewed" },
+  evidence_unavailable: { tone: "failed", label: "No proof" },
+  not_reviewed: { tone: "neutral", label: "Not checked" },
 };
 
 // Knowledge import item - db/models/knowledge.py:61. A pending item has the
@@ -240,30 +242,6 @@ export function describeVerified(verified: boolean, mandatory: boolean): StatusD
   return mandatory
     ? { tone: "warning", label: "Not verified" }
     : { tone: "neutral", label: "Not verified" };
-}
-
-// Compliance entry approval (ComplianceMatrix's Approved column). Approved has
-// the gate family's own word; not approved is Neutral, not Blocked, so a
-// matrix of unreviewed rows does not read as a wall of colour. Never "Ready"
-// (reserved).
-export function describeApproved(approved: boolean): StatusDescriptor {
-  return approved
-    ? { tone: "ready", label: "Approved" }
-    : { tone: "neutral", label: "Not approved" };
-}
-
-// Plan item 121: a reviewer's compliance decision that a changed analysis
-// answer reopened. Warning, not Blocked: the reviewer can approve it again
-// in one step, but readiness blocks on it until then.
-export function describeReopened(): StatusDescriptor {
-  return { tone: "warning", label: "Reopened" };
-}
-
-// Plan item 127: a compliance decision made before its requirement's words
-// changed (an edit, a merge or a split). Warning, as Reopened: approving it
-// again is one step, and readiness blocks on it until then.
-export function describeTextChanged(): StatusDescriptor {
-  return { tone: "warning", label: "Text changed" };
 }
 
 // Candidate and knowledge-item selection (TeamWorkspace's and

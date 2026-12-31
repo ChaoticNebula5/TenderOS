@@ -7,6 +7,7 @@ import type { Locator, Page } from "@playwright/test";
 
 import { apiGet, approve, panel, waitForReview } from "./support/bid.js";
 import { widthFindings } from "./support/checks.js";
+import { finishCompliance, openCompliance } from "./support/compliance.js";
 import { fileRow, fileRows, ours, sentByTheClient } from "./support/documents.js";
 import { expect, test } from "./support/harnessTest.js";
 import { BID_PATH } from "./support/madeUpBid.js";
@@ -41,9 +42,8 @@ const TERMS = madeUpPdf("Special_terms.pdf", [["Special terms", "Work is done by
 const OURS = madeUpPdf("Security_signed.pdf", [["Our declaration, first version"]]);
 const OURS_AGAIN = madeUpPdf("Security_signed_again.pdf", [["Our declaration, second version"]]);
 
-// The reviews between the requirements and the sign-off, each on its own page.
+// The reviews between compliance and the sign-off, each on its own page.
 const REVIEWS = [
-  ["compliance_review", "compliance", "Compliance review gate"],
   ["resource_selection", "team", "Resource selection gate"],
   ["commercial_approval", "commercial", "Commercial approval gate"],
 ] as const;
@@ -163,6 +163,8 @@ test("a real bid's documents: added, named, ticked off, replaced at the sign-off
   await openRequirements(page, tenderId);
   await setAside(page, WITHOUT_EVIDENCE);
   await finishRequirements(page);
+  await openCompliance(page, tenderId);
+  await finishCompliance(page);
   for (const [type, at, heading] of REVIEWS) {
     await waitForReview(page, tenderId, type);
     await page.goto(`${bid}/${at}`);

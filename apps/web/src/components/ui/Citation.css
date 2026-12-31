@@ -16,6 +16,17 @@
   text-decoration-color: var(--paper-line);
 }
 
+/* The file's name, where the paper's head has something else. A long one gives
+   way to the button and not the other way round. */
+.citation__file {
+  flex: 1 1 0;
+  min-width: min(100%, 9rem);
+  color: var(--paper-ink-2);
+  font-size: var(--text-body);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 .citation > .paper__problem,
 .citation__old {
   flex: 1 0 100%;

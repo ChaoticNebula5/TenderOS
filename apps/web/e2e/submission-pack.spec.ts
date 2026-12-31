@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { finishCompliance, openCompliance } from "./support/compliance.js";
 import { addDocuments } from "./support/documents.js";
 import { signUpOn } from "./support/people.js";
 import { finishRequirements, openRequirements } from "./support/requirements.js";
@@ -425,8 +426,8 @@ test("submission pack (PR 61): built before and after the sign-off, and download
   // selected on the way.
   await openRequirements(page, tenderId);
   await finishRequirements(page);
-  await waitForGate(page, tenderId, "compliance_review", "compliance", "Compliance review gate");
-  await approveGate(gatePanel(page, "Compliance review gate"));
+  await openCompliance(page, tenderId);
+  await finishCompliance(page);
   await waitForGate(page, tenderId, "resource_selection", "team", "Resource selection gate");
   await selectFirstCandidates(page);
   await approveGate(gatePanel(page, "Resource selection gate"));

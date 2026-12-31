@@ -15,7 +15,8 @@ const heading = (gate: GateResponse) => outcomeWords(gate, ME)!.title;
 
 const TYPES = {
   requirement_review: "The requirements are confirmed.",
-  compliance_review: "The compliance check is confirmed.",
+  // Finishing it confirms no answer.
+  compliance_review: "The compliance review is finished.",
   resource_selection: "The team is confirmed.",
   commercial_approval: "The pricing is approved.",
   cost_budget: "The cost is approved and the run carries on.",

@@ -42,7 +42,18 @@ describe("nodeSummary", () => {
     expect(nodeSummary({ id: "u-1", title: "Port Expansion 2024" })).toBe("Port Expansion 2024");
     expect(nodeSummary({ id: "u-1" })).toBe("u-1");
     // Backend words are humanised, never shown raw.
-    expect(nodeSummary({ id: "c-1", status: "fully_compliant" })).toBe("Fully compliant");
+    expect(nodeSummary({ id: "x-1", status: "some_new_state" })).toBe("Some new state");
+  });
+
+  it.each([
+    ["fully_compliant", "Met"],
+    ["partially_compliant", "Partly met"],
+    ["non_compliant", "Not met"],
+    ["evidence_unavailable", "No proof"],
+    ["clarification_required", "Ask the client"],
+    ["not_reviewed", "Not checked"],
+  ])("names a compliance answer as every other page does: %s", (status, words) => {
+    expect(nodeSummary({ id: "c-1", status })).toBe(words);
   });
 
   // Property sets as graph_projection/projector.py writes them (batch 5,
@@ -93,7 +104,7 @@ describe("nodeSummary", () => {
         human_approved: false,
         confidence: 0.5,
       },
-      "Partially compliant",
+      "Partly met",
     ],
     [
       "Role",

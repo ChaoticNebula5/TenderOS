@@ -9,8 +9,8 @@ import type { FocusEvent, RefObject } from "react";
 // - when focus moves to another control: left open, it would cover it. Focus
 //   that went nowhere (another window, the page body) leaves it open.
 //
-// The account menu (shell/AccountMenu.tsx) and "Jump to" on the Requirements
-// page (requirements/JumpTo.tsx) share it.
+// The account menu (shell/AccountMenu.tsx) and "Jump to" over a long list of
+// requirements (requirementList/JumpTo.tsx) share it.
 
 export interface Disclosure<Whole extends HTMLElement> {
   open: boolean;

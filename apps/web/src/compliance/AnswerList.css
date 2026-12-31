@@ -1,0 +1,110 @@
+/* The rows of the Compliance page (AnswerList.tsx, AnswerRow.tsx,
+   AnswerOpen.tsx), over the shared list (requirementList/RequirementList.css). */
+
+.answers .requirement-list {
+  gap: 40px;
+}
+
+/* The met ones, by what they are about. */
+.answers__met {
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+  margin-top: 26px;
+}
+
+.answers__met h3 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: var(--weight-title);
+  line-height: 1.3;
+}
+
+/* Three lines, one under another: what they ask with how it stands, why, and
+   where it is from. */
+.answer .requirement__row {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.answer__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px 20px;
+  width: 100%;
+}
+
+.answer__head > .requirement__text {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.answer__says {
+  max-width: 56ch;
+  color: var(--ink-2);
+  font-size: var(--text-lead);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+/* The news of the row, so it is what the eye finds first in it. */
+.answer--news .answer__says {
+  max-width: 44ch;
+  color: var(--ink);
+  font-family: var(--font-serif);
+  font-size: 1.1875rem;
+  line-height: 1.45;
+}
+
+.answer .requirement__open {
+  gap: 16px;
+  padding-bottom: 22px;
+}
+
+/* What to ask the client, in the words to send (AskTheClient.tsx). */
+.answer__question {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--space-4) 20px;
+  border-radius: 8px;
+  background: var(--sunk);
+}
+
+.answer__ask {
+  font-weight: 600;
+}
+
+.answer__copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-top: 8px;
+}
+
+/* Another answer was there than the one that was pressed. It takes the focus, and
+   the buttons to press again stand right under it. */
+.answer__moved {
+  max-width: 56ch;
+  font-size: var(--text-lead);
+  font-weight: 600;
+  line-height: 1.55;
+}
+
+.answer__moved:focus {
+  outline: none;
+}
+
+.answer__question > blockquote {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.125rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}

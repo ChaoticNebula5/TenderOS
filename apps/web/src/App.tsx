@@ -5,8 +5,8 @@ import { Bid } from "./routes/Bid";
 import { BidEdit } from "./routes/BidEdit";
 import { BidHistory } from "./routes/BidHistory";
 import { Bids } from "./routes/Bids";
-import { ComplianceMatrix } from "./routes/ComplianceMatrix";
 import { CommercialFindings } from "./routes/CommercialFindings";
+import { Compliance } from "./routes/Compliance";
 import { Documents } from "./routes/Documents";
 import { EmployeeProfile } from "./routes/EmployeeProfile";
 import { GraphExplorer } from "./routes/GraphExplorer";
@@ -34,8 +34,8 @@ import { SignInScreens } from "./signin/SignInScreens";
 //
 // A bid's own page (/tenders/:tenderId) is the Bid page, in the frame like the
 // pages outside a bid, and so are its documents, Edit details and its history.
-// Its requirements put the frame inside the page, because the review's bar under
-// it runs across the window.
+// Its requirements and its compliance put the frame inside the page, because the
+// review's bar under it runs across the window.
 //
 // The bid pages not yet rebuilt sit under TenderLayout, which draws their tab
 // strip. That layout has no path of its own and each page under it carries its
@@ -79,9 +79,9 @@ export function AppRoutes() {
           </Route>
           <Route element={<PageContent width="window" />}>
             <Route path={`${BID}/requirements`} element={<Requirements />} />
+            <Route path={`${BID}/compliance`} element={<Compliance />} />
           </Route>
           <Route element={<TenderLayout />}>
-            <Route path={`${BID}/compliance`} element={<ComplianceMatrix />} />
             <Route path={`${BID}/team`} element={<TeamWorkspace />} />
             <Route path={`${BID}/commercial`} element={<CommercialFindings />} />
             <Route path={`${BID}/knowledge-selections`} element={<KnowledgeSelections />} />

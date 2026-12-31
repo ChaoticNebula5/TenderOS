@@ -57,6 +57,14 @@ const ALLOWED = {
     "web/src/components/ui/PaperFigure.css .paper-figure__quote",
     // The clause's own heading over those words.
     "web/src/components/ui/PaperFigure.css .paper-figure__heading",
+    // On the Compliance page: the words of the proof, which are a document's; the
+    // sentence of a row that needs a person, which is the news of the row and stands out
+    // from the rest by size, as a title does; the question to send to the client, which
+    // is a letter's; and the title of the form in which a person gives another answer.
+    "web/src/compliance/Sheets.css .proof__quote",
+    "web/src/compliance/AnswerList.css .answer--news .answer__says",
+    "web/src/compliance/AnswerList.css .answer__question > blockquote",
+    "web/src/compliance/AnswerForm.css .requirement-form .answer-form__title",
     // The question a review ends in, which is the most important thing on the page
     // while it is asked.
     "web/src/components/ui/ReviewBar.css .review-bar .review-bar__question",
@@ -94,10 +102,10 @@ const ALLOWED = {
     // The Documents page's title: what needs this person among the bid's files and the
     // papers to send, and only when they can do it now.
     "web/src/documents/page/DocsNow.tsx mark.docs-now__marked",
-    // The Requirements page's title: how many need a look, or the review that needs a
-    // yes, and only when this person can do it now. titleWords.test.ts holds that rule
-    // over every case.
-    "web/src/requirements/ReqsNow.tsx mark.reqs-now__marked",
+    // The Requirements and the Compliance page's title: how many need this person, or the
+    // review that needs a yes, and only when they can do it now. Each page's own
+    // titleWords.test.ts holds that rule over every case.
+    "web/src/requirementList/ReqsNow.tsx mark.reqs-now__marked",
     // What needs this person: an action needed is what Home is for, so its title
     // carries the screen's one emphasis. Only while something does.
     "web/src/routes/Home.tsx mark.home__marked",
@@ -109,14 +117,16 @@ const ALLOWED = {
     // The line a requirement came from, on its paper.
     "web/src/components/ui/PaperFigure.tsx mark.paper-figure__cited",
     // A word that a search found in a requirement: a line under it, and never the band.
-    "web/src/requirements/FoundWords.tsx mark.requirement__found",
+    "web/src/requirementList/FoundWords.tsx mark.requirement__found",
   ],
   // What floats: it lies over the page, or turns and can be thrown.
   shadow: [
     "web/src/shell/AccountMenu.css .account__panel",
     "web/src/components/TraceabilityDrawer.css .trace-drawer",
     // The list that "Jump to" opens lies over the requirements, as the account menu's does.
-    "web/src/requirements/JumpTo.css .jump-to__panel",
+    "web/src/requirementList/JumpTo.css .jump-to__panel",
+    // On the Compliance page the sheet "You have" lies over the sheet "They ask".
+    "web/src/compliance/Sheets.css .paper.have-sheet",
     // A sheet of paper on a desk: the letter beside the sign-in form is a picture of one.
     "web/src/signin/Letter.css .letter__sheet",
     "landing/src/styles/documents.css .card",

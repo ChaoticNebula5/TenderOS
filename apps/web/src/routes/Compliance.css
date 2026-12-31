@@ -1,0 +1,27 @@
+/* The Compliance page (Compliance.tsx; DESIGN.md, Screen patterns: Compliance),
+   over the frame it shares with Requirements (requirementList/ListPage.css). Its
+   sentences are longer, so its list is a little narrower against the sheets. */
+
+.answers .reqs__list {
+  gap: 40px;
+}
+
+/* The chips belong to the list under them. */
+.answers .reqs__list > .chips {
+  margin-bottom: -8px;
+}
+
+@media (min-width: 960px) {
+  .answers .reqs__columns {
+    grid-template-columns: minmax(0, 1.14fr) minmax(0, 1fr);
+    gap: 56px;
+  }
+
+  /* It scrolls in its own place, and would cut the shadow of the sheet on top.
+     The room for it is taken from the gutter, so the sheets end where the page
+     does. */
+  .answers .reqs__paper {
+    margin-right: -24px;
+    padding: 0 24px 40px 0;
+  }
+}
