@@ -119,6 +119,21 @@ class ComplianceEntry(UUIDPrimaryKeyMixin, Base):
             "analysed_text_hash IS NULL OR analysed_text_hash ~ '^[0-9a-f]{64}$'",
             name="ck_compliance_entry_analysed_text_hash",
         ),
+        # Migration 068: domain/compliance_look.py's LoweredBecause names what
+        # each one means.
+        CheckConstraint(
+            "automated_lowered_because IN ("
+            "'none_cited','expired','unverified','withdrawn','none_valid','only_part_valid'"
+            ")",
+            name="ck_compliance_entry_automated_lowered_because",
+        ),
+        # Every deleted question looks its answer up here (ON DELETE SET
+        # NULL below).
+        Index(
+            "idx_compliance_entries_asked_clarification",
+            "asked_clarification_id",
+            postgresql_where=text("asked_clarification_id IS NOT NULL"),
+        ),
     )
 
     requirement_id: Mapped[uuid.UUID] = mapped_column(
@@ -136,6 +151,19 @@ class ComplianceEntry(UUIDPrimaryKeyMixin, Base):
     # analysis with itself, never with a reviewer's override (migration 043).
     automated_status: Mapped[str] = mapped_column(nullable=False)
     automated_reasoning_summary: Mapped[str | None] = mapped_column(nullable=True)
+    # Migration 068: why automated_status is lower than the model proposed,
+    # which automated_reasoning_summary cannot say: that is the model's own
+    # sentence for the answer it proposed. Written on every evaluation. Null:
+    # not lowered, or the answer is from before 068.
+    automated_lowered_because: Mapped[str | None] = mapped_column(nullable=True)
+    # Migration 068: the question the analysis's latest answer asks, whatever
+    # its status. Written on every evaluation. Null: it asks none, or the
+    # answer is from before 068 and nothing says.
+    asked_clarification_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("clarification_items.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     decided_by: Mapped[str] = mapped_column(
         nullable=False, default="analysis", server_default=text("'analysis'")
     )
@@ -161,6 +189,11 @@ class ComplianceEntry(UUIDPrimaryKeyMixin, Base):
     # not decided for the current words; this says whether the analysis has
     # answered them.
     analysed_text_hash: Mapped[str | None] = mapped_column(nullable=True)
+    # Which answer this is: a person's act names the time their page read, and
+    # another time refuses it (compliance_service, ComplianceEntryChangedError).
+    # So every write that changes what a person sees of the answer has to move
+    # it. A write of this row does by itself (onupdate); one that changes only
+    # its proof has to say so, as a merge does.
     updated_at: Mapped[datetime] = mapped_column(
         TIMESTAMP(timezone=True),
         nullable=False,

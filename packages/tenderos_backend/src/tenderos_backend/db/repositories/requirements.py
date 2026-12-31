@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tenderos_backend.db.models.document import Document, DocumentChunk
 from tenderos_backend.db.models.requirement import (
+    RAISED_BY_COMPLIANCE,
     ClarificationItem,
     Requirement,
     RequirementCitation,
@@ -234,18 +235,16 @@ class RequirementRepository:
             populate_existing=True,
         )
 
-    async def texts_by_id(self, requirement_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
-        """PR 56: these requirements' current wording, keyed by id, in one
-        statement; an empty list queries nothing. Read to tell whether a
-        compliance answer is for the wording a requirement has now."""
+    async def by_ids(self, requirement_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, Requirement]:
+        """These requirements by id, set aside or not, in one statement; an
+        empty collection queries nothing. For the answers of one bid, each
+        judged with its requirement."""
         if not requirement_ids:
             return {}
         result = await self._session.execute(
-            select(Requirement.id, Requirement.requirement_text).where(
-                Requirement.id.in_(requirement_ids)
-            )
+            select(Requirement).where(Requirement.id.in_(requirement_ids))
         )
-        return {row.id: row.requirement_text for row in result.all()}
+        return {requirement.id: requirement for requirement in result.scalars().all()}
 
     async def list_for_tender(
         self, tender_id: uuid.UUID, include_rejected: bool = False
@@ -689,6 +688,8 @@ class RequirementRepository:
         tender_id: uuid.UUID,
         question: str,
         content_fingerprint: str,
+        *,
+        raised_by: str,
         requirement_id: uuid.UUID | None = None,
         reason: str | None = None,
     ) -> ClarificationItem:
@@ -697,11 +698,59 @@ class RequirementRepository:
             requirement_id=requirement_id,
             question=question,
             reason=reason,
+            raised_by=raised_by,
             content_fingerprint=content_fingerprint,
         )
         self._session.add(item)
         await self._session.flush()
         return item
+
+    async def questions_by_id(self, item_ids: Collection[uuid.UUID]) -> dict[uuid.UUID, str]:
+        """The words of these questions, by id, in one statement; an empty
+        collection queries nothing."""
+        if not item_ids:
+            return {}
+        result = await self._session.execute(
+            select(ClarificationItem.id, ClarificationItem.question).where(
+                ClarificationItem.id.in_(item_ids)
+            )
+        )
+        return {row.id: row.question for row in result.all()}
+
+    async def settle_compliance_questions(
+        self, requirement_id: uuid.UUID, *, open_id: uuid.UUID | None
+    ) -> None:
+        """Of the questions the requirement's compliance answers raised, this
+        one is open and every other one is closed. Which one, and when, is
+        compliance_service._settle_questions's rule.
+
+        Only a question that is open is closed, and only one that is closed
+        is opened: one somebody answered or waived stays as it is. The
+        extraction's questions are not touched, whatever they name. The
+        caller holds the requirement's answer."""
+        of_the_answers = (
+            ClarificationItem.requirement_id == requirement_id,
+            ClarificationItem.raised_by == RAISED_BY_COMPLIANCE,
+        )
+        no_longer_asked = update(ClarificationItem).where(
+            *of_the_answers, ClarificationItem.status == "open"
+        )
+        if open_id is not None:
+            no_longer_asked = no_longer_asked.where(ClarificationItem.id != open_id)
+        await self._session.execute(
+            no_longer_asked.values(status="closed").execution_options(synchronize_session=False)
+        )
+        if open_id is not None:
+            await self._session.execute(
+                update(ClarificationItem)
+                .where(
+                    *of_the_answers,
+                    ClarificationItem.id == open_id,
+                    ClarificationItem.status == "closed",
+                )
+                .values(status="open")
+                .execution_options(synchronize_session=False)
+            )
 
     async def get_clarification_item_by_fingerprint(
         self, tender_id: uuid.UUID, content_fingerprint: str

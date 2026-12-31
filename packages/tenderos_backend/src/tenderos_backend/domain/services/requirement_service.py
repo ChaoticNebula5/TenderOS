@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
+from sqlalchemy import func
+
 from tenderos_backend.core.document_kinds import TextAccess
 from tenderos_backend.core.hashing import sha256_hex
 from tenderos_backend.core.unset import UNSET, Maybe
@@ -13,6 +15,7 @@ from tenderos_backend.db.models.audit import AuditEvent
 from tenderos_backend.db.models.compliance import ComplianceEntry
 from tenderos_backend.db.models.document import CHUNK_ORIGIN_PARSED, DocumentChunk
 from tenderos_backend.db.models.requirement import (
+    RAISED_BY_EXTRACTION,
     ClarificationItem,
     Requirement,
     SubmissionItem,
@@ -750,6 +753,7 @@ async def persist_clarifications(
             created = await uow.requirements.create_clarification_item(
                 tender_id=tender_id,
                 question=draft.question,
+                raised_by=RAISED_BY_EXTRACTION,
                 reason=draft.reason,
                 requirement_id=draft.requirement_id,
                 content_fingerprint=fingerprint,
@@ -1233,8 +1237,9 @@ async def merge_requirements(
       it lacks them, then the originals' own go with them;
     - clarifications: moved, all of them. Each keeps its fingerprint, which
       names the original, so a later re-evaluation asking the identical
-      question of the survivor adds a second copy beside it; nothing is lost
-      and the person sees both;
+      question of the survivor adds a copy of its own. The next evaluation
+      closes the ones the originals' compliance answers raised, as it closes
+      any question it does not ask (compliance_service._settle_questions);
     - extraction keys: moved, so the next extraction finds the survivor for
       any original's text and never brings an original back.
 
@@ -1248,7 +1253,9 @@ async def merge_requirements(
     of the original it came from, which need not be the survivor. When the
     merged text's words differ from that original's, it is reopened as an
     edit's is (_mark_decision_predates_edit); the survivor's own entry, kept
-    with its text unchanged, stays as it is.
+    with its text unchanged, keeps its decision. Its updated_at moves either
+    way: it can rest on more proof now, and is the answer to more than it
+    was, so a page read before the merge does not hold this answer.
 
     One transaction. Lock order: the tender's requirement-set lock (so an
     extraction or split of the bid runs before or after, never between),
@@ -1304,8 +1311,12 @@ async def merge_requirements(
             # moved onto the survivor needs its unique requirement_id free.
             for entry in dropped:
                 await uow.compliance.delete_compliance_entry(entry.id)
-            if kept.requirement_id != survivor.id:
-                await uow.compliance.update_compliance_entry(kept.id, requirement_id=survivor.id)
+            # The time is given, not left to the column's own onupdate: when
+            # the entry is the survivor's already, nothing else of the row
+            # changes and there would be no write.
+            await uow.compliance.update_compliance_entry(
+                kept.id, requirement_id=survivor.id, updated_at=func.now()
+            )
             if kept_text_changed:
                 # Always bumped below, so the approval's change needs no bump
                 # of its own.

@@ -240,9 +240,23 @@ const TABLE: Readonly<
     exact: true,
     names: code,
   },
+  // Met answers approved from a list, in one act: a row for each. Exact for
+  // the same reason as an approval.
+  compliance_confirmed_together: {
+    one: "confirmed an answer",
+    many: (how) => `confirmed ${how} answers at once`,
+    exact: true,
+    names: code,
+  },
   compliance_overridden: {
     one: "changed an answer",
     many: (how) => `changed ${how} answers`,
+    names: code,
+  },
+  // A person gave up the answer in effect for TenderOS's own.
+  compliance_tenderos_answer_taken: {
+    one: "took TenderOS's answer",
+    many: (how) => `took TenderOS's answer for ${how} requirements`,
     names: code,
   },
   // Both of these are TenderOS's rows, whoever caused them. The second is

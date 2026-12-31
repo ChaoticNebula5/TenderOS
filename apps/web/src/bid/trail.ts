@@ -560,6 +560,17 @@ export function liveSummary<T extends keyof Counts>(
 const liveOf = <T extends keyof Counts>(type: T, worked: Worked) =>
   liveSummary(type, worked.gates, worked.facts.bid.open_gate);
 
+// The met answers that need nobody. Beside "9 to judge" it is this number that
+// adds up, since a met answer opened again, or given for older words, is among
+// the nine. Null when it is not known, and when every met answer needs a
+// person: "0 met" would say that none is.
+export function metForNobody(now: ComplianceReviewSummary): number | null {
+  if (!now.status_counts) return null;
+  const met = now.status_counts.fully_compliant ?? 0;
+  const again = now.met_needs_judgement_count ?? 0;
+  return again > 0 && again >= met ? null : met - again;
+}
+
 // What every "now" step says first when the run is not at a review.
 function beforeReview(key: StepKey, worked: Worked): string | null {
   const { facts, redo } = worked;
@@ -752,7 +763,7 @@ const WORDS: Readonly<Record<StepKey, WordsOf>> = {
 
   compliance(state, worked) {
     const summary = liveOf("compliance_review", worked);
-    const met = summary?.status_counts?.fully_compliant ?? null;
+    const met = summary === null ? null : metForNobody(summary);
     if (state === "later") {
       return openAgainWords("compliance", worked) ?? "Each one answered, with its proof.";
     }

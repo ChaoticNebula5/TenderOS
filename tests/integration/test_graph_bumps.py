@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 from claim_rows import NOT_LOCATED
+from compliance_acts import approve, change
 from sqlalchemy import delete, select
 from tenderos_backend.agents.knowledge.employee_master import EmployeeMasterRow
 from tenderos_backend.agents.knowledge.relationships import (
@@ -444,12 +445,8 @@ async def test_approving_twice_bumps_once():
     bid = await _bid()
     entry = await _entry(bid["tender"])
     start = await _version(bid["tender"])
-    await compliance_service.approve_compliance_entry(
-        entry, bid["actor"], shown_status="partially_compliant"
-    )
-    await compliance_service.approve_compliance_entry(
-        entry, bid["actor"], shown_status="partially_compliant"
-    )
+    await approve(entry, bid["actor"], shows="partially_compliant")
+    await approve(entry, bid["actor"], shows="partially_compliant")
     assert await _version(bid["tender"]) == start + 1
 
 
@@ -457,13 +454,11 @@ async def test_an_override_bumps_for_its_status_or_approval_not_its_reasoning():
     bid = await _bid()
     entry = await _entry(bid["tender"])
     start = await _version(bid["tender"])
-    await compliance_service.override_compliance_entry(entry, bid["actor"], reasoning_summary="x")
+    await change(entry, bid["actor"], reason="x")
     assert await _version(bid["tender"]) == start + 1, "it sets human_approved"
-    await compliance_service.override_compliance_entry(entry, bid["actor"], reasoning_summary="y")
+    await change(entry, bid["actor"], reason="y")
     assert await _version(bid["tender"]) == start + 1, "reasoning only, already approved"
-    await compliance_service.override_compliance_entry(
-        entry, bid["actor"], status="fully_compliant"
-    )
+    await change(entry, bid["actor"], status="fully_compliant")
     assert await _version(bid["tender"]) == start + 2
 
 

@@ -1,7 +1,8 @@
-"""Route-level coverage for compliance.py (G7) - 5 routes, zero HTTP-level
-coverage anywhere before this file. The two writes (PATCH and approve)
-share approve_compliance, a 4-role set (bid_manager/architect/approver/
-admin) that is a domain-specific reviewer judgment. The three reads are
+"""Route-level coverage for compliance.py (G7): that each route is there and
+who may call it. The four writes (PATCH, approve, taking TenderOS's answer,
+confirming many) share approve_compliance, a 4-role set (bid_manager/
+architect/approver/admin) that is a domain-specific reviewer judgment; what
+each does is test_compliance_act_routes.py. The three reads are
 every member's: the list and the single entry on view_bid since PR 47
 (item 66, decision 0142; they were on approve_compliance until then), and
 `GET /compliance/{id}/trace` on view_compliance_trace - see
@@ -20,6 +21,7 @@ import uuid
 
 import docx
 import pytest
+from compliance_acts import seen
 from fastapi.testclient import TestClient
 from tenderos_backend.db.unit_of_work import UnitOfWork
 
@@ -133,7 +135,11 @@ async def test_patch_compliance_overrides_status_and_sets_human_approved(
 
     response = client.patch(
         f"/compliance/{entry_id}",
-        json={"status": "fully_compliant", "reasoning_summary": "Confirmed via phone call."},
+        json={
+            **seen(client, headers, entry_id),
+            "status": "fully_compliant",
+            "reasoning_summary": "Confirmed via phone call.",
+        },
         headers=headers,
     )
 
@@ -160,7 +166,11 @@ async def test_an_overridden_entry_says_whose_decision_it_is_and_what_the_analys
 
     client.patch(
         f"/compliance/{entry_id}",
-        json={"status": "fully_compliant", "reasoning_summary": "Confirmed via phone call."},
+        json={
+            "updated_at": before["updated_at"],
+            "status": "fully_compliant",
+            "reasoning_summary": "Confirmed via phone call.",
+        },
         headers=headers,
     )
 
@@ -186,51 +196,11 @@ async def test_approve_compliance_sets_human_approved(client: TestClient, regist
     )
 
     response = client.post(
-        f"/compliance/{entry_id}/approve", json={"status": "fully_compliant"}, headers=headers
+        f"/compliance/{entry_id}/approve", json=seen(client, headers, entry_id), headers=headers
     )
 
     assert response.status_code == 200, response.text
     assert response.json()["human_approved"] is True
-
-
-async def test_approve_compliance_refuses_a_status_the_screen_no_longer_shows(
-    client: TestClient, register_actor
-):
-    # Plan item 59, PR 19 (Q4): the request names the status the screen
-    # showed; the entry has moved on since, so nothing is approved.
-    headers, _, org_id = register_actor()
-    tender_id, document_id = await _make_tender_with_document(client, headers, org_id)
-    _req_id, entry_id = await _requirement_and_compliance_entry(
-        tender_id, document_id, status="non_compliant"
-    )
-
-    response = client.post(
-        f"/compliance/{entry_id}/approve", json={"status": "fully_compliant"}, headers=headers
-    )
-
-    assert response.status_code == 409, response.text
-    error = response.json()["error"]
-    assert error["code"] == "COMPLIANCE_ENTRY_CHANGED"
-    assert error["details"] == {"current_status": "non_compliant"}
-    entry = client.get(f"/compliance/{entry_id}", headers=headers).json()
-    assert entry["human_approved"] is False
-
-
-async def test_approve_compliance_requires_the_shown_status(client: TestClient, register_actor):
-    headers, _, org_id = register_actor()
-    tender_id, document_id = await _make_tender_with_document(client, headers, org_id)
-    _req_id, entry_id = await _requirement_and_compliance_entry(
-        tender_id, document_id, status="fully_compliant"
-    )
-
-    response = client.post(f"/compliance/{entry_id}/approve", headers=headers)
-    assert response.status_code == 422, response.text
-    # A body without the status is refused the same way.
-    response = client.post(f"/compliance/{entry_id}/approve", json={}, headers=headers)
-    assert response.status_code == 422, response.text
-
-    entry = client.get(f"/compliance/{entry_id}", headers=headers).json()
-    assert entry["human_approved"] is False
 
 
 async def test_trace_compliance_walks_requirement_to_entry(client: TestClient, register_actor):
@@ -266,13 +236,23 @@ async def test_compliance_routes_reject_a_role_outside_approve_compliance(
     read = client.get(f"/compliance/{entry_id}", headers=member_headers)
     assert read.status_code == 200, read.text
 
-    response = client.post(
-        f"/compliance/{entry_id}/approve",
-        json={"status": "not_reviewed"},
-        headers=member_headers,
-    )
-
-    assert response.status_code == 403, response.text
+    updated_at = read.json()["updated_at"]
+    for method, path, body in (
+        ("POST", f"/compliance/{entry_id}/approve", {"updated_at": updated_at}),
+        ("POST", f"/compliance/{entry_id}/take-tenderos-answer", {"updated_at": updated_at}),
+        (
+            "PATCH",
+            f"/compliance/{entry_id}",
+            {"updated_at": updated_at, "reasoning_summary": "Not theirs to give."},
+        ),
+        (
+            "POST",
+            f"/tenders/{tender_id}/compliance/confirm",
+            {"entries": [{"id": entry_id, "updated_at": updated_at}]},
+        ),
+    ):
+        response = client.request(method, path, json=body, headers=member_headers)
+        assert response.status_code == 403, (path, response.text)
 
 
 async def test_trace_compliance_is_accessible_to_a_role_outside_approve_compliance(
@@ -355,6 +335,11 @@ async def test_compliance_list_get_patch_and_approve_reject_a_caller_outside_the
     assert patch_resp.status_code == 403, patch_resp.text
     assert patch_resp.json()["error"]["code"] == "ORG_ACCESS_DENIED"
 
-    approve_resp = client.post(f"/compliance/{entry_id}/approve", headers=outsider_headers)
-    assert approve_resp.status_code == 403, approve_resp.text
-    assert approve_resp.json()["error"]["code"] == "ORG_ACCESS_DENIED"
+    for path in (
+        f"/compliance/{entry_id}/approve",
+        f"/compliance/{entry_id}/take-tenderos-answer",
+        f"/tenders/{tender_id}/compliance/confirm",
+    ):
+        refused = client.post(path, headers=outsider_headers)
+        assert refused.status_code == 403, (path, refused.text)
+        assert refused.json()["error"]["code"] == "ORG_ACCESS_DENIED", path

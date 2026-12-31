@@ -7,6 +7,8 @@ import {
   listRequirements,
 } from "../api/client";
 import type {
+  ComplianceBlock,
+  ComplianceNeedsLook,
   ComplianceResponse,
   GateResponse,
   GateType,
@@ -29,12 +31,11 @@ import { liveSummary } from "./trail";
 // by the review) and drops an answer that comes late.
 //
 // The words never promise more than the reads show:
-// - "It can stop the sign-off" is said only of a mandatory requirement whose
-//   answer blocks the sign-off by the api's own rule (readiness_service.py):
-//   no answer, not reviewed, clarification needed, no evidence, or not met.
-//   A partly met answer and an optional requirement do not block.
-// - The compliance panel never says the sign-off is clear. A met answer with
-//   no valid evidence also blocks, and the page does not read that.
+// - That an answer can stop the sign-off is said only when the api says that
+//   it blocks (ComplianceResponse.blocks), and of a mandatory requirement
+//   with no answer at all, which nothing can say it of but this file.
+// - The compliance panel never says the sign-off is clear: the answers are
+//   only a part of what the sign-off looks at.
 
 interface Pilled {
   tone: PillTone;
@@ -62,18 +63,27 @@ export type StartWith =
 
 const HEADING = "Start with this one.";
 
-// The answers that block the sign-off on a mandatory requirement, beside
-// "no answer at all".
-const BLOCKING: ReadonlySet<string> = new Set([
-  "not_reviewed",
-  "clarification_required",
-  "evidence_unavailable",
-  "non_compliant",
+const NO_PROOF: ComplianceBlock = "compliant_decision_without_valid_evidence";
+
+// The blocks that come before every other reason. The other two, a change of
+// the words and an answer opened again, are reasons to look as well, and have
+// their own heading below.
+const FIRST: ReadonlySet<ComplianceBlock> = new Set<ComplianceBlock>([
+  "unresolved_mandatory_requirement",
+  "mandatory_requirement_not_met",
+  NO_PROOF,
 ]);
 
 const MET = "fully_compliant";
 
-type Why = "blocks" | "blocks_approved" | "changed" | "reviewer" | "not_met";
+type Why = "blocks" | "blocks_approved" | "no_proof" | "changed" | "reviewer" | "not_met";
+
+// Why an answer needs a person, in the order the api puts them.
+const LOOKS: readonly (readonly [ComplianceNeedsLook, Why])[] = [
+  ["wording_changed", "changed"],
+  ["opened_again", "reviewer"],
+  ["not_met", "not_met"],
+];
 
 export interface CompliancePick {
   requirement: RequirementResponse;
@@ -81,11 +91,12 @@ export interface CompliancePick {
   why: Why;
 }
 
-// The answer to start with, in the order the api lists the requirements: a
-// mandatory one that blocks the sign-off (one not approved first); then one
-// whose requirement changed after it was answered; then one a reviewer
-// decided that is not approved; then the first that is not met and not
-// approved. Null when there is none. A requirement set aside is not looked at.
+// The answer to start with, in the order the api lists the requirements: one
+// that blocks the sign-off (one not approved first); then one whose
+// requirement changed after it was answered; then a reviewer's that was opened
+// again; then the first that is not met and not approved. What blocks and what
+// needs a look is the api's to say. Null when there is none. A requirement set
+// aside is not looked at.
 export function pickCompliance(
   requirements: readonly RequirementResponse[],
   entries: readonly ComplianceResponse[],
@@ -97,33 +108,28 @@ export function pickCompliance(
     entry: entryOf.get(requirement.id) ?? null,
   }));
 
-  const blocking = pairs.filter(
-    ({ requirement, entry }) =>
-      requirement.mandatory && (entry === null || BLOCKING.has(entry.status)),
+  const blocking = pairs.filter(({ requirement, entry }) =>
+    entry === null ? requirement.mandatory : entry.blocks.some((one) => FIRST.has(one)),
   );
   const open = blocking.find(({ entry }) => entry === null || !entry.human_approved);
-  if (open !== undefined) return { ...open, why: "blocks" };
-  if (blocking.length > 0) return { ...blocking[0], why: "blocks_approved" };
+  const first = open ?? blocking.at(0);
+  if (first !== undefined) {
+    if (first.entry?.blocks.includes(NO_PROOF)) return { ...first, why: "no_proof" };
+    return { ...first, why: open === undefined ? "blocks_approved" : "blocks" };
+  }
 
-  const changed = pairs.find(
-    ({ entry }) => entry !== null && entry.requirement_changed_at !== null,
-  );
-  if (changed !== undefined) return { ...changed, why: "changed" };
-
-  const reviewer = pairs.find(
-    ({ entry }) => entry !== null && entry.decided_by === "reviewer" && !entry.human_approved,
-  );
-  if (reviewer !== undefined) return { ...reviewer, why: "reviewer" };
-
-  const notMet = pairs.find(
-    ({ entry }) => entry !== null && entry.status !== MET && !entry.human_approved,
-  );
-  return notMet === undefined ? null : { ...notMet, why: "not_met" };
+  for (const [look, why] of LOOKS) {
+    const found = pairs.find(({ entry }) => entry?.needs_look === look);
+    if (found !== undefined) return { ...found, why };
+  }
+  return null;
 }
 
 const COMPLIANCE_HEADING: Readonly<Record<Why, string>> = {
   blocks: `${HEADING} It can stop the sign-off.`,
   blocks_approved: "This one can still stop the sign-off. It is approved as it stands.",
+  // Met or partly met by its own words, so the heading says what is wrong.
+  no_proof: `${HEADING} None of its proof counts now, and that can stop the sign-off.`,
   changed: `${HEADING} Its requirement changed after it was answered.`,
   reviewer: `${HEADING} A reviewer changed it, and it is not approved yet.`,
   not_met: HEADING,

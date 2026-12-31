@@ -262,12 +262,22 @@ class SubmissionItem(UUIDPrimaryKeyMixin, Base):
     content_fingerprint: Mapped[str] = mapped_column(nullable=False)
 
 
+# Who raised a question (ClarificationItem.raised_by): the reading of the
+# tender's documents, or an answer about one requirement.
+RAISED_BY_EXTRACTION = "extraction"
+RAISED_BY_COMPLIANCE = "compliance"
+
+
 class ClarificationItem(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     __tablename__ = "clarification_items"
     __table_args__ = (
         CheckConstraint(
             "status IN ('open','answered','waived','closed')",
             name="ck_clarification_item_status",
+        ),
+        CheckConstraint(
+            "raised_by IN ('extraction','compliance')",
+            name="ck_clarification_item_raised_by",
         ),
         UniqueConstraint(
             "tender_id", "content_fingerprint", name="uq_clarification_item_fingerprint"
@@ -282,6 +292,10 @@ class ClarificationItem(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     )
     question: Mapped[str] = mapped_column(nullable=False)
     reason: Mapped[str | None] = mapped_column(nullable=True)
+    # Migration 068. No default: a writer has to say. A compliance answer's
+    # questions are closed and opened again with the answer
+    # (compliance_service._settle_questions); the extraction's never are.
+    raised_by: Mapped[str] = mapped_column(nullable=False)
     status: Mapped[str] = mapped_column(nullable=False, default="open", server_default="open")
     resolution: Mapped[str | None] = mapped_column(nullable=True)
     content_fingerprint: Mapped[str] = mapped_column(nullable=False)

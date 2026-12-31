@@ -20,12 +20,12 @@ from datetime import timedelta
 
 import pytest
 import pytest_asyncio
+from compliance_acts import approve, change
 from proof_world import (
     MET,
     TODAY,
     Bid,
     certificate,
-    change,
     check,
     new_bid,
     proof,
@@ -34,7 +34,6 @@ from proof_world import (
 )
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import (
-    compliance_service,
     graph_service,
     proposal_service,
     readiness_service,
@@ -68,7 +67,7 @@ async def _answered(
     if way == "answered-twice":
         await check(bid, requirement_id, MET, [unused])
         entry_id = await check(bid, requirement_id, MET, [used])
-        await compliance_service.approve_compliance_entry(entry_id, uuid.uuid4(), shown_status=MET)
+        await approve(entry_id, shows=MET)
         assert await proof(entry_id) == (["Used"], ["Used"]), "the premise"
     else:
         entry_id = await check(bid, requirement_id, MET, [used])

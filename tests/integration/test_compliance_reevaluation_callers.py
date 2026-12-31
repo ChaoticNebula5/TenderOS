@@ -19,6 +19,7 @@ import uuid
 from datetime import date
 
 import pytest
+from compliance_acts import change
 from sqlalchemy import select
 from tenderos_backend.agents.schemas.compliance import ComplianceProposal
 from tenderos_backend.core.ist import end_of_day_ist
@@ -31,7 +32,6 @@ from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import compliance_service
 from tenderos_backend.domain.services.compliance_service import (
     SufficiencyResult,
-    override_compliance_entry,
     persist_compliance_decision,
 )
 from tenderos_backend.orchestration.nodes import compliance as compliance_node
@@ -106,9 +106,7 @@ async def _tender_with_two_overrides() -> tuple[uuid.UUID, uuid.UUID, dict[str, 
             SufficiencyResult(status="evidence_unavailable", downgraded=False, reason="first pass"),
             [],
         )
-        await override_compliance_entry(
-            entry.id, uuid.uuid4(), status="fully_compliant", reasoning_summary="Held on paper."
-        )
+        await change(entry.id, status="fully_compliant", reason="Held on paper.")
         entries[requirement_text] = entry.id
     return org_id, tender_id, entries
 

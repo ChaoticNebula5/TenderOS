@@ -80,10 +80,21 @@ class ComplianceReviewSummary(BaseModel):
     # are db/models/compliance.py COMPLIANCE_ENTRY_STATUSES), for Home's
     # tally. Null for a review that opened before PR 51.
     status_counts: dict[str, int] | None = None
-    # The entries that are not met and not approved: what still needs a
-    # person. Approving an entry lowers it, which no status count does. Null
-    # for a review whose snapshot was stored before this count existed.
+    # The answers that need a person, by the one rule (domain/
+    # compliance_look.py). Approving an entry lowers it, which no status count
+    # does. Null for a review whose snapshot was stored before this count
+    # existed.
     needs_judgement_count: int | None = None
+    # Those of them that are met: opened again, or given for older words. The
+    # met answers that need nobody are status_counts' less these.
+    met_needs_judgement_count: int | None = None
+    # Requirements with no answer yet: nobody can judge those until they are
+    # checked.
+    not_checked_count: int | None = None
+    # Requirements whose answer, or missing answer, blocks the sign-off, by
+    # the readiness report's own rule. One of them can need nobody.
+    # Null, as the two above, for a review stored before these existed.
+    blocking_count: int | None = None
 
 
 class ResourceSelectionSummary(BaseModel):

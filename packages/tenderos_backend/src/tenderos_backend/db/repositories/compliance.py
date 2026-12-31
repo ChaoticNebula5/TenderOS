@@ -59,6 +59,18 @@ class EvidenceSourceRow:
     document_superseded: bool = False
 
 
+@dataclass(frozen=True)
+class ProofLink:
+    """What says whether one evidence link counts (domain/compliance_look.py,
+    link_counts), as ComplianceRepository.list_proof_in_effect read it. Its
+    excerpt is not here and was not loaded: who may read it is another
+    question."""
+
+    knowledge_item_id: uuid.UUID | None
+    verified: bool
+    validity_status: str
+
+
 class ComplianceRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -245,6 +257,8 @@ class ComplianceRepository:
         reasoning_summary: str | None = None,
         confidence: float | None = None,
         analysed_text_hash: str | None = None,
+        automated_lowered_because: str | None = None,
+        asked_clarification_id: uuid.UUID | None = None,
     ) -> ComplianceEntry:
         # A new entry is always the analysis's answer (an override edits an
         # existing one), so its automated_* columns start as its own values
@@ -257,6 +271,8 @@ class ComplianceRepository:
             reasoning_summary=reasoning_summary,
             automated_status=status,
             automated_reasoning_summary=reasoning_summary,
+            automated_lowered_because=automated_lowered_because,
+            asked_clarification_id=asked_clarification_id,
             decided_by="analysis",
             confidence=confidence,
             analysed_text_hash=analysed_text_hash,
@@ -319,6 +335,51 @@ class ComplianceRepository:
             .execution_options(populate_existing=True)
         )
         return {entry.requirement_id: entry for entry in result.scalars().all()}
+
+    async def lock_compliance_entries_of_tender(
+        self, tender_id: uuid.UUID, compliance_entry_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, ComplianceEntry]:
+        """Those of these entries that are the bid's, by id, their rows
+        locked FOR UPDATE in id order, as lock_compliance_entries_by_
+        requirements takes them. An id of another bid is left out and locks
+        nothing, and so does one that no longer exists.
+
+        Two statements, and the second names the entries only. A merge can
+        move an entry to another requirement while this waits for its row: a
+        lock through the requirement would then lose the entry, though it is
+        there. An entry never changes its bid, so the first answer stays
+        true."""
+        of_the_bid = await self._session.execute(
+            select(ComplianceEntry.id)
+            .join(Requirement, Requirement.id == ComplianceEntry.requirement_id)
+            .where(
+                Requirement.tender_id == tender_id,
+                ComplianceEntry.id.in_(list(compliance_entry_ids)),
+            )
+        )
+        result = await self._session.execute(
+            select(ComplianceEntry)
+            .where(ComplianceEntry.id.in_(list(of_the_bid.scalars().all())))
+            .order_by(ComplianceEntry.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return {entry.id: entry for entry in result.scalars().all()}
+
+    async def approve_compliance_entries(
+        self, compliance_entry_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, ComplianceEntry]:
+        """Mark these entries approved, in one statement; nothing else about
+        them changes. The entries as they are now, by id. The caller holds
+        their rows and has judged each one."""
+        result = await self._session.execute(
+            update(ComplianceEntry)
+            .where(ComplianceEntry.id.in_(compliance_entry_ids))
+            .values(human_approved=True)
+            .returning(ComplianceEntry)
+            .execution_options(synchronize_session=False, populate_existing=True)
+        )
+        return {entry.id: entry for entry in result.scalars().all()}
 
     async def copy_evidence(
         self, from_entry_ids: list[uuid.UUID], to_entry_id: uuid.UUID
@@ -540,24 +601,32 @@ class ComplianceRepository:
             await self.link_evidence(compliance_entry_id, link_id, in_effect=in_effect)
         return in_effect and before != cited
 
-    async def rest_on_latest_evidence(self, compliance_entry_id: uuid.UUID) -> None:
+    async def rest_on_latest_evidence(self, compliance_entry_id: uuid.UUID) -> bool:
         """The answer in effect now rests on what TenderOS's latest answer
         cites, and on nothing else: also when that is nothing. Whether it
-        should is the caller's rule. The caller holds the entry's row."""
-        await self._session.execute(
+        should is the caller's rule. True when that changed what it rests on.
+        The caller holds the entry's row."""
+        # A row the latest does not cite was in effect: every row is in a set.
+        let_go = await self._session.execute(
             delete(ComplianceEvidence)
             .where(
                 ComplianceEvidence.compliance_entry_id == compliance_entry_id,
                 sa.not_(ComplianceEvidence.cited_by_latest),
             )
+            .returning(ComplianceEvidence.id)
             .execution_options(synchronize_session=False)
         )
-        await self._session.execute(
+        taken_on = await self._session.execute(
             update(ComplianceEvidence)
-            .where(ComplianceEvidence.compliance_entry_id == compliance_entry_id)
+            .where(
+                ComplianceEvidence.compliance_entry_id == compliance_entry_id,
+                sa.not_(ComplianceEvidence.in_effect),
+            )
             .values(in_effect=True)
+            .returning(ComplianceEvidence.id)
             .execution_options(synchronize_session=False)
         )
+        return bool(let_go.all()) | bool(taken_on.all())
 
     async def list_evidence_for_compliance_entry(
         self, compliance_entry_id: uuid.UUID
@@ -709,12 +778,40 @@ class ComplianceRepository:
             for row in result
         }
 
+    async def list_proof_in_effect(
+        self, compliance_entry_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, list[ProofLink]]:
+        """The proof each of these answers in effect rests on, as what judges
+        it and no more, in one statement. Every id asked for is in the
+        answer, with an empty list when it rests on nothing."""
+        proof: dict[uuid.UUID, list[ProofLink]] = {cid: [] for cid in compliance_entry_ids}
+        if not proof:
+            return proof
+        rows = await self._session.execute(
+            select(
+                ComplianceEvidence.compliance_entry_id,
+                EvidenceLink.knowledge_item_id,
+                EvidenceLink.verified,
+                EvidenceLink.validity_status,
+            )
+            .join(EvidenceLink, EvidenceLink.id == ComplianceEvidence.evidence_link_id)
+            .where(
+                ComplianceEvidence.compliance_entry_id.in_(list(proof)),
+                ComplianceEvidence.in_effect,
+            )
+        )
+        for row in rows:
+            proof[row.compliance_entry_id].append(
+                ProofLink(row.knowledge_item_id, row.verified, row.validity_status)
+            )
+        return proof
+
     async def list_evidence_for_compliance_entries(
         self, compliance_entry_ids: list[uuid.UUID]
     ) -> dict[uuid.UUID, list[EvidenceLink]]:
-        # readiness_service.py's own blocker 2 (compliant decision without
-        # valid evidence) - same "one query instead of one per item" fix
-        # as list_compliance_entries_by_requirement_ids above, for the
+        # The submission pack's read of the bid's answers' proof - same "one
+        # query instead of one per item" fix as
+        # list_compliance_entries_by_requirement_ids above, for the
         # sibling loop. Selects the junction's own compliance_entry_id
         # alongside EvidenceLink (unlike the single-entry method above,
         # which doesn't need it) so results can be grouped back in memory -

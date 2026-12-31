@@ -1,5 +1,7 @@
 """A bid, certificates and TenderOS's answers, for the tests of what an answer
-rests on (tests/integration/test_compliance_proof_*.py).
+rests on, what a person does with it and what is said of it
+(test_compliance_proof_*.py, test_compliance_old_page.py and those beside
+them).
 
 check() is one evaluation without its two outside parts, the search and the
 model call: the product's own prepare, materialize, sufficiency and persist
@@ -18,13 +20,14 @@ from tenderos_backend.agents.knowledge.retrieval import KnowledgeSearchResult
 from tenderos_backend.agents.schemas.compliance import ComplianceProposal
 from tenderos_backend.core.evidence_validity import today_utc
 from tenderos_backend.core.ist import end_of_day_ist
+from tenderos_backend.db.models.audit import AuditEvent
 from tenderos_backend.db.models.compliance import ComplianceEntry
 from tenderos_backend.db.models.knowledge import KnowledgeItem
 from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.session import get_session
 from tenderos_backend.db.unit_of_work import UnitOfWork
-from tenderos_backend.domain.services import compliance_service
+from tenderos_backend.domain.services import compliance_service, requirement_service
 from tenderos_backend.domain.services.compliance_service import (
     MaterializedEvidence,
     PreparedEvidence,
@@ -45,19 +48,23 @@ class Bid:
     chunk: uuid.UUID
 
 
-async def new_bid(due: date | None = None) -> Bid:
+async def new_bid(due: date | None = None, *, org_id: uuid.UUID | None = None) -> Bid:
+    """`org_id`: a company that exists already (a route test's, which has
+    members); a new bare one is made without it."""
     async with get_session() as session:
-        org = Organization(name="Proof Org")
-        session.add(org)
-        await session.flush()
+        if org_id is None:
+            org = Organization(name="Proof Org")
+            session.add(org)
+            await session.flush()
+            org_id = org.id
         tender = Tender(
-            organization_id=org.id,
+            organization_id=org_id,
             name="Proof Bid",
             submission_due_at=end_of_day_ist(due or TODAY + timedelta(days=30)),
         )
         session.add(tender)
         await session.commit()
-        org_id, tender_id = org.id, tender.id
+        tender_id = tender.id
     document_id = await add_parsed_document(tender_id)
     async with UnitOfWork() as uow:
         chunk = await uow.documents.create_chunk(
@@ -72,7 +79,7 @@ async def new_bid(due: date | None = None) -> Bid:
     return Bid(org_id, tender_id, chunk.id)
 
 
-async def requirement(bid: Bid, code: str = "ELG-001") -> uuid.UUID:
+async def requirement(bid: Bid, code: str = "ELG-001", *, mandatory: bool = True) -> uuid.UUID:
     async with UnitOfWork() as uow:
         row = await uow.requirements.create(
             tender_id=bid.tender,
@@ -80,7 +87,7 @@ async def requirement(bid: Bid, code: str = "ELG-001") -> uuid.UUID:
             requirement_text=WORDS,
             normalized_text=WORDS.lower(),
             category="eligibility",
-            mandatory=True,
+            mandatory=mandatory,
             source_chunk_id=bid.chunk,
             content_fingerprint=uuid.uuid4().hex,
         )
@@ -134,15 +141,18 @@ async def offered(bid: Bid, certificates: list[uuid.UUID]) -> list[PreparedEvide
 
 
 async def answer(
-    bid: Bid, status: str, certificates: list[uuid.UUID]
+    bid: Bid, status: str, certificates: list[uuid.UUID], *, asks: str | None = None
 ) -> tuple[ComplianceProposal, SufficiencyResult, list[MaterializedEvidence]]:
-    """An answer citing these certificates, ready to be persisted."""
+    """An answer citing these certificates, and asking the client this, ready
+    to be persisted."""
     prepared = await offered(bid, certificates)
     proposal = ComplianceProposal(
         status=status,
         evidence_refs=[p.label for p in prepared],
         confidence=0.5,
         reasoning_summary="TenderOS: a made up reason.",
+        clarification_required=asks is not None,
+        clarification_question=asks,
     )
     materialized = await compliance_service.materialize_evidence(
         bid.tender, prepared, proposal.evidence_refs
@@ -158,18 +168,26 @@ async def check(
     certificates: list[uuid.UUID],
     *,
     words: str = WORDS,
+    asks: str | None = None,
 ) -> uuid.UUID:
     """TenderOS answers, citing these certificates. Returns the entry's id."""
     entry = await compliance_service.persist_compliance_decision(
-        requirement_id, *await answer(bid, status, certificates), evaluated_text=words
+        requirement_id, *await answer(bid, status, certificates, asks=asks), evaluated_text=words
     )
     return entry.id
 
 
-async def change(entry_id: uuid.UUID, *, status: str | None = None, reason: str | None = None):
-    """A person changes the answer."""
-    return await compliance_service.override_compliance_entry(
-        entry_id, uuid.uuid4(), status=status, reasoning_summary=reason
+async def join(bid: Bid, *requirement_ids: uuid.UUID) -> None:
+    """A person joins these into the first, whose words stay."""
+    await requirement_service.merge_requirements(
+        list(requirement_ids), WORDS, "eligibility", True, bid.org, uuid.uuid4()
+    )
+
+
+async def reword(bid: Bid, requirement_id: uuid.UUID, words: str) -> None:
+    """A person edits the requirement's words."""
+    await requirement_service.patch_requirement(
+        requirement_id, bid.org, uuid.uuid4(), requirement_text=words
     )
 
 
@@ -197,6 +215,18 @@ async def stored(entry_id: uuid.UUID) -> ComplianceEntry:
         found = await session.get(ComplianceEntry, entry_id)
         assert found is not None
         return found
+
+
+async def acts(entry_id: uuid.UUID) -> list[tuple[str, str]]:
+    """The action and the actor of every audit row about this answer, oldest
+    first."""
+    async with get_session() as session:
+        found = await session.execute(
+            select(AuditEvent.action, AuditEvent.actor_id)
+            .where(AuditEvent.target_id == entry_id)
+            .order_by(AuditEvent.created_at, AuditEvent.id)
+        )
+        return [(row.action, row.actor_id) for row in found]
 
 
 async def state_version(bid: Bid) -> int:

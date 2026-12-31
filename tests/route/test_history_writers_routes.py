@@ -27,6 +27,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
+from compliance_acts import seen
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from tenderos_backend.db.models.audit import AuditEvent
@@ -440,14 +441,18 @@ async def test_approving_or_overriding_compliance_again_writes_nothing(
     def approve() -> None:
         response = client.post(
             f"/compliance/{entry.id}/approve",
-            json={"status": "partially_compliant"},
+            json=seen(client, headers, entry.id),
             headers=headers,
         )
         assert response.status_code == 200, response.text
 
     def override(body: dict) -> Callable[[], object]:
         def send() -> None:
-            response = client.patch(f"/compliance/{entry.id}", json=body, headers=headers)
+            response = client.patch(
+                f"/compliance/{entry.id}",
+                json={**seen(client, headers, entry.id), **body},
+                headers=headers,
+            )
             assert response.status_code == 200, response.text
 
         return send
@@ -466,7 +471,6 @@ async def test_approving_or_overriding_compliance_again_writes_nothing(
     assert overridden.after["status"] == "non_compliant"
     assert await _version(tender_id) == start + 2
     assert await _written(tender_id, override(decision)) == []
-    assert await _written(tender_id, override({"status": "non_compliant"})) == []
     assert await _version(tender_id) == start + 2
 
     # New reasoning alone is a change: a row, but no bump (the graph does

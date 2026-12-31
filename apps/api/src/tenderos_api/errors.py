@@ -426,15 +426,49 @@ class ArchivedEmployeeSelectionAPIError(APIError):
 
 
 class ComplianceEntryChangedAPIError(APIError):
-    # Plan item 59 (Q4): an approval named a status the entry no longer has,
-    # so the screen was loaded before the entry changed. Nothing was written;
-    # details.current_status lets the screen say what it is now.
+    # An approve, a change or a take named another updated_at than the entry
+    # has, so the page was read before the entry changed. Nothing was
+    # written. details.current_status is what its status is now, which can be
+    # the one the page shows: the requirement's words, the proof or the
+    # reason may be what changed.
     def __init__(self, current_status: str) -> None:
         super().__init__(
             409,
             "COMPLIANCE_ENTRY_CHANGED",
-            "This entry's status changed since the page loaded; review it and approve again.",
+            "This answer changed since the page loaded; look at it again before you decide.",
             details={"current_status": current_status},
+        )
+
+
+class ComplianceReasonRequiredAPIError(APIError):
+    # A changed answer keeps a reason a person wrote. Without one, the entry
+    # would keep the reason of the answer it replaces.
+    def __init__(self) -> None:
+        super().__init__(422, "COMPLIANCE_REASON_REQUIRED", "Give a reason for the changed answer.")
+
+
+class ComplianceNothingToChangeAPIError(APIError):
+    # Neither another status nor a reason. Refused, not taken as an approval:
+    # approving has its own route.
+    def __init__(self) -> None:
+        super().__init__(
+            422,
+            "COMPLIANCE_NOTHING_TO_CHANGE",
+            "Give another status or a reason. To keep the answer as it is, approve it.",
+        )
+
+
+class ComplianceAnswerNotOfferedAPIError(APIError):
+    # TenderOS's answer cannot be taken in place of the one in effect.
+    # details.reason: "already_tenderos_answer", or "for_older_words" when
+    # the requirement's words changed and TenderOS has not answered the new
+    # ones yet.
+    def __init__(self, reason: str) -> None:
+        super().__init__(
+            409,
+            "COMPLIANCE_ANSWER_NOT_OFFERED",
+            "There is no other answer of TenderOS's to take here.",
+            details={"reason": reason},
         )
 
 

@@ -113,8 +113,12 @@ _EXPECTED_SUMMARY_KEYS = {
         "high_risk_count",
         # PR 51: every entry by status, for Home's tally.
         "status_counts",
-        # What still needs a person: not met and not approved.
+        # What still needs a person, and how many of those are met.
         "needs_judgement_count",
+        "met_needs_judgement_count",
+        # Requirements with no answer, and those the sign-off stops at.
+        "not_checked_count",
+        "blocking_count",
     },
     "resource_selection": {
         "role_count",

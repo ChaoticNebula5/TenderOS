@@ -2275,6 +2275,8 @@ describe("what the Bid page asks the api for on opening", () => {
         requirement_id: "req-1",
         status: "non_compliant",
         human_approved: false,
+        needs_look: "not_met",
+        blocks: ["mandatory_requirement_not_met"],
         requirement_changed_at: null,
         decided_by: "analysis",
         reasoning_summary: "Nothing in your library names a subcontractor.",

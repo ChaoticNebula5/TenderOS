@@ -20,6 +20,7 @@ import uuid
 
 import pytest
 from all_text import ALL_TEXT
+from compliance_acts import approve, change, take
 from proof_world import (
     MET,
     NO_PROOF_FOUND,
@@ -27,7 +28,6 @@ from proof_world import (
     WORDS,
     Bid,
     certificate,
-    change,
     check,
     new_bid,
     proof,
@@ -41,10 +41,6 @@ from tenderos_backend.domain.services import compliance_service, requirement_ser
 pytestmark = pytest.mark.asyncio
 
 OTHER_WORDS = WORDS.replace("27001", "9001")
-
-
-async def _approve(entry_id: uuid.UUID, status: str) -> None:
-    await compliance_service.approve_compliance_entry(entry_id, uuid.uuid4(), shown_status=status)
 
 
 async def _edit(bid: Bid, requirement_id: uuid.UUID, words: str) -> None:
@@ -67,7 +63,7 @@ async def test_its_own_answer_rests_on_what_the_latest_one_cites(confirmed: bool
     entry_id = await check(bid, requirement_id, MET, [dropped, kept])
     assert await proof(entry_id) == (["Dropped", "Kept"], ["Dropped", "Kept"])
     if confirmed:
-        await _approve(entry_id, MET)
+        await approve(entry_id, shows=MET)
 
     await check(bid, requirement_id, MET, [new, kept])
 
@@ -130,9 +126,35 @@ async def _a_persons_answer_and_a_newer_one(newer_status: str) -> tuple[Bid, uui
 async def test_confirming_an_answer_opened_again_keeps_its_own_proof():
     _, _, entry_id = await _a_persons_answer_and_a_newer_one(NOT_MET)
 
-    await _approve(entry_id, MET)
+    await approve(entry_id, shows=MET)
 
     assert await proof(entry_id) == (["Seen"], ["Later"])
+
+
+@pytest.mark.parametrize("opened_again", [True, False], ids=["opened-again", "not-opened-again"])
+@pytest.mark.parametrize("cites", [True, False], ids=["cites-one", "cites-none"])
+async def test_taking_tenderos_answer_rests_on_what_it_cites(opened_again: bool, cites: bool):
+    """Also when that is nothing: the answer is TenderOS's own afterwards,
+    and the person's proof was never what it rests on."""
+    bid, requirement_id, entry_id = await _a_persons_answer_and_a_newer_one(MET)
+    status = NOT_MET if opened_again else MET
+    if cites:
+        await check(bid, requirement_id, status, [await certificate(bid, "Newest")])
+    else:
+        # An answer that cites nothing is never "met", so it differs from the
+        # person's and opens it again. They answer "no proof found" too, and
+        # keep the proof they had: only TenderOS's answer rests on nothing.
+        await check(bid, requirement_id, NO_PROOF_FOUND, [])
+        if not opened_again:
+            await change(entry_id, status=NO_PROOF_FOUND)
+            assert await proof(entry_id) == (["Seen"], []), "the premise"
+    latest = ["Newest"] if cites else []
+    assert (await proof(entry_id))[1] == latest, "the premise"
+    assert (await stored(entry_id)).human_approved is not opened_again, "the premise"
+
+    await take(entry_id)
+
+    assert await proof(entry_id) == (latest, latest)
 
 
 async def test_a_new_reason_alone_leaves_the_proof_as_it_is():
@@ -270,9 +292,9 @@ async def test_a_splits_first_part_keeps_both_sets():
 
 
 async def test_a_link_the_latest_answer_already_cites_can_come_into_effect():
-    """Asked of the repository: no service turns a person's answer back into
-    TenderOS's own yet, and only then is a link in the latest set alone cited
-    by the answer in effect."""
+    """Asked of the repository: no service leaves TenderOS's own answer with a
+    link in the latest set alone. Taking its answer in place of a person's
+    moves the two sets together first."""
     _, _, entry_id = await _a_persons_answer_and_a_newer_one(MET)
 
     async with UnitOfWork() as uow:

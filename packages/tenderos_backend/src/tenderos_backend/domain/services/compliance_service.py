@@ -1,8 +1,10 @@
 import logging
 import struct
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from typing import Literal
 
 from sqlalchemy.exc import IntegrityError
 
@@ -18,9 +20,23 @@ from tenderos_backend.core.evidence_validity import today_utc
 from tenderos_backend.core.hashing import sha256_hex
 from tenderos_backend.db.integrity import violated_constraint
 from tenderos_backend.db.models.compliance import ComplianceEntry
+from tenderos_backend.db.models.requirement import (
+    RAISED_BY_COMPLIANCE,
+    ClarificationItem,
+    Requirement,
+)
+from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain.compliance_look import (
+    MET,
+    LoweredBecause,
+    needs_look,
+    none_counts_because,
+    signals_count,
+)
 from tenderos_backend.domain.services import claim_regrounding
 from tenderos_backend.domain.services.cited_sources import EvidenceSource, evidence_sources_in_uow
+from tenderos_backend.domain.services.compliance_proof import proof_in_effect
 from tenderos_backend.domain.services.requirement_service import (
     _mark_decision_predates_edit,
     _text_changed,
@@ -35,6 +51,41 @@ logger = logging.getLogger(__name__)
 # the catalog).
 _ONE_ENTRY_PER_REQUIREMENT = "compliance_entries_requirement_id_key"
 
+# The audit actions of a person's act on an answer.
+COMPLIANCE_APPROVE = "compliance_approve"
+COMPLIANCE_CONFIRM_MANY = "compliance_confirm_many"
+COMPLIANCE_TAKE = "compliance_take_tenderos_answer"
+COMPLIANCE_OVERRIDE = "compliance_override"
+# Those that leave TenderOS's answer in effect with a person's approval on
+# it. Whoever asks who approved an answer reads all three.
+APPROVAL_ACTIONS = (COMPLIANCE_APPROVE, COMPLIANCE_CONFIRM_MANY, COMPLIANCE_TAKE)
+
+NotOfferedBecause = Literal[
+    # The answer in effect is TenderOS's own already.
+    "already_tenderos_answer",
+    # The requirement's words changed, and TenderOS has not answered the new
+    # ones yet.
+    "for_older_words",
+]
+
+# Why confirming many at once left an answer out.
+LeftOutBecause = Literal[
+    # No answer of the bid's with this id now, or its requirement is set
+    # aside. Which of the two is not said.
+    "gone",
+    # Met and approved, by this person or another.
+    "already_confirmed",
+    # Written after the person's page read it.
+    "changed",
+    # The three that need a person (domain/compliance_look.py).
+    "wording_changed",
+    "opened_again",
+    "not_met",
+    # Met, and nothing it rests on counts now: the sign-off stops at it
+    # approved or not.
+    "proof_does_not_count",
+]
+
 
 class RequirementNotFoundError(Exception):
     pass
@@ -45,13 +96,32 @@ class ComplianceEntryNotFoundError(Exception):
 
 
 class ComplianceEntryChangedError(Exception):
-    """An approval named a status the entry no longer has (plan item 59, Q4):
-    the screen was loaded before the entry changed. Nothing is written; the
-    route answers 409 COMPLIANCE_ENTRY_CHANGED with the current status."""
+    """A person's act named another updated_at than the entry has: the entry
+    was written after their page read it, so what they decided on is not what
+    is there. Its status can still be the same: the requirement's words, the
+    proof or a colleague's reason may be what changed. Nothing is written;
+    the route answers 409 COMPLIANCE_ENTRY_CHANGED with the current
+    status."""
 
     def __init__(self, current_status: str) -> None:
-        super().__init__(f"the entry's status is now {current_status!r}")
+        super().__init__(f"the entry changed; its status is now {current_status!r}")
         self.current_status = current_status
+
+
+class ComplianceReasonRequiredError(Exception):
+    """A change with a blank reason, or of the status with none."""
+
+
+class ComplianceNothingToChangeError(Exception):
+    """A change that names neither another status nor a reason."""
+
+
+class ComplianceAnswerNotOfferedError(Exception):
+    """TenderOS's answer cannot be taken in place of the one in effect."""
+
+    def __init__(self, reason: "NotOfferedBecause") -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 def _fingerprint(*parts: str) -> str:
@@ -235,6 +305,9 @@ class SufficiencyResult:
     status: str
     downgraded: bool
     reason: str
+    # Set exactly when downgraded: the code a page puts into words. `reason`
+    # names ids and is for the record only.
+    lowered_because: LoweredBecause | None = None
 
 
 # PRD 8.4's evidence-sufficiency policy: the one place a fully_compliant/
@@ -254,11 +327,7 @@ def enforce_evidence_sufficiency(
 
     # The fresh signals this evaluation computed (MaterializedEvidence), not
     # a reused row's stored ones (plan item 88).
-    sufficient_evidence = [
-        evidence
-        for evidence in materialized_evidence
-        if evidence.verified and evidence.validity_status == "valid"
-    ]
+    sufficient_evidence = [e for e in materialized_evidence if signals_count(e)]
 
     if not sufficient_evidence:
         if not materialized_evidence:
@@ -270,7 +339,12 @@ def enforce_evidence_sufficiency(
             )
             reason = f"all supporting evidence was insufficient: {rejected_details}"
 
-        return SufficiencyResult(status="evidence_unavailable", downgraded=True, reason=reason)
+        return SufficiencyResult(
+            status="evidence_unavailable",
+            downgraded=True,
+            reason=reason,
+            lowered_because=none_counts_because(materialized_evidence),
+        )
 
     all_evidence_sufficient = len(sufficient_evidence) == len(materialized_evidence)
     if proposal.status == "fully_compliant" and not all_evidence_sufficient:
@@ -286,6 +360,7 @@ def enforce_evidence_sufficiency(
                 f"sufficient=[{sufficient_ids}], "
                 f"insufficient=[{insufficient_ids}]"
             ),
+            lowered_because="only_part_valid",
         )
     sufficient_ids = ", ".join(str(e.id) for e in sufficient_evidence)
 
@@ -326,15 +401,19 @@ async def persist_compliance_decision(
     """Writes (or re-writes, on retry) the one compliance_entries row a
     requirement is allowed to have (requirement_id UNIQUE), makes the
     materialized evidence links the proof of TenderOS's latest answer, and
-    generates a ClarificationItem when the proposal flagged one - independent
+    records the question the proposal asks, if it asks one - independent
     of status per E4's own example (a partially_compliant proposal can still
     need clarification on one point). Idempotent: re-running this for the
     same requirement updates the existing row in place rather than violating
-    the UNIQUE constraint, and set_latest_evidence/create_clarification_item
+    the UNIQUE constraint, and set_latest_evidence/_question_asked
     are both themselves idempotent (it writes the same set again /
     fingerprint lookup), so a retry after a crash produces the same end
     state, not duplicates - satisfying the stop-gate's "retry does not
     duplicate evidence or compliance" test.
+
+    Every call moves the entry's updated_at (last_evaluated_at is written
+    each time), so a page read before it holds an older answer, also when
+    this one says the same: what it rests on can be other proof.
 
     The proof (migration 067): an answer rests on what it cites and on
     nothing an earlier one cited. When TenderOS's own answer is the one in
@@ -394,6 +473,11 @@ async def persist_compliance_decision(
         # while a bump would make the red-team pass read as older than the
         # bid for a change no finding depends on.
         analysed_text_hash = wording_hash(evaluated_text) if evaluated_text is not None else None
+        # Migration 068: written with the answer, so the entry says what its
+        # latest answer asks. A question moves no state version: no graph
+        # node carries one.
+        asked = await _question_asked(uow, requirement, proposal, sufficiency)
+        asked_id = None if asked is None else asked.id
         if existing is not None:
             shown_status = existing.status if reviewer_decided else sufficiency.status
             # The confidence is on the graph's Compliance node too (plan item
@@ -409,11 +493,15 @@ async def persist_compliance_decision(
                 reasoning_summary=proposal.reasoning_summary,
                 confidence=proposal.confidence,
                 analysed_text_hash=analysed_text_hash,
+                automated_lowered_because=sufficiency.lowered_because,
+                asked_clarification_id=asked_id,
             )
         else:
             update_fields: dict[str, object] = {
                 "automated_status": sufficiency.status,
                 "automated_reasoning_summary": proposal.reasoning_summary,
+                "automated_lowered_because": sufficiency.lowered_because,
+                "asked_clarification_id": asked_id,
                 "confidence": proposal.confidence,
                 "last_evaluated_at": datetime.now(UTC),
                 "analysed_text_hash": analysed_text_hash,
@@ -542,25 +630,66 @@ async def persist_compliance_decision(
                 uow, tender_id, [requirement_id], claim_regrounding.CAUSE_ANALYSIS
             )
 
-        if proposal.clarification_required:
-            question = proposal.clarification_question or (
-                f"Please clarify: {proposal.reasoning_summary}"
-            )
-            fingerprint = _fingerprint(str(tender_id), str(requirement_id), question)
-            existing_clarification = await uow.requirements.get_clarification_item_by_fingerprint(
-                tender_id, fingerprint
-            )
-            if existing_clarification is None:
-                await uow.requirements.create_clarification_item(
-                    tender_id=tender_id,
-                    question=question,
-                    content_fingerprint=fingerprint,
-                    requirement_id=requirement_id,
-                    reason=f"Raised by compliance analysis: {sufficiency.reason}",
-                )
-
+        await _settle_questions(uow, entry, evaluated_now=True)
         await uow.commit()
         return entry
+
+
+async def _question_asked(
+    uow: UnitOfWork,
+    requirement: Requirement,
+    proposal: ComplianceProposal,
+    sufficiency: SufficiencyResult,
+) -> ClarificationItem | None:
+    """The question this answer asks the client, or None when it asks none.
+
+    The same question asked again for the requirement is the row it already
+    has, open or closed: a bid holds a question once (its fingerprint). What
+    its status should be is _settle_questions's."""
+    if not proposal.clarification_required:
+        return None
+    question = proposal.clarification_question or f"Please clarify: {proposal.reasoning_summary}"
+    fingerprint = _fingerprint(str(requirement.tender_id), str(requirement.id), question)
+    asked_before = await uow.requirements.get_clarification_item_by_fingerprint(
+        requirement.tender_id, fingerprint
+    )
+    if asked_before is not None:
+        return asked_before
+    return await uow.requirements.create_clarification_item(
+        tender_id=requirement.tender_id,
+        question=question,
+        content_fingerprint=fingerprint,
+        raised_by=RAISED_BY_COMPLIANCE,
+        requirement_id=requirement.id,
+        reason=f"Raised by compliance analysis: {sufficiency.reason}",
+    )
+
+
+async def _settle_questions(
+    uow: UnitOfWork, entry: ComplianceEntry, *, evaluated_now: bool = False
+) -> None:
+    """Which of the questions this requirement's answers raised is open: the
+    one TenderOS's latest answer asks, while the answer in effect leaves it
+    standing, and no other. It stands while the two have the same status, or
+    the answer in effect is that a clarification is needed. So a person who
+    answers otherwise closes it, and taking TenderOS's answer opens it again.
+
+    After every check, change and take, in the same transaction, with the
+    entry as it was just written.
+
+    asked_clarification_id is null for two reasons: the latest answer asks
+    nothing, or it is from before migration 068 and nothing says. The check
+    that asks nothing closes the older ones itself (evaluated_now). So after
+    a change or a take, an open question beside a null is one nothing is
+    known of, or one a merge brought from another requirement: it is closed
+    when the answer in effect leaves no question standing, and else left for
+    the next check."""
+    stands = entry.status in (entry.automated_status, "clarification_required")
+    if stands and entry.asked_clarification_id is None and not evaluated_now:
+        return
+    await uow.requirements.settle_compliance_questions(
+        entry.requirement_id, open_id=entry.asked_clarification_id if stands else None
+    )
 
 
 async def evaluate_compliance_for_requirement(
@@ -665,12 +794,38 @@ async def evaluate_compliance_for_requirement(
 # ----------------------------------------------------------------------
 
 
+async def _shown_answer(
+    uow: UnitOfWork, compliance_entry_id: uuid.UUID, shown_updated_at: datetime
+) -> tuple[ComplianceEntry, Requirement, Tender]:
+    """The entry a person's act is about, its row locked, with its
+    requirement and bid.
+
+    `shown_updated_at` is the entry's updated_at as the person's page read
+    it. It is compared under the row lock, so an act never lands on another
+    answer than the one they saw: another status, other proof, a colleague's
+    other reason, or other words of the requirement. Another time raises
+    ComplianceEntryChangedError before anything is written. Lock order for
+    every caller: the entry, then the tender (the bump)."""
+    entry = await uow.compliance.get_compliance_entry_for_update(compliance_entry_id)
+    if entry is None:
+        raise ComplianceEntryNotFoundError()
+    if entry.updated_at != shown_updated_at:
+        raise ComplianceEntryChangedError(entry.status)
+    requirement = await uow.requirements.get(entry.requirement_id)
+    if requirement is None:
+        raise RequirementNotFoundError()
+    tender = await uow.tenders.get(requirement.tender_id)
+    if tender is None:
+        raise RequirementNotFoundError()
+    return entry, requirement, tender
+
+
 async def approve_compliance_entry_in_uow(
     uow: UnitOfWork,
     compliance_entry_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     *,
-    shown_status: str,
+    shown_updated_at: datetime,
 ) -> ComplianceEntry:
     """The transaction-open, no-commit core of approve_compliance_entry,
     which (below) opens its own UnitOfWork, calls this and commits once. It
@@ -678,11 +833,7 @@ async def approve_compliance_entry_in_uow(
     several such writes in one transaction; PR 16 removed those (a decision
     decides the gate only), so G7's own route is the one caller.
 
-    Plan item 59 (Q4): `shown_status` is the status the person's screen
-    showed. It is compared under the entry's row lock, so an approval never
-    lands on a status other than the one approved; a different status raises
-    ComplianceEntryChangedError before anything is written. Lock order: the
-    entry, then the tender (the bump).
+    `shown_updated_at` names the answer the person saw (_shown_answer).
 
     PR 52 (decision 0148): an entry already approved changes nothing, so it
     writes no audit row (compliance_approve is in the bid's history, where a
@@ -691,17 +842,7 @@ async def approve_compliance_entry_in_uow(
     one writer of requirement_changed_at (requirement_service.
     _mark_decision_predates_edit) clears the approval in the same write.
     """
-    entry = await uow.compliance.get_compliance_entry_for_update(compliance_entry_id)
-    if entry is None:
-        raise ComplianceEntryNotFoundError()
-    if entry.status != shown_status:
-        raise ComplianceEntryChangedError(entry.status)
-    requirement = await uow.requirements.get(entry.requirement_id)
-    if requirement is None:
-        raise RequirementNotFoundError()
-    tender = await uow.tenders.get(requirement.tender_id)
-    if tender is None:
-        raise RequirementNotFoundError()
+    entry, _, tender = await _shown_answer(uow, compliance_entry_id, shown_updated_at)
 
     before = {"human_approved": entry.human_approved, "status": entry.status}
     # Plan item 127 (Q7 a): a person approving the decision now, with the
@@ -721,7 +862,7 @@ async def approve_compliance_entry_in_uow(
             organization_id=tender.organization_id,
             actor_type="user",
             actor_id=str(actor_user_id),
-            action="compliance_approve",
+            action=COMPLIANCE_APPROVE,
             tender_id=tender.id,
             target_type="compliance_entry",
             target_id=compliance_entry_id,
@@ -738,19 +879,205 @@ async def approve_compliance_entry_in_uow(
 
 
 async def approve_compliance_entry(
-    compliance_entry_id: uuid.UUID, actor_user_id: uuid.UUID, *, shown_status: str
+    compliance_entry_id: uuid.UUID, actor_user_id: uuid.UUID, *, shown_updated_at: datetime
 ) -> ComplianceEntry:
     async with UnitOfWork() as uow:
         updated = await approve_compliance_entry_in_uow(
-            uow, compliance_entry_id, actor_user_id, shown_status=shown_status
+            uow, compliance_entry_id, actor_user_id, shown_updated_at=shown_updated_at
         )
         await uow.commit()
         return updated
 
 
+@dataclass(frozen=True)
+class LeftOut:
+    """An answer confirming many did not confirm, and why."""
+
+    compliance_entry_id: uuid.UUID
+    reason: LeftOutBecause
+
+
+@dataclass(frozen=True)
+class ConfirmedMany:
+    """What confirming many did, each list in the order it was asked."""
+
+    confirmed: list[ComplianceEntry]
+    left_out: list[LeftOut]
+
+
+def _left_out_because(
+    entry: ComplianceEntry | None,
+    requirement: Requirement | None,
+    *,
+    shown_updated_at: datetime,
+    has_valid_proof: bool,
+) -> LeftOutBecause | None:
+    """The first reason not to confirm this answer with the others, or None.
+
+    Only a met answer that needs nothing else is confirmed this way.
+    "already_confirmed" is asked before "changed": a list sent twice holds
+    the times from before the first one, and must not read as if somebody
+    had changed every answer in between."""
+    if entry is None or requirement is None or requirement.rejected_at is not None:
+        return "gone"
+    if entry.status == MET and entry.human_approved:
+        return "already_confirmed"
+    if entry.updated_at != shown_updated_at:
+        return "changed"
+    look = needs_look(requirement, entry)
+    if look is not None:
+        return look
+    if entry.status != MET:
+        # Approved as it is: it needs nobody, and it is not met.
+        return "not_met"
+    if not has_valid_proof:
+        return "proof_does_not_count"
+    return None
+
+
+async def confirm_compliance_entries(
+    tender_id: uuid.UUID, actor_user_id: uuid.UUID, shown: Mapping[uuid.UUID, datetime]
+) -> ConfirmedMany:
+    """Approve every one of these answers of the bid that is met and needs
+    nothing else, and name the others with their reason. `shown` is each
+    answer's id and its updated_at as the person's page read it.
+
+    One transaction. Every row is locked, in id order, before any is judged,
+    so a check, an edit or a colleague's act on one of them comes before or
+    after the whole, and two such calls over the same answers cannot wait on
+    each other. The others are confirmed whatever happened to one.
+
+    One bump and one regrounding for all of them, and an audit row for each,
+    so who confirmed each one stays readable. When none is left to confirm,
+    nothing is written, so the same list sent twice changes nothing and says
+    "already_confirmed" for each."""
+    async with UnitOfWork() as uow:
+        tender = await uow.tenders.get(tender_id)
+        if tender is None:
+            raise ComplianceEntryNotFoundError()
+        entries = await uow.compliance.lock_compliance_entries_of_tender(tender_id, shown)
+        # After the locks: an edit or a merge that held one has committed.
+        requirements = await uow.requirements.by_ids({e.requirement_id for e in entries.values()})
+        proof = await proof_in_effect(uow, entries)
+
+        to_confirm: list[ComplianceEntry] = []
+        left_out: list[LeftOut] = []
+        for entry_id, shown_updated_at in shown.items():
+            entry = entries.get(entry_id)
+            reason = _left_out_because(
+                entry,
+                None if entry is None else requirements.get(entry.requirement_id),
+                shown_updated_at=shown_updated_at,
+                has_valid_proof=proof.has_valid(entry_id),
+            )
+            if reason is not None or entry is None:
+                left_out.append(LeftOut(entry_id, reason or "gone"))
+            else:
+                to_confirm.append(entry)
+        if not to_confirm:
+            return ConfirmedMany(confirmed=[], left_out=left_out)
+
+        ids = [entry.id for entry in to_confirm]
+        updated = await uow.compliance.approve_compliance_entries(ids)
+        await uow.audit.create_for_targets(
+            organization_id=tender.organization_id,
+            actor_type="user",
+            actor_id=str(actor_user_id),
+            action=COMPLIANCE_CONFIRM_MANY,
+            tender_id=tender_id,
+            target_type="compliance_entry",
+            target_ids=ids,
+            before={"human_approved": False, "status": MET},
+            after={"human_approved": True, "status": MET},
+        )
+        await uow.tenders.bump_state_version(tender_id)
+        # W7: newly approved, so the entries join the status map grounding
+        # reads. One note naming every requirement: it is keyed by the bid's
+        # version, so a second in this transaction would be lost.
+        await claim_regrounding.note_compliance_answer_changed(
+            uow,
+            tender_id,
+            [updated[i].requirement_id for i in ids],
+            claim_regrounding.CAUSE_CONFIRM_MANY,
+        )
+        await uow.commit()
+        return ConfirmedMany(confirmed=[updated[i] for i in ids], left_out=left_out)
+
+
+async def take_tenderos_answer(
+    compliance_entry_id: uuid.UUID, actor_user_id: uuid.UUID, *, shown_updated_at: datetime
+) -> ComplianceEntry:
+    """A person gives up the answer a person gave, for TenderOS's latest: its
+    status, its reasoning and what it cites, also when that is nothing. The
+    answer is TenderOS's again, approved by them, and not an override that
+    says the same: the next check may write it.
+
+    Open for every answer a person gave, opened again or not. Refused with
+    ComplianceAnswerNotOfferedError when the answer in effect is TenderOS's
+    already, and when TenderOS has not answered the words the requirement has
+    now. `shown_updated_at` names the answer the person saw (_shown_answer),
+    and TenderOS's beside it: a check moves the same time."""
+    async with UnitOfWork() as uow:
+        entry, requirement, tender = await _shown_answer(uow, compliance_entry_id, shown_updated_at)
+        if entry.decided_by != "reviewer":
+            raise ComplianceAnswerNotOfferedError("already_tenderos_answer")
+        if not analysed_current_wording(entry, requirement.requirement_text):
+            raise ComplianceAnswerNotOfferedError("for_older_words")
+
+        before = _decision_snapshot(entry)
+        updated = await uow.compliance.update_compliance_entry(
+            compliance_entry_id,
+            status=entry.automated_status,
+            reasoning_summary=entry.automated_reasoning_summary,
+            decided_by="analysis",
+            human_approved=True,
+            requirement_changed_at=None,
+        )
+        proof_moved = await uow.compliance.rest_on_latest_evidence(entry.id)
+        # Always a change: whose answer it is.
+        await uow.audit.create(
+            organization_id=tender.organization_id,
+            actor_type="user",
+            actor_id=str(actor_user_id),
+            action=COMPLIANCE_TAKE,
+            tender_id=tender.id,
+            target_type="compliance_entry",
+            target_id=compliance_entry_id,
+            before=before,
+            after=_decision_snapshot(updated),
+        )
+        await _settle_questions(uow, updated)
+        answer_moved = before["status"] != updated.status or not before["human_approved"]
+        if answer_moved or proof_moved:
+            # The graph has the status, the approval and an edge for each
+            # proof; whose answer it is, it does not have.
+            await uow.tenders.bump_state_version(tender.id)
+        if answer_moved:
+            # W8: the status or the approval grounding reads moved. After the
+            # bump, in this transaction.
+            await claim_regrounding.note_compliance_answer_changed(
+                uow, tender.id, [entry.requirement_id], claim_regrounding.CAUSE_TAKE
+            )
+        await uow.commit()
+        return updated
+
+
+def _decision_snapshot(entry: ComplianceEntry) -> dict[str, object]:
+    """What a change's audit row records of the answer in effect, before and
+    after."""
+    return {
+        "status": entry.status,
+        "reasoning_summary": entry.reasoning_summary,
+        "human_approved": entry.human_approved,
+        "decided_by": entry.decided_by,
+    }
+
+
 async def override_compliance_entry(
     compliance_entry_id: uuid.UUID,
     actor_user_id: uuid.UUID,
+    *,
+    shown_updated_at: datetime,
     status: str | None = None,
     reasoning_summary: str | None = None,
 ) -> ComplianceEntry:
@@ -761,10 +1088,15 @@ async def override_compliance_entry(
     definition, one they've now taken responsibility for, whether or not
     they separately call the approve route too.
 
-    Plan item 59: the entry is read under its row lock, so the audit's
-    "before" and the bump decision see the entry as it is now. No shown
-    status: the person picks the status themselves. Lock order: the entry,
-    then the tender.
+    `shown_updated_at` names the answer the person saw (_shown_answer), so a
+    colleague's answer given meanwhile is not written over without a word.
+
+    The reason is the person's own, trimmed. A blank one is refused, and so
+    is another status with none, also one that is TenderOS's own: the entry
+    would keep the reason of the answer it replaces
+    (ComplianceReasonRequiredError). With neither a reason nor another
+    status there is nothing to change, and nothing is approved
+    (ComplianceNothingToChangeError).
 
     PR 52 (decision 0148): an override that leaves the status, the
     reasoning, the approval and who decided as they were changes nothing
@@ -779,23 +1111,19 @@ async def override_compliance_entry(
     in effect stays: a person does not lose valid proof by answering. A new
     reason alone, on an answer not opened again, leaves the proof as it is.
     """
+    reason = None if reasoning_summary is None else reasoning_summary.strip()
+    if reason == "":
+        raise ComplianceReasonRequiredError()
+    if reason is None and status is None:
+        raise ComplianceNothingToChangeError()
     async with UnitOfWork() as uow:
-        entry = await uow.compliance.get_compliance_entry_for_update(compliance_entry_id)
-        if entry is None:
-            raise ComplianceEntryNotFoundError()
-        requirement = await uow.requirements.get(entry.requirement_id)
-        if requirement is None:
-            raise RequirementNotFoundError()
-        tender = await uow.tenders.get(requirement.tender_id)
-        if tender is None:
-            raise RequirementNotFoundError()
+        entry, requirement, tender = await _shown_answer(uow, compliance_entry_id, shown_updated_at)
+        if reason is None:
+            if status != entry.status:
+                raise ComplianceReasonRequiredError()
+            raise ComplianceNothingToChangeError()
 
-        before = {
-            "status": entry.status,
-            "reasoning_summary": entry.reasoning_summary,
-            "human_approved": entry.human_approved,
-            "decided_by": entry.decided_by,
-        }
+        before = _decision_snapshot(entry)
         # Plan item 121: from here the status and reasoning are the
         # reviewer's, and a re-evaluation writes only the analysis's own
         # columns. An override always approves, so an entry decided by a
@@ -803,14 +1131,13 @@ async def override_compliance_entry(
         # Plan item 127 (Q7 a): the override is a person's decision for the
         # requirement's current words, so it clears a text change's mark.
         fields: dict[str, object] = {
+            "reasoning_summary": reason,
             "human_approved": True,
             "decided_by": "reviewer",
             "requirement_changed_at": None,
         }
         if status is not None:
             fields["status"] = status
-        if reasoning_summary is not None:
-            fields["reasoning_summary"] = reasoning_summary
 
         # Read before the update: it writes the approval and who decided onto
         # this same row.
@@ -820,18 +1147,14 @@ async def override_compliance_entry(
             opened_again or before["status"] != updated.status
         ) and await uow.compliance.list_latest_evidence_link_ids(entry.id):
             await uow.compliance.rest_on_latest_evidence(entry.id)
-        after = {
-            "status": updated.status,
-            "reasoning_summary": updated.reasoning_summary,
-            "human_approved": True,
-            "decided_by": "reviewer",
-        }
+        await _settle_questions(uow, updated)
+        after = _decision_snapshot(updated)
         if after != before:
             await uow.audit.create(
                 organization_id=tender.organization_id,
                 actor_type="user",
                 actor_id=str(actor_user_id),
-                action="compliance_override",
+                action=COMPLIANCE_OVERRIDE,
                 tender_id=tender.id,
                 target_type="compliance_entry",
                 target_id=compliance_entry_id,
@@ -870,17 +1193,19 @@ def analysed_current_wording(entry: ComplianceEntry, current_text: str | None) -
     """PR 56 (D6): whether the analysis's answer on this entry is for the
     wording its requirement has now.
 
-    An entry that is not marked "wording changed" is: an answer written for
-    other words marks its own entry (persist_compliance_decision), and an
-    edit marks the entry it finds. A marked entry is only when its stored
-    hash is the current wording's. A marked entry with no hash (an answer
-    from before the column, or a write that gave no text) reads False:
-    nothing says which wording it was for. One rule for the compliance
-    responses and for readiness's blocker fact."""
-    if entry.requirement_changed_at is None:
-        return True
+    It is when its stored hash is the current wording's. The mark "wording
+    changed" does not say it: an edit sets it, and a person's approve or
+    change clears it whether or not the analysis has answered the new words
+    since, so an entry without the mark can hold an answer for the older
+    ones.
+
+    An answer with no hash (from before the column, or a write that gave no
+    text) says nothing itself. It reads True while the entry has no mark, as
+    it always has, and False once it has one. One rule for the compliance
+    responses, for taking TenderOS's answer and for readiness's blocker
+    fact."""
     if entry.analysed_text_hash is None or current_text is None:
-        return False
+        return entry.requirement_changed_at is None
     return entry.analysed_text_hash == wording_hash(current_text)
 
 
@@ -917,18 +1242,6 @@ async def answer_is_for_current_wording(requirement_id: uuid.UUID) -> bool:
     return entry.analysed_text_hash == wording_hash(requirement.requirement_text)
 
 
-async def analysis_for_current_wording(entries: list[ComplianceEntry]) -> dict[uuid.UUID, bool]:
-    """analysed_current_wording for each of these entries, keyed by entry
-    id. The requirements' wording is read only for the marked ones, in one
-    statement, so a bid with no marked entry costs no query."""
-    marked = [e.requirement_id for e in entries if e.requirement_changed_at is not None]
-    texts: dict[uuid.UUID, str] = {}
-    if marked:
-        async with UnitOfWork() as uow:
-            texts = await uow.requirements.texts_by_id(marked)
-    return {e.id: analysed_current_wording(e, texts.get(e.requirement_id)) for e in entries}
-
-
 # ----------------------------------------------------------------------
 # Traceability (G7: GET /compliance/{compliance_id}/trace)
 # ----------------------------------------------------------------------
@@ -953,6 +1266,9 @@ class ComplianceTrace:
     # `evidence` unless a person's answer is in effect and TenderOS has
     # answered since.
     automated_evidence: list[EvidenceSource]
+    # The entry's own, so a page can tell that this proof and the answer in
+    # its list are the same answer.
+    updated_at: datetime
 
 
 async def get_compliance_trace(
@@ -996,4 +1312,5 @@ async def get_compliance_trace(
         automated_reasoning_summary=entry.automated_reasoning_summary,
         decided_by=entry.decided_by,
         automated_evidence=[sources[link_id] for link_id in latest_ids if link_id in sources],
+        updated_at=entry.updated_at,
     )

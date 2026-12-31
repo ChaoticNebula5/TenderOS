@@ -21,6 +21,7 @@ import uuid
 
 import pytest
 import pytest_asyncio
+from compliance_acts import approve, change
 from regrounding_bid import (
     Bid,
     count_events,
@@ -39,7 +40,6 @@ from tenderos_backend.domain.events.outbox_events import EVENT_PROPOSAL_CHANGED
 from tenderos_backend.domain.readiness_blockers import CLAIMS_NOT_REGROUNDED
 from tenderos_backend.domain.services import (
     claim_regrounding,
-    compliance_service,
     operation_service,
     proposal_service,
     readiness_service,
@@ -91,7 +91,7 @@ async def test_an_override_puts_a_claim_in_review_after_the_operation():
     entry = await make_entry(requirement)
     claim = await make_claim(bid, requirement)
 
-    await compliance_service.override_compliance_entry(entry, bid.actor, status="non_compliant")
+    await change(entry, bid.actor, status="non_compliant")
     assert await grounding(claim) == "grounded"  # nothing has run yet
     before = await version(bid.tender)
     ended = await _run_queued(bid)
@@ -135,9 +135,7 @@ async def test_an_edit_that_clears_the_approval_and_the_approval_again():
     await _run_queued(bid)
     assert await grounding(claim) == "needs_review"
 
-    await compliance_service.approve_compliance_entry(
-        entry, bid.actor, shown_status="fully_compliant"
-    )
+    await approve(entry, bid.actor, shows="fully_compliant")
     await _run_queued(bid)
     assert await grounding(claim) == "grounded"
 
@@ -220,7 +218,7 @@ async def test_the_jobs_own_changes_do_not_count_as_the_bid_moving():
     entries = [await make_entry(r) for r in bid.requirements[:2]]
     claims = [await make_claim(bid, r) for r in bid.requirements[:2]]
     for entry in entries:
-        await compliance_service.override_compliance_entry(entry, bid.actor, status="non_compliant")
+        await change(entry, bid.actor, status="non_compliant")
     operation = await _claimed(bid)
     waits: list[float] = []
 

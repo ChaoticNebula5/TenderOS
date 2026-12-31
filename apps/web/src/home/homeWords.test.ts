@@ -171,6 +171,28 @@ describe("the review card's words", () => {
     expect(reviewButton(complianceGate({ fully_compliant: 34 }))).toBe("Open the review");
   });
 
+  it("takes the api's own count of what needs a person, when the review has one", () => {
+    // Four are not met. When the review opened again one of them was approved
+    // already, and two met ones needed a person.
+    const counts = { fully_compliant: 30, partially_compliant: 3, non_compliant: 1 };
+    const again = (needs_judgement_count: number | null) => {
+      const gate = complianceGate(counts);
+      return { ...gate, summary: { ...gate.summary, needs_judgement_count } };
+    };
+    expect(reviewSentence(again(5))).toBe(
+      "When this review opened, 30 of 34 requirements were met and 5 needed your judgement.",
+    );
+    expect(reviewButton(again(5))).toBe("Review the five");
+    expect(reviewSentence(again(0))).toBe(
+      "When this review opened, 30 of 34 requirements were met and none needed your judgement.",
+    );
+    expect(reviewButton(again(0))).toBe("Open the review");
+    // A review from before the count: every answer not met, as before.
+    expect(reviewSentence(again(null))).toBe(
+      "When this review opened, 30 of 34 requirements were met and 4 needed your judgement.",
+    );
+  });
+
   it("makes the same tally from any count by status, in the status map's order", () => {
     // The Bid page gives it the live counts, not a card's snapshot.
     expect(

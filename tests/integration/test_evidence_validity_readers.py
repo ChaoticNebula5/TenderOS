@@ -33,6 +33,7 @@ from tenderos_backend.db.session import get_session
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain import readiness_wording
 from tenderos_backend.domain.services import (
+    compliance_proof,
     compliance_service,
     proposal_service,
     readiness_service,
@@ -391,7 +392,7 @@ async def test_a_date_passing_changes_readiness_at_the_same_state_version(monkey
     assert await _step2_messages(tender_id, entry_id) == []
     first = await readiness_service.get_latest_readiness(tender_id)
 
-    monkeypatch.setattr(readiness_service, "today_utc", lambda: TOMORROW)
+    monkeypatch.setattr(compliance_proof, "today_utc", lambda: TOMORROW)
     messages = await _step2_messages(tender_id, entry_id)
     second = await readiness_service.get_latest_readiness(tender_id)
     async with UnitOfWork() as uow:

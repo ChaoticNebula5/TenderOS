@@ -26,15 +26,15 @@ from tenderos_backend.core.config import settings
 from tenderos_backend.db.models.compliance import COMPLIANCE_ENTRY_STATUSES
 from tenderos_backend.db.models.workflow import ApprovalGate
 from tenderos_backend.db.unit_of_work import UnitOfWork
+from tenderos_backend.domain import compliance_look
 from tenderos_backend.domain.requirement_look import needs_look
+from tenderos_backend.domain.services.compliance_proof import proof_in_effect
 
 # "High risk" means a status PRD 8.4 would never let stand unapproved
 # without evidence: not a separate ML-scored risk tier, just the two statuses
 # that most need a human's eyes before the tender proceeds (moved here from
 # compliance_gate_node with its count, plan item 73).
 _HIGH_RISK_COMPLIANCE = ("evidence_unavailable", "non_compliant")
-# The one status that needs no person's judgement.
-_MET = "fully_compliant"
 # The finding gate counts open findings of these severities.
 FINDING_GATE_SEVERITIES = ("critical", "major")
 
@@ -78,22 +78,57 @@ async def compliance_review_summary(uow: UnitOfWork, tender_id: uuid.UUID) -> di
     met, 2 partly met, 1 no evidence, 1 clarification needed"). A snapshot
     taken before PR 51 has none, and the tally is not shown.
 
-    `needs_judgement_count`: the entries that are not met and not approved,
-    which is what "four answers need you" on the bid's page counts. The
-    statuses cannot say it: approving an answer leaves its status as it was,
-    so a count made from them never goes down while a person works through
-    the review. A snapshot taken before this key existed has none."""
-    entries = await uow.compliance.list_compliance_entries_for_tender(tender_id)
+    `needs_judgement_count`: the answers that need a person, by the one rule
+    (domain/compliance_look.py), which is what "four answers need you" on the
+    bid's page counts. The statuses cannot say it: approving an answer leaves
+    its status as it was, so a count made from them never goes down while a
+    person works through the review.
+    `met_needs_judgement_count`: those of them that are met (opened again, or
+    given for older words), so a page can say how many are met and need
+    nobody. A tally by status alone would count them twice.
+    `not_checked_count`: requirements with no answer yet. Nobody can judge
+    those until they are checked.
+    `blocking_count`: requirements whose answer, or missing answer, blocks
+    the sign-off, by the same rule the readiness report goes by. One can need
+    nobody and block: a met answer whose certificate has run out.
+
+    A snapshot taken before a key existed has none; one from before migration
+    068 counted needs_judgement_count without the met answers."""
+    requirements = await uow.requirements.list_for_tender(tender_id)
+    answers = await uow.compliance.list_compliance_entries_by_requirement_ids(
+        [r.id for r in requirements]
+    )
+    entries = list(answers.values())
+    proof = await proof_in_effect(uow, [e.id for e in entries])
     pending = [e for e in entries if not e.human_approved]
     status_counts = dict.fromkeys(COMPLIANCE_ENTRY_STATUSES, 0)
     for entry in entries:
         status_counts[entry.status] += 1
+    need_a_person = [
+        answers[r.id]
+        for r in requirements
+        if r.id in answers and compliance_look.needs_look(r, answers[r.id]) is not None
+    ]
+    blocking = [
+        r
+        for r in requirements
+        if compliance_look.blocks(
+            r,
+            answers.get(r.id),
+            has_valid_proof=r.id in answers and proof.has_valid(answers[r.id].id),
+        )
+    ]
     return {
         "compliance_entry_count": len(entries),
         "pending_count": len(pending),
         "high_risk_count": len([e for e in pending if e.status in _HIGH_RISK_COMPLIANCE]),
         "status_counts": status_counts,
-        "needs_judgement_count": len([e for e in pending if e.status != _MET]),
+        "needs_judgement_count": len(need_a_person),
+        "met_needs_judgement_count": len(
+            [e for e in need_a_person if e.status == compliance_look.MET]
+        ),
+        "not_checked_count": len(requirements) - len(entries),
+        "blocking_count": len(blocking),
     }
 
 

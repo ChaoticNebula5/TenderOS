@@ -66,6 +66,10 @@ function run(status: string): WorkflowRunResponse {
   };
 }
 
+// The time the api gives the answer a row shows, with its microseconds. Each
+// act has to send it back as it came.
+const SHOWN = "2026-01-01T00:00:00.123456Z";
+
 function entry(overrides: Partial<ComplianceResponse>): ComplianceResponse {
   // Plan item 121: by default the analysis's own entry, its automated
   // answer the status shown.
@@ -77,15 +81,30 @@ function entry(overrides: Partial<ComplianceResponse>): ComplianceResponse {
     reasoning_summary: null,
     automated_status: status,
     automated_reasoning_summary: null,
+    automated_lowered_because: null,
+    question: null,
     decided_by: "analysis",
     confidence: 0.8999999761581421,
     human_approved: false,
+    needs_look: null,
+    blocks: [],
+    last_decision: null,
     requirement_changed_at: null,
     last_evaluated_at: "2026-01-01T00:00:00Z",
-    updated_at: "2026-01-01T00:00:00Z",
+    updated_at: SHOWN,
     ...overrides,
   };
 }
+
+// What the api answers when the answer is another one than the page showed.
+const entryChanged = (current_status: string) =>
+  new apiClient.ApiError(409, {
+    error: {
+      code: "COMPLIANCE_ENTRY_CHANGED",
+      message: "This answer changed since the page loaded; look at it again before you decide.",
+      details: { current_status },
+    },
+  });
 
 function gate(status: "pending" | "approved"): ComplianceReviewGateResponse {
   return {
@@ -138,7 +157,6 @@ describe("ComplianceMatrix (restyle batch 4)", () => {
       "non_compliant",
       "clarification_required",
       "evidence_unavailable",
-      "not_reviewed",
     ]);
     expect(options.map((o) => o.textContent)).toEqual([
       "Met",
@@ -146,12 +164,14 @@ describe("ComplianceMatrix (restyle batch 4)", () => {
       "Not met",
       "Clarification needed",
       "No evidence",
-      "Not reviewed",
     ]);
     expect(firstRow(container).querySelectorAll("select")).toHaveLength(1);
 
     await user.selectOptions(select, "fully_compliant");
+    // The answer the row showed, by its time, and a reason: the api refuses a
+    // change of status without one.
     expect(patchCompliance).toHaveBeenCalledWith("c1", {
+      updated_at: SHOWN,
       status: "fully_compliant",
       reasoning_summary: "Overridden by reviewer.",
     });
@@ -160,6 +180,18 @@ describe("ComplianceMatrix (restyle batch 4)", () => {
     await waitFor(() =>
       expect(within(firstRow(container)).queryByRole("button", { name: "Approve" })).toBeNull(),
     );
+  });
+
+  it("shows a row that nobody has answered as Not reviewed, which is no choice", async () => {
+    listCompliance.mockResolvedValue([entry({ status: "not_reviewed" })]);
+    listWorkflowRuns.mockResolvedValue([]);
+    renderScreen();
+
+    const select = await screen.findByRole("combobox", { name: "Change status" });
+    // Without an option of its own the select would show the first: "Met".
+    expect(select).toHaveValue("not_reviewed");
+    expect(within(select).getByRole("option", { name: "Not reviewed" })).toBeDisabled();
+    expect(within(select).getAllByRole("option")).toHaveLength(6);
   });
 
   it("removes the row's Approve button once approved, rather than disabling it (full-flow.spec.ts:728)", async () => {
@@ -176,8 +208,8 @@ describe("ComplianceMatrix (restyle batch 4)", () => {
       expect(within(firstRow(container)).getByText("Approved")).toBeInTheDocument(),
     );
     expect(within(firstRow(container)).queryByRole("button")).toBeNull();
-    // Plan item 59 (Q4): the approval names the status the row showed.
-    expect(approveCompliance).toHaveBeenCalledWith("c1", "fully_compliant");
+    // The approval names the answer the row showed.
+    expect(approveCompliance).toHaveBeenCalledWith("c1", SHOWN);
   });
 
   it("says whose decision a row is, and the analysis's answer only where it differs (plan item 121)", async () => {
@@ -211,10 +243,20 @@ describe("ComplianceMatrix (restyle batch 4)", () => {
       automated_status: "partially_compliant",
       decided_by: "reviewer",
       human_approved: false,
+      needs_look: "opened_again",
+      blocks: ["reopened_compliance_decision"],
     });
-    listCompliance.mockResolvedValue([reopened, entry({ id: "c2", status: "non_compliant" })]);
+    listCompliance.mockResolvedValue([
+      reopened,
+      entry({ id: "c2", status: "non_compliant", needs_look: "not_met" }),
+    ]);
     listWorkflowRuns.mockResolvedValue([]);
-    approveCompliance.mockResolvedValue({ ...reopened, human_approved: true });
+    approveCompliance.mockResolvedValue({
+      ...reopened,
+      human_approved: true,
+      needs_look: null,
+      blocks: [],
+    });
     const { container } = renderScreen();
 
     await screen.findByText("Reopened");
@@ -225,7 +267,7 @@ describe("ComplianceMatrix (restyle batch 4)", () => {
     expect(row.querySelectorAll("select")).toHaveLength(1);
     expect(within(row).getAllByRole("button", { name: /Approve/ })).toHaveLength(1);
     await user.click(within(row).getByRole("button", { name: "Approve" }));
-    expect(approveCompliance).toHaveBeenCalledWith("c1", "fully_compliant");
+    expect(approveCompliance).toHaveBeenCalledWith("c1", SHOWN);
     await waitFor(() => expect(within(row).getByText("Approved")).toBeInTheDocument());
   });
 
@@ -236,6 +278,7 @@ describe("ComplianceMatrix (restyle batch 4)", () => {
       id: "c1",
       status: "fully_compliant",
       requirement_changed_at: changedAt,
+      needs_look: "wording_changed",
     });
     listCompliance.mockResolvedValue([
       analysisMarked,
@@ -244,15 +287,22 @@ describe("ComplianceMatrix (restyle batch 4)", () => {
         status: "fully_compliant",
         decided_by: "reviewer",
         requirement_changed_at: changedAt,
+        needs_look: "wording_changed",
       }),
-      entry({ id: "c3", status: "fully_compliant", decided_by: "reviewer" }),
-      entry({ id: "c4", status: "non_compliant" }),
+      entry({
+        id: "c3",
+        status: "fully_compliant",
+        decided_by: "reviewer",
+        needs_look: "opened_again",
+      }),
+      entry({ id: "c4", status: "non_compliant", needs_look: "not_met" }),
     ]);
     listWorkflowRuns.mockResolvedValue([]);
     approveCompliance.mockResolvedValue({
       ...analysisMarked,
       human_approved: true,
       requirement_changed_at: null,
+      needs_look: null,
     });
     const { container } = renderScreen();
 
@@ -278,7 +328,7 @@ describe("ComplianceMatrix (restyle batch 4)", () => {
     }
 
     await user.click(within(rows[0]).getByRole("button", { name: "Approve" }));
-    expect(approveCompliance).toHaveBeenCalledWith("c1", "fully_compliant");
+    expect(approveCompliance).toHaveBeenCalledWith("c1", SHOWN);
     await waitFor(() => expect(within(rows[0]).getByText("Approved")).toBeInTheDocument());
     expect(within(rows[0]).queryByText(line)).toBeNull();
   });
@@ -287,16 +337,9 @@ describe("ComplianceMatrix (restyle batch 4)", () => {
     const user = userEvent.setup();
     listCompliance.mockResolvedValue([entry({ status: "non_compliant" })]);
     listWorkflowRuns.mockResolvedValue([]);
-    approveCompliance.mockRejectedValue(
-      new apiClient.ApiError(409, {
-        error: {
-          code: "COMPLIANCE_ENTRY_CHANGED",
-          message: "This entry's status changed since the page loaded.",
-          details: { current_status: "partially_compliant" },
-        },
-      }),
-    );
-    getCompliance.mockResolvedValue(entry({ status: "partially_compliant" }));
+    approveCompliance.mockRejectedValue(entryChanged("partially_compliant"));
+    const now = "2026-01-01T00:00:09.654321Z";
+    getCompliance.mockResolvedValue(entry({ status: "partially_compliant", updated_at: now }));
     const { container } = renderScreen();
 
     await screen.findByText("Not approved");
@@ -309,17 +352,119 @@ describe("ComplianceMatrix (restyle batch 4)", () => {
           "Review it, then approve again.",
       ),
     ).toBeInTheDocument();
-    // The status the row showed, not the one it changed to.
-    expect(approveCompliance).toHaveBeenCalledWith("c1", "non_compliant");
+    // The answer the row showed, not the one it changed to.
+    expect(approveCompliance).toHaveBeenCalledWith("c1", SHOWN);
     expect(getCompliance).toHaveBeenCalledWith("c1");
     // The row shows the current status, still unapproved, with Approve offered again.
     expect(
       within(firstRow(container)).getByRole("combobox", { name: "Change status" }),
     ).toHaveValue("partially_compliant");
     expect(within(firstRow(container)).getByText("Not approved")).toBeInTheDocument();
+    // The second Approve is for the answer the row shows now.
+    approveCompliance.mockResolvedValue(
+      entry({ status: "partially_compliant", human_approved: true }),
+    );
+    await user.click(within(firstRow(container)).getByRole("button", { name: "Approve" }));
+    expect(approveCompliance).toHaveBeenLastCalledWith("c1", now);
+    await waitFor(() =>
+      expect(within(firstRow(container)).getByText("Approved")).toBeInTheDocument(),
+    );
+  });
+
+  // The api refuses on more than another status, so the page names one only
+  // when it is another.
+  it.each<[string, Partial<ComplianceResponse>, string]>([
+    [
+      "under the same status",
+      {},
+      "This entry changed after the page loaded, so it was not approved. Review it, then approve again.",
+    ],
+    [
+      "and is approved by now",
+      { human_approved: true },
+      "This entry changed after the page loaded, and it is approved now.",
+    ],
+    [
+      "to another status that is approved by now",
+      { status: "fully_compliant", human_approved: true },
+      "This entry changed to Met after the page loaded, and it is approved now.",
+    ],
+  ])("says what happened to an approval when the entry changed %s", async (_case, now, words) => {
+    const user = userEvent.setup();
+    listCompliance.mockResolvedValue([entry({ status: "non_compliant" })]);
+    listWorkflowRuns.mockResolvedValue([]);
+    const current = entry({ status: "non_compliant", ...now });
+    approveCompliance.mockRejectedValue(entryChanged(current.status));
+    getCompliance.mockResolvedValue(current);
+    renderScreen();
+
+    await user.click(await screen.findByRole("button", { name: "Approve" }));
+    expect(await screen.findByText(words)).toBeInTheDocument();
+  });
+
+  it("reads the entry again when a change met a newer answer, and says the change was not saved", async () => {
+    const user = userEvent.setup();
+    listCompliance.mockResolvedValue([entry({ status: "non_compliant" })]);
+    listWorkflowRuns.mockResolvedValue([]);
+    patchCompliance.mockRejectedValue(entryChanged("evidence_unavailable"));
+    getCompliance.mockResolvedValue(entry({ status: "evidence_unavailable" }));
+    renderScreen();
+
+    const select = await screen.findByRole("combobox", { name: "Change status" });
+    await user.selectOptions(select, "fully_compliant");
     expect(
-      within(firstRow(container)).getByRole("button", { name: "Approve" }),
+      await screen.findByText(
+        "This entry changed to No evidence after the page loaded, so your change was not saved. " +
+          "Review it before you change it.",
+      ),
     ).toBeInTheDocument();
+    expect(getCompliance).toHaveBeenCalledWith("c1");
+    // What the entry is now, not what the person picked.
+    expect(select).toHaveValue("evidence_unavailable");
+  });
+
+  it.each<[string, () => void, string]>([
+    [
+      "an approval",
+      () => approveCompliance.mockRejectedValue(entryChanged("fully_compliant")),
+      "This entry changed after the page loaded, so it was not approved. Reload the page to see it.",
+    ],
+    [
+      "a change",
+      () => patchCompliance.mockRejectedValue(entryChanged("fully_compliant")),
+      "This entry changed after the page loaded, so your change was not saved. Reload the page to see it.",
+    ],
+  ])(
+    "asks for a reload when the entry cannot be read again after %s",
+    async (what, refuse, words) => {
+      const user = userEvent.setup();
+      listCompliance.mockResolvedValue([entry({ status: "non_compliant" })]);
+      listWorkflowRuns.mockResolvedValue([]);
+      refuse();
+      getCompliance.mockRejectedValue(new apiClient.ApiError(500, null));
+      renderScreen();
+
+      const select = await screen.findByRole("combobox", { name: "Change status" });
+      if (what === "a change") await user.selectOptions(select, "fully_compliant");
+      else await user.click(screen.getByRole("button", { name: "Approve" }));
+      expect(await screen.findByText(words)).toBeInTheDocument();
+      expect(select).toHaveValue("non_compliant");
+    },
+  );
+
+  it("keeps the plain failure message for any other error of a change", async () => {
+    const user = userEvent.setup();
+    listCompliance.mockResolvedValue([entry({ status: "non_compliant" })]);
+    listWorkflowRuns.mockResolvedValue([]);
+    patchCompliance.mockRejectedValue(
+      new apiClient.ApiError(422, { error: { code: "COMPLIANCE_REASON_REQUIRED" } }),
+    );
+    renderScreen();
+
+    const select = await screen.findByRole("combobox", { name: "Change status" });
+    await user.selectOptions(select, "fully_compliant");
+    expect(await screen.findByText("Override failed (422)")).toBeInTheDocument();
+    expect(getCompliance).not.toHaveBeenCalled();
   });
 
   it("keeps the plain failure message for any other approve error", async () => {

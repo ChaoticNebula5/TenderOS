@@ -24,6 +24,7 @@ import uuid
 import pytest
 from _helpers import register_org_and_tender
 from _lock_waits import first_then_second, pause_once
+from compliance_acts import approve
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from tenderos_backend.agents.llm.fake_client import FakeLLMClient
@@ -42,7 +43,6 @@ from tenderos_backend.domain.services import (
 )
 from tenderos_backend.domain.services.compliance_service import (
     SufficiencyResult,
-    approve_compliance_entry,
     persist_compliance_decision,
 )
 from tenderos_backend.domain.services.requirement_service import wording_hash
@@ -310,7 +310,7 @@ async def test_a_checks_write_waits_for_an_edit_and_is_judged_against_the_new_wo
         [],
         evaluated_text=TEXT,
     )
-    await approve_compliance_entry(first_answer.id, bid["user"], shown_status=NOT_MET)
+    await approve(first_answer.id, bid["user"], shows=NOT_MET)
     given = _model_answers(monkeypatch, [NO_EVIDENCE])
     reached, release = pause_once(monkeypatch, RequirementRepository, "update_fields", after=True)
 
@@ -363,7 +363,7 @@ async def test_a_check_and_a_reanalysis_of_one_entry_run_one_after_the_other(
         [],
         evaluated_text=TEXT,
     )
-    await approve_compliance_entry(first_answer.id, bid["user"], shown_status=NOT_MET)
+    await approve(first_answer.id, bid["user"], shows=NOT_MET)
     given = _model_answers(monkeypatch, [NO_EVIDENCE, NO_EVIDENCE])
     reached, release = pause_once(
         monkeypatch, ComplianceRepository, "update_compliance_entry", after=True

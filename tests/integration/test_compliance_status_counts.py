@@ -104,9 +104,15 @@ async def test_a_bid_with_no_entries_counts_zero_of_each():
 
     assert summary["status_counts"] == dict.fromkeys(COMPLIANCE_ENTRY_STATUSES, 0)
     assert summary["needs_judgement_count"] == 0
+    assert summary["met_needs_judgement_count"] == 0
+    assert summary["not_checked_count"] == 0
+    assert summary["blocking_count"] == 0
 
 
-async def test_what_needs_judgement_is_every_entry_not_met_and_not_approved():
+async def test_an_entry_not_met_and_not_approved_needs_judgement():
+    """TenderOS's own answers to unchanged words. The met ones that need a
+    person too, and the other counts, are tests/route/
+    test_compliance_counts_agree.py's."""
     tender_id = await _tender_with_entries(
         "fully_compliant",
         "partially_compliant",

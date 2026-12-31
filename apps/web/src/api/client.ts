@@ -1222,7 +1222,9 @@ export type HistoryActionKey =
   | "requirement_check_requested"
   | "submission_item_changed"
   | "compliance_approved"
+  | "compliance_confirmed_together"
   | "compliance_overridden"
+  | "compliance_tenderos_answer_taken"
   | "compliance_approval_cleared_on_reevaluation"
   | "compliance_approval_cleared_on_requirement_edit"
   | "compliance_check_requested"
@@ -1937,10 +1939,20 @@ export interface ComplianceReviewSummary {
   // PR 51: every entry by status, for the tally ("34 met, 2 partly met").
   // Absent on a review opened before PR 51.
   status_counts?: Record<string, number> | null;
-  // The answers that are not met and not approved: what still needs a
-  // person. It goes down as answers are approved, which the statuses do not.
-  // Absent on a snapshot stored before it existed.
+  // The answers that need a person (ComplianceResponse.needs_look is set). It
+  // goes down as they are approved, which the statuses do not. Absent on a
+  // snapshot stored before it existed.
   needs_judgement_count?: number | null;
+  // The three below are absent or null on a snapshot stored before they
+  // existed. Those of the answers above that are met: opened again, or given
+  // for older words. status_counts' met less these are the met ones that need
+  // nobody.
+  met_needs_judgement_count?: number | null;
+  // Requirements with no answer yet: nobody can judge those.
+  not_checked_count?: number | null;
+  // Requirements whose answer, or missing answer, blocks the sign-off. One of
+  // them can need nobody: a met answer whose certificate has run out.
+  blocking_count?: number | null;
 }
 
 export interface ComplianceReviewGateResponse extends GateResponseBase {
@@ -2855,6 +2867,52 @@ export function replaceEmployeeResume(
 // compliance_review gate.
 // ----------------------------------------------------------------------
 
+// Why a compliance answer needs a person. The api decides it, in one place
+// (domain/compliance_look.py), as it does what an answer blocks, so a screen
+// never works either out from the other fields. tests/unit/
+// test_compliance_client_types.py holds the four lists here to the api's.
+export type ComplianceNeedsLook =
+  // The requirement's words changed after the answer was given.
+  | "wording_changed"
+  // A person's answer, and TenderOS has answered differently since.
+  | "opened_again"
+  // Not met, and nobody has approved it.
+  | "not_met";
+
+// What an answer blocks the sign-off with, by the readiness report's own
+// names. An answer can need nobody and still block.
+export type ComplianceBlock =
+  | "unresolved_mandatory_requirement"
+  | "mandatory_requirement_not_met"
+  | "compliance_decision_predates_edit"
+  | "reopened_compliance_decision"
+  | "compliant_decision_without_valid_evidence";
+
+// Why TenderOS's own answer is lower than its reason reads.
+export type ComplianceLoweredBecause =
+  // It cites no proof.
+  | "none_cited"
+  // None of its proof counts, all for this one reason.
+  | "expired"
+  | "unverified"
+  | "withdrawn"
+  // None of its proof counts, for more than one reason.
+  | "none_valid"
+  // Only part of its proof counts.
+  | "only_part_valid";
+
+export type ComplianceDecisionKind =
+  "confirmed" | "confirmed_with_others" | "changed" | "took_tenderos_answer";
+
+// The last thing a person did to the answer in effect.
+export interface ComplianceLastDecision {
+  what: ComplianceDecisionKind;
+  user_id: string;
+  // Null when that person no longer has an account.
+  display_name: string | null;
+  at: string;
+}
+
 export interface ComplianceResponse {
   id: string;
   requirement_id: string;
@@ -2865,9 +2923,21 @@ export interface ComplianceResponse {
   // changed analysis answer.
   automated_status: string;
   automated_reasoning_summary: string | null;
+  // Null when TenderOS's answer was not lowered, and on one from before the
+  // reason was kept.
+  automated_lowered_because: ComplianceLoweredBecause | null;
+  // What TenderOS's latest answer asks the client, also after a person
+  // answered otherwise. Null when it asks nothing.
+  question: string | null;
   decided_by: "analysis" | "reviewer";
   confidence: number | null;
   human_approved: boolean;
+  // Null when it needs nobody.
+  needs_look: ComplianceNeedsLook | null;
+  // Empty when it blocks nothing.
+  blocks: ComplianceBlock[];
+  // Null when the answer in effect is TenderOS's and nobody has approved it.
+  last_decision: ComplianceLastDecision | null;
   // Plan item 127: when the requirement's words changed after this decision
   // was made; null otherwise. Cleared by an approve or an override.
   requirement_changed_at: string | null;
@@ -2880,11 +2950,21 @@ export interface ComplianceResponse {
   // change.
   analysis_for_current_wording?: boolean;
   last_evaluated_at: string;
+  // Which answer this is. Everything a person does to it sends this back, so
+  // the api can refuse one they have not seen (409 COMPLIANCE_ENTRY_CHANGED,
+  // nothing written). The string goes back exactly as it came: it has
+  // microseconds, and a Date keeps only thousandths, which never match.
   updated_at: string;
 }
 
+// Another status with its reason, or another reason alone. A status that
+// changes with no reason, or a blank reason, answers 422
+// COMPLIANCE_REASON_REQUIRED; nothing to change, 422
+// COMPLIANCE_NOTHING_TO_CHANGE.
 export interface PatchComplianceRequest {
+  updated_at: string;
   status?: string | null;
+  // At most 2,000 characters, not counting spaces around it.
   reasoning_summary?: string | null;
 }
 
@@ -2903,16 +2983,16 @@ export function getCompliance(complianceId: string): Promise<ComplianceResponse>
   return apiFetch<ComplianceResponse>(`/compliance/${complianceId}`);
 }
 
-// Plan item 59 (Q4): the request names the status the screen showed, which is
-// what the person approves. If the entry's status changed since, the API
-// writes nothing and answers 409 COMPLIANCE_ENTRY_CHANGED.
+// The request names the answer the screen showed, which is what the person
+// approves, by its updated_at. If the entry changed since, the API writes
+// nothing and answers 409 COMPLIANCE_ENTRY_CHANGED.
 export function approveCompliance(
   complianceId: string,
-  shownStatus: string,
+  shownUpdatedAt: string,
 ): Promise<ComplianceResponse> {
   return apiFetch<ComplianceResponse>(`/compliance/${complianceId}/approve`, {
     method: "POST",
-    body: { status: shownStatus },
+    body: { updated_at: shownUpdatedAt },
   });
 }
 
@@ -2925,11 +3005,11 @@ export function approveCompliance(
 // analysis agrees with it, and is reopened when it does not.
 //
 // Refused with an ApiError and nothing stored: 404; 409
-// REQUIREMENT_SET_ASIDE; 409 COMPLIANCE_STEP_RUNNING; 409 COST_CHECK_PENDING;
-// 429 MANUAL_ANALYSIS_LIMIT_REACHED (the constants below). The operation
-// itself can end "failed" with REQUIREMENT_GONE or REQUIREMENT_TEXT_CHANGED
-// (the operations section). The Requirements page asks for it, for a
-// requirement that has no answer.
+// REQUIREMENT_SET_ASIDE; 409 BID_CLOSED; 409 COMPLIANCE_STEP_RUNNING; 409
+// COST_CHECK_PENDING; 429 MANUAL_ANALYSIS_LIMIT_REACHED (the constants
+// below). The operation itself can end "failed" with REQUIREMENT_GONE or
+// REQUIREMENT_TEXT_CHANGED (the operations section). The Requirements page
+// asks for it, for a requirement that has no answer.
 export function checkCompliance(
   requirementId: string,
   idempotencyKey: string,

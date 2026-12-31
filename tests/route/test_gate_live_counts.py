@@ -397,6 +397,8 @@ async def test_a_pending_compliance_gate_serves_what_still_needs_judgement_live(
     for body in (one.json(), listed.json()[0]):
         assert body["summary"]["needs_judgement_count"] == 1
         assert body["live_summary"]["needs_judgement_count"] == 0
+        # The person agreed that it is not met: it needs nobody and blocks.
+        assert body["live_summary"]["blocking_count"] == 1
         # The status did not move: the reason the count exists.
         assert body["summary"]["status_counts"]["non_compliant"] == 1
         assert body["live_summary"]["status_counts"]["non_compliant"] == 1
@@ -405,8 +407,8 @@ async def test_a_pending_compliance_gate_serves_what_still_needs_judgement_live(
 async def test_a_compliance_gate_opened_before_the_count_shows_none_for_it(
     client: TestClient, register_actor
 ):
-    """A review whose snapshot was stored before needs_judgement_count has
-    null for it, and its live counts, computed now, have the number."""
+    """A review whose snapshot was stored before a count existed has null for
+    it, and its live counts, computed now, have the number."""
     headers, _, org_id = register_actor()
     tender_id = _tender(client, headers, org_id)
     await _answer_not_met(tender_id)
@@ -430,5 +432,11 @@ async def test_a_compliance_gate_opened_before_the_count_shows_none_for_it(
 
     body = client.get(f"/gates/{gate_id}", headers=headers).json()
 
-    assert body["summary"]["needs_judgement_count"] is None
-    assert body["live_summary"]["needs_judgement_count"] == 1
+    counts = {
+        "needs_judgement_count": 1,
+        "met_needs_judgement_count": 0,
+        "not_checked_count": 0,
+        "blocking_count": 1,
+    }
+    assert {key: body["summary"][key] for key in counts} == dict.fromkeys(counts)
+    assert {key: body["live_summary"][key] for key in counts} == counts

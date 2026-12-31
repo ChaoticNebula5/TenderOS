@@ -9,10 +9,12 @@ own sign-up on a bid) without deciding which.
 The guard reads every Python source file the API, the worker and the backend
 package ship (migrations aside) and finds each audit write:
 
-- a call to `<...>.audit.create(...)` or `<...>._audit.create(...)`, the
-  audit repository's one method, whose `action=` argument it resolves: a
-  string literal, either branch of a conditional, a name (read from the
-  module that defines it), or a lookup in a dict of names (every value);
+- a call to `<...>.audit.create(...)` or `<...>._audit.create(...)`, or to
+  `create_for_targets` (one act on several targets, a row for each): the
+  audit repository's two methods that write, whose `action=` argument it
+  resolves: a string literal, either branch of a conditional, a name (read
+  from the module that defines it), or a lookup in a dict of names (every
+  value);
 - anything else that would write a row: an `AuditEvent(...)` call outside
   the audit repository, or SQL that inserts into audit_events.
 
@@ -36,6 +38,7 @@ SOURCE_ROOTS = [
 _AUDIT_REPOSITORY = REPO_ROOT / (
     "packages/tenderos_backend/src/tenderos_backend/db/repositories/audit.py"
 )
+_AUDIT_WRITES = {"create", "create_for_targets"}
 _SQL_INSERT_AUDIT = re.compile(r"\bINSERT\s+INTO\s+(public\.)?audit_events\b", re.IGNORECASE)
 
 
@@ -69,7 +72,7 @@ class _AuditWrites(ast.NodeVisitor):
         callee = node.func
         if (
             isinstance(callee, ast.Attribute)
-            and callee.attr == "create"
+            and callee.attr in _AUDIT_WRITES
             and isinstance(callee.value, ast.Attribute)
             and callee.value.attr in {"audit", "_audit"}
         ):
@@ -151,6 +154,25 @@ def test_the_guard_reads_the_writers_it_names():
     assert {"requirement_edit", "requirement_confirm", "requirement_reject"} <= written
     # Both branches of a conditional.
     assert {"role_select", "role_deselect", "knowledge_select", "knowledge_deselect"} <= written
+    # The one written for several targets at once.
+    assert "compliance_confirm_many" in written
+
+
+def test_the_audit_repository_has_no_third_way_to_write():
+    """The visitor knows its methods by name: a new one that adds rows would
+    go unread."""
+    tree = ast.parse(_AUDIT_REPOSITORY.read_text(encoding="utf-8"))
+    writing = {
+        function.name
+        for function in ast.walk(tree)
+        if isinstance(function, ast.AsyncFunctionDef)
+        and any(
+            (isinstance(node, ast.Name) and node.id == "insert")
+            or (isinstance(node, ast.Attribute) and node.attr in {"add", "add_all"})
+            for node in ast.walk(function)
+        )
+    }
+    assert writing == _AUDIT_WRITES
 
 
 def test_every_audit_write_is_resolved_and_goes_through_the_repository():

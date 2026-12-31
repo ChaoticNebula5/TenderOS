@@ -723,6 +723,32 @@ describe("trail: Compliance", () => {
     );
   });
 
+  it("now, with met answers that need a person: they are not among the met ones", () => {
+    const at = (openGate: BidOpenGate, needs: number, met: number) =>
+      line(waiting(openGate, "awaiting_compliance_review", 2), {
+        gates: [
+          REQUIREMENTS,
+          pending(
+            "compliance_review",
+            {},
+            {
+              live_summary: {
+                ...SUMMARY.compliance_review,
+                needs_judgement_count: needs,
+                met_needs_judgement_count: met,
+              },
+            },
+          ),
+        ],
+      }).compliance.words;
+    expect(at(complianceOpen(), 5, 1)).toBe("33 met. Five are waiting for you.");
+    expect(at(complianceOpen(theirs(VIKRAM, DECIDER)), 5, 1)).toBe(
+      "33 met, 5 to judge. With Vikram Menon or Meera Iyer since 10:12 today.",
+    );
+    // Every met one needs a person: "0 met" would say that none is.
+    expect(at(complianceOpen(), 40, 34)).toBe("40 are waiting for you.");
+  });
+
   it("after: who confirmed the answers, and the count from when the review opened", () => {
     const steps = line(working("drafting", 2), {
       gates: [REQUIREMENTS, approved("compliance_review", 11, ME), TEAM, PRICING],

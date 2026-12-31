@@ -16,6 +16,7 @@ import uuid
 from datetime import date
 
 import pytest
+from compliance_acts import approve, change
 from readiness_facts import facts_only, sentences
 from tenderos_backend.agents.schemas.compliance import ComplianceProposal
 from tenderos_backend.core.ist import end_of_day_ist
@@ -26,8 +27,6 @@ from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.services import readiness_service, requirement_service
 from tenderos_backend.domain.services.compliance_service import (
     SufficiencyResult,
-    approve_compliance_entry,
-    override_compliance_entry,
     persist_compliance_decision,
 )
 
@@ -174,7 +173,7 @@ async def test_an_approved_non_compliant_decision_still_blocks():
     bid = await _bid()
     requirement_id = await _requirement(bid, "ELIG-001")
     entry_id = await _evaluate(requirement_id, "non_compliant")
-    await approve_compliance_entry(entry_id, uuid.uuid4(), shown_status="non_compliant")
+    await approve(entry_id, shows="non_compliant")
 
     result = await _readiness(bid)
 
@@ -254,12 +253,8 @@ async def test_an_override_clears_the_blocker_and_blocker_2_then_asks_for_eviden
     assert len(_of(await _readiness(bid), NOT_MET)) == 2
 
     await _valid_evidence(bid, met_entry)
-    await override_compliance_entry(
-        met_entry, uuid.uuid4(), status="fully_compliant", reasoning_summary="It is met."
-    )
-    await override_compliance_entry(
-        partly_entry, uuid.uuid4(), status="partially_compliant", reasoning_summary="In part."
-    )
+    await change(met_entry, status="fully_compliant", reason="It is met.")
+    await change(partly_entry, status="partially_compliant", reason="In part.")
 
     result = await _readiness(bid)
     assert _of(result, NOT_MET) == []
@@ -274,7 +269,7 @@ async def test_a_marked_non_compliant_decision_has_both_blockers_until_approved_
     bid = await _bid()
     requirement_id = await _requirement(bid, "ELIG-001")
     entry_id = await _evaluate(requirement_id, "non_compliant")
-    await approve_compliance_entry(entry_id, uuid.uuid4(), shown_status="non_compliant")
+    await approve(entry_id, shows="non_compliant")
     await requirement_service.patch_requirement(
         requirement_id, bid["org"], uuid.uuid4(), requirement_text=CHANGED
     )
@@ -283,7 +278,7 @@ async def test_a_marked_non_compliant_decision_has_both_blockers_until_approved_
     assert [b["target_id"] for b in _of(marked, PREDATES)] == [str(entry_id)]
     assert [b["target_id"] for b in _of(marked, NOT_MET)] == [str(requirement_id)]
 
-    await approve_compliance_entry(entry_id, uuid.uuid4(), shown_status="non_compliant")
+    await approve(entry_id, shows="non_compliant")
 
     approved = await _readiness(bid)
     assert _of(approved, PREDATES) == []
