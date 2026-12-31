@@ -4,21 +4,21 @@ import type { Rich } from "../bid/wordParts";
 import { Button } from "../components/ui/Button";
 import { Notice } from "../components/ui/Notice";
 import { Pill } from "../components/ui/Pill";
-import type { ArrowRows } from "../components/ui/useArrowRows";
-import type { HeldStillHandlers } from "../hooks/useHeldStill";
-import { Trouble } from "../documents/page/Question";
-import type { Run } from "./find";
-import { FoundWords } from "./FoundWords";
-import { RichWords } from "./RichWords";
-import { actId, rowId } from "./rowIds";
+import type { Run } from "../requirementList/find";
+import { FoundWords } from "../requirementList/FoundWords";
+import { ListRow } from "../requirementList/ListRow";
+import type { ListRowProps } from "../requirementList/ListRow";
+import { RichWords } from "../requirementList/RichWords";
+import { actId } from "../requirementList/rowIds";
+import { RowSays } from "../requirementList/RowSays";
+import type { RowTrouble } from "../requirementList/RowSays";
 import type { RowAct, RowButton, RowMeta, RowState } from "./rowWords";
 
 // One requirement: a button with its words, where it is from and how it
 // stands, and under it, while it is open, what can be done with it. It draws
 // what rowWords.ts and the page say, and decides nothing.
 
-interface RequirementRowProps {
-  id: string;
+interface RequirementRowProps extends Omit<ListRowProps, "looks" | "head"> {
   words: string;
   // The words a search found in them.
   found?: readonly Run[];
@@ -30,19 +30,12 @@ interface RequirementRowProps {
   strong: boolean;
   // Something was typed here and is not saved.
   unsaved: boolean;
-  open: boolean;
-  onPress: () => void;
-  keys: ReturnType<ArrowRows["propsOf"]>;
-  // While it is open: it may have opened by itself just now.
-  still?: HeldStillHandlers;
-  // RowOpen, while it is open.
-  children: ReactNode;
 }
 
 const NOTHING_FOUND: readonly Run[] = [];
 
+// `children`: RowOpen, while it is open.
 export function RequirementRow({
-  id,
   words,
   found = NOTHING_FOUND,
   meta,
@@ -51,17 +44,9 @@ export function RequirementRow({
   strong,
   unsaved,
   open,
-  onPress,
-  keys,
-  still,
   children,
+  ...row
 }: RequirementRowProps) {
-  const looks = [
-    "requirement",
-    open && "requirement--open",
-    strong && "requirement--strong",
-    isAside && "requirement--aside",
-  ];
   const stateLooks = [
     "requirement__state",
     state.light && "requirement__state--light",
@@ -70,58 +55,40 @@ export function RequirementRow({
     ((meta.narrow !== null && !unsaved) || (open && state.did)) && "requirement__state--wide",
   ];
   return (
-    <li className={looks.filter(Boolean).join(" ")} {...still}>
-      <button
-        {...keys}
-        data-arrow-row=""
-        id={rowId(id)}
-        type="button"
-        className="requirement__row"
-        aria-expanded={open}
-        aria-controls={open ? `${rowId(id)}-open` : undefined}
-        onClick={onPress}
-      >
-        <span className="requirement__words">
-          <span className="requirement__text">
-            <FoundWords words={words} found={found} />
+    <ListRow
+      {...row}
+      open={open}
+      looks={[strong && "requirement--strong", isAside && "requirement--aside"]}
+      head={
+        <>
+          <span className="requirement__words">
+            <span className="requirement__text">
+              <FoundWords words={words} found={found} />
+            </span>
+            <span className="requirement__meta">
+              {meta.words}
+              {meta.narrow !== null && (
+                <span className="requirement__narrow"> · {meta.narrow}</span>
+              )}
+            </span>
           </span>
-          <span className="requirement__meta">
-            {meta.words}
-            {meta.narrow !== null && <span className="requirement__narrow"> · {meta.narrow}</span>}
+          <span className={stateLooks.filter(Boolean).join(" ")}>
+            {unsaved ? (
+              <Pill tone="slate">Not saved</Pill>
+            ) : state.tone === null ? (
+              state.words
+            ) : (
+              <Pill tone={state.tone} working={state.working}>
+                {state.words}
+              </Pill>
+            )}
           </span>
-        </span>
-        <span className={stateLooks.filter(Boolean).join(" ")}>
-          {unsaved ? (
-            <Pill tone="slate">Not saved</Pill>
-          ) : state.tone === null ? (
-            state.words
-          ) : (
-            <Pill tone={state.tone} working={state.working}>
-              {state.words}
-            </Pill>
-          )}
-        </span>
-      </button>
-      {open && (
-        <div id={`${rowId(id)}-open`} className="requirement__open">
-          {children}
-        </div>
-      )}
-    </li>
+        </>
+      }
+    >
+      {children}
+    </ListRow>
   );
-}
-
-export interface RowTrouble {
-  words: string;
-  // What to know about it, after it.
-  more?: string;
-  // The Compliance page is where it is put right.
-  toCompliance?: true;
-  // The bid's page has what it names.
-  toBid?: true;
-  // Given when nobody can say whether it was saved.
-  onCheckAgain?: () => void;
-  checking?: boolean;
 }
 
 interface RowOpenProps {
@@ -237,29 +204,5 @@ export function RowOpen({
         ))}
       {form === null && trouble !== null && <RowSays trouble={trouble} bidId={bidId} />}
     </>
-  );
-}
-
-// Why the last press did not go through: under the buttons, or in the form.
-export function RowSays({ trouble, bidId }: { trouble: RowTrouble; bidId: string }) {
-  return (
-    <div className="requirement__trouble">
-      <Trouble>
-        {trouble.words}
-        {trouble.more !== undefined && <span className="requirement__more"> {trouble.more}</span>}
-      </Trouble>
-      {trouble.toBid && <Link to={`/tenders/${bidId}`}>Go to the bid</Link>}
-      {trouble.toCompliance && <Link to={`/tenders/${bidId}/compliance`}>Go to compliance</Link>}
-      {trouble.onCheckAgain && (
-        <Button
-          variant="text"
-          busy={trouble.checking}
-          busyLabel="Checking..."
-          onClick={trouble.onCheckAgain}
-        >
-          Check again
-        </Button>
-      )}
-    </div>
   );
 }

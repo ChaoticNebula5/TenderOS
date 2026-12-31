@@ -44,6 +44,10 @@ interface PaperFigureProps {
   // "rail" is for the narrow column beside the work, "page" for the paper a
   // page is read against.
   size?: "work" | "rail" | "page";
+  // One of two sheets that lie together, by what it is: "They ask". It stands
+  // at the head, and the file's name at the foot with a short button
+  // (compliance/Sheets.tsx).
+  title?: string;
   // From useOpenDocument(place).
   opener: DocumentOpener;
 }
@@ -62,29 +66,41 @@ export function PaperFigure({
   newer = null,
   pages = null,
   size = "work",
+  title,
   opener,
 }: PaperFigureProps) {
   const sourceId = useId();
   const where = placeInFile(place);
   const file = place.document_filename;
   const withheld = withheldTo !== null;
+  const isSheet = title !== undefined;
+  // A sheet is a group by its title: with the dashed one beside it there is no
+  // figure to speak of, and the two are one kind of thing.
+  const Box = isSheet ? "div" : "figure";
+  const Foot = isSheet ? "div" : "figcaption";
   return (
-    <figure
-      className={`paper paper-figure paper-figure--${size}`}
-      aria-label={where === null ? file : `${file}, ${where}`}
+    <Box
+      className={`paper paper-figure paper-figure--${isSheet ? "sheet" : size}`}
+      {...(isSheet
+        ? { role: "group", "aria-labelledby": sourceId }
+        : { "aria-label": where === null ? file : `${file}, ${where}` })}
     >
-      <p id={sourceId} className="paper-figure__source">
-        {from === undefined ? (
-          <>
-            <span>{file}</span> {where !== null && <b>{where}</b>}
-          </>
-        ) : (
-          <>
-            <span>{from}</span> <b>{where === null ? file : `${file} · ${where}`}</b>
-          </>
-        )}
-        {pages !== null && <PageStrip on="paper" {...pages} />}
-      </p>
+      {isSheet ? (
+        <SheetHead id={sourceId} title={title} where={where} />
+      ) : (
+        <p id={sourceId} className="paper-figure__source">
+          {from === undefined ? (
+            <>
+              <span>{file}</span> {where !== null && <b>{where}</b>}
+            </>
+          ) : (
+            <>
+              <span>{from}</span> <b>{where === null ? file : `${file} · ${where}`}</b>
+            </>
+          )}
+          {pages !== null && <PageStrip on="paper" {...pages} />}
+        </p>
+      )}
       {withheld || text === null ? (
         <p className="paper__note">
           {withheld ? WITHHELD_WORDS[withheldTo] : "No text was recorded."}
@@ -116,14 +132,33 @@ export function PaperFigure({
           ))}
         </div>
       )}
-      <figcaption>
+      <Foot>
         <Citation
           place={place}
           opener={withheld ? null : opener}
           newer={newer}
-          describedBy={sourceId}
+          describedBy={isSheet ? undefined : sourceId}
+          file={isSheet ? file : undefined}
         />
-      </figcaption>
-    </figure>
+      </Foot>
+    </Box>
+  );
+}
+
+// The head of a sheet: what it is, and where in the file. compliance/HaveSheet.tsx
+// has it too, for the sheet that lies over this one.
+export function SheetHead({
+  id,
+  title,
+  where,
+}: {
+  id: string;
+  title: string;
+  where: string | null;
+}) {
+  return (
+    <div className="sheet-head">
+      <h3 id={id}>{title}</h3> {where !== null && <b>{where}</b>}
+    </div>
   );
 }

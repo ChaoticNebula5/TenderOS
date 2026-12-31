@@ -3,6 +3,7 @@ import type { KeyboardEvent, ReactNode } from "react";
 import type { GateDecider, SignOffStep } from "../../api/client";
 import { nameDeciders } from "../../gates/people";
 import type { Decision, DecisionBody } from "../../gates/settleDecision";
+import { holdPointer } from "../../hooks/holdPointer";
 import { useHeldStill } from "../../hooks/useHeldStill";
 import { Button } from "./Button";
 import { DecisionOption } from "./DecisionOption";
@@ -17,8 +18,9 @@ import "./ReviewBar.css";
 // A review's finish bar (DESIGN.md, "Finish bar"): finish it, send it back or
 // stop the bid. None of them can be undone, so a press opens a question in the
 // bar, in the place of the buttons, and only its answer is sent. For half a
-// second after it opens, and after it closes, nothing in the bar can be pressed
-// (useHeldStill.ts). Sending back asks for a note.
+// second after it opens nothing in the bar can be pressed (useHeldStill.ts), and
+// after it closes nothing on the page takes the mouse or a finger
+// (holdPointer.ts). Sending back asks for a note.
 //
 // What may be done comes from the review itself (can_decide, allowed_decisions
 // and deciders), not from the person's role: the role says nothing about a
@@ -28,6 +30,14 @@ export interface SendBackStep {
   value: SignOffStep;
   label: string;
   hint?: string;
+}
+
+// One thing that can be done with the finishing, in its question: "Confirm the 34
+// met ones too."
+export interface FinishBox {
+  words: string;
+  ticked: boolean;
+  onTick: (ticked: boolean) => void;
 }
 
 interface ReviewBarProps {
@@ -41,7 +51,7 @@ interface ReviewBarProps {
   myId: string | null;
   // How many send-backs the run has had, and how many it may have.
   sendBacks?: { used: number; most: number };
-  finish: { consequence: ReactNode; label?: string };
+  finish: { consequence: ReactNode; label?: string; box?: FinishBox | null };
   // steps: the sign-off goes back to one of them. The last is proposed.
   sendBack?: { question: string; consequence: ReactNode; steps?: readonly SendBackStep[] };
   stopConsequence?: ReactNode;
@@ -114,13 +124,19 @@ export function ReviewBar({
   const before = useRef(asking);
   // The question stands where the button was, and its answer cannot be undone:
   // a double click on "Finish review" must not be a yes. As it closes the buttons
-  // come back under the hand: one on "Not yet" must not ask to stop the bid.
-  const { changed, handlers: still } = useHeldStill();
+  // come back under the hand, or the page does, because the bar is lower now: one
+  // on "Not yet" must not ask to stop the bid, nor answer a row behind it.
+  const { changed, letGo, handlers: still } = useHeldStill();
   useLayoutEffect(() => {
     const closed = before.current;
     if (asking === closed) return;
     before.current = asking;
-    changed();
+    if (asking === null) {
+      letGo();
+      holdPointer();
+    } else {
+      changed();
+    }
     if (asking === "request_changes") {
       (question.current?.querySelector<HTMLElement>(".option") ?? field.current)?.focus();
     } else if (asking !== null) {
@@ -128,7 +144,7 @@ export function ReviewBar({
     } else if (closed !== null) {
       (openers.current[closed] ?? openers.current.approve)?.focus();
     }
-  }, [asking, changed]);
+  }, [asking, changed, letGo]);
   const opens = (decision: Decision) => ({
     ref: (button: HTMLButtonElement | null) => {
       openers.current[decision] = button;
@@ -256,6 +272,7 @@ export function ReviewBar({
       variant: "destructive" as const,
     },
   }[asking];
+  const box = asking === "approve" ? (finish.box ?? null) : null;
   // A refusal is about the question it answered, not about the next one.
   const refused = !saving && sent?.decision === asking ? error : null;
 
@@ -278,6 +295,17 @@ export function ReviewBar({
               {ask.consequence}
             </p>
           </div>
+          {box !== null && (
+            <label className="review-bar__box">
+              <input
+                type="checkbox"
+                checked={box.ticked}
+                disabled={saving}
+                onChange={(event) => box.onTick(event.target.checked)}
+              />
+              <span>{box.words}</span>
+            </label>
+          )}
           {steps.length > 0 && (
             <fieldset className="review-bar__steps">
               <legend>Send the bid back to</legend>

@@ -200,12 +200,13 @@ const BAR_SCREENS = SCREENS.flatMap(([type, { shows }]) => (shows === "bar" ? [t
 // The step at which the run waits for each.
 const STEP_OF: Partial<Record<GateType, RunStep>> = {
   requirement_review: "awaiting_requirement_review",
+  compliance_review: "awaiting_compliance_review",
 };
 
 describe("every gate type has a screen that shows its panel or its bar", () => {
   it("leaves only the spend cap to the Bid page", () => {
     const own = [...PANEL_SCREENS.map(([type]) => type), ...BAR_SCREENS] as string[];
-    expect(BAR_SCREENS).toEqual(["requirement_review"]);
+    expect(BAR_SCREENS).toEqual(["requirement_review", "compliance_review"]);
     const onTheBidPage = Object.keys(GATE_SCREENS).filter((type) => !own.includes(type));
     expect(onTheBidPage).toEqual(["cost_budget"]);
     expect(GATE_SCREENS.cost_budget.path).toBe("");

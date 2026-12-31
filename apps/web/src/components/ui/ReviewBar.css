@@ -39,6 +39,31 @@
   text-wrap: pretty;
 }
 
+/* What can be done with the finishing. The whole line is the target. */
+.review-bar__box {
+  display: flex;
+  align-items: flex-start;
+  align-self: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 10px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.review-bar__box:has(input:disabled) {
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+
+.review-bar__box > input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 1px 0 0;
+  accent-color: var(--ink);
+}
+
 /* A person's own words: every line of them, and a long one breaks. */
 .review-bar__unsent {
   color: var(--ink);

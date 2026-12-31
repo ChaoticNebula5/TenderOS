@@ -1,0 +1,27 @@
+/* The form "What is the answer?" (AnswerForm.tsx). The rest of it is every row's
+   form (requirementList/RowForm.css). */
+
+.requirement-form .answer-form__title {
+  margin-bottom: 6px;
+  font-family: var(--font-serif);
+  font-size: 1.25rem;
+  line-height: 1.3;
+}
+
+/* What becomes of the reason, and why it was not saved: both are news here, so
+   they are as large as the consequence over them, and clear of the box's ring. */
+.answer-form .form-field__help,
+.answer-form .form-field__error,
+.answer-form > p {
+  font-size: var(--text-lead);
+  line-height: 1.55;
+}
+
+.answer-form .form-field__help,
+.answer-form .form-field__error {
+  margin-top: 8px;
+}
+
+.answer-form .form-field__help {
+  color: var(--ink-2);
+}

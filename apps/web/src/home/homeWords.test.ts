@@ -200,7 +200,7 @@ describe("the review card's words", () => {
     ).toEqual([
       { label: "met", count: 30, tone: "amber" },
       { label: "not met", count: 1, tone: "alarm" },
-      { label: "not reviewed", count: 2, tone: "neutral" },
+      { label: "not checked", count: 2, tone: "neutral" },
     ]);
     expect(tallyOf({})).toEqual([]);
     // A status the map does not know is left out, not drawn without a colour.

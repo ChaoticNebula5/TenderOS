@@ -3,10 +3,10 @@ import type { RequirementResponse, SourceMarkReason } from "../api/client";
 import { listed } from "../bid/wordParts";
 import type { Rich } from "../bid/wordParts";
 import { capital, countWord } from "../home/homeWords";
+import { groupName, groupOf } from "../requirementList/groups";
 import { STATUS_MAP } from "../status/statusMap";
 import { goneWords, saysTheSame } from "./followWords";
 import type { WhyNot } from "./joinWith";
-import { groupName, groupOf } from "./rowWords";
 
 // The words of "Split it" and "Join it": what each form asks and what it will
 // do, why it cannot be sent yet, what the api refused, and what is said after.

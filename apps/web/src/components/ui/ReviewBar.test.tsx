@@ -228,6 +228,78 @@ describe("a press in the half second after a question opens or closes", () => {
     await pressAtOnce("Stop the bid");
     expect(question("Stop this bid?")).not.toBeNull();
   });
+
+  // Above 760px the bar is lower without its question, and the page is under the hand.
+  it("as it closes, a press on the page behind it does nothing either", async () => {
+    const onRow = vi.fn();
+    render(
+      <>
+        <button type="button" onClick={onRow}>
+          A row
+        </button>
+        {bar()}
+      </>,
+    );
+    await press("Send back");
+    await press("Keep working");
+    await pressAtOnce("A row");
+    expect(onRow).not.toHaveBeenCalled();
+    expect(button("Send back")).toHaveFocus();
+    await press("A row");
+    expect(onRow).toHaveBeenCalledOnce();
+  });
+
+  it("as it closes, the keyboard goes on at once", async () => {
+    render(bar());
+    await press("Finish review");
+    await press("Not yet");
+    await userEvent.keyboard("{Enter}");
+    expect(question("Finish the compliance review?")).not.toBeNull();
+    // It opened, so what is under the finger now is another question's answer.
+    await userEvent.keyboard("{Enter}");
+    expect(question("Finish the compliance review?")).not.toBeNull();
+  });
+});
+
+// "Confirm the 34 met ones too."
+describe("a box in the question that finishes", () => {
+  const onTick = vi.fn();
+  const withBox = (more: Partial<Props> = {}, ticked = false) =>
+    bar({
+      finish: { consequence: "The team is next.", box: { words: "Them too.", ticked, onTick } },
+      ...more,
+    });
+  const box = () => screen.queryByRole("checkbox", { name: "Them too." });
+  beforeEach(() => void onTick.mockClear());
+
+  it("stands in that question alone, and says when it is ticked", async () => {
+    const { rerender } = render(withBox());
+    expect(box()).toBeNull();
+    await press("Send back");
+    expect(box()).toBeNull();
+    await press("Keep working");
+    await press("Finish review");
+    expect(box()).not.toBeChecked();
+    // Focus is on the safe button, as without one.
+    expect(button("Not yet")).toHaveFocus();
+    await userEvent.click(screen.getByText("Them too."));
+    expect(onTick).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(600);
+    await userEvent.click(screen.getByText("Them too."));
+    expect(onTick.mock.calls).toEqual([[true]]);
+    rerender(withBox({}, true));
+    expect(box()).toBeChecked();
+    expect(onDecide).not.toHaveBeenCalled();
+  });
+
+  it("cannot be changed while it is sent", () => {
+    render(withBox({ sent: { decision: "approve" }, saving: true }, true));
+    expect(box()).toBeDisabled();
+  });
+
+  it("is 44px high to press", () => {
+    expect(cssRule("ReviewBar.css", ".review-bar__box")).toMatch(/min-height: 44px/);
+  });
 });
 
 describe("sending back", () => {

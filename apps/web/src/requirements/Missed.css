@@ -74,7 +74,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 10px var(--space-2);
-  /* The news of this section, as under the paper (Requirements.css). */
+  /* The news of this section, as under the paper (requirementList/ListPage.css). */
   font-size: var(--text-lead);
 }
 

@@ -24,3 +24,19 @@ export function nameDeciders(deciders: readonly GateDecider[], myId: string | nu
   if (named.length < 2) return named.join("");
   return `${named.slice(0, -1).join(", ")} or ${named[named.length - 1]}`;
 }
+
+// "Asha Rao or Vikram Menon confirms them.", said to a person who may only look.
+// `may`: those who can by their role (bid/bidWords.ts, whoMay), for a review that
+// names nobody. Null when neither is known.
+export function whoConfirms(
+  deciders: readonly GateDecider[],
+  myId: string | null,
+  may: string | null,
+  count: number,
+): string | null {
+  const people = nameDeciders(deciders, myId);
+  const who = people === "" ? may : people;
+  if (who === null) return null;
+  // "... and 2 others confirm them."
+  return `${who} ${/ others?$/.test(who) ? "confirm" : "confirms"} ${count === 1 ? "it" : "them"}.`;
+}

@@ -221,18 +221,42 @@ export function formatDaysLeft(
 // including a full timestamp - returns "-", like formatDate.
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-export function formatDay(value: string | null | undefined): string {
-  if (value === null || value === undefined) return PLACEHOLDER;
-  const match = DATE_ONLY.exec(value);
-  if (!match) return PLACEHOLDER;
+function calendarDay(value: string | null | undefined) {
+  const match = DATE_ONLY.exec(value ?? "");
+  if (!match) return null;
   const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
   const date = new Date(Date.UTC(year, month - 1, day));
-  if (
-    date.getUTCFullYear() !== year ||
-    date.getUTCMonth() !== month - 1 ||
-    date.getUTCDate() !== day
-  ) {
-    return PLACEHOLDER;
-  }
-  return `${day} ${MONTHS[month - 1]} ${year}`;
+  const isReal =
+    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+  return isReal ? { year, month, day } : null;
+}
+
+export function formatDay(value: string | null | undefined): string {
+  const date = calendarDay(value);
+  return date === null ? PLACEHOLDER : `${date.day} ${MONTHS[date.month - 1]} ${date.year}`;
+}
+
+const MONTHS_IN_FULL = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+/**
+ * The same day with its month in full, where a sentence of its own stands on it:
+ * "This ran out on 30 September 2026." Null for what is no such day, so that no
+ * sentence ends in a "-".
+ */
+export function formatDayInFull(value: string | null | undefined): string | null {
+  const date = calendarDay(value);
+  return date === null ? null : `${date.day} ${MONTHS_IN_FULL[date.month - 1]} ${date.year}`;
 }

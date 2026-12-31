@@ -1,12 +1,20 @@
 import type { Page, Route } from "@playwright/test";
 
 import { DECISION, approve, gatesOf, panel, startBid, waitForReview } from "./support/bid.js";
+import {
+  COMPLIANCE_DONE,
+  askToFinishCompliance,
+  complianceBar,
+  openCompliance,
+} from "./support/compliance.js";
 import { expect, test } from "./support/harnessTest.js";
 import { addPerson, changeRole, registerPerson } from "./support/people.js";
 import {
+  HELD_MS,
   askToSendBack,
   finishRequirements,
   openRequirements,
+  pageTitle,
   requirementsBar,
 } from "./support/requirements.js";
 import { isLiveProviderRun } from "./support/runWait.js";
@@ -125,11 +133,10 @@ test("a person always learns how their decision on a review ended", async ({ pag
   await waitForReview(page, tenderId, "compliance_review");
 
   await test.step("left, came back, left again: one decision, and the line when it is saved", async () => {
-    await page.goto(`${bid}/compliance`);
-    const review = panel(page, "Compliance review gate");
-    await approve(review).waitFor();
+    await openCompliance(page, tenderId);
+    const question = await askToFinishCompliance(page);
     const decisions = await holdDecisions(page);
-    await approve(review).click();
+    await question.getByRole("button", { name: "Finish and move on" }).click();
     await goHome(page);
 
     // The Bid page has no tab strip: the step in its start-to-finish line is
@@ -139,9 +146,14 @@ test("a person always learns how their decision on a review ended", async ({ pag
       .getByRole("region", { name: "The bid, start to finish" })
       .getByRole("link", { name: "Compliance" })
       .click();
-    await expect(approve(review)).toHaveAttribute("aria-busy", "true");
-    await expect(review.getByRole("button", { name: "Reject" })).toBeDisabled();
-    await approve(review).click({ force: true });
+    // The bar opens on the question they answered.
+    const finishing = question.getByRole("button", { name: "Finishing..." });
+    await expect(finishing).toHaveAttribute("aria-busy", "true");
+    await expect(question.getByRole("button", { name: "Not yet" })).toBeDisabled();
+    // Longer than the bar takes no press for as a question opens, so that this one
+    // is stopped by the decision that is on its way.
+    await page.waitForTimeout(HELD_MS);
+    await finishing.click({ force: true });
     await goHome(page);
 
     decisions.letGo();
@@ -150,8 +162,9 @@ test("a person always learns how their decision on a review ended", async ({ pag
 
     await line(page).getByRole("link", { name: "Open the review" }).click();
     await expect(page).toHaveURL(`${bid}/compliance`);
-    await expect(review).toContainText("Approved");
-    await expect(approve(review)).toHaveCount(0);
+    await expect(pageTitle(page)).toHaveText(COMPLIANCE_DONE);
+    await expect(page.getByRole("main")).toContainText("You finished it today.");
+    await expect(complianceBar(page)).toHaveCount(0);
     await expect(line(page)).toHaveCount(0);
     await page.unroute(DECISION);
   });

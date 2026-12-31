@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { prefixesOf, readTyped } from "./find";
+import { prefixesOf, readTyped } from "../requirementList/find";
 import { clearedWords, foundLine, hintWords, linePlain, nothingFound, wayOut } from "./findWords";
 import type { FoundFacts } from "./findWords";
 import { place, requirement } from "./testRequirements";

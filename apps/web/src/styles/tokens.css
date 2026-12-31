@@ -217,6 +217,8 @@
      themes, so a theme colour is never used on it (in dark, the theme's
      amber measures 2.13:1 on paper); these constants are. */
   --paper: #fbf6ec;
+  /* A sheet that lies over another one: "You have" on the Compliance page. */
+  --paper-top: #fffdf8;
   --paper-ink: #221b12;
   --paper-ink-2: #3a3024;
   --paper-2: #6e604e;

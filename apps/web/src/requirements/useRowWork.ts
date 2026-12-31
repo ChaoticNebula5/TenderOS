@@ -1,26 +1,27 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { RequirementResponse } from "../api/client";
+import type { Refusal } from "../requirementList/checkWords";
+import { actId, rowId } from "../requirementList/rowIds";
+import type { RowTrouble } from "../requirementList/RowSays";
+import type { Checks } from "../requirementList/useChecks";
 import { useAnnounce } from "../shell/announce";
 import { changeRequirement, hasMoved, whatCameOf } from "./changeRequirement";
 import type { Change, ChangeEnd, Edit } from "./changeRequirement";
 import { draftWords, isDraftTouched, joinedWords, startParts } from "./drafts";
 import type { Draft, JoinDraft, SplitDraft } from "./drafts";
 import { READ_AGAIN, changedMeanwhile, didWords, goneWords } from "./followWords";
-import type { Did, Refusal } from "./followWords";
+import type { Did } from "./followWords";
 import { theirChanges } from "./formWords";
 import { joinRequirements, whatCameOfJoin } from "./joinRequirements";
 import type { Join, JoinEnd } from "./joinRequirements";
 import { whyNotJoin } from "./joinWith";
 import type { WhyNot } from "./joinWith";
-import { actId, rowId } from "./rowIds";
-import type { RowTrouble } from "./RequirementRow";
 import { isLive, needsLook, rowButtons } from "./rowWords";
 import type { RowAct, RowMode } from "./rowWords";
 import { crossedWords, joinSaid, lookFirst, otherWords, readBoth, splitSaid } from "./shapeWords";
 import { splitRequirement, whatCameOfSplit } from "./splitRequirement";
 import type { Split, SplitEnd } from "./splitRequirement";
-import type { Checks } from "./useChecks";
 import type { RequirementsReads } from "./useRequirementsPage";
 
 // What a person is doing to the rows: the forms that are open, the one change

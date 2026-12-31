@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { finishCompliance, openCompliance } from "./support/compliance.js";
 import { addDocuments } from "./support/documents.js";
 import { signUpOn } from "./support/people.js";
 import { finishRequirements, openRequirements } from "./support/requirements.js";
@@ -223,8 +224,8 @@ test("sign-off send-back (PR 60): sent back to Requirements, the cascade reopens
   // 1. The first pass: every review approved as it stands, to sign-off.
   await openRequirements(page, tenderId);
   await finishRequirements(page);
-  await waitForGate(page, tenderId, "compliance_review", "compliance", "Compliance review gate");
-  await approveGate(gatePanel(page, "Compliance review gate"));
+  await openCompliance(page, tenderId);
+  await finishCompliance(page);
   await waitForGate(page, tenderId, "resource_selection", "team", "Resource selection gate");
   await approveGate(gatePanel(page, "Resource selection gate"));
   await waitForGate(
@@ -281,11 +282,10 @@ test("sign-off send-back (PR 60): sent back to Requirements, the cascade reopens
   await finishRequirements(page);
 
   // 5. Compliance and Team run again and reopen; each is approved.
-  await waitForGate(page, tenderId, "compliance_review", "compliance", "Compliance review gate");
+  await openCompliance(page, tenderId);
   reopenedOf((await runState(page, tenderId)).gates, "compliance_review", sentBack.gate_id);
-  const compliancePanel = gatePanel(page, "Compliance review gate");
-  await expectSentBackNote(compliancePanel);
-  await approveGate(compliancePanel);
+  await expectSentBackNote(page.getByRole("main"));
+  await finishCompliance(page);
 
   await waitForGate(page, tenderId, "resource_selection", "team", "Resource selection gate");
   reopenedOf((await runState(page, tenderId)).gates, "resource_selection", sentBack.gate_id);

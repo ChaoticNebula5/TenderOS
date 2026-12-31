@@ -16,8 +16,8 @@ afterEach(() => {
 const PARTS = [
   { label: "met", count: 30, tone: "amber" },
   { label: "partly met", count: 0, tone: "slate" },
-  { label: "no evidence", count: 8, tone: "alarm" },
-  { label: "clarification needed", count: 2, tone: "neutral" },
+  { label: "no proof", count: 8, tone: "alarm" },
+  { label: "ask the client", count: 2, tone: "neutral" },
 ] as const;
 
 describe("Tally", () => {
@@ -53,8 +53,8 @@ describe("Tally", () => {
     expect([...container.querySelectorAll("p > span")].map((part) => part.textContent)).toEqual([
       "30 met",
       "0 partly met",
-      "8 no evidence",
-      "2 clarification needed",
+      "8 no proof",
+      "2 ask the client",
     ]);
   });
 

@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import { apiGet, approve, panel, startBid, waitForReview } from "./support/bid.js";
+import { finishCompliance, openCompliance } from "./support/compliance.js";
 import { expect, test } from "./support/harnessTest.js";
 import { registerPerson } from "./support/people.js";
 import { finishRequirements, openRequirements, setAside } from "./support/requirements.js";
@@ -98,9 +99,8 @@ const OLD_CHECK = "Run the final check again.";
 const HAS_CHANGED = "The bid has changed since TenderOS last worked out what blocks the sign-off.";
 const NOTHING_BLOCKS = "Nothing blocks the sign-off.";
 
-// The reviews between the requirements and the sign-off, each on its own page.
+// The reviews between compliance and the sign-off, each on its own page.
 const REVIEWS = [
-  ["compliance_review", "compliance", "Compliance review gate"],
   ["resource_selection", "team", "Resource selection gate"],
   ["commercial_approval", "commercial", "Commercial approval gate"],
 ] as const;
@@ -150,6 +150,8 @@ test("a new deadline during the final check, and after it: the sign-off is block
   await openRequirements(page, tenderId);
   await setAside(page, WITHOUT_EVIDENCE);
   await finishRequirements(page);
+  await openCompliance(page, tenderId);
+  await finishCompliance(page);
   for (const [type, at, heading] of REVIEWS) {
     await waitForReview(page, tenderId, type);
     await page.goto(`${bid}/${at}`);

@@ -46,6 +46,24 @@ export async function apiGet<T>(page: Page, at: string): Promise<T> {
   return (await response.json()) as T;
 }
 
+// A change by the api and not by a button, as whoever is signed in on the page.
+type Sent = Parameters<Page["request"]["fetch"]>[1];
+export async function apiSend<T>(
+  page: Page,
+  method: "POST" | "PATCH",
+  at: string,
+  { headers = {}, ...body }: Pick<NonNullable<Sent>, "data" | "multipart" | "headers">,
+): Promise<T> {
+  const token = await page.evaluate(() => sessionStorage.getItem("tenderos_access_token"));
+  const response = await page.request.fetch(`/api${at}`, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, ...headers },
+    ...body,
+  });
+  expect(response.ok(), `a change answered ${response.status()}`).toBe(true);
+  return (await response.json()) as T;
+}
+
 export async function gatesOf(page: Page, tenderId: string): Promise<Gate[]> {
   const run = newestRun(await apiGet<RunRow[]>(page, `/tenders/${tenderId}/workflow-runs`))!;
   return apiGet<Gate[]>(page, `/workflow-runs/${run.id}/gates`);

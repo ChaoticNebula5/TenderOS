@@ -1,0 +1,137 @@
+/* A page with a list of requirements (routes/Requirements.tsx,
+   routes/Compliance.tsx; DESIGN.md, Screen patterns: Requirements): a title, then
+   the list on the left and the paper of the open row on the right. Each part has
+   its own stylesheet beside it. */
+
+.reqs h1,
+.reqs h2,
+.reqs p,
+.reqs ul,
+.reqs dl,
+.reqs dd {
+  margin: 0;
+}
+
+.reqs ul {
+  padding: 0;
+  list-style: none;
+}
+
+.reqs h2 {
+  font-size: var(--text-section);
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
+.reqs__page {
+  display: flex;
+  flex-direction: column;
+  gap: 44px;
+}
+
+.reqs__head {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.reqs__notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.reqs__list {
+  display: flex;
+  flex-direction: column;
+  gap: 36px;
+  min-width: 0;
+}
+
+.reqs__columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* The width the page asks for its paper too (hooks/useWide.ts). */
+@media (min-width: 960px) {
+  .reqs__columns {
+    grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 52px;
+  }
+
+  .reqs__paper {
+    position: sticky;
+    top: 24px;
+    min-width: 0;
+    /* A long page of text scrolls in its own place, clear of the review's bar. */
+    max-height: calc(100vh - 48px - var(--finish-bar-height, 0px));
+    overflow-y: auto;
+  }
+}
+
+/* Under the paper: the pages of the tender that gave none. Its words start where
+   the paper's do. The link reaches 10px under its line, and its ring 5px more:
+   without the room at the end the paper's own scrolling would cut it. */
+.reqs .reqs__under {
+  margin-top: 18px;
+  padding: 0 var(--space-5) var(--space-4);
+  color: var(--ink-2);
+  font-size: var(--text-lead);
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.reqs__under b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* In the sentence, and 44px to press. */
+.reqs__under > .btn {
+  min-height: 44px;
+  margin: -12px 0;
+  padding: 0;
+  font-size: inherit;
+}
+
+/* In the list's place when the search finds nothing. */
+.reqs__none {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.reqs__none > h2 {
+  overflow-wrap: anywhere;
+}
+
+.reqs .reqs__none > p {
+  max-width: 52ch;
+  margin-top: -4px;
+  color: var(--ink-2);
+  font-size: var(--text-lead);
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.reqs__none > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 14px;
+}
+
+/* Where the list will be, while TenderOS works on it (ListToCome.tsx): four
+   ruled lines and nothing on them. */
+.reqs__wait {
+  max-width: 640px;
+  border-top: 1px solid var(--rule);
+}
+
+.reqs__wait > div {
+  height: 62px;
+  border-bottom: 1px solid var(--rule);
+}

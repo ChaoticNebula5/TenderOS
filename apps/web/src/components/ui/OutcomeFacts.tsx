@@ -9,7 +9,7 @@ import "./Outcome.css";
 //
 // Its own file because the sentence over it has two shapes. Outcome.tsx takes
 // the place of a review, and the sentence is its <h2>. A page that stays after
-// its review (requirements/ReqsNow.tsx) has it as its own <h1>.
+// its review (requirementList/ReqsNow.tsx) has it as its own <h1>.
 
 interface OutcomeFactsProps {
   // From gates/outcomeWords.ts.

@@ -236,7 +236,7 @@ const ITEMS: readonly QueueItem[] = [
     code: "R-013",
     where: "sheet Rates",
     text: "Average annual turnover of at least ₹50 crore over three years.",
-    state: { tone: "alarm", label: "No evidence" },
+    state: { tone: "alarm", label: "No proof" },
   },
   {
     id: "r-014",

@@ -1,7 +1,7 @@
 import type { RequirementResponse } from "../api/client";
+import type { Moved } from "../requirementList/TheirChange";
 import type { Edit } from "./changeRequirement";
 import { isTouched, typedWords } from "./formWords";
-import type { Moved } from "./formWords";
 import type { RowAct } from "./rowWords";
 import { bothWords, partName } from "./shapeWords";
 

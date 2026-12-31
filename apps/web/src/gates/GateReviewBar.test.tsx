@@ -29,6 +29,8 @@ const PAT = decider(ME, "Pat Person");
 const ASHA = decider("u-asha", "Asha Rao");
 const OPEN = openGate({ can_decide: true, deciders: [PAT, ASHA] });
 const onRefused = vi.fn();
+const beforeFinish = vi.fn<() => Promise<string | null>>();
+const onAsk = vi.fn();
 let put: (gate: GateResponse) => void;
 
 function Page() {
@@ -36,6 +38,8 @@ function Page() {
   put = setGate;
   return gate.status === "pending" ? (
     <GateReviewBar
+      beforeFinish={beforeFinish}
+      onAsk={onAsk}
       gate={gate}
       review="requirements review"
       finish={{ consequence: "Then compliance." }}
@@ -55,6 +59,7 @@ function Page() {
 }
 
 beforeEach(() => {
+  beforeFinish.mockResolvedValue(null);
   vi.useFakeTimers({ toFake: ["performance"] });
   apiClient.startSession(accessTokenOf(ME));
   vi.stubGlobal(
@@ -114,6 +119,23 @@ describe("the bar and what comes after it", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  // The bar has gone, and what was behind it is under the hand.
+  it("as it goes, the page takes no press for half a second", async () => {
+    const onPage = vi.fn();
+    document.addEventListener("click", onPage);
+    decideGate.mockResolvedValue(decidedGate(PAT));
+    await press("Finish review");
+    await press("Finish and move on");
+    const page = await screen.findByText("What happens now.");
+    onPage.mockClear();
+    await userEvent.click(page);
+    expect(onPage).not.toHaveBeenCalled();
+    act(() => void vi.advanceTimersByTime(600));
+    await userEvent.click(page);
+    expect(onPage).toHaveBeenCalledOnce();
+    document.removeEventListener("click", onPage);
+  });
+
   it("somebody else was first: why it did not count, and the note that was not sent", async () => {
     decideGate.mockRejectedValue(refusal(409, "GATE_ALREADY_DECIDED"));
     getGate.mockResolvedValue(decidedGate(ASHA));
@@ -170,6 +192,66 @@ describe("the bar and what comes after it", () => {
     getGate.mockResolvedValue(decidedGate(PAT));
     await press("Check again");
     expect(await screen.findByText("What happens now.")).toBeInTheDocument();
+  });
+});
+
+// "Confirm the 34 met ones too": it is done first, and what stops it stops the
+// finishing.
+describe("what comes before the finishing", () => {
+  it("is waited for, and says Finishing meanwhile", async () => {
+    let done: (words: string | null) => void = () => {};
+    beforeFinish.mockReturnValueOnce(new Promise((resolve) => void (done = resolve)));
+    decideGate.mockResolvedValue(decidedGate(PAT));
+    await press("Finish review");
+    await press("Finish and move on");
+    expect(screen.getByRole("button", { name: "Finishing..." })).toHaveFocus();
+    await press("Finishing...");
+    expect(beforeFinish).toHaveBeenCalledOnce();
+    expect(decideGate).not.toHaveBeenCalled();
+    await act(async () => done(null));
+    expect(await screen.findByText("What happens now.")).toBeInTheDocument();
+    expect(decideGate).toHaveBeenCalledOnce();
+  });
+
+  it("that stops it: nothing is finished, why is said, and one more press goes on", async () => {
+    beforeFinish.mockResolvedValueOnce("33 are confirmed. The review is not finished yet.");
+    decideGate.mockResolvedValue(decidedGate(PAT));
+    await press("Finish review");
+    await press("Finish and move on");
+    expect(screen.getByRole("alert")).toHaveTextContent("The review is not finished yet.");
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Finish and move on" })).toHaveFocus();
+    expect(decideGate).not.toHaveBeenCalled();
+    await press("Finish and move on");
+    expect(await screen.findByText("What happens now.")).toBeInTheDocument();
+    expect(decideGate).toHaveBeenCalledOnce();
+  });
+
+  it("what stopped it is not said again under a question that was opened anew", async () => {
+    beforeFinish.mockResolvedValueOnce("The review is not finished yet.");
+    await press("Finish review");
+    await press("Finish and move on");
+    await press("Not yet");
+    await press("Finish review");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(onAsk.mock.calls).toEqual([["approve"], ["approve"]]);
+  });
+
+  it("is for the finishing alone", async () => {
+    decideGate.mockResolvedValue(decidedGate(PAT, "request_changes", "Again."));
+    await sendBack("Again.");
+    await screen.findByText("What happens now.");
+    expect(beforeFinish).not.toHaveBeenCalled();
+  });
+
+  it("somebody else decides the review meanwhile: nothing is sent", async () => {
+    let done: (words: string | null) => void = () => {};
+    beforeFinish.mockReturnValueOnce(new Promise((resolve) => void (done = resolve)));
+    await press("Finish review");
+    await press("Finish and move on");
+    act(() => put(decidedGate(ASHA)));
+    await act(async () => done(null));
+    expect(decideGate).not.toHaveBeenCalled();
   });
 });
 

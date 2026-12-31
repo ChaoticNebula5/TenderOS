@@ -4,6 +4,7 @@ import {
   formatClock,
   formatDate,
   formatDay,
+  formatDayInFull,
   formatDayOf,
   formatDaysLeft,
   formatDue,
@@ -466,5 +467,29 @@ describe("formatDay", () => {
     "2025-03-31T00:00:00Z",
   ])("%s -> -", (value) => {
     expect(formatDay(value)).toBe("-");
+    // A sentence stands on this one, so there is none.
+    expect(formatDayInFull(value)).toBeNull();
+  });
+});
+
+describe("formatDayInFull", () => {
+  it("has the month's whole name, and always the year", () => {
+    const shown = Array.from({ length: 12 }, (_, i) =>
+      formatDayInFull(`2026-${String(i + 1).padStart(2, "0")}-30`.replace("02-30", "02-28")),
+    );
+    expect(shown).toEqual([
+      "30 January 2026",
+      "28 February 2026",
+      "30 March 2026",
+      "30 April 2026",
+      "30 May 2026",
+      "30 June 2026",
+      "30 July 2026",
+      "30 August 2026",
+      "30 September 2026",
+      "30 October 2026",
+      "30 November 2026",
+      "30 December 2026",
+    ]);
   });
 });

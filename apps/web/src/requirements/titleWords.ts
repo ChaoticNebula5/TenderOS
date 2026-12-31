@@ -4,9 +4,9 @@ import type {
   GateResponse,
   RequirementResponse,
   RolePermissionsResponse,
-  TenderStatus,
 } from "../api/client";
 import { whoMay } from "../bid/bidWords";
+import { closedLine } from "../bid/closedLine";
 import { STEP_PATH, redoSentence } from "../bid/trail";
 import { mine, theirs } from "../bid/wordParts";
 import type { LargeLine, Rich } from "../bid/wordParts";
@@ -14,11 +14,12 @@ import { runIsGoing } from "../documents/page/titleWords";
 import { formatWhen } from "../format/date";
 import type { DateView } from "../format/date";
 import { outcomeWords } from "../gates/outcomeWords";
-import { nameDeciders } from "../gates/people";
-import { privateNote } from "../gates/privateNote";
+import { whoConfirms } from "../gates/people";
+import { openedAgain, signOffBehind } from "../gates/sentBack";
 import type { Actions } from "../home/bidState";
 import { capital, countWord } from "../home/homeWords";
-import { newerOf } from "./newerVersion";
+import { newerOf } from "../requirementList/newerVersion";
+import type { TitleButton, TitleWords } from "../requirementList/ReqsNow";
 import type { PageMoment, RequirementGate } from "./pageMoment";
 import { isLive, isMarked, needsLook } from "./rowWords";
 
@@ -31,25 +32,6 @@ import { isLive, isMarked, needsLook } from "./rowWords";
 // - the lead claims only what the rows prove. That TenderOS took 38 out and
 //   checked each mandatory one is said of a list nobody has touched;
 // - what TenderOS does now is said only of a run that is going.
-
-export interface TitleButton {
-  words: string;
-  to: string;
-  primary: boolean;
-}
-
-export interface TitleWords {
-  line: LargeLine;
-  lead: Rich;
-  // The review was opened again: who sent it back, and their note.
-  before: { words: string; note: string | null } | null;
-  // The sign-off's note, which this reading looks for. A note of this review's
-  // own is with the rest of what became of it (gates/GateOutcome.tsx).
-  note: { label: string | null; text: string } | null;
-  // The lead says who decided and when, so nothing else does.
-  saysWho: boolean;
-  button: TitleButton | null;
-}
 
 export interface TitleFacts {
   bid: BidListItemResponse;
@@ -123,13 +105,6 @@ function mandatoryPart({ live, mandatory }: Counts): string {
 
 // ------------------------------------------------------------ the title
 
-const CLOSED: Readonly<Record<Exclude<TenderStatus, "created">, string>> = {
-  submitted: "This bid was submitted.",
-  won: "Your team won this bid.",
-  lost: "This bid was lost.",
-  withdrawn: "This bid was withdrawn.",
-};
-
 export function titleWords(facts: TitleFacts): TitleWords {
   const { bid, moment, all, actions, name, myId } = facts;
   const counts = countsOf(all);
@@ -143,7 +118,7 @@ export function titleWords(facts: TitleFacts): TitleWords {
     case "closed":
       return {
         ...base,
-        line: theirs(CLOSED[bid.status as keyof typeof CLOSED] ?? "This bid is closed."),
+        line: theirs(closedLine(bid.status)),
         lead: [
           all.length === 0
             ? "Nothing was taken out of its tender."
@@ -317,7 +292,7 @@ function openWords(facts: TitleFacts, gate: RequirementGate, counts: Counts): Ti
   const { all, actions, name, myId } = facts;
   const isMine = actions.has("review_requirements");
   const { live, look, marked } = counts;
-  const before = openedAgain(facts, gate);
+  const before = openedAgain(facts.gates, gate, myId, "Requirements");
   const base = { before, note: null, saysWho: false, button: null };
 
   if (live === 0) {
@@ -392,27 +367,6 @@ function openWords(facts: TitleFacts, gate: RequirementGate, counts: Counts): Ti
       isMine ? finish : confirms(facts, gate, isMine, live),
     ],
   };
-
-  // Who opened it again, and what they wrote.
-  function openedAgain(all: TitleFacts, now: RequirementGate): TitleWords["before"] {
-    const from = all.gates.find((one) => one.gate_id === now.reopened_from_gate_id);
-    if (from === undefined) return null;
-    const by = from.decided_by_name ? ` by ${from.decided_by_name}` : "";
-    const withheld = privateNote(from);
-    const written = from.decision_payload?.notes;
-    const note =
-      withheld ?? (typeof written === "string" && written.trim() !== "" ? written : null);
-    const what =
-      from.gate_type === "final_readiness"
-        ? `The sign-off was sent back to Requirements${by}`
-        : from.decided_by !== null && from.decided_by === myId
-          ? "You sent this review back"
-          : `This review was sent back${by}`;
-    return {
-      words: note === null || withheld !== null ? `${what}.` : `${what} with this note:`,
-      note,
-    };
-  }
 }
 
 // " Asha Rao or Vikram Menon confirms them.", for somebody who may not.
@@ -423,13 +377,9 @@ function confirms(
   count: number,
 ): string {
   if (isMine) return "";
-  const people = nameDeciders(gate.deciders ?? [], facts.myId);
-  // "... and 2 others confirm them."
-  if (people !== "") {
-    return ` ${people} ${/ others?$/.test(people) ? "confirm" : "confirms"} ${them(count)}.`;
-  }
   const may = whoMay(facts.roles, "review_requirements");
-  return may === null ? "" : ` ${may} confirms ${them(count)}.`;
+  const says = whoConfirms(gate.deciders ?? [], facts.myId, may, count);
+  return says === null ? "" : ` ${says}`;
 }
 
 const howMany = (counts: Counts) =>
@@ -556,20 +506,9 @@ function replacedFiles(
 
 // ------------------------------------------------------------ after the review
 
-// The review this one was opened again for, if the sign-off began it: a review
-// that came back from the sign-off can be sent back here once more.
-export function isRedo(gate: GateResponse, gates: readonly GateResponse[]): boolean {
-  const seen = new Set<string>();
-  let from = gate.reopened_from_gate_id ?? null;
-  while (from !== null && !seen.has(from)) {
-    seen.add(from);
-    const before = gates.find((one) => one.gate_id === from);
-    if (before === undefined) return false;
-    if (before.gate_type === "final_readiness") return true;
-    from = before.reopened_from_gate_id ?? null;
-  }
-  return false;
-}
+// The sign-off sent the bid back here.
+export const isRedo = (gate: GateResponse, gates: readonly GateResponse[]): boolean =>
+  signOffBehind(gate, gates) !== null;
 
 // No other review has opened since this one was decided, but for the spend cap:
 // what the run does then is what follows from this review.

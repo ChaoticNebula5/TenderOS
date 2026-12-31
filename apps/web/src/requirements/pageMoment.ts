@@ -1,6 +1,7 @@
 import type { BidListItemResponse, GateResponse, RequirementResponse } from "../api/client";
 import { isClosed, isSignedOff, runIsGoing } from "../documents/page/titleWords";
 import { latestGate } from "../gates/latestGate";
+import { sentBackBy } from "../gates/sentBack";
 import type { RowMode } from "./rowWords";
 
 // Which moment the Requirements page is in. The first of these that is true is
@@ -39,28 +40,6 @@ export interface MomentFacts {
   gates: readonly GateResponse[];
 }
 
-const at = (gate: GateResponse) => Date.parse(gate.decided_at ?? gate.requested_at);
-
-// The review that sent the run back to read again: the later of the two, for a
-// bid that came back from the sign-off can be sent back here once more.
-function sentBackBy(gates: readonly GateResponse[]): GateResponse | null {
-  const own = latestGate(gates, "requirement_review");
-  const signOff = latestGate(gates, "final_readiness");
-  const both: (GateResponse | null)[] = [
-    own?.status === "changes_requested" ? own : null,
-    signOff?.status === "changes_requested" &&
-    signOff.decision_payload?.send_back_to === "requirements" &&
-    // The review it opened again has not been decided since.
-    (own === null || at(own) <= at(signOff))
-      ? signOff
-      : null,
-  ];
-  return both.reduce(
-    (last, gate) => (gate !== null && (last === null || at(gate) > at(last)) ? gate : last),
-    null,
-  );
-}
-
 // The step after the reading is this review's, and the review itself opens a
 // moment later: until it has, the list is not ready.
 function isReading(bid: BidListItemResponse, own: RequirementGate | null): boolean {
@@ -80,7 +59,9 @@ function isReading(bid: BidListItemResponse, own: RequirementGate | null): boole
 export function pageMoment({ bid, all, gates }: MomentFacts): PageMoment {
   if (isClosed(bid)) return { is: "closed" };
   const own = latestGate(gates, "requirement_review");
-  if (isReading(bid, own)) return { is: "reading", again: sentBackBy(gates) };
+  if (isReading(bid, own)) {
+    return { is: "reading", again: sentBackBy(gates, "requirement_review") };
+  }
   // With a review there is something to say of it, though the list is empty.
   if (all.length === 0 && own === null && !runIsGoing(bid)) {
     return { is: "nothing", run: bid.run === null ? "never" : "ended" };
@@ -108,7 +89,9 @@ export function complianceIsChecked({ bid, gates }: Pick<MomentFacts, "bid" | "g
   if (bid.run!.step === "running_specialists") return false;
   const own = latestGate(gates, "requirement_review");
   return (
-    own === null || (own.status === "approved" && Date.parse(compliance.requested_at) >= at(own))
+    own === null ||
+    (own.status === "approved" &&
+      Date.parse(compliance.requested_at) >= Date.parse(own.decided_at ?? own.requested_at))
   );
 }
 

@@ -1,7 +1,7 @@
 import { formatDate, formatDay } from "../format/date";
 import { humanize } from "../format/humanize";
 import { formatPercent } from "../format/percent";
-import { describeStatus } from "../status/statusMap";
+import { STATUS_MAP, describeStatus } from "../status/statusMap";
 import type { StatusFamily } from "../status/statusMap";
 
 // The graph explorer's value formatting (GraphExplorer.tsx), kept beside the
@@ -42,7 +42,9 @@ export function graphValue(value: unknown): GraphValue {
 // The property most likely to name a node for a person, in order; then a
 // derived name (below); the id last. chosen, not in DESIGN. "" when the node carries none of them.
 // status and finding_category are backend words, so they are humanised
-// (No Raw Enum Rule): "fully_compliant" -> "Fully compliant".
+// (No Raw Enum Rule): "some_new_state" -> "Some new state". Only a compliance
+// answer has a status and no name before it (graph_projection/projector.py), so
+// it has the word every other page has for it: "Met".
 const SUMMARY_KEYS = [
   "display_code",
   "name",
@@ -68,6 +70,9 @@ export function nodeSummary(node: Record<string, unknown> | null | undefined): s
   for (const key of SUMMARY_KEYS) {
     const value = node[key];
     if (typeof value === "string" && value.length > 0) {
+      if (key === "status" && Object.hasOwn(STATUS_MAP.compliance, value)) {
+        return describeStatus("compliance", value).label;
+      }
       return key === "status" || key === "finding_category" ? humanize(value) : value;
     }
     if (typeof value === "number") return String(value);

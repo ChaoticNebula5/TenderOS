@@ -4,11 +4,11 @@ import type { RequirementResponse } from "../api/client";
 import { useArrowRows } from "../components/ui/useArrowRows";
 import type { ArrowRows } from "../components/ui/useArrowRows";
 import type { HeldStillHandlers } from "../hooks/useHeldStill";
-import { headingId } from "./rowIds";
+import { headingId } from "../requirementList/rowIds";
 import { isLive, nothingChecked } from "./rowWords";
 import { ASIDE, sectionTitle } from "./sections";
 import type { Section } from "./sections";
-import "./RequirementList.css";
+import "../requirementList/RequirementList.css";
 
 // The requirements in their sections, as one Tab stop: the arrow keys run
 // through every row on the page, across the headings, so 200 of them cost one

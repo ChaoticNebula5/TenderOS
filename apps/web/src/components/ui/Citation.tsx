@@ -1,4 +1,11 @@
-import { changedWords, openNewWords, openOldWords, openWords } from "../../documents/sourceWords";
+import type { ReactNode } from "react";
+import {
+  changedWords,
+  openNewWords,
+  openOldWords,
+  openWords,
+  shortOpenWords,
+} from "../../documents/sourceWords";
 import type { DocumentPlace } from "../../documents/sourceWords";
 import type { DocumentOpener } from "../../documents/useOpenDocument";
 import { Button } from "./Button";
@@ -28,12 +35,25 @@ interface CitationProps {
   // The element that names the source. Two figures on one page can both say
   // "Open p. 4 in the document".
   describedBy?: string;
+  // What stands at the foot's start, where the paper's head does not name its
+  // file. The button is short then: "Open p. 4".
+  file?: ReactNode;
+  // What has become of the source is said elsewhere on the paper.
+  saysChanged?: boolean;
 }
 
-export function Citation({ place, opener, newer = null, describedBy }: CitationProps) {
-  const changed = newer === null ? changedWords(place) : null;
-  if (opener === null && changed === null && newer === null) return null;
+export function Citation({
+  place,
+  opener,
+  newer = null,
+  describedBy,
+  file,
+  saysChanged = true,
+}: CitationProps) {
+  const changed = newer === null && saysChanged ? changedWords(place) : null;
+  if (opener === null && changed === null && newer === null && file === undefined) return null;
   const problem = opener?.problem ?? (opener === null ? null : newer?.opener.problem);
+  const short = file === undefined ? null : shortOpenWords(place);
   return (
     <div className="citation">
       {newer !== null && (
@@ -43,16 +63,23 @@ export function Citation({ place, opener, newer = null, describedBy }: CitationP
         </p>
       )}
       {changed !== null && <p className="paper__note">{changed}</p>}
+      {file !== undefined && <div className="citation__file">{file}</div>}
       {opener !== null && (
         <Button
           variant="text"
           className="citation__open"
           aria-describedby={describedBy}
+          // Several sheets on one page can say "Open p. 4".
+          aria-label={
+            short === null || newer !== null || opener.opening
+              ? undefined
+              : `${short}, ${place.document_filename}`
+          }
           busy={opener.opening}
           busyLabel="Opening..."
           onClick={opener.open}
         >
-          {newer === null ? openWords(place) : openOldWords(place)}
+          {newer === null ? (short ?? openWords(place)) : openOldWords(place)}
         </Button>
       )}
       {opener !== null && newer !== null && (

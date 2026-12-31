@@ -5,16 +5,13 @@ import {
   REMOVED_FROM_ROSTER,
   STATUS_MAP,
   TONE_COLOUR,
-  describeApproved,
   describeFinding,
   describeGraphFreshness,
   describeImportBatch,
-  describeReopened,
   describeSelected,
   describeStatusKeepingRawWord,
   describeReadiness,
   describeStatus,
-  describeTextChanged,
   describeVerified,
 } from "./statusMap";
 import type { StatusDescriptor, StatusFamily } from "./statusMap";
@@ -47,12 +44,6 @@ describe("DESIGN.md's list of words and colours", () => {
     "Evidence, optional requirement": [
       describeVerified(true, false),
       describeVerified(false, false),
-    ],
-    "Compliance decision": [
-      describeApproved(true),
-      describeReopened(),
-      describeTextChanged(),
-      describeApproved(false),
     ],
     "Chosen person or item": [describeSelected(true), REMOVED_FROM_ROSTER, describeSelected(false)],
     Graph: [describeGraphFreshness(true), describeGraphFreshness(false)],
@@ -120,7 +111,6 @@ describe("statusMap", () => {
     // Batch 4: every boolean describer, both values, and every finding
     // combination over the severity family.
     for (const flag of [true, false]) {
-      expect(describeApproved(flag).label).not.toBe("Ready");
       expect(describeSelected(flag).label).not.toBe("Ready");
       expect(describeVerified(flag, true).label).not.toBe("Ready");
       expect(describeVerified(flag, false).label).not.toBe("Ready");
@@ -267,9 +257,7 @@ describe("statusMap", () => {
     });
   });
 
-  it("describes approval and selection: Approved/Selected as Ready-toned, the negatives Neutral", () => {
-    expect(describeApproved(true)).toEqual({ tone: "ready", label: "Approved" });
-    expect(describeApproved(false)).toEqual({ tone: "neutral", label: "Not approved" });
+  it("describes selection: Selected as Ready-toned, the negative Neutral", () => {
     expect(describeSelected(true)).toEqual({ tone: "ready", label: "Selected" });
     expect(describeSelected(false)).toEqual({ tone: "neutral", label: "Not selected" });
   });

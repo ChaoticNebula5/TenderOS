@@ -3,8 +3,29 @@ import type { Locator, Page } from "@playwright/test";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  answers,
+  askToConfirmAll,
+  codesInReport,
+  codesThatBlock,
+  everyAnswerIsHere,
+  finishButton,
+  finishCompliance,
+  nothingYet,
+  openAnswer,
+  openForm,
+  theyAsk,
+  yesTo,
+  youHave,
+} from "./support/compliance.js";
 import { addDocuments } from "./support/documents.js";
-import { confirmEach, finishRequirements, requirementsBar } from "./support/requirements.js";
+import {
+  confirmEach,
+  finishRequirements,
+  pageTitle,
+  pressInRow,
+  requirementsBar,
+} from "./support/requirements.js";
 import {
   isLiveProviderRun,
   newestRun,
@@ -62,6 +83,16 @@ import type { LiveTabEntry, PushedRefetch } from "./support/pushProof.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SYNTHETIC_DIR = path.resolve(__dirname, "../../../data/synthetic/tender_a");
 const AFFIRMATIVE_COMPLIANCE_STATUSES = new Set(["fully_compliant", "partially_compliant"]);
+type ComplianceAnswer = {
+  id: string;
+  requirement_id: string;
+  status: string;
+  human_approved: boolean;
+};
+type ComplianceProof = {
+  evidence: { excerpt: string | null; document_filename: string | null }[];
+  automated_evidence: unknown[];
+};
 
 // register_actor-equivalent password (tests/route/conftest.py's own value) -
 // no product meaning, just satisfies the real validation the register
@@ -74,9 +105,9 @@ function uniqueSuffix(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-// Every gate-bearing screen but the Requirements page, which has a bar
-// (ComplianceMatrix, TeamWorkspace, CommercialFindings, Readiness), shares
-// the identical shape: a bare <h2>{X} gate</h2> immediately followed by
+// Every gate-bearing screen but the Requirements and Compliance pages, which
+// have a bar (TeamWorkspace, CommercialFindings, Readiness), shares the
+// identical shape: a bare <h2>{X} gate</h2> immediately followed by
 // GateDecisionPanel's own unlabeled <section> (only rendered once a gate
 // exists) - GateDecisionPanel itself carries no heading of its own to
 // select by, so the panel is found via its position relative to the
@@ -284,7 +315,7 @@ async function waitForGate(
   url: string,
   headingText: string,
   // The button that finishes the review: its panel's Approve, or the bar's on
-  // the Requirements page, which has no panel.
+  // the Requirements and Compliance pages, which have no panel.
   finish: Locator = gatePanel(page, headingText).getByRole("button", { name: "Approve" }),
 ) {
   await page.goto(url);
@@ -720,51 +751,88 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
     "compliance_review",
     `/tenders/${tenderId}/compliance`,
     "Compliance review gate",
+    finishButton(page),
   );
-  const complianceRows = page.locator("table").first().locator("tbody tr");
-  // B17 Phase 0 guard: the gate opening (waitForGate) does not mean
-  // ComplianceMatrix's separately fetched entry list has landed - it starts
-  // as [], and a count of 0 would skip the approve/override loop below.
-  await expect
-    .poll(async () => (tick("poll:guard-compliance-rows"), await complianceRows.count()), {
-      timeout: 30_000,
-      message: "expected the compliance matrix to list at least one entry",
-    })
-    .toBeGreaterThan(0);
-  const complianceCount = await complianceRows.count();
+  // Every requirement the API has is on the page once, with its answer. This
+  // waits for the rows, and fails when there are none: the gate opening does
+  // not mean that the page's own read of its list has landed.
+  const complianceCodes = await everyAnswerIsHere(page, tenderId);
+  const complianceAnswers = () =>
+    apiGet<ComplianceAnswer[]>(page, `/tenders/${tenderId}/compliance`);
+  const codeOf = new Map(
+    (
+      await apiGet<{ id: string; display_code: string }[]>(
+        page,
+        `/tenders/${tenderId}/requirements`,
+      )
+    ).map((one) => [one.id, one.display_code]),
+  );
+  const answersAtFirst = await complianceAnswers();
+  expect(
+    answersAtFirst.map((one) => codeOf.get(one.requirement_id)).sort(),
+    "each requirement has one answer",
+  ).toEqual(complianceCodes);
   const overriddenEntries: string[] = [];
   const alreadyAffirmativeEntries: string[] = [];
-  for (let i = 0; i < complianceCount; i++) {
+  for (const { id, requirement_id, status } of answersAtFirst) {
     tick("loop:compliance-entries");
-    const row = complianceRows.nth(i);
-    const requirementId = (await row.locator("td").first().textContent()) ?? `row-${i}`;
-    const select = row.locator("select");
-    const currentStatus = await select.inputValue();
-    // Both branches below mutate this row asynchronously (selectOption's
-    // onChange and the Approve click both fire a PATCH); the row's own
-    // Approve button only renders while !human_approved (ComplianceMatrix.
-    // tsx), so waiting for it to hide is the observable confirmation
-    // either mutation actually persisted - same class of race as the
-    // requirement-confirm loop above, at a call site that fix never
-    // touched.
-    const approveButton = row.getByRole("button", { name: "Approve" });
-    if (AFFIRMATIVE_COMPLIANCE_STATUSES.has(currentStatus)) {
-      alreadyAffirmativeEntries.push(`${requirementId} (already ${currentStatus})`);
-      if ((await approveButton.count()) > 0) {
+    const code = codeOf.get(requirement_id)!;
+    const row = await openAnswer(page, code);
+    const proof = await apiGet<ComplianceProof>(page, `/compliance/${id}/trace`);
+    if (AFFIRMATIVE_COMPLIANCE_STATUSES.has(status)) {
+      alreadyAffirmativeEntries.push(`${code} (already ${status})`);
+      // Both sheets: where the tender asks for it, and what the company has for
+      // it, in its document's own words and with that document's name.
+      await expect(theyAsk(page)).toContainText(
+        /rfp\.pdf|amendment_1\.pdf|technical_annexure\.docx/,
+      );
+      expect(proof.evidence.length, `${code} is met with proof`).toBeGreaterThan(0);
+      for (const { excerpt, document_filename } of proof.evidence) {
+        await expect(youHave(page)).toContainText(excerpt!.trim().slice(0, 80));
+        await expect(youHave(page)).toContainText(document_filename!);
+      }
+      // The met ones are confirmed together, below.
+      if (status === "partially_compliant") {
         tick("action:compliance-approved");
-        await approveButton.click();
-        await expect(approveButton).toBeHidden({ timeout: 15_000 });
+        await pressInRow(row, "Confirm it is partly met", row.getByText(/confirmed by you$/));
       }
     } else {
-      overriddenEntries.push(`${requirementId} (was ${currentStatus})`);
+      overriddenEntries.push(`${code} (was ${status})`);
       tick("action:compliance-overridden");
-      // handleOverride always sets human_approved=true server-side
-      // (compliance_service.override_compliance_entry's own documented
-      // behaviour) - no separate Approve click needed for these rows.
-      await select.selectOption("fully_compliant");
-      await expect(approveButton).toBeHidden({ timeout: 15_000 });
+      // The row says "changed by you" only from the PATCH's answer. A person's
+      // change is their yes as well, so there is nothing more to confirm.
+      const form = await openForm(row);
+      await form.getByRole("radio", { name: /^Met/ }).check();
+      const isWithoutProof = proof.automated_evidence.length === 0;
+      if (isWithoutProof) {
+        await expect(nothingYet(page)).toBeVisible();
+        await expect(form).toContainText("Met without proof that counts still blocks the sign-off");
+      }
+      await form.getByLabel("Why?").fill("The bid manager holds the signed letter.");
+      await pressInRow(row, "Save the answer", row.getByText(/changed by you$/));
+      if (isWithoutProof) {
+        await expect(row).toContainText(
+          "It blocks the sign-off until there is proof that counts, or an approver waives it.",
+        );
+      }
     }
   }
+  const unconfirmed = (await complianceAnswers()).filter((one) => !one.human_approved);
+  if (unconfirmed.length > 1) {
+    const question = await askToConfirmAll(page);
+    unconfirmed.forEach(() => tick("action:compliance-approved"));
+    await yesTo(question).click();
+    // From the api's answer, over every met one.
+    await expect(answers(page)).toContainText("You confirmed all of these.", { timeout: 15_000 });
+  } else if (unconfirmed.length === 1) {
+    tick("action:compliance-approved");
+    const row = await openAnswer(page, codeOf.get(unconfirmed[0].requirement_id)!);
+    await pressInRow(row, "Confirm it is met", row.getByText(/confirmed by you$/));
+  }
+  expect(
+    (await complianceAnswers()).filter((one) => !one.human_approved),
+    "every answer has a person's yes",
+  ).toEqual([]);
   await test.info().attach("step-6-compliance-entries-touched", {
     body: JSON.stringify(
       { overridden: overriddenEntries, alreadyAffirmative: alreadyAffirmativeEntries },
@@ -773,10 +841,10 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
     ),
     contentType: "application/json",
   });
-  {
-    const complianceGate = gatePanel(page, "Compliance review gate");
-    await approveGate(complianceGate);
-  }
+  // The title says so only from the decision's answer, and says "confirmed" only
+  // when every answer is.
+  await finishCompliance(page);
+  await expect(pageTitle(page)).toHaveText("The answers are confirmed.");
 
   // ------------------------------------------------------------------
   // 7. Select candidate - every role, every match set gets its first
@@ -1646,6 +1714,42 @@ test("golden path (item 66): login through readiness, live Docker stack", async 
         `not appear as a readiness blocker. Blockers: ${JSON.stringify(blockers, null, 2)}`,
     ).toBe(false);
   }
+
+  // The Compliance page and the sign-off's report name the same answers as
+  // blocking: as the bid is now, and with one more. On the fake provider none
+  // blocks at first, so one mandatory answer is changed to not met, which is
+  // allowed after its review too, and the form says beforehand what it does.
+  await test.info().attach("step-13-answers-that-block", {
+    body: JSON.stringify(await codesInReport(page, tenderId)),
+    contentType: "application/json",
+  });
+  expect(await codesThatBlock(page, tenderId)).toEqual(await codesInReport(page, tenderId));
+  const mandatory = (
+    await apiGet<{ display_code: string; mandatory: boolean }[]>(
+      page,
+      `/tenders/${tenderId}/requirements`,
+    )
+  ).find((one) => one.mandatory);
+  expect(mandatory, "the bid has a mandatory requirement").toBeDefined();
+  await page.goto(`/tenders/${tenderId}/compliance`);
+  const notMetRow = await openAnswer(page, mandatory!.display_code);
+  const notMetForm = await openForm(notMetRow);
+  await notMetForm.getByRole("radio", { name: /^Not met/ }).check();
+  const itBlocks = "It blocks the sign-off until you meet it, or an approver waives it.";
+  await expect(notMetForm).toContainText(itBlocks);
+  await notMetForm.getByLabel("Why?").fill("Nobody can go to the site in time.");
+  await pressInRow(notMetRow, "Save the answer", notMetRow.getByText(/changed by you$/));
+  await expect(notMetRow).toContainText(itBlocks);
+  const blockingNow = await codesThatBlock(page, tenderId);
+  expect(blockingNow).toContain(mandatory!.display_code);
+  await page.goto(`/tenders/${tenderId}/readiness`);
+  const reported = page.waitForResponse(
+    (resp) =>
+      resp.request().method() === "POST" && new URL(resp.url()).pathname.endsWith("/generate"),
+  );
+  await page.getByRole("button", { name: "Generate readiness report" }).click();
+  expect((await reported).ok(), "the report was made again").toBe(true);
+  expect(await codesInReport(page, tenderId)).toEqual(blockingNow);
 });
 
 // B17 Phase 1 verification artifact - see reloadAndSettleOnRoute's own

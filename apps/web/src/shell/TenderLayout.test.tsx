@@ -8,7 +8,7 @@ import { TenderLayout } from "./TenderLayout";
 import { useReportRunStatus } from "./runStatus";
 
 // The tender bar's run status badge (runStatus.ts). Stand-in screens report
-// a status the way ComplianceMatrix does; TenderLayout must show it outside
+// a status the way TeamWorkspace does; TenderLayout must show it outside
 // <main>, show nothing when nothing (or null) is reported, and drop it when the
 // reporting screen goes away.
 

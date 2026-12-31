@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { countWord } from "../home/homeWords";
+import { unsavedWords } from "../requirementList/unsaved";
 import { stillNeed } from "./titleWords";
 import type { Counts } from "./titleWords";
 
@@ -16,14 +17,6 @@ export const barSays = ({ live, look }: Counts): ReactNode => (
     {live === 0 ? "The list is empty." : look > 0 ? stillNeed(look) : "Nothing is left to look at."}
   </b>
 );
-
-// "What you wrote for EXP-002 is not saved."
-const unsavedWords = (codes: readonly string[]): string | null =>
-  codes.length === 0
-    ? null
-    : codes.length === 1
-      ? `What you wrote for ${codes[0]} is not saved.`
-      : `What you wrote for ${countWord(codes.length)} requirements is not saved.`;
 
 export function finishConsequence(
   { live, look, marked }: Counts,

@@ -2983,6 +2983,35 @@ export function getCompliance(complianceId: string): Promise<ComplianceResponse>
   return apiFetch<ComplianceResponse>(`/compliance/${complianceId}`);
 }
 
+// One piece of proof behind an answer: the fields the claim trace serves too
+// (schemas/sources.py). It counts when `verified` is true and `validity_status`
+// is "valid", as judged when it was asked for.
+export type EvidenceTraceResponse = ClaimEvidenceTraceResponse;
+
+export interface ComplianceTraceResponse {
+  requirement_id: string;
+  requirement_text: string;
+  compliance_entry_id: string;
+  status: string;
+  reasoning_summary: string | null;
+  human_approved: boolean;
+  // What the answer in effect rests on.
+  evidence: EvidenceTraceResponse[];
+  automated_status: string;
+  automated_reasoning_summary: string | null;
+  decided_by: "analysis" | "reviewer";
+  // What TenderOS's latest answer cites. The same as `evidence`, unless the
+  // answer is a person's and TenderOS has answered since they gave it.
+  automated_evidence: EvidenceTraceResponse[];
+  // As the answer's own. Another time means that this is the proof of another
+  // answer than the one that was read.
+  updated_at: string;
+}
+
+export function getComplianceTrace(complianceId: string): Promise<ComplianceTraceResponse> {
+  return apiFetch<ComplianceTraceResponse>(`/compliance/${complianceId}/trace`);
+}
+
 // The request names the answer the screen showed, which is what the person
 // approves, by its updated_at. If the entry changed since, the API writes
 // nothing and answers 409 COMPLIANCE_ENTRY_CHANGED.
@@ -2994,6 +3023,80 @@ export function approveCompliance(
     method: "POST",
     body: { updated_at: shownUpdatedAt },
   });
+}
+
+// TenderOS's latest answer in place of the one a person gave, with the proof it
+// cites. No reason is asked, and it is TenderOS's answer afterwards. The time
+// names both answers: a check moves it too. Refused besides with 409
+// COMPLIANCE_ANSWER_NOT_OFFERED (answerNotOffered below says why).
+export function takeTenderosAnswer(
+  complianceId: string,
+  shownUpdatedAt: string,
+): Promise<ComplianceResponse> {
+  return apiFetch<ComplianceResponse>(`/compliance/${complianceId}/take-tenderos-answer`, {
+    method: "POST",
+    body: { updated_at: shownUpdatedAt },
+  });
+}
+
+// Why confirming many left one out, the first of these that is true.
+export type ComplianceLeftOutBecause =
+  // It is not on this bid any more, or its requirement is set aside.
+  | "gone"
+  // Met, and somebody has said yes to it.
+  | "already_confirmed"
+  // Another answer than the one the page showed.
+  | "changed"
+  // The three that need a person.
+  | "wording_changed"
+  | "opened_again"
+  | "not_met"
+  // Met, and none of its proof counts.
+  | "proof_does_not_count";
+
+export interface ConfirmComplianceItem {
+  id: string;
+  updated_at: string;
+}
+
+export interface ConfirmComplianceResponse {
+  confirmed: ComplianceResponse[];
+  left_out: { id: string; reason: ComplianceLeftOutBecause }[];
+}
+
+// The most answers one request confirms.
+export const CONFIRM_MAX_ANSWERS = 500;
+
+// Confirms the met answers a person saw, each named with its time, in one
+// transaction. One that cannot be is left out and stops no other, so this
+// answers also when none was confirmed. The same list again confirms nothing
+// twice.
+export function confirmCompliance(
+  tenderId: string,
+  entries: readonly ConfirmComplianceItem[],
+): Promise<ConfirmComplianceResponse> {
+  return apiFetch<ConfirmComplianceResponse>(`/tenders/${tenderId}/compliance/confirm`, {
+    method: "POST",
+    body: { entries },
+  });
+}
+
+// What the acts on one answer are refused with. Nothing is written.
+export const COMPLIANCE_ENTRY_CHANGED = "COMPLIANCE_ENTRY_CHANGED";
+export const COMPLIANCE_REASON_REQUIRED = "COMPLIANCE_REASON_REQUIRED";
+export const COMPLIANCE_NOTHING_TO_CHANGE = "COMPLIANCE_NOTHING_TO_CHANGE";
+export const COMPLIANCE_ANSWER_NOT_OFFERED = "COMPLIANCE_ANSWER_NOT_OFFERED";
+
+// Why TenderOS's answer cannot be taken: the one in effect is its own already,
+// or its latest is for the words the requirement had before. Null for any other
+// error.
+export type AnswerNotOffered = "already_tenderos_answer" | "for_older_words";
+
+export function answerNotOffered(err: unknown): AnswerNotOffered | null {
+  if (apiErrorCode(err) !== COMPLIANCE_ANSWER_NOT_OFFERED) return null;
+  const { body } = err as ApiError;
+  const reason = (body as { error: { details?: { reason?: unknown } } }).error.details?.reason;
+  return reason === "already_tenderos_answer" || reason === "for_older_words" ? reason : null;
 }
 
 // PR 56: check one requirement's compliance again
