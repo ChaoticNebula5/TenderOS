@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RolePermissionsResponse } from "../api/client";
 import { bidState } from "./bidState";
 import {
@@ -240,6 +240,11 @@ describe("the review card's words", () => {
 });
 
 describe("rowWords: the pill and the line", () => {
+  // A day of another year is said with its year, so these are read on a day of
+  // theirs.
+  beforeEach(() => void vi.useFakeTimers({ now: NOW, toFake: ["Date"] }));
+  afterEach(() => void vi.useRealTimers());
+
   const words = (item: ReturnType<typeof bid>, role: Parameters<typeof can>[0] = "admin") =>
     rowWords(item, bidState(item, can(role)), "u1");
 
