@@ -8,7 +8,8 @@ tokenizers library, which needs no torch. These tests check, each in a fresh
 interpreter (this pytest process has torch loaded by other tests already):
 
 - importing the api app, the outbox dispatcher, the worker and every job
-  module leaves torch, transformers and sentence_transformers unloaded;
+  module leaves torch, transformers, sentence_transformers and kernels
+  unloaded;
 - count_tokens, offline, gives the model tokenizer's own count on a fixed set
   of texts (edge cases plus the synthetic tender's blocks and chunks), and
   loads no torch while doing it.
@@ -36,7 +37,10 @@ from tenderos_backend.ingestion.parse_docx import parse_docx
 from tenderos_backend.ingestion.parse_pdf import parse_pdf
 from tenderos_backend.ingestion.parse_xlsx import parse_xlsx
 
-_HEAVY = ("torch", "transformers", "sentence_transformers")
+# kernels came with transformers 5.27 (2027-01-01) and is named for another
+# reason than weight: it can download compiled code from the Hub. Importing it
+# loads no torch, so the other three names would not show it.
+_HEAVY = ("torch", "transformers", "sentence_transformers", "kernels")
 
 _SYNTHETIC_TENDER = Path(__file__).resolve().parents[2] / "data" / "synthetic" / "tender_a"
 
