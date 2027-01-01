@@ -13,7 +13,7 @@ from tenderos_backend.db.models.user import User
 from tenderos_backend.db.session import get_session as _get_backend_session
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain.policies.rbac import ACTION_ROLES
-from tenderos_backend.domain.services import tender_service
+from tenderos_backend.domain.services import knowledge_service, tender_service
 from tenderos_backend.orchestration.gates import action_for_gate_type
 
 from tenderos_api.errors import OrgAccessDeniedError, RoleNotPermittedError
@@ -649,6 +649,77 @@ async def require_gate_decision_permission(
     )
     _bind_request_log_context(request, organization_id)
     return AuthorizedActor(user=current_user, organization_id=organization_id, role=role)
+
+
+async def require_manage_item_permission(
+    request: Request, current_user: User = Depends(get_current_user)
+) -> AuthorizedActor:
+    """RBAC for the routes that change an item of the library or choose one
+    for a bid. Which action they need goes by the item, not by the route
+    (knowledge_service.manage_action_for): a talent reviewer manages people's
+    records and none of the company's papers.
+
+    An id the organization has no item for asks for the action of people's
+    records, and says nothing of why: whether it belongs to another
+    organization or to none, the route's own 404 follows for a role that has
+    it, and the same refusal for one that has not."""
+    knowledge_item_id = request.path_params.get("knowledge_item_id")
+    if knowledge_item_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="No knowledge_item_id in path"
+        )
+    organization_id = await _resolve_organization_id(request)
+    action = await knowledge_service.manage_action_for_item(
+        _path_uuid("knowledge_item_id", knowledge_item_id), organization_id
+    )
+    role = await _check_permission(
+        organization_id, current_user, action or knowledge_service.MANAGE_PEOPLE_RECORDS
+    )
+    _bind_request_log_context(request, organization_id)
+    return AuthorizedActor(user=current_user, organization_id=organization_id, role=role)
+
+
+async def require_manage_import_permission(
+    request: Request, current_user: User = Depends(get_current_user)
+) -> AuthorizedActor:
+    """RBAC for the routes that read one import or decide on an item of one,
+    by what was imported (knowledge_service.manage_action_for_import): the
+    capability statement is the company's paper, everything else is
+    people's."""
+    # Answers 404 for an id that is not there, and 422 for one that is no id.
+    organization_id = await _resolve_organization_id(request)
+    batch_id = request.path_params.get("batch_id")
+    async with UnitOfWork() as uow:
+        if batch_id is None:
+            item = await uow.knowledge.get_import_item(
+                _path_uuid("item_id", request.path_params["item_id"])
+            )
+            batch = None if item is None else await uow.knowledge.get_import_batch(item.batch_id)
+        else:
+            batch = await uow.knowledge.get_import_batch(_path_uuid("batch_id", batch_id))
+    if batch is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import batch not found")
+    role = await _check_permission(
+        organization_id,
+        current_user,
+        knowledge_service.manage_action_for_import(batch.import_type),
+    )
+    _bind_request_log_context(request, organization_id)
+    return AuthorizedActor(user=current_user, organization_id=organization_id, role=role)
+
+
+# The actions each of the two asks for, by what it finds: readable from the
+# route table like require_permission's one.
+require_manage_item_permission.rbac_actions = frozenset(  # type: ignore[attr-defined]
+    {
+        knowledge_service.MANAGE_PEOPLE_RECORDS,
+        knowledge_service.MANAGE_COMPANY_PAPERS,
+        knowledge_service.MANAGE_MONEY_PAPERS,
+    }
+)
+require_manage_import_permission.rbac_actions = frozenset(  # type: ignore[attr-defined]
+    {knowledge_service.MANAGE_PEOPLE_RECORDS, knowledge_service.MANAGE_COMPANY_PAPERS}
+)
 
 
 async def require_merge_permission(

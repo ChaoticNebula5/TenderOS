@@ -30,6 +30,12 @@ export function countWord(count: number): string {
   return count >= 1 && count < NUMBER_WORDS.length ? NUMBER_WORDS[count] : String(count);
 }
 
+// After how many: "two answers wait for somebody else". Of compliance answers that
+// are closed to the person who reads this, and that a colleague has to give
+// (compliance/closedAnswers.ts).
+export const waitOnOthers = (count: number): string =>
+  `${count === 1 ? "waits" : "wait"} for somebody else`;
+
 export interface HomeTitle {
   // "Good afternoon, Asha."
   greeting: string;
@@ -172,11 +178,19 @@ export function reviewSentence(gate: BidOpenGate): string {
     case "compliance_review": {
       const all = gate.summary.compliance_entry_count;
       const left = toJudge(gate.summary);
+      // The snapshot's numbers are everybody's. How many wait for somebody else is
+      // this moment's and this person's, so it stands by itself.
+      const others = gate.closed_needs_judgement_count;
+      const wait =
+        others === 0
+          ? ""
+          : ` ${capital(countWord(others))} ${others === 1 ? "answer" : "answers"} ${waitOnOthers(others)}.`;
       if (left === null)
-        return `${opened} TenderOS had answered ${plural(all, "requirement", "requirements")}.`;
+        return `${opened} TenderOS had answered ${plural(all, "requirement", "requirements")}.${wait}`;
       const met = gate.summary.status_counts?.fully_compliant ?? 0;
-      const judgement = left === 0 ? "none needed your judgement" : `${left} needed your judgement`;
-      return `${opened} ${met} of ${plural(all, "requirement was", "requirements were")} met and ${judgement}.`;
+      const whose = others === 0 ? "your" : left === 0 ? "anybody's" : "somebody's";
+      const judgement = `${left === 0 ? "none" : left} needed ${whose} judgement`;
+      return `${opened} ${met} of ${plural(all, "requirement was", "requirements were")} met and ${judgement}.${wait}`;
     }
     case "resource_selection": {
       const { role_count: roles, unselected_role_count: open } = gate.summary;
@@ -201,9 +215,13 @@ export function reviewSentence(gate: BidOpenGate): string {
 }
 
 // "Review the four" on a compliance review with a count, else "Open the
-// review". The Bid page's button says the same with its own, live count.
+// review". The Bid page's button says the same with its own, live count. Where some
+// wait for somebody else no number is claimed: theirs is not in what the card has.
 export function reviewButton(gate: BidOpenGate): string {
-  const left = gate.gate_type === "compliance_review" ? toJudge(gate.summary) : null;
+  const left =
+    gate.gate_type === "compliance_review" && gate.closed_needs_judgement_count === 0
+      ? toJudge(gate.summary)
+      : null;
   return left !== null && left > 0 ? reviewThe(left) : "Open the review";
 }
 

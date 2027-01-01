@@ -7,8 +7,11 @@ fails here until it is placed on one side or the other:
 - ROSTER_READERS: the only functions allowed to call archived_item_ids. They
   ask "removed from the roster", not "valid evidence" (user decision Q4);
 - EVIDENCE_READERS: each must reach the definition through
-  KnowledgeRepository.item_validity, evidence_validity or the Cypher twin
-  FACT_COUNTS_CYPHER, and none of them may call archived_item_ids;
+  KnowledgeRepository.item_validity, evidence_validity or its Cypher twins
+  (EVIDENCE_COUNTS_CYPHER for a piece of evidence, FACT_COUNTS_CYPHER for a
+  fact node), and none of them may call archived_item_ids. No graph reader
+  names STORED_EVIDENCE_COUNTS_CYPHER itself: the stored copy is right only
+  for evidence with no library item, and EVIDENCE_COUNTS_CYPHER says when;
 - ANSWERS_PROOF_READERS: whether a compliance answer's proof counts is judged
   once, in compliance_proof.proof_in_effect, and these are who asks it.
 
@@ -51,7 +54,12 @@ ROSTER_READERS = Counter(
     }
 )
 
-DEFINITION_NAMES = {"item_validity", "evidence_validity", "FACT_COUNTS_CYPHER"}
+DEFINITION_NAMES = {
+    "item_validity",
+    "evidence_validity",
+    "FACT_COUNTS_CYPHER",
+    "EVIDENCE_COUNTS_CYPHER",
+}
 
 EVIDENCE_READERS = {
     ("agents/knowledge/retrieval.py", "search_company_knowledge"),
@@ -126,6 +134,15 @@ def test_only_the_roster_readers_call_archived_item_ids():
 def test_every_evidence_reader_goes_through_the_one_definition():
     _, definition, _ = _uses()
     assert EVIDENCE_READERS - definition == set()
+
+
+def test_the_stored_copy_is_named_beside_the_rule_only():
+    naming = {
+        path.relative_to(PACKAGE).as_posix()
+        for path in PACKAGE.rglob("*.py")
+        if "STORED_EVIDENCE_COUNTS_CYPHER" in path.read_text(encoding="utf-8")
+    }
+    assert naming == {"core/evidence_validity.py"}
 
 
 def test_what_a_compliance_answers_proof_counts_for_is_judged_once():

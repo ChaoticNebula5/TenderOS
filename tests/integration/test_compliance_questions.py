@@ -63,8 +63,8 @@ async def _questions(bid: Bid) -> dict[str, str]:
 
 async def _served(entry_id: uuid.UUID) -> str | None:
     """The question the answer is served with."""
-    facts = await compliance_answers.facts_for([await stored(entry_id)])
-    return facts[entry_id].question
+    [answer] = await compliance_answers.answers_now([entry_id])
+    return answer.facts.question
 
 
 async def _asked(status: str = PARTLY) -> tuple[Bid, uuid.UUID, uuid.UUID, uuid.UUID]:

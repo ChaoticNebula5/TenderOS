@@ -12,13 +12,14 @@ from pydantic import (
     model_validator,
 )
 from tenderos_backend.agents.schemas.compliance import ComplianceStatus
-from tenderos_backend.db.models.compliance import ComplianceEntry
+from tenderos_backend.core.document_kinds import TextAccess
 from tenderos_backend.domain.compliance_look import (
     ComplianceBlock,
     ComplianceNeedsLook,
     LoweredBecause,
 )
-from tenderos_backend.domain.services.compliance_answers import AnswerFacts, DecisionKind
+from tenderos_backend.domain.services.closed_answers import as_read
+from tenderos_backend.domain.services.compliance_answers import AnswerNow, DecisionKind
 from tenderos_backend.domain.services.compliance_service import LeftOutBecause
 
 from tenderos_api.schemas.sources import EvidenceSourceFields
@@ -43,25 +44,63 @@ class LastDecisionResponse(BaseModel):
     at: datetime
 
 
+class MoneyPaperRead(BaseModel):
+    """A company paper that not every member may open, and that one of an
+    entry's answers was written after reading. Named to every member,
+    whether or not it closes the answer to them: a name is no secret, and a
+    bid manager can so be told why an architect did not confirm it. None of
+    the paper's own words is here.
+
+    `in_effect`: read for the answer in effect. `read_for_latest`: read for
+    TenderOS's latest answer. `cited` and `cited_by_latest`: that answer also
+    names it as its proof."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    document_id: UUID
+    name: str
+    kind: str
+    in_effect: bool
+    read_for_latest: bool
+    cited: bool
+    cited_by_latest: bool
+
+
 class ComplianceResponse(BaseModel):
+    """One answer as this member may read it. An answer written after reading
+    a paper they may not open is closed to them, cited or not: its text comes
+    back null, the flag says why, and money_papers names the papers
+    (domain/services/closed_answers.py)."""
+
     id: UUID
     requirement_id: UUID
     status: str
+    # Null when answer_closed.
     reasoning_summary: str | None
     # Plan item 121: the analysis's own last answer, and whose decision
     # status and reasoning_summary are ('analysis' or 'reviewer'). A
     # reviewer's decision that is not approved was reopened by a changed
     # analysis answer.
     automated_status: str
+    # Null when latest_closed.
     automated_reasoning_summary: str | None
     # Migration 068: why automated_status is lower than the model proposed,
     # which automated_reasoning_summary cannot say: that sentence is for the
     # answer it proposed. Null: it was not lowered, or it is from before 068.
     automated_lowered_because: LoweredBecause | None
     # What TenderOS's latest answer asks the client. Served whenever it asks,
-    # also after a person answered otherwise. Null: it asks nothing, or it is
-    # from before 068.
+    # also after a person answered otherwise. Null: it asks nothing, it is
+    # from before 068, or question_closed.
     question: str | None
+    # Migration 069: the money papers read for it, the same for every member,
+    # and what they close to this one: the answer in effect, TenderOS's
+    # latest, and its question. A person who may not read the answer in
+    # effect may not confirm it, one who may not read the latest may not take
+    # it, and changing an answer needs both (403 ANSWER_RESTRICTED).
+    money_papers: list[MoneyPaperRead]
+    answer_closed: bool
+    latest_closed: bool
+    question_closed: bool
     decided_by: str
     confidence: float | None
     human_approved: bool
@@ -89,22 +128,29 @@ class ComplianceResponse(BaseModel):
     updated_at: datetime
 
     @classmethod
-    def from_entry(
-        cls, entry: ComplianceEntry, facts: AnswerFacts, names: Mapping[UUID, str]
+    def from_answer(
+        cls, answer: AnswerNow, names: Mapping[UUID, str], *, access: TextAccess
     ) -> "ComplianceResponse":
         """`names` holds the display name of whoever facts.last_decision
-        names, when they still have an account."""
+        names, when they still have an account. `access` is what the caller
+        may read (redaction.reader_for)."""
+        entry, facts = answer.entry, answer.facts
+        read = as_read(entry, facts.papers, facts.question, access=access)
         decision = facts.last_decision
         return cls(
             id=entry.id,
             requirement_id=entry.requirement_id,
             status=entry.status,
-            reasoning_summary=entry.reasoning_summary,
+            reasoning_summary=read.reasoning_summary,
             automated_status=entry.automated_status,
-            automated_reasoning_summary=entry.automated_reasoning_summary,
+            automated_reasoning_summary=read.automated_reasoning_summary,
             # The two codes the database holds to the same lists.
             automated_lowered_because=entry.automated_lowered_because,  # type: ignore[arg-type]
-            question=facts.question,
+            question=read.question,
+            money_papers=[MoneyPaperRead.model_validate(paper) for paper in read.money_papers],
+            answer_closed=read.answer_closed,
+            latest_closed=read.latest_closed,
+            question_closed=read.question_closed,
             decided_by=entry.decided_by,
             confidence=entry.confidence,
             human_approved=entry.human_approved,
@@ -222,6 +268,11 @@ class ComplianceTraceResponse(BaseModel):
     # since: then the person's proof and the new one can be read side by
     # side. The same fields, by the same role rules.
     automated_evidence: list[EvidenceTraceResponse] = Field(default_factory=list)
+    # Migration 069, as ComplianceResponse's: the money papers read for it,
+    # and which of the two sentences above is null because of one.
+    money_papers: list[MoneyPaperRead]
+    answer_closed: bool
+    latest_closed: bool
     # The entry's updated_at, as ComplianceResponse's: the same time means
     # that this proof and the answer in the list are the same answer.
     updated_at: datetime

@@ -23,6 +23,7 @@ import { TableScroll } from "../components/ui/TableScroll";
 import { humanize } from "../format/humanize";
 import { labelWords, summarizeImpact } from "../format/impactSummary";
 import { describeSelected } from "../status/statusMap";
+import { useLibraryRoles } from "./useLibraryRoles";
 import "./KnowledgeSelections.css";
 
 // "3 downstream facts affected: Requirement 2, Compliance 1". null when
@@ -50,6 +51,7 @@ function impactSummaryText(rows: GraphImpactRow[]): string | null {
 export function KnowledgeSelections() {
   const { tenderId } = useParams<{ tenderId: string }>();
   const { organizationId } = useAuth();
+  const { mayChoose } = useLibraryRoles();
   const [items, setItems] = useState<KnowledgeItemResponse[]>([]);
   // Set once the library answers, so the empty state only claims "no
   // knowledge" after the response says so (DESIGN.md Copy rules).
@@ -150,6 +152,7 @@ export function KnowledgeSelections() {
   }
 
   const summary = impact !== null ? impactSummaryText(impact) : null;
+  const previewed = items.find((item) => item.id === previewedItemId);
 
   return (
     <main className="old-density">
@@ -231,9 +234,7 @@ export function KnowledgeSelections() {
       {previewedItemId && (
         <section className="impact">
           <h2>Impact preview</h2>
-          <p className="impact__item">
-            For {items.find((i) => i.id === previewedItemId)?.title ?? "the selected item"}
-          </p>
+          <p className="impact__item">For {previewed?.title ?? "the selected item"}</p>
           {impact === null && <p className="impact__loading">Loading...</p>}
           {impact !== null && impact.length === 0 && <p>No downstream facts would be affected.</p>}
           {summary && <p className="impact__summary">{summary}</p>}
@@ -246,7 +247,7 @@ export function KnowledgeSelections() {
               ))}
             </ul>
           )}
-          {impact !== null && (
+          {impact !== null && previewed !== undefined && mayChoose(previewed.item_type) && (
             <Button variant="primary" onClick={() => handleConfirm(previewedItemId)} busy={busy}>
               {isSelected(previewedItemId) ? "Confirm deselect" : "Confirm select"}
             </Button>

@@ -21,6 +21,7 @@ from datetime import datetime
 
 import pytest
 from _lock_waits import first_then_second, pause_once
+from all_text import ALL_TEXT
 from compliance_acts import shown_at
 from proof_world import (
     MET,
@@ -70,7 +71,7 @@ async def _page() -> Page:
 
 async def _confirm(page: Page) -> ConfirmedMany:
     return await compliance_service.confirm_compliance_entries(
-        page.bid.tender, uuid.uuid4(), page.shows
+        page.bid.tender, uuid.uuid4(), page.shows, access=ALL_TEXT
     )
 
 
@@ -93,6 +94,7 @@ async def _colleague(page: Page) -> object:
         entry_id,
         uuid.uuid4(),
         shown_updated_at=page.shows[entry_id],
+        access=ALL_TEXT,
         reasoning_summary="A colleague: held.",
     )
 
@@ -200,7 +202,7 @@ async def test_the_same_list_twice_at_the_same_moment(monkeypatch):
         reached,
         release,
         lambda: compliance_service.confirm_compliance_entries(
-            page.bid.tender, uuid.uuid4(), backwards
+            page.bid.tender, uuid.uuid4(), backwards, access=ALL_TEXT
         ),
         "the second list did not wait for the first",
     )

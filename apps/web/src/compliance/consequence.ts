@@ -4,6 +4,7 @@ import { standingOf } from "./answers";
 import type { AnswerMode, AnswerRow } from "./answers";
 import { isCompliant, isForNowWords, isMine, saidWords, whoOf } from "./answerWords";
 import type { Reader } from "./answerWords";
+import { isClosed } from "./closedAnswers";
 
 // What an answer means for the sign-off: the sentence over a row's buttons.
 //
@@ -153,7 +154,8 @@ export function consequenceWords(
   }
   const standing = standingOf(row);
   if (standing === "opened_again" || standing === "words_against_theirs") {
-    return mode === "look" || trace === null
+    // What each of the two would leave is for somebody who can choose between them.
+    return mode === "look" || trace === null || isClosed(entry)
       ? LOOKED
       : whicheverWords(entry, answerNow(row, trace), whoseAnswer(row, reader));
   }

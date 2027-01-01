@@ -21,6 +21,7 @@ from datetime import date
 
 import compliance_acts
 import pytest
+from all_text import ALL_TEXT
 from sqlalchemy import select, text
 from tenderos_backend.core.bid_facts import Due
 from tenderos_backend.core.ist import end_of_day_ist
@@ -309,7 +310,7 @@ async def test_two_approvals_on_one_bid_do_not_deadlock(monkeypatch):
         reached, release = _pause_before_bump(first, monkeypatch)
         one = asyncio.create_task(
             compliance_service.approve_compliance_entry_in_uow(
-                first, bid.entries[0], user_id, shown_updated_at=shown
+                first, bid.entries[0], user_id, shown_updated_at=shown, access=ALL_TEXT
             )
         )
         try:
@@ -354,7 +355,7 @@ async def test_a_bump_counts_a_version_committed_after_its_tender_was_read(monke
         monkeypatch.setattr(approver.audit, "create", paused)
         approve = asyncio.create_task(
             compliance_service.approve_compliance_entry_in_uow(
-                approver, bid.entries[0], uuid.uuid4(), shown_updated_at=shown
+                approver, bid.entries[0], uuid.uuid4(), shown_updated_at=shown, access=ALL_TEXT
             )
         )
         try:

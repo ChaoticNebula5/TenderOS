@@ -193,6 +193,40 @@ describe("the review card's words", () => {
     );
   });
 
+  describe("when some answers are closed to this person", () => {
+    const COUNTS = { fully_compliant: 30, partially_compliant: 3, non_compliant: 1 };
+    const waiting = (
+      closed_needs_judgement_count: number,
+      counts: Record<string, number> | null = COUNTS,
+    ) => complianceGate(counts, { closed_needs_judgement_count });
+
+    // The stored count is everybody's and from when the review opened, and this one is
+    // this person's and of now. So neither is taken from the other.
+    it("says how many wait for somebody else, beside the count and not out of it", () => {
+      expect(reviewSentence(waiting(2))).toBe(
+        "When this review opened, 30 of 34 requirements were met and 4 needed somebody's judgement. Two answers wait for somebody else.",
+      );
+      expect(reviewSentence(waiting(1))).toBe(
+        "When this review opened, 30 of 34 requirements were met and 4 needed somebody's judgement. One answer waits for somebody else.",
+      );
+    });
+
+    it("also where none did when the review opened, or nobody counted", () => {
+      expect(reviewSentence(waiting(1, { fully_compliant: 34 }))).toBe(
+        "When this review opened, 34 of 34 requirements were met and none needed anybody's judgement. One answer waits for somebody else.",
+      );
+      expect(reviewSentence(waiting(2, null))).toBe(
+        "When this review opened, TenderOS had answered 34 requirements. Two answers wait for somebody else.",
+      );
+    });
+
+    it("puts no number on the button, because theirs is not known there", () => {
+      expect(reviewButton(waiting(0))).toBe("Review the four");
+      expect(reviewButton(waiting(2))).toBe("Open the review");
+      expect(reviewButton(waiting(4))).toBe("Open the review");
+    });
+  });
+
   it("makes the same tally from any count by status, in the status map's order", () => {
     // The Bid page gives it the live counts, not a card's snapshot.
     expect(

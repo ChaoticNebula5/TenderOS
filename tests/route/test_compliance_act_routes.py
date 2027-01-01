@@ -20,6 +20,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 import pytest
+from all_text import ALL_TEXT
 from compliance_acts import seen
 from fastapi.testclient import TestClient
 from proof_world import (
@@ -485,7 +486,7 @@ async def test_somebody_without_an_account_is_named_by_nobody(open_page):
     entry = await compliance_service.get_compliance_entry(uuid.UUID(page.entry_id))
     assert entry is not None
     await compliance_service.approve_compliance_entry(
-        entry.id, gone, shown_updated_at=entry.updated_at
+        entry.id, gone, shown_updated_at=entry.updated_at, access=ALL_TEXT
     )
 
     decision = page.read()["last_decision"]

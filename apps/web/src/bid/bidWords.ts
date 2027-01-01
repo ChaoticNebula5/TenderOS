@@ -29,6 +29,7 @@ import {
   countWord,
   reviewThe,
   tallyOf,
+  waitOnOthers,
 } from "../home/homeWords";
 import { aRole } from "../organisation/roleFacts";
 import type { Batch } from "../uploads/uploadStore";
@@ -46,9 +47,17 @@ import { packWords } from "./packWords";
 import type { PackFacts } from "./packWords";
 import { RUN_ENDING } from "./runEndings";
 import type { SignOffNow } from "./signOffNow";
-import { STEP_PATH, latest, liveSummary, metForNobody, openAgainIn, redoSentence } from "./trail";
+import {
+  STEP_PATH,
+  latest,
+  liveSummary,
+  metForNobody,
+  openAgainIn,
+  redoSentence,
+  whoseAnswers,
+} from "./trail";
 import type { StepKey } from "./trail";
-import { act, link, mine, nothing, plain, recordTime, said, theirs } from "./wordParts";
+import { act, link, mine, nothing, plain, recordTime, said, theirs, waitLine } from "./wordParts";
 import type { Act, BidButton, LargeLine, Rich } from "./wordParts";
 
 // Every word of the Bid page's second part: the large line, the sentence, the
@@ -394,7 +403,7 @@ function myReview(gate: BidOpenGate, facts: WordFacts): ReviewWords {
     }
     case "compliance_review": {
       const now = liveSummary("compliance_review", gates, bid.open_gate) ?? gate.summary;
-      return complianceWords(now, facts);
+      return complianceWords(now, whoseAnswers(gates, bid.open_gate)?.others ?? 0, facts);
     }
     case "resource_selection": {
       const now = liveSummary("resource_selection", gates, bid.open_gate) ?? gate.summary;
@@ -501,8 +510,14 @@ const ofThem = (count: number) => (count === 0 ? "none of them" : `${word(count)
 // which goes down as answers are approved), M are met and need nobody, and A,
 // the rest, are approved though not met. The tally beside it counts every met
 // answer, so when some of them are among the J the sentence says what is true
-// of the others: that they need nothing from this person.
-function complianceWords(now: ComplianceReviewSummary, facts: WordFacts): ReviewWords {
+// of the others: that they need nothing from this person. `others` of the J are closed
+// to this person and wait for a colleague: the review is still theirs to finish, and
+// the line and the button count only what they can answer.
+function complianceWords(
+  now: ComplianceReviewSummary,
+  others: number,
+  facts: WordFacts,
+): ReviewWords {
   const { bid, name } = facts;
   const all = now.compliance_entry_count;
   const counts = now.status_counts ?? null;
@@ -560,20 +575,37 @@ function complianceWords(now: ComplianceReviewSummary, facts: WordFacts): Review
     };
   }
 
-  // "33 are met and need nothing from you. The other nine need your judgement."
-  const judgement =
-    approved === 0 && met !== null
-      ? left === 1
-        ? " The other one needs your judgement."
-        : ` The other ${word(left)} need your judgement.`
+  const before = `${answered}${areMet}${areMet === "" ? "" : `${more}.`}`;
+  // The J are all that is left beside the met ones.
+  const areTheRest = approved === 0 && met !== null;
+  const own = left - others;
+  if (own === 0) {
+    const which = areTheRest
+      ? `the other ${left === 1 ? "one" : word(left)}`
       : left === 1
-        ? " One still needs your judgement."
-        : ` ${Word(left)} still need your judgement.`;
+        ? "the one that waits"
+        : `the ${word(left)} that wait`;
+    return {
+      line: waitLine(name, left),
+      sentence: `${before} Your role cannot open what TenderOS read for ${which}. You can still finish the review.`,
+      tally,
+      buttons: [link("Review compliance", to, true)],
+    };
+  }
+
+  // "33 are met and need nothing from you. The other nine need your judgement."
+  const needYours = `${own === 1 ? "needs" : "need"} your judgement`;
+  const judgement =
+    others > 0
+      ? ` ${Word(own)} ${areTheRest ? `of the other ${word(left)}` : "still"} ${needYours}, and ${word(others)} ${waitOnOthers(others)}.`
+      : areTheRest
+        ? ` The other ${own === 1 ? "one" : word(own)} ${needYours}.`
+        : ` ${Word(own)} still ${needYours}.`;
   return {
-    line: mine(name, "", left === 1 ? "one answer needs you" : `${word(left)} answers need you`),
-    sentence: `${answered}${areMet}${areMet === "" ? "" : `${more}.`}${judgement}`,
+    line: mine(name, "", own === 1 ? "one answer needs you" : `${word(own)} answers need you`),
+    sentence: `${before}${judgement}`,
     tally,
-    buttons: [link(reviewThe(left), to, true)],
+    buttons: [link(reviewThe(own), to, true)],
   };
 }
 

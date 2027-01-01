@@ -8,6 +8,7 @@ import type {
   GateDecider,
   GateResponse,
   GateType,
+  LiveComplianceReviewSummary,
   PermissionAction,
   ReadinessBlocker,
   RolePermissionsResponse,
@@ -323,6 +324,12 @@ const compliance = (
   high_risk_count: 0,
   status_counts,
   ...(left === undefined ? {} : { needs_judgement_count: left }),
+});
+
+// The same as they are now: `closed` of them are closed to whoever reads the page.
+const live = (summary: ComplianceReviewSummary, closed = 0): LiveComplianceReviewSummary => ({
+  ...summary,
+  closed_needs_judgement_count: closed,
 });
 
 const TEAM = { role_count: 9, candidate_count: 27, unselected_count: 12, unselected_role_count: 2 };
@@ -1659,13 +1666,121 @@ describe("compliance: answers that still need this person", () => {
   it("goes down as answers are approved: the live count, not the snapshot's", () => {
     // Four needed a person when the review opened; two do now.
     const item = mine(compliance(4));
-    const gates = [review("compliance_review", compliance(4), { live_summary: compliance(2) })];
+    const gates = [
+      review("compliance_review", compliance(4), { live_summary: live(compliance(2)) }),
+    ];
     const now = words(item, { gates });
     expect(said(now.line)).toBe("Asha, two answers need you.");
     expect(now.buttons).toEqual([link("Review the two", to(item, "compliance"), true)]);
     expect(plain(now.sentence)).toBe(
       "TenderOS answered 38 requirements from your library. 34 are met and two more are approved. Two still need your judgement.",
     );
+  });
+
+  describe("when some of them are closed to this person", () => {
+    const ALL = "TenderOS answered 38 requirements from your library.";
+    const now = (left: number, closed: number, status_counts?: Record<string, number>) => {
+      const item = mine(compliance(4));
+      const live_summary = live(compliance(left, status_counts), closed);
+      const all = words(item, {
+        gates: [review("compliance_review", compliance(4), { live_summary })],
+      });
+      return {
+        item,
+        line: all.line,
+        buttons: all.buttons,
+        says: said(all.line),
+        sentence: plain(all.sentence),
+      };
+    };
+
+    it("the line and the button count their own, and the sentence says whom the rest wait for", () => {
+      const { item, says, sentence, buttons } = now(4, 2);
+      expect(says).toBe("Asha, two answers need you.");
+      expect(sentence).toBe(
+        `${ALL} 34 are met. Two of the other four need your judgement, and two wait for somebody else.`,
+      );
+      expect(buttons).toEqual([link("Review the two", to(item, "compliance"), true)]);
+    });
+
+    it("reads right for one of each", () => {
+      const { item, says, sentence, buttons } = now(2, 1, {
+        fully_compliant: 36,
+        non_compliant: 2,
+      });
+      expect(says).toBe("Asha, one answer needs you.");
+      expect(sentence).toBe(
+        `${ALL} 36 are met. One of the other two needs your judgement, and one waits for somebody else.`,
+      );
+      expect(buttons).toEqual([link("Review the answer", to(item, "compliance"), true)]);
+    });
+
+    it("says that they still need it where others beside them are approved", () => {
+      expect(now(3, 2).sentence).toBe(
+        `${ALL} 34 are met and one more is approved. One still needs your judgement, and two wait for somebody else.`,
+      );
+      expect(now(3, 1).sentence).toBe(
+        `${ALL} 34 are met and one more is approved. Two still need your judgement, and one waits for somebody else.`,
+      );
+    });
+
+    it("with none of their own left, nothing is marked and the review is still theirs", () => {
+      const { item, line, sentence, buttons } = now(4, 4);
+      expect(line).toEqual({
+        before: "Asha, four answers wait for somebody else.",
+        marked: null,
+        after: "",
+      });
+      expect(sentence).toBe(
+        `${ALL} 34 are met. Your role cannot open what TenderOS read for the other four. You can still finish the review.`,
+      );
+      expect(buttons).toEqual([link("Review compliance", to(item, "compliance"), true)]);
+    });
+
+    it("the same for one", () => {
+      const { says, sentence } = now(1, 1, { fully_compliant: 37, non_compliant: 1 });
+      expect(says).toBe("Asha, one answer waits for somebody else.");
+      expect(sentence).toBe(
+        `${ALL} 37 are met. Your role cannot open what TenderOS read for the other one. You can still finish the review.`,
+      );
+    });
+
+    it("the same where others beside them are approved: they are not “the other” ones", () => {
+      expect(now(2, 2).sentence).toBe(
+        `${ALL} 34 are met and two more are approved. Your role cannot open what TenderOS read for the two that wait. You can still finish the review.`,
+      );
+      expect(now(1, 1).sentence).toBe(
+        `${ALL} 34 are met and three more are approved. Your role cannot open what TenderOS read for the one that waits. You can still finish the review.`,
+      );
+    });
+
+    // Before the reviews are read.
+    const atOnce = (summary: ComplianceReviewSummary, closed_needs_judgement_count: number) =>
+      atReview(open("compliance_review", summary, { closed_needs_judgement_count }));
+
+    it("the bid's own read has the count too", () => {
+      expect(said(words(atOnce(compliance(4), 3)).line)).toBe("Asha, one answer needs you.");
+    });
+
+    // It is of this moment, and the other can be from when the review opened.
+    it("there are never more of them than are left", () => {
+      expect(said(words(atOnce(compliance(2), 5)).line)).toBe(
+        "Asha, two answers wait for somebody else.",
+      );
+    });
+
+    it("with no count of those left, or with none left, it says nothing of them", () => {
+      expect(sentenceOf(atOnce(compliance(), 2))).toBe(`${ALL} 34 are met.`);
+      expect(sentenceOf(atOnce(compliance(0), 2))).toBe(
+        `${ALL} 34 are met and four more are approved.`,
+      );
+    });
+
+    it("begins with a capital when the person has no first name", () => {
+      expect(said(words(atOnce(compliance(2), 2), { name: null }).line)).toBe(
+        "Two answers wait for somebody else.",
+      );
+    });
   });
 
   it("starts with a capital when the person has no first name", () => {
@@ -2514,7 +2629,7 @@ describe("standingRows: one row for each review so far", () => {
       confirmed,
       review("compliance_review", compliance(4), {
         requested_at: AT_1012,
-        live_summary: compliance(3),
+        live_summary: live(compliance(3)),
       }),
     ];
     expect(standingRows(factsOf(item, { gates, actions: TALENT }))).toEqual([
@@ -2525,10 +2640,10 @@ describe("standingRows: one row for each review so far", () => {
 
   it("leaves a met answer that needs a person out of the met ones", () => {
     const item = atReview(open("compliance_review", compliance(4), { can_decide: false }));
-    const compliant = (live: ComplianceReviewSummary) =>
+    const compliant = (now: ComplianceReviewSummary) =>
       standingRows(
         factsOf(item, {
-          gates: [review("compliance_review", compliance(4), { live_summary: live })],
+          gates: [review("compliance_review", compliance(4), { live_summary: live(now) })],
           actions: TALENT,
         }),
       );

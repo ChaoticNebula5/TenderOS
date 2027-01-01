@@ -25,6 +25,7 @@ import uuid
 
 import pytest
 import pytest_asyncio
+from all_text import ALL_TEXT
 from compliance_acts import approve, change, shown_at, take
 from regrounding_bid import (
     Bid,
@@ -262,7 +263,9 @@ async def test_w7_confirming_many_writes_one_record_that_names_them_all():
     shown = {entry: await shown_at(entry) for entry in entries}
     before = await version(bid.tender)
 
-    done = await compliance_service.confirm_compliance_entries(bid.tender, bid.actor, shown)
+    done = await compliance_service.confirm_compliance_entries(
+        bid.tender, bid.actor, shown, access=ALL_TEXT
+    )
 
     assert ([e.id for e in done.confirmed], done.left_out) == (entries, [])
     assert await version(bid.tender) == before + 1
@@ -275,7 +278,9 @@ async def test_w7_confirming_none_writes_nothing():
     shown = {entry: await shown_at(entry)}
     before = await version(bid.tender)
 
-    done = await compliance_service.confirm_compliance_entries(bid.tender, bid.actor, shown)
+    done = await compliance_service.confirm_compliance_entries(
+        bid.tender, bid.actor, shown, access=ALL_TEXT
+    )
 
     assert (done.confirmed, [one.reason for one in done.left_out]) == ([], ["not_met"])
     assert await version(bid.tender) == before

@@ -19,10 +19,14 @@ from sqlalchemy.orm import Mapped, mapped_column
 from tenderos_backend.db.models.base import Base, CreatedAtMixin, UUIDPrimaryKeyMixin
 
 # The evidence a resolved pricing finding's note gives (commercial_service):
-# text copied from a bid document's chunk, with no knowledge item. PR 57b:
-# one that has lost its chunk is withheld from every role
-# (cited_sources.STRANDED_EXCERPT_RULE).
+# text copied from a bid document's chunk, with no knowledge item.
 DOCUMENT_EXCERPT = "document_excerpt"
+# The source kinds whose excerpt is always a passage of a document: the above,
+# and the company's own papers, which have a knowledge item too. Only the
+# passage's chunk says which document, and so who may read it. PR 57b: one
+# that has lost its chunk is withheld from every role
+# (cited_sources.STRANDED_EXCERPT_RULE).
+COPIED_FROM_A_DOCUMENT = frozenset({DOCUMENT_EXCERPT, "company_document"})
 
 
 class EvidenceLink(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
@@ -229,3 +233,35 @@ class ComplianceEvidence(UUIDPrimaryKeyMixin, Base):
     )
     in_effect: Mapped[bool] = mapped_column(Boolean, nullable=False)
     cited_by_latest: Mapped[bool] = mapped_column(Boolean, nullable=False)
+
+
+class ComplianceEntryPaper(UUIDPrimaryKeyMixin, Base):
+    """A company paper the model was given a page of for an answer, cited or
+    not (migration 069). A sentence can only hold what its writer was given,
+    so these say who may read it: whoever may open every one of them, by the
+    kind each has now (domain/services/closed_answers.py).
+
+    The same two sets as ComplianceEvidence's, and neither has a default.
+    in_effect: what the answer in effect was written after reading.
+    read_for_latest: what TenderOS's latest answer was. A row in neither is
+    deleted (ck_compliance_entry_paper_in_a_set).
+
+    No cascade from the document: deleting a paper must not open what was
+    written from it. Written and read by CompliancePaperRepository only."""
+
+    __tablename__ = "compliance_entry_papers"
+    __table_args__ = (
+        UniqueConstraint("compliance_entry_id", "document_id", name="uq_compliance_entry_paper"),
+        CheckConstraint("in_effect OR read_for_latest", name="ck_compliance_entry_paper_in_a_set"),
+        # A deleted document looks its rows up here, as the key makes it.
+        Index("idx_compliance_entry_papers_document", "document_id"),
+    )
+
+    compliance_entry_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("compliance_entries.id", ondelete="CASCADE"), nullable=False
+    )
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("documents.id"), nullable=False
+    )
+    in_effect: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    read_for_latest: Mapped[bool] = mapped_column(Boolean, nullable=False)

@@ -67,7 +67,11 @@ class ReadWorld:
     resume_project_id: str
     capability_id: str
     resume_document_id: str
+    # An import of the capability statement, and one of people's resumes.
     batch_id: str
+    people_batch_id: str
+    # One of the company's money papers in the library, with a file behind it.
+    accounts_document_id: str
     # PR 54: a pricing workbook on the bid with a file behind it, and the
     # bid's pricing sheet.
     workbook_document_id: str
@@ -164,6 +168,7 @@ async def build_read_world(client: TestClient, register_actor, add_member_with_r
     tender_uuid = uuid.UUID(tender_id)
     resume_document_id = await _org_document(org, "resume", "dana-whitfield.pdf")
     capability_document_id = await _org_document(org, "capability_statement", "capability.pdf")
+    accounts_document_id = await _org_document(org, "audited_accounts", "accounts.pdf")
     # PR 54: a pricing workbook's file on the bid, for the matrix's file
     # row. Parsed, so it adds no "not parsed" blocker; extraction never
     # reads its kind, so it adds no "not read" one either.
@@ -318,6 +323,9 @@ async def build_read_world(client: TestClient, register_actor, add_member_with_r
     batch = await knowledge_service.create_import_batch(
         org, "manual", None, uuid.UUID(admin_user_id)
     )
+    people_batch = await knowledge_service.create_import_batch(
+        org, "bulk_resumes", None, uuid.UUID(admin_user_id)
+    )
 
     await project_and_review(tender_uuid)
     await readiness_service.evaluate_readiness(tender_uuid)
@@ -372,6 +380,8 @@ async def build_read_world(client: TestClient, register_actor, add_member_with_r
         capability_id=str(capability.id),
         resume_document_id=str(resume_document_id),
         batch_id=str(batch.id),
+        people_batch_id=str(people_batch.id),
+        accounts_document_id=str(accounts_document_id),
         workbook_document_id=str(workbook_document_id),
         pricing_document_id=str(pricing_document.id),
     )

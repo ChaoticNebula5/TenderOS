@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as apiClient from "../api/client";
 import type { KnowledgeItemResponse, KnowledgeSelectionResponse } from "../api/client";
+import { membership, person } from "../auth/testPeople";
 import { expectBusy, expectFree } from "../components/ui/testBusy";
+import { actionsOf } from "../home/testBids";
 import { KnowledgeSelections } from "./KnowledgeSelections";
 
 // Restyle batch 4. Pins the impact-preview DOM that full-flow.spec.ts
@@ -25,9 +27,13 @@ vi.mock("../api/client", async (importOriginal) => {
   };
 });
 
+const auth = vi.hoisted(() => ({ me: null as unknown }));
 vi.mock("../auth/useAuth", () => ({
-  useAuth: () => ({ organizationId: "org-1" }),
+  useAuth: () => ({ organizationId: "org-1", meResponse: auth.me }),
 }));
+const signInAs = (role: Parameters<typeof actionsOf>[0]) => {
+  auth.me = person({}, [membership({ role, actions: actionsOf(role) })]);
+};
 
 const listOrganizationKnowledge = vi.mocked(apiClient.listOrganizationKnowledge);
 const listKnowledgeSelections = vi.mocked(apiClient.listKnowledgeSelections);
@@ -35,6 +41,7 @@ const previewGraphImpact = vi.mocked(apiClient.previewGraphImpact);
 const setKnowledgeSelection = vi.mocked(apiClient.setKnowledgeSelection);
 
 beforeEach(() => {
+  signInAs("bid_manager");
   listOrganizationKnowledge.mockResolvedValue([item()]);
   listKnowledgeSelections.mockResolvedValue([]);
 });
@@ -44,11 +51,11 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function item(): KnowledgeItemResponse {
+function item(item_type = "past_project"): KnowledgeItemResponse {
   return {
     id: "k1",
     organization_id: "org-1",
-    item_type: "past_project",
+    item_type,
     title: "Dana Whitfield",
     status: "approved",
     valid_from: null,
@@ -156,6 +163,24 @@ describe("KnowledgeSelections (restyle batch 4)", () => {
     await user.click(within(row).getByRole("button", { name: "Preview impact" }));
     const again = await screen.findByRole("button", { name: /^Confirm (select|deselect)$/ });
     expect(again.textContent).toBe("Confirm deselect");
+  });
+
+  // The preview is everybody's. Choosing goes by the item, as the api's refusal does.
+  it.each<[Parameters<typeof actionsOf>[0], string, boolean]>([
+    ["talent_reviewer", "employee", true],
+    ["talent_reviewer", "past_project", false],
+    ["solution_architect", "past_project", true],
+    ["approver", "employee", false],
+  ])("as %s, of a %s: whether it can be chosen here: %s", async (role, itemType, isThere) => {
+    signInAs(role);
+    listOrganizationKnowledge.mockResolvedValue([item(itemType)]);
+    previewGraphImpact.mockResolvedValue([]);
+    renderScreen();
+    await userEvent.click(await screen.findByRole("button", { name: "Preview impact" }));
+    expect(await screen.findByText("No downstream facts would be affected.")).toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: "Confirm select" })).toHaveLength(
+      isThere ? 1 : 0,
+    );
   });
 
   it("marks the previewed row's button aria-busy while the preview loads", async () => {

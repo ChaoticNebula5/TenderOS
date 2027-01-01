@@ -10,6 +10,7 @@ import type {
   ConfirmComplianceItem,
   ConfirmComplianceResponse,
   EvidenceTraceResponse,
+  MoneyPaperRead,
   OperationResponse,
   PatchComplianceRequest,
 } from "../api/client";
@@ -26,6 +27,7 @@ import {
   actionsOf,
   answered,
   blocksOnce,
+  closedEntry,
   met,
   openCompliance,
   proof,
@@ -46,12 +48,18 @@ export const WAITING = run({
   started_at: "2026-12-19T04:00:00Z",
 });
 
-// What the api would answer now, beside `served`.
+// What the api would answer now, beside `served`. The entries are whole, as somebody
+// reads them who may open money papers.
 export const answers: {
   entries: ComplianceResponse[];
   // By the answer's id: what it rests on, and what TenderOS's latest cites.
   proofs: Map<string, [EvidenceTraceResponse[], EvidenceTraceResponse[]?]>;
-} = { entries: [], proofs: new Map() };
+  // Whoever is on the screen may open money papers.
+  opens: boolean;
+} = { entries: [], proofs: new Map(), opens: true };
+
+// As the api serves one to whoever is on the screen.
+const asServed = (entry: ComplianceResponse) => (answers.opens ? entry : closedEntry(entry));
 
 const api = vi.mocked(apiClient);
 
@@ -67,6 +75,15 @@ export function put({ one, entry }: Pair) {
   answers.entries = isThere
     ? answers.entries.map((each) => (each.id === entry!.id ? entry! : each))
     : [...answers.entries, entry!];
+}
+
+// Somebody corrects the kind of papers that were read for it: they are money papers
+// now, or none of them is one any more. The answer's own time stays as it was.
+export function papersAre(id: string, ...papers: MoneyPaperRead[]) {
+  const entry = entryNow(id);
+  answers.entries = answers.entries.map((each) =>
+    each.id === id ? { ...entry, money_papers: papers } : each,
+  );
 }
 
 export const checkIs = (
@@ -129,9 +146,20 @@ function decide(
   return after;
 }
 
-const shownIs = (id: string, updatedAt: string) => {
+// Which of the answer's two sides an act is about: it is refused when that one is
+// closed to whoever presses, after the time was compared.
+type Side = "in_effect" | "read_for_latest";
+
+const shownIs = (id: string, updatedAt: string, ...sides: Side[]) => {
   const entry = entryNow(id);
   if (entry.updated_at !== updatedAt) refuse(409, apiClient.COMPLIANCE_ENTRY_CHANGED);
+  const closing = entry.money_papers.filter((each) => sides.some((side) => each[side]));
+  if (!answers.opens && closing.length > 0) {
+    refuse(403, apiClient.ANSWER_RESTRICTED, {
+      restricted_to: "money_papers",
+      papers: closing.map(({ name }) => name),
+    });
+  }
   return entry;
 };
 
@@ -150,6 +178,10 @@ export function take(id: string, by: Who = ASHA) {
       status: entry.automated_status,
       reasoning_summary: entry.automated_reasoning_summary,
       decided_by: "analysis",
+      // The papers move with the answer.
+      money_papers: entry.money_papers
+        .filter((each) => each.read_for_latest)
+        .map((each) => ({ ...each, in_effect: true, cited: each.cited_by_latest })),
     },
     by,
     proofsOf(entry).latest,
@@ -174,7 +206,14 @@ export function patch(
   const { own, latest } = proofsOf(entry);
   return decide(
     entry,
-    { what: "changed", status, reasoning_summary: reason!, decided_by: "reviewer" },
+    {
+      what: "changed",
+      status,
+      reasoning_summary: reason!,
+      decided_by: "reviewer",
+      // Whoever writes a reason could read both of the answer's sides.
+      money_papers: entry.money_papers.map((each) => ({ ...each, in_effect: true })),
+    },
     by,
     (isNew || wasOpened) && latest.length > 0 ? latest : own,
   );
@@ -188,6 +227,7 @@ function whyNot(
   if (entry === undefined) return "gone";
   if (entry.status === "fully_compliant" && entry.human_approved) return "already_confirmed";
   if (entry.updated_at !== updatedAt) return "changed";
+  if (asServed(entry).answer_closed) return "proof_is_closed";
   if (entry.needs_look === "wording_changed") return "wording_changed";
   if (entry.needs_look === "opened_again") return "opened_again";
   if (entry.status !== "fully_compliant") return "not_met";
@@ -253,22 +293,30 @@ export function startCompliance() {
   served.gates = [openCompliance()];
   serve(...met(2), answered("SEC-001", "non_compliant"));
   answers.proofs = new Map();
-  api.listCompliance.mockImplementation(async () => answers.entries);
-  api.getCompliance.mockImplementation(async (id) => entryNow(id));
+  answers.opens = true;
+  api.listCompliance.mockImplementation(async () => answers.entries.map(asServed));
+  api.getCompliance.mockImplementation(async (id) => asServed(entryNow(id)));
   api.getComplianceTrace.mockImplementation(async (id) => {
     const entry = entryNow(id);
     const { own, latest } = proofsOf(entry);
-    return traceFor({ one: requirementOf(entry), entry }, own, latest);
+    return traceFor({ one: requirementOf(entry), entry: asServed(entry) }, own, latest);
   });
   api.listRolePermissions.mockResolvedValue(ROLES);
   // Only the files that change answers stand in for these.
   if (vi.isMockFunction(api.approveCompliance)) {
-    api.approveCompliance.mockImplementation(async (id, at) => approve(shownIs(id, at).id));
-    api.takeTenderosAnswer.mockImplementation(async (id, at) => take(shownIs(id, at).id));
-    api.patchCompliance.mockImplementation(async (id, { updated_at, ...body }) =>
-      patch(shownIs(id, updated_at).id, body),
+    api.approveCompliance.mockImplementation(async (id, at) =>
+      asServed(approve(shownIs(id, at, "in_effect").id)),
     );
-    api.confirmCompliance.mockImplementation(async (_bid, items) => confirmMany(items));
+    api.takeTenderosAnswer.mockImplementation(async (id, at) =>
+      asServed(take(shownIs(id, at, "read_for_latest").id)),
+    );
+    api.patchCompliance.mockImplementation(async (id, { updated_at, ...body }) =>
+      asServed(patch(shownIs(id, updated_at, "in_effect", "read_for_latest").id, body)),
+    );
+    api.confirmCompliance.mockImplementation(async (_bid, items) => {
+      const { confirmed, left_out } = confirmMany(items);
+      return { confirmed: confirmed.map(asServed), left_out };
+    });
   }
 }
 
@@ -288,7 +336,9 @@ export async function show({
   // The end of the address: "#ELIG-005".
   at = "",
 }: { role?: string; name?: string; id?: string; at?: string } = {}) {
-  const me = person({ id, display_name: name }, [membership({ role, actions: actionsOf(role) })]);
+  const actions = actionsOf(role);
+  answers.opens = actions.includes("view_money_papers");
+  const me = person({ id, display_name: name }, [membership({ role, actions })]);
   render(
     <AuthContext.Provider
       value={{

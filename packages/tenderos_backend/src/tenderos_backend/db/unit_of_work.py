@@ -7,6 +7,7 @@ from tenderos_backend.db.repositories.async_operations import AsyncOperationRepo
 from tenderos_backend.db.repositories.audit import AuditRepository
 from tenderos_backend.db.repositories.commercial import CommercialRepository
 from tenderos_backend.db.repositories.compliance import ComplianceRepository
+from tenderos_backend.db.repositories.compliance_papers import CompliancePaperRepository
 from tenderos_backend.db.repositories.documents import DocumentRepository
 from tenderos_backend.db.repositories.gates import GateRepository
 from tenderos_backend.db.repositories.graph_projection import GraphProjectionRepository
@@ -66,6 +67,7 @@ class UnitOfWork:
         self.agent_traces: AgentTraceRepository
         self.knowledge: KnowledgeRepository
         self.compliance: ComplianceRepository
+        self.compliance_papers: CompliancePaperRepository
         self.talent: TalentRepository
         self.commercial: CommercialRepository
         self.proposal: ProposalRepository
@@ -102,6 +104,7 @@ class UnitOfWork:
         self.agent_traces = AgentTraceRepository(self.session)
         self.knowledge = KnowledgeRepository(self.session)
         self.compliance = ComplianceRepository(self.session)
+        self.compliance_papers = CompliancePaperRepository(self.session)
         self.talent = TalentRepository(self.session)
         self.commercial = CommercialRepository(self.session)
         self.proposal = ProposalRepository(self.session)

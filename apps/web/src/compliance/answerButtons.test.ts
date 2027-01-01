@@ -2,20 +2,26 @@ import { describe, expect, it } from "vitest";
 
 import type { ComplianceTraceResponse } from "../api/client";
 import { answerButtons, checksOnSheet } from "./answerButtons";
-import type { ButtonFacts } from "./answerButtons";
+import type { ButtonFacts, RowAct } from "./answerButtons";
 import {
+  ACCOUNTS,
+  IN_EFFECT_ONLY,
+  LATEST_ONLY,
   READER,
   VIKRAM,
   answered,
   changed,
+  closed,
   confirmed,
   openedAgain,
+  paper,
   proof,
   reworded,
   rowOf,
   traceFor,
   unchecked,
   withoutProof,
+  wroteAfter,
 } from "./testCompliance";
 import type { Pair, Status } from "./testCompliance";
 
@@ -288,6 +294,99 @@ describe("Check it again on the empty sheet", () => {
     const none = answered("A-1", "evidence_unavailable");
     expect(buttons(none, null)).not.toContain("Check it again");
     expect(buttons(none, null, { failed: true })).toContain("Check it again");
+  });
+});
+
+// The api refuses a yes to an answer that is closed to this person, TenderOS's in its
+// place when that one is, and a change when either is.
+describe("an answer that is closed to whoever reads it", () => {
+  const LATEST = paper(ACCOUNTS, LATEST_ONLY);
+  const IN_EFFECT = paper(ACCOUNTS, IN_EFFECT_ONLY);
+
+  it.each<[string, Pair, Traced, string[]]>([
+    ["not met", closed(answered("A-1", "non_compliant")), NONE, ["Check it again"]],
+    ["met", closed(answered("A-1")), WITH_PROOF, []],
+    ["met and confirmed", closed(confirmed(answered("A-1"))), WITH_PROOF, []],
+    ["no proof", closed(answered("A-1", "evidence_unavailable")), NONE, ["**Add the proof**"]],
+    ["ask the client", closed(answered("A-1", "clarification_required")), NONE, []],
+    ["its words changed", closed(reworded(answered("A-1"))), null, ["**Check it again**"]],
+    [
+      "no proof that counts",
+      closed(withoutProof(answered("A-1"))),
+      NONE,
+      ["**Check it again**", "Add the proof"],
+    ],
+    [
+      "opened again, both closed",
+      closed(openedAgain("A-1", "fully_compliant", { by: VIKRAM })),
+      WITH_PROOF,
+      [],
+    ],
+    [
+      "opened again, TenderOS's newer one closed",
+      closed(openedAgain("A-1", "fully_compliant"), LATEST),
+      WITH_PROOF,
+      ["**Keep my answer, met**"],
+    ],
+    // Theirs would be the bold one, and no other takes its place.
+    [
+      "opened again, the person's closed",
+      closed(openedAgain("A-1", "fully_compliant", { by: VIKRAM }), IN_EFFECT),
+      WITH_PROOF,
+      ["Take partly met"],
+    ],
+    [
+      "opened again, and TenderOS's would leave less blocking: nothing turns bold for it",
+      closed(openedAgain("A-1", "non_compliant", { tenderos: "fully_compliant" }), LATEST),
+      (row) => traceFor(row, [], COUNTS),
+      ["Keep my answer, not met"],
+    ],
+  ])("%s", (_name, pair, trace, words) => {
+    expect(buttons(pair, trace)).toEqual(words);
+  });
+
+  it("offers in every state what it offers anyway, less what the api would refuse", () => {
+    const STATUSES: Status[] = [
+      "fully_compliant",
+      "partially_compliant",
+      "non_compliant",
+      "evidence_unavailable",
+      "clarification_required",
+    ];
+    const pairs = STATUSES.flatMap((status) => [
+      answered("A-1", status),
+      confirmed(answered("A-1", status)),
+      changed("A-1", status),
+      openedAgain("A-1", status),
+      reworded(answered("A-1", status)),
+      reworded(answered("A-1", status), { answers: true }),
+      reworded(changed("A-1", status), { answers: true }),
+    ]);
+    const REFUSED: [string, ReturnType<typeof paper>, RowAct[]][] = [
+      ["both", paper(), ["keep", "take", "change"]],
+      ["the answer in effect", IN_EFFECT, ["keep", "change"]],
+      ["TenderOS's latest", LATEST, ["take", "change"]],
+    ];
+    const acts = (pair: Pair) => {
+      const row = rowOf(pair);
+      return answerButtons(row, factsOf(row, WITH_PROOF));
+    };
+    let refused = 0;
+    for (const pair of pairs) {
+      const open = acts(pair);
+      // A bid manager reads which papers there were, and finds every button.
+      expect(acts(wroteAfter(pair))).toEqual(open);
+      for (const [, one, not] of REFUSED) {
+        const left = acts(closed(pair, one));
+        expect(left.map(({ words }) => words)).toEqual(
+          open.filter(({ act }) => !not.includes(act)).map(({ words }) => words),
+        );
+        const bold = ({ look }: { look: string }) => look === "primary";
+        expect(open).toEqual(expect.arrayContaining(left.filter(bold)));
+        refused += open.length - left.length;
+      }
+    }
+    expect(refused).toBeGreaterThan(100);
   });
 });
 

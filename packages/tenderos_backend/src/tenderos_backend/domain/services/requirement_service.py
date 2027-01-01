@@ -1307,6 +1307,10 @@ async def merge_requirements(
         evidence_added: list[uuid.UUID] = []
         if kept is not None:
             evidence_added = await uow.compliance.copy_evidence([e.id for e in dropped], kept.id)
+            # With the proof go the papers those answers were written from:
+            # what the kept answer rests on now, its reader has to be able to
+            # open (closed_answers.py).
+            await uow.compliance_papers.copy_papers([e.id for e in dropped], kept.id)
             # Dropped first: the survivor's own entry may be one, and an entry
             # moved onto the survivor needs its unique requirement_id free.
             for entry in dropped:

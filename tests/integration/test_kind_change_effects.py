@@ -138,7 +138,9 @@ async def test_extraction_reads_a_document_because_its_kind_is_on_the_list():
     # the unknown one included, and blocks on none of them.
     result = await readiness_service.evaluate_readiness(world["tender"])
     skipped = len(kinds) - len(REQUIREMENT_SOURCES)
-    assert skipped == 7
+    # The six kinds of the bidder's own, the nine of its company papers, and
+    # the unknown one.
+    assert skipped == 16
     assert result.counts["documents_skipped_by_kind"] == skipped
     not_read = {
         b["target_id"] for b in result.blockers if b["category"] == "document_not_extracted"

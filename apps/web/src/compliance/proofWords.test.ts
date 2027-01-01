@@ -4,16 +4,20 @@ import type { EvidenceTraceResponse } from "../api/client";
 import type { AnswerMode } from "./answers";
 import { haveParts, haveWhere, noProof, proofWords } from "./proofWords";
 import {
+  ACCOUNTS,
   READER,
   VIEW,
   VIKRAM,
   answered,
+  closed,
   confirmed,
   openedAgain,
+  paper,
   proof,
   rowOf,
   traceFor,
   unchecked,
+  wroteAfter,
 } from "./testCompliance";
 import type { Pair } from "./testCompliance";
 
@@ -132,6 +136,7 @@ describe("its words", () => {
   // A text that is withheld must never read as one that is not there.
   it.each([
     ["pricing", "Only the people who see your prices can read this."],
+    ["money_papers", "Only the people who open your money papers can read this."],
     ["personal_details", "Only the people who see personal details can read this."],
     ["nobody", "This text cannot be shown."],
   ] as const)("says who may read one that is withheld: %s", (text_restricted_to, instead) => {
@@ -296,9 +301,13 @@ describe("all of them on one sheet", () => {
 describe("the empty sheet", () => {
   const says = (
     pair: Pair,
-    { mode = "change", mayAdd = true }: { mode?: AnswerMode; mayAdd?: boolean } = {},
+    {
+      mode = "change",
+      mayAdd = true,
+      mayAddCompany = mayAdd,
+    }: { mode?: AnswerMode; mayAdd?: boolean; mayAddCompany?: boolean } = {},
     who: string | null = "A bid manager or an admin",
-  ) => noProof(rowOf(pair, mode), mode, { mayAdd, who });
+  ) => noProof(rowOf(pair, mode), mode, { mayAdd, mayAddCompany, who });
   const NONE = answered("ELIG-005", "evidence_unavailable");
 
   it("says what the library can take, and what to do for anything else", () => {
@@ -320,6 +329,23 @@ describe("the empty sheet", () => {
     expect(says(NONE, { mayAdd: false }, null).says).toBe(
       "TenderOS found nothing in your library that shows this.",
     );
+  });
+
+  // The capability statement is the company's own paper, and a talent reviewer adds
+  // people's papers only.
+  it("offers a person only what they can add", () => {
+    expect(says(NONE, { mode: "look", mayAddCompany: false }).says).toBe(
+      "TenderOS found nothing in your library that shows this. For now the library takes a capability statement, résumés and your people's certificates. You can add a résumé or a certificate.",
+    );
+  });
+
+  // They can have it checked again, and the api would refuse another answer from them.
+  it("asks nobody to change an answer that is closed to them", () => {
+    const shut = says(closed(NONE, paper(ACCOUNTS, { cited: false }))).says;
+    expect(shut).toBe(
+      "TenderOS found nothing in your library that shows this. For now the library takes a capability statement, résumés and your people's certificates. Add one of those and check this again.",
+    );
+    expect(says(wroteAfter(NONE, paper(ACCOUNTS, { cited: false }))).says).toBe(says(NONE).says);
   });
 
   it("is not yet anything while TenderOS has not checked", () => {

@@ -26,7 +26,7 @@ DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 OCTET_STREAM = "application/octet-stream"
 
-# The kinds a bid holds; every other kind is the library's.
+# The kinds a bid holds.
 BID_KINDS = frozenset(
     {
         "amendment",
@@ -37,6 +37,26 @@ BID_KINDS = frozenset(
         "pricing_workbook",
         "rfp",
         "unclassified",
+    }
+)
+
+# The kinds the library holds. A kind in neither set is one nothing names,
+# and is put on the bid.
+LIBRARY_KINDS = frozenset(
+    {
+        "audited_accounts",
+        "bank_guarantee",
+        "capability_statement",
+        "certification_documents",
+        "company_certificate",
+        "company_policy",
+        "company_registration",
+        "company_unsorted",
+        "completion_certificate",
+        "employee_master",
+        "resume",
+        "tax_paper",
+        "turnover_certificate",
     }
 )
 
@@ -83,12 +103,7 @@ async def stored_document(
     """A document of `kind` with `content` behind it: on the bid for a bid's
     kind (and for a kind nothing names), in the library otherwise.
     `in_storage=False` writes the row and no object."""
-    on_bid = kind in BID_KINDS or kind not in {
-        "capability_statement",
-        "certification_documents",
-        "employee_master",
-        "resume",
-    }
+    on_bid = kind in BID_KINDS or kind not in LIBRARY_KINDS
     key = f"test/{uuid.uuid4().hex}/file"
     if in_storage:
         await storage.put(key, content)

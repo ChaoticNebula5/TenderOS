@@ -711,7 +711,9 @@ async def test_a_finished_batch_with_no_items_reads_completed_not_queued():
     after = await knowledge_service.get_import_batch(batch.id)
     assert after.status == "completed"
     assert after.total_items == 0
-    listed = await knowledge_service.list_import_batches(registered.organization.id)
+    listed = await knowledge_service.list_import_batches(
+        registered.organization.id, actions={knowledge_service.MANAGE_COMPANY_PAPERS}
+    )
     assert [b.status for b in listed if b.id == batch.id] == ["completed"]
 
 

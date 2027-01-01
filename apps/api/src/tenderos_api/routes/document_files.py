@@ -12,9 +12,10 @@ The checks, in order, for a bid's document and a library document alike:
 3. the caller is a member of its organization (403 ORG_ACCESS_DENIED): both
    in require_permission_with_org, which reads the membership row in this
    request, so a role changed a moment ago is the role used here.
-4. The rule for the document's kind (redaction.may_read_document): a
-   pricing workbook for the pricing roles, a resume and the employee master
-   for the personal-details roles, a kind no rule names for nobody. Refused
+4. The rule for the document's kind (redaction.reader_for): a pricing
+   workbook for the pricing roles, a resume and the employee master for the
+   personal-details roles, a company's money papers for the roles that open
+   those, a kind no rule names for nobody. Refused
    with 403 DOCUMENT_RESTRICTED and details.restricted_to, which says who
    can open it. A member already reads the document's record, so the
    refusal tells them nothing new.
@@ -36,7 +37,7 @@ from tenderos_backend.domain.services import document_file_service, document_ser
 from tenderos_api import file_headers
 from tenderos_api.dependencies import AuthorizedActor, require_permission_with_org
 from tenderos_api.errors import DocumentRestrictedError
-from tenderos_api.redaction import document_restricted_to, may_read_document
+from tenderos_api.redaction import document_restricted_to, reader_for
 
 router = APIRouter(tags=["documents"])
 
@@ -54,9 +55,10 @@ async def read_document_file(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
 
     restricted_to = document_restricted_to(document.doc_type)
-    if not may_read_document(document.doc_type, actor.role):
-        # may_read_document refused, so the kind is need-to-know and
-        # restricted_to is set; "nobody" covers a rule that ever disagrees.
+    reader = await reader_for(actor.organization_id, actor.role)
+    if not reader.may_open(document.doc_type):
+        # may_open refused, so the kind is need-to-know and restricted_to is
+        # set; "nobody" covers a rule that ever disagrees.
         word = restricted_to or "nobody"
         await document_file_service.record_refusal(
             document, actor.organization_id, actor.user.id, word

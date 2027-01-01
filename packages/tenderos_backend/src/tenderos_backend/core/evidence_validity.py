@@ -17,7 +17,8 @@ An item counts only when it is verified and its label is `valid`.
 
 Nothing is stored or bumped when a date passes: `valid_until` does not change,
 only today does, and every reader compares it with today when it runs (the
-graph keeps `valid_until` on its fact nodes and compares it with `$today`).
+graph keeps `valid_until` on its fact nodes, and on the Evidence node for an
+item it has no node for, and compares it with `$today`).
 
 "Today" is the UTC date (`today_utc`): a certificate counts through its
 `valid_until` day and lapses at 00:00 UTC the day after (05:30 IST). Each
@@ -119,8 +120,27 @@ FACT_COUNTS_CYPHER = (
     "AND (NOT fact:Employee OR fact.profile_review_status = 'verified'), false)"
 )
 
-# Evidence with no fact node (a document excerpt, or an item type the graph
-# does not project) keeps the Evidence node's stored copy of the link.
+# The same rule for an item the graph has no node for (a company document):
+# its status and last day are on the Evidence node itself, put there by the
+# projector. None of these item types is an employee, so there is no profile
+# to ask about.
+ITEM_ON_EVIDENCE_COUNTS_CYPHER = (
+    "coalesce(evidence.item_status = 'active' "
+    "AND (evidence.item_valid_until IS NULL OR evidence.item_valid_until >= $today), false)"
+)
+
+# Evidence with no library item at all (a document excerpt) keeps the Evidence
+# node's stored copy of the link.
 STORED_EVIDENCE_COUNTS_CYPHER = (
     "coalesce(evidence.verified = true AND evidence.validity_status = 'valid', false)"
+)
+
+# Which of the three judges a piece of evidence, for `evidence` and the fact
+# node behind it, null when it has none. In this order: a stored copy is
+# asked only when there is no item, because nothing rewrites it when an item
+# is archived or its last day passes.
+EVIDENCE_COUNTS_CYPHER = (
+    f"CASE WHEN fact IS NOT NULL THEN {FACT_COUNTS_CYPHER} "
+    f"WHEN evidence.item_status IS NOT NULL THEN {ITEM_ON_EVIDENCE_COUNTS_CYPHER} "
+    f"ELSE {STORED_EVIDENCE_COUNTS_CYPHER} END"
 )

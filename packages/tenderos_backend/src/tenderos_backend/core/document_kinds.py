@@ -30,25 +30,66 @@ DOC_TYPE_CAPABILITY_STATEMENT = "capability_statement"
 # document this kind. Without it such a file could only be called an
 # annexure, which requirement extraction reads as the tender's text.
 DOC_TYPE_BIDDER_DOCUMENT = "bidder_document"
+# The company's own papers in its library, in two groups. The ordinary ones
+# are every member's to open.
+DOC_TYPE_COMPANY_REGISTRATION = "company_registration"
+DOC_TYPE_COMPANY_CERTIFICATE = "company_certificate"
+DOC_TYPE_COMPANY_POLICY = "company_policy"
+DOC_TYPE_COMPLETION_CERTIFICATE = "completion_certificate"
+# Money papers: opened only by the roles holding view_money_papers, and so is
+# whatever TenderOS writes after reading one. A paper whose kind nobody has
+# said yet is one of them until somebody does.
+DOC_TYPE_AUDITED_ACCOUNTS = "audited_accounts"
+DOC_TYPE_TURNOVER_CERTIFICATE = "turnover_certificate"
+DOC_TYPE_BANK_GUARANTEE = "bank_guarantee"
+DOC_TYPE_TAX_PAPER = "tax_paper"
+DOC_TYPE_COMPANY_UNSORTED = "company_unsorted"
+
+ORDINARY_PAPER_KINDS: frozenset[str] = frozenset(
+    {
+        DOC_TYPE_COMPANY_REGISTRATION,
+        DOC_TYPE_COMPANY_CERTIFICATE,
+        DOC_TYPE_COMPANY_POLICY,
+        DOC_TYPE_COMPLETION_CERTIFICATE,
+    }
+)
+MONEY_PAPER_KINDS: frozenset[str] = frozenset(
+    {
+        DOC_TYPE_AUDITED_ACCOUNTS,
+        DOC_TYPE_TURNOVER_CERTIFICATE,
+        DOC_TYPE_BANK_GUARANTEE,
+        DOC_TYPE_TAX_PAPER,
+        DOC_TYPE_COMPANY_UNSORTED,
+    }
+)
+# Every kind a company's paper can have. A compliance check stores which of
+# them it gave the model, an ordinary one too: a person can correct a paper's
+# kind afterwards, and what was written from it closes or opens with it. The
+# capability statement is not one: its kind comes from its own upload and
+# nothing changes it.
+COMPANY_PAPER_KINDS: frozenset[str] = ORDINARY_PAPER_KINDS | MONEY_PAPER_KINDS
 
 # Every kind the code writes (PR 53, decision 0149). The rule for who reads a
 # kind's text and file (tenderos_api.redaction) names each of these, and
 # tests/unit/test_document_kinds.py reads the code for a kind written
 # anywhere that is not here.
-DOCUMENT_KINDS: frozenset[str] = frozenset(
-    {
-        DOC_TYPE_RFP,
-        DOC_TYPE_AMENDMENT,
-        DOC_TYPE_CLARIFICATION,
-        DOC_TYPE_ANNEXURE,
-        DOC_TYPE_UNCLASSIFIED,
-        DOC_TYPE_PRICING_WORKBOOK,
-        DOC_TYPE_EMPLOYEE_MASTER,
-        DOC_TYPE_CERTIFICATION_DOCUMENTS,
-        DOC_TYPE_RESUME,
-        DOC_TYPE_CAPABILITY_STATEMENT,
-        DOC_TYPE_BIDDER_DOCUMENT,
-    }
+DOCUMENT_KINDS: frozenset[str] = (
+    frozenset(
+        {
+            DOC_TYPE_RFP,
+            DOC_TYPE_AMENDMENT,
+            DOC_TYPE_CLARIFICATION,
+            DOC_TYPE_ANNEXURE,
+            DOC_TYPE_UNCLASSIFIED,
+            DOC_TYPE_PRICING_WORKBOOK,
+            DOC_TYPE_EMPLOYEE_MASTER,
+            DOC_TYPE_CERTIFICATION_DOCUMENTS,
+            DOC_TYPE_RESUME,
+            DOC_TYPE_CAPABILITY_STATEMENT,
+            DOC_TYPE_BIDDER_DOCUMENT,
+        }
+    )
+    | COMPANY_PAPER_KINDS
 )
 
 # The kinds that can hold a tender's requirements (PR 57, migration 059). A
@@ -101,12 +142,15 @@ BID_SETTABLE_KINDS: frozenset[str] = frozenset(
 # older versions are given it too (document_service). Who may open each is
 # decided in tenderos_api.redaction.DOCUMENT_RULES, which this package cannot
 # import; tests/unit/test_document_kinds.py holds this list to that table.
-CLOSED_KINDS: frozenset[str] = frozenset(
-    {
-        DOC_TYPE_PRICING_WORKBOOK,
-        DOC_TYPE_RESUME,
-        DOC_TYPE_EMPLOYEE_MASTER,
-    }
+CLOSED_KINDS: frozenset[str] = (
+    frozenset(
+        {
+            DOC_TYPE_PRICING_WORKBOOK,
+            DOC_TYPE_RESUME,
+            DOC_TYPE_EMPLOYEE_MASTER,
+        }
+    )
+    | MONEY_PAPER_KINDS
 )
 
 
@@ -190,7 +234,7 @@ def extraction_state(
 
 # Who can read text a caller may not: the screen's wording, never a rule the
 # screen works out from the kind.
-RestrictedTo = Literal["pricing", "personal_details", "nobody"]
+RestrictedTo = Literal["pricing", "personal_details", "money_papers", "nobody"]
 TextRule = Literal["full", "masked", "withheld"]
 
 
@@ -198,9 +242,10 @@ TextRule = Literal["full", "masked", "withheld"]
 class TextAccess:
     """What one caller may read of documents' text (PR 53, decision 0149).
 
-    Built only by tenderos_api.redaction.text_access from the caller's role,
-    and required by every read that serves a chunk's text or an evidence
-    excerpt, so no such read can be written without saying who is asking.
+    Built only by tenderos_api.redaction.reader_with from what the caller may
+    do, and required by every read that serves a chunk's text, an evidence
+    excerpt or a compliance answer, so no such read can be written without
+    saying who is asking.
 
     `full`: kinds whose text the caller reads as written. `masked`: kinds
     read with contact details hidden (a resume, for a role without personal

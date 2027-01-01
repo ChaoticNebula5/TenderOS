@@ -19,8 +19,10 @@ def client_union(name: str) -> tuple[str, ...]:
 
 
 def _interface_body(interface: str) -> str:
+    """What is written in the interface itself. The fields of another one that
+    it `extends` are not there: those are read by that one's own name."""
     body = re.search(
-        rf"^export interface {interface} \{{(.*?)^\}}",
+        rf"^export interface {interface}(?: extends \w+)? \{{(.*?)^\}}",
         CLIENT_TS.read_text(encoding="utf-8"),
         re.M | re.S,
     )

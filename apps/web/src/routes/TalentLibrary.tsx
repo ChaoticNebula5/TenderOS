@@ -21,6 +21,7 @@ import { useBoundedPoll } from "../hooks/useBoundedPoll";
 import { useListReads } from "../hooks/useListReads";
 import { describeStatus } from "../status/statusMap";
 import { NOT_SET } from "./talentImportValues";
+import { useLibraryRoles } from "./useLibraryRoles";
 import "./TalentLibrary.css";
 
 // The four knowledge item statuses, in the order the select offers them
@@ -56,6 +57,7 @@ interface FollowedImport {
 // or the empty state links there.
 export function TalentLibrary() {
   const { organizationId } = useAuth();
+  const { managesCompanyPapers, maySetStatus } = useLibraryRoles();
   const [items, setItems] = useState<KnowledgeItemResponse[] | null>(null);
   // Set once the list has answered (or failed), so the empty state only
   // claims "nothing yet" after the response says so.
@@ -188,33 +190,35 @@ export function TalentLibrary() {
         </Notice>
       )}
 
-      <section className="talent-library__upload">
-        <h2>Upload a capability statement</h2>
-        <Field
-          label="Capability statement"
-          hint="Past projects and capabilities found in it are added here once it has been processed."
-        >
-          <input type="file" onChange={handleUpload} disabled={uploading} />
-        </Field>
-        {following.length > 0 && (
-          <ul className="talent-library__importing" aria-live="polite">
-            {following.map(({ batch, filename }) => (
-              <li key={batch.id}>Importing {filename}...</li>
-            ))}
-          </ul>
-        )}
-        {importNotes.map((note) => (
-          <Notice key={note} variant="warning">
-            {note}
-          </Notice>
-        ))}
-        {importPoll.stopped && (
-          <PollStoppedNotice
-            what="the capability statement's import"
-            onCheckAgain={importPoll.checkAgain}
-          />
-        )}
-      </section>
+      {managesCompanyPapers && (
+        <section className="talent-library__upload">
+          <h2>Upload a capability statement</h2>
+          <Field
+            label="Capability statement"
+            hint="Past projects and capabilities found in it are added here once it has been processed."
+          >
+            <input type="file" onChange={handleUpload} disabled={uploading} />
+          </Field>
+          {following.length > 0 && (
+            <ul className="talent-library__importing" aria-live="polite">
+              {following.map(({ batch, filename }) => (
+                <li key={batch.id}>Importing {filename}...</li>
+              ))}
+            </ul>
+          )}
+          {importNotes.map((note) => (
+            <Notice key={note} variant="warning">
+              {note}
+            </Notice>
+          ))}
+          {importPoll.stopped && (
+            <PollStoppedNotice
+              what="the capability statement's import"
+              onCheckAgain={importPoll.checkAgain}
+            />
+          )}
+        </section>
+      )}
 
       {items !== null && items.length > 0 && <p className="count-line">{countLine(items)}</p>}
       <TableScroll label="Knowledge library">
@@ -240,17 +244,19 @@ export function TalentLibrary() {
                 <td>
                   <div className="talent-library__status">
                     <StatusBadge {...describeStatus("knowledgeItem", item.status)} />
-                    <select
-                      aria-label={`Status of ${item.title}`}
-                      value={item.status}
-                      onChange={(e) => handleStatusChange(item.id, e.target.value)}
-                    >
-                      {KNOWLEDGE_STATUSES.map((value) => (
-                        <option key={value} value={value}>
-                          {describeStatus("knowledgeItem", value).label}
-                        </option>
-                      ))}
-                    </select>
+                    {maySetStatus(item.item_type) && (
+                      <select
+                        aria-label={`Status of ${item.title}`}
+                        value={item.status}
+                        onChange={(e) => handleStatusChange(item.id, e.target.value)}
+                      >
+                        {KNOWLEDGE_STATUSES.map((value) => (
+                          <option key={value} value={value}>
+                            {describeStatus("knowledgeItem", value).label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
                 </td>
                 <td>{humanize(item.item_type)}</td>
@@ -273,7 +279,9 @@ export function TalentLibrary() {
       </TableScroll>
       {loaded && items !== null && items.length === 0 && (
         <EmptyState title="Nothing in the library yet">
-          Import employees on the import page, or upload a capability statement above.
+          {managesCompanyPapers
+            ? "Import employees on the import page, or upload a capability statement above."
+            : "Import employees on the import page."}
         </EmptyState>
       )}
     </main>

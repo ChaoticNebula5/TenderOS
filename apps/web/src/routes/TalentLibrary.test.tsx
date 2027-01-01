@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as apiClient from "../api/client";
 import type { ImportBatchResponse, KnowledgeItemResponse } from "../api/client";
+import { membership, person } from "../auth/testPeople";
+import { actionsOf } from "../home/testBids";
 import { TalentLibrary } from "./TalentLibrary";
 
 // Restyle batch 6. Pins what full-flow.spec.ts :476-492 reads - one
@@ -21,9 +23,13 @@ vi.mock("../api/client", async (importOriginal) => {
   };
 });
 
+const auth = vi.hoisted(() => ({ me: null as unknown }));
 vi.mock("../auth/useAuth", () => ({
-  useAuth: () => ({ organizationId: "org-1" }),
+  useAuth: () => ({ organizationId: "org-1", meResponse: auth.me }),
 }));
+const signInAs = (role: Parameters<typeof actionsOf>[0]) => {
+  auth.me = person({}, [membership({ role, actions: actionsOf(role) })]);
+};
 
 const listOrganizationKnowledge = vi.mocked(apiClient.listOrganizationKnowledge);
 const uploadKnowledgeDocument = vi.mocked(apiClient.uploadKnowledgeDocument);
@@ -77,6 +83,7 @@ const ITEMS = [
 ];
 
 beforeEach(() => {
+  signInAs("bid_manager");
   listOrganizationKnowledge.mockResolvedValue(ITEMS);
 });
 
@@ -174,6 +181,56 @@ describe("TalentLibrary (restyle batch 6)", () => {
     renderScreen();
     const input = screen.getByLabelText("Capability statement") as HTMLInputElement;
     expect(input.type).toBe("file");
+  });
+
+  describe("shows a control only to somebody it would work for", () => {
+    const boxes = () =>
+      screen.queryAllByRole("combobox").map((box) => box.getAttribute("aria-label"));
+
+    it("a company document's status is plain text, for a bid manager too", async () => {
+      renderScreen();
+      const row = (await screen.findByText("Capability statement", { selector: "td" })).closest(
+        "tr",
+      )!;
+      expect(within(row).getByText("Archived")).toBeInTheDocument();
+      expect(within(row).queryByRole("combobox")).toBeNull();
+      expect(boxes()).toEqual([
+        "Status of Avery Quill",
+        "Status of Rowan Quill",
+        "Status of PMP",
+        "Status of Harbour Systems",
+        "Status of ISO 9001 Lead Auditor",
+      ]);
+    });
+
+    it("a talent reviewer changes people's items, and has no upload", async () => {
+      signInAs("talent_reviewer");
+      renderScreen();
+      const project = (await screen.findByText("Harbour Systems")).closest("tr")!;
+      expect(within(project).getByText("Active")).toBeInTheDocument();
+      expect(boxes()).toEqual([
+        "Status of Avery Quill",
+        "Status of Rowan Quill",
+        "Status of PMP",
+        "Status of ISO 9001 Lead Auditor",
+      ]);
+      expect(screen.queryByRole("heading", { name: "Upload a capability statement" })).toBeNull();
+      expect(document.querySelector('input[type="file"]')).toBeNull();
+    });
+
+    it("an empty library names only what this person can add", async () => {
+      listOrganizationKnowledge.mockResolvedValue([]);
+      renderScreen();
+      expect(
+        await screen.findByText(
+          "Import employees on the import page, or upload a capability statement above.",
+        ),
+      ).toBeInTheDocument();
+      cleanup();
+      signInAs("talent_reviewer");
+      renderScreen();
+      expect(await screen.findByText("Import employees on the import page.")).toBeInTheDocument();
+    });
   });
 
   it("shows a failed load as a notice", async () => {

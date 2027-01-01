@@ -727,7 +727,9 @@ export type PermissionAction =
   | "edit_proposal"
   | "final_readiness_approval"
   | "generate_readiness"
-  | "manage_organization_knowledge"
+  | "manage_company_papers"
+  | "manage_money_papers"
+  | "manage_people_records"
   | "manage_users_roles"
   | "reground_claims"
   | "resolve_commercial_finding"
@@ -742,6 +744,7 @@ export type PermissionAction =
   | "view_graph"
   | "view_knowledge"
   | "view_members"
+  | "view_money_papers"
   | "view_personal_details"
   | "view_pricing"
   | "view_proposal_trace"
@@ -1091,11 +1094,19 @@ interface OpenGateBase {
   can_decide: boolean;
 }
 
+export interface OpenComplianceReview extends OpenGateBase {
+  gate_type: "compliance_review";
+  summary: ComplianceReviewSummary;
+  // Not the snapshot's: how many answers need a person now and are closed to
+  // the signed-in person (LiveComplianceReviewSummary).
+  closed_needs_judgement_count: number;
+}
+
 // The latest run's review waiting on a person. Its summary is the snapshot
 // from when the review opened; the review page shows live counts.
 export type BidOpenGate =
   | (OpenGateBase & { gate_type: "requirement_review"; summary: RequirementReviewSummary })
-  | (OpenGateBase & { gate_type: "compliance_review"; summary: ComplianceReviewSummary })
+  | OpenComplianceReview
   | (OpenGateBase & { gate_type: "resource_selection"; summary: ResourceSelectionSummary })
   | (OpenGateBase & { gate_type: "commercial_approval"; summary: CommercialApprovalSummary })
   | (OpenGateBase & { gate_type: "finding_resolution"; summary: FindingResolutionSummary })
@@ -1543,7 +1554,14 @@ export function presentDocumentFile(
   setTimeout(() => URL.revokeObjectURL(url), OBJECT_URL_LIFETIME_MS);
 }
 
-export type DocumentRestrictedTo = "pricing" | "personal_details" | "nobody";
+export type DocumentRestrictedTo = "pricing" | "money_papers" | "personal_details" | "nobody";
+
+const RESTRICTED_TO: readonly DocumentRestrictedTo[] = [
+  "pricing",
+  "money_papers",
+  "personal_details",
+  "nobody",
+];
 
 // Who can open a file this caller was refused: the word a 403
 // DOCUMENT_RESTRICTED carries (the same word a withheld citation carries).
@@ -1554,7 +1572,7 @@ export function documentRestrictedTo(err: unknown): DocumentRestrictedTo | null 
     ?.error;
   if (error?.code !== "DOCUMENT_RESTRICTED") return null;
   const word = error.details?.restricted_to;
-  return word === "pricing" || word === "personal_details" || word === "nobody" ? word : "nobody";
+  return RESTRICTED_TO.find((one) => one === word) ?? "nobody";
 }
 
 // PR 57b: the bid's current documents; includeSuperseded adds the versions
@@ -1955,10 +1973,17 @@ export interface ComplianceReviewSummary {
   blocking_count?: number | null;
 }
 
+// The counts as they are now, with one that is the signed-in person's own.
+export interface LiveComplianceReviewSummary extends ComplianceReviewSummary {
+  // Of needs_judgement_count, those they may not read, and so cannot answer
+  // (ComplianceResponse.answer_closed or latest_closed).
+  closed_needs_judgement_count: number;
+}
+
 export interface ComplianceReviewGateResponse extends GateResponseBase {
   gate_type: "compliance_review";
   summary: ComplianceReviewSummary;
-  live_summary?: ComplianceReviewSummary | null;
+  live_summary?: LiveComplianceReviewSummary | null;
 }
 
 // candidate_count and unselected_count count (role, candidate) matches;
@@ -2163,8 +2188,10 @@ export function decideGate(
 // first, no page). At most one of page_num and sheet_name is set.
 // Need-to-know: text this caller may not read is null with text_withheld
 // true, and text_restricted_to says who can read it, so a screen writes its
-// sentence without working the rule out from document_kind.
-export type TextRestrictedTo = "pricing" | "personal_details" | "nobody";
+// sentence without working the rule out from document_kind. A money paper's
+// headings and sheet names are its own words, so they are left out with its
+// text: heading_path is empty and sheet_name null. Its page_num stays.
+export type TextRestrictedTo = "pricing" | "money_papers" | "personal_details" | "nobody";
 
 export interface SourceLocation {
   chunk_id: string;
@@ -2828,8 +2855,8 @@ export function patchKnowledgeItem(
 }
 
 // B13: added alongside screen 4 - Part G's own G6 list never named this
-// route (see KNOWN_LIMITATIONS.md). Reuses the same manage_organization_
-// knowledge action every other G6 route uses.
+// route (see KNOWN_LIMITATIONS.md). Every member reads it (view_knowledge),
+// with the personal details their role may not see left out.
 export function getEmployee(knowledgeItemId: string): Promise<EmployeeResponse> {
   return apiFetch<EmployeeResponse>(`/employees/${knowledgeItemId}`);
 }
@@ -2913,22 +2940,48 @@ export interface ComplianceLastDecision {
   at: string;
 }
 
+// A company paper that not every member may open, and that one of an entry's
+// answers was written after reading. Named to every member, whether or not it
+// closes the answer to them. None of the paper's own words is here.
+export interface MoneyPaperRead {
+  document_id: string;
+  name: string;
+  kind: string;
+  // Read for the answer in effect, and for TenderOS's latest answer.
+  in_effect: boolean;
+  read_for_latest: boolean;
+  // That answer also names it as its proof.
+  cited: boolean;
+  cited_by_latest: boolean;
+}
+
 export interface ComplianceResponse {
   id: string;
   requirement_id: string;
   status: string;
+  // Null when answer_closed.
   reasoning_summary: string | null;
   // Plan item 121: the analysis's own last answer, and whose decision
   // status is. A reviewer's decision that is not approved was reopened by a
   // changed analysis answer.
   automated_status: string;
+  // Null when latest_closed.
   automated_reasoning_summary: string | null;
   // Null when TenderOS's answer was not lowered, and on one from before the
   // reason was kept.
   automated_lowered_because: ComplianceLoweredBecause | null;
   // What TenderOS's latest answer asks the client, also after a person
-  // answered otherwise. Null when it asks nothing.
+  // answered otherwise. Null when it asks nothing, and when question_closed.
   question: string | null;
+  // The money papers read for it, the same for every member, and what they
+  // close to this one: the answer in effect, TenderOS's latest, and its
+  // question. One who may not read the answer in effect may not confirm it, one
+  // who may not read the latest may not take it, and a change needs both (403
+  // ANSWER_RESTRICTED).
+  money_papers: MoneyPaperRead[];
+  answer_closed: boolean;
+  latest_closed: boolean;
+  question_closed: boolean;
   decided_by: "analysis" | "reviewer";
   confidence: number | null;
   human_approved: boolean;
@@ -3003,6 +3056,11 @@ export interface ComplianceTraceResponse {
   // What TenderOS's latest answer cites. The same as `evidence`, unless the
   // answer is a person's and TenderOS has answered since they gave it.
   automated_evidence: EvidenceTraceResponse[];
+  // As ComplianceResponse's: which of the two sentences above is null because
+  // of a money paper, and the papers.
+  money_papers: MoneyPaperRead[];
+  answer_closed: boolean;
+  latest_closed: boolean;
   // As the answer's own. Another time means that this is the proof of another
   // answer than the one that was read.
   updated_at: string;
@@ -3047,6 +3105,8 @@ export type ComplianceLeftOutBecause =
   | "already_confirmed"
   // Another answer than the one the page showed.
   | "changed"
+  // Written after reading a paper this person may not open.
+  | "proof_is_closed"
   // The three that need a person.
   | "wording_changed"
   | "opened_again"
@@ -3097,6 +3157,18 @@ export function answerNotOffered(err: unknown): AnswerNotOffered | null {
   const { body } = err as ApiError;
   const reason = (body as { error: { details?: { reason?: unknown } } }).error.details?.reason;
   return reason === "already_tenderos_answer" || reason === "for_older_words" ? reason : null;
+}
+
+// 403: the answer an act is about was written after reading company papers that
+// this person's role may not open. Their names, which every member sees
+// (MoneyPaperRead). Null for any other error.
+export const ANSWER_RESTRICTED = "ANSWER_RESTRICTED";
+
+export function papersThatCloseIt(err: unknown): string[] | null {
+  if (apiErrorCode(err) !== ANSWER_RESTRICTED) return null;
+  const { body } = err as ApiError;
+  const papers = (body as { error: { details?: { papers?: unknown } } }).error.details?.papers;
+  return Array.isArray(papers) ? papers.filter((name) => typeof name === "string") : [];
 }
 
 // PR 56: check one requirement's compliance again

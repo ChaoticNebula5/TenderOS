@@ -368,7 +368,7 @@ describe("a refused or missing file", () => {
       { status: 403, headers: { "Content-Type": "application/json" } },
     );
 
-  it.each(["pricing", "personal_details", "nobody"])(
+  it.each(["pricing", "money_papers", "personal_details", "nobody"])(
     "a 403 DOCUMENT_RESTRICTED says who can open the file (%s)",
     async (word) => {
       stubFetch(() => refusal(word));

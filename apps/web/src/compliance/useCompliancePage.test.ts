@@ -6,17 +6,21 @@ import { ApiError } from "../api/client";
 import { run } from "../home/testBids";
 import { comeBack, endPage, served, settle, streams, wait } from "../requirements/testPage";
 import {
+  ACCOUNTS,
   DECIDED_AT,
+  IN_EFFECT_ONLY,
+  LATEST_ONLY,
   VIKRAM,
   answered,
   confirmed,
   decidedCompliance,
   met,
   openCompliance,
+  paper,
   traceFor,
   unchecked,
 } from "./testCompliance";
-import { WAITING, answers, put, serve, startCompliance } from "./testPage";
+import { WAITING, answers, papersAre, put, serve, startCompliance } from "./testPage";
 import { useCompliancePage } from "./useCompliancePage";
 
 // What the page asks the api, and when; that an old answer never undoes a newer
@@ -291,6 +295,49 @@ describe("the proof of an answer", () => {
     put({ one, entry: { ...entry!, updated_at: later } });
     await comeBack();
     expect(result.current.traceOf(entryOf(result, "a-TECH-001"))).toBeNull();
+  });
+});
+
+// Correcting the kind of a paper closes an answer, or opens it, and does not touch its
+// time. The reason on the sheet and the one in the row are then not of one moment.
+describe("an answer that closes or opens with its time as it was", () => {
+  const entryOf = (result: Page) =>
+    result.current.shown!.entries.find((entry) => entry.id === "a-TECH-001")!;
+  const readTrace = async (result: Page) =>
+    act(async () => void (await result.current.readTrace("a-TECH-001")));
+
+  it.each([
+    ["both sides", {}],
+    ["the answer in effect", IN_EFFECT_ONLY],
+    ["TenderOS's latest", LATEST_ONLY],
+  ])("its proof is asked for again when that closes %s", async (_name, side) => {
+    answers.opens = false;
+    const { result } = await open();
+    await readTrace(result);
+    const before = entryOf(result);
+    expect(result.current.traceOf(before)).not.toBeNull();
+    papersAre("a-TECH-001", paper(ACCOUNTS, side));
+    await comeBack();
+    const now = entryOf(result);
+    expect(now.updated_at).toBe(before.updated_at);
+    expect(result.current.traceOf(now)).toBeNull();
+    await readTrace(result);
+    expect(result.current.traceOf(now)).not.toBeNull();
+    // And once more when the kind is put right.
+    papersAre("a-TECH-001");
+    await wait(10_000);
+    await comeBack();
+    expect(result.current.traceOf(entryOf(result))).toBeNull();
+  });
+
+  it("a proof that comes back closed has the answer read with it", async () => {
+    answers.opens = false;
+    const { result } = await open();
+    papersAre("a-TECH-001", paper());
+    await readTrace(result);
+    expect(api.getCompliance).toHaveBeenCalledExactlyOnceWith("a-TECH-001");
+    expect(entryOf(result)).toMatchObject({ answer_closed: true, reasoning_summary: null });
+    expect(result.current.traceOf(entryOf(result))).toMatchObject({ answer_closed: true });
   });
 });
 

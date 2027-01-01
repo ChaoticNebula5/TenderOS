@@ -26,10 +26,12 @@ from tenderos_api.schemas.compliance import (
     EvidenceTraceResponse,
     LastDecisionResponse,
     LeftOutAnswer,
+    MoneyPaperRead,
     PatchComplianceRequest,
     TakeTenderosAnswerRequest,
 )
-from tenderos_api.schemas.gates import ComplianceReviewSummary
+from tenderos_api.schemas.gates import ComplianceReviewSummary, LiveComplianceReviewSummary
+from tenderos_api.schemas.tenders import OpenComplianceReview
 from tenderos_backend.domain.compliance_look import (
     ComplianceBlock,
     ComplianceNeedsLook,
@@ -63,6 +65,8 @@ def test_the_client_has_every_field_of_an_answer():
         "analysis_for_current_wording"
     ]
     assert set(client_fields("ComplianceLastDecision")) == set(LastDecisionResponse.model_fields)
+    # What closes an answer to a member: every field is always there.
+    assert client_fields("MoneyPaperRead") == dict.fromkeys(MoneyPaperRead.model_fields, True)
 
 
 def test_the_client_has_every_field_of_an_answers_proof():
@@ -84,6 +88,28 @@ def test_the_client_has_every_count_of_the_review():
     assert client_fields("ComplianceReviewSummary") == {
         name: field.is_required() for name, field in ComplianceReviewSummary.model_fields.items()
     }
+
+
+@pytest.mark.parametrize(
+    ("client", "api"),
+    [
+        ("LiveComplianceReviewSummary", LiveComplianceReviewSummary),
+        ("OpenComplianceReview", OpenComplianceReview),
+    ],
+)
+def test_the_client_has_the_readers_own_count_where_the_api_serves_it(
+    client: str, api: type[BaseModel]
+):
+    """Beside the counts as they are now, on the review and on the bid, and
+    not among the counts a review is stored with."""
+    [base] = api.__bases__
+    assert client_fields(client) == {
+        name: field.is_required()
+        for name, field in api.model_fields.items()
+        if name not in base.model_fields
+    }
+    assert client_fields(client)["closed_needs_judgement_count"] is True
+    assert "closed_needs_judgement_count" not in ComplianceReviewSummary.model_fields
 
 
 def test_confirming_many_names_each_answer_and_hears_of_each():

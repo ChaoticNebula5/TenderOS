@@ -10,7 +10,7 @@ from tenderos_api.dependencies import (
     require_permission_with_org,
 )
 from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
-from tenderos_api.redaction import text_access
+from tenderos_api.redaction import reader_for
 from tenderos_api.schemas.operations import OperationResponse
 from tenderos_api.schemas.proposal import (
     PatchProposalSectionRequest,
@@ -129,8 +129,9 @@ async def trace_proposal_claim(
 ) -> ProposalClaimTraceResponse:
     # PR 53 (decision 0149): each excerpt in both lists by the caller's
     # role, the same rule and builder as the compliance trace.
+    reader = await reader_for(actor.organization_id, actor.role)
     try:
-        trace = await proposal_service.get_proposal_trace(claim_id, access=text_access(actor.role))
+        trace = await proposal_service.get_proposal_trace(claim_id, access=reader.text)
     except proposal_service.ProposalClaimNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Proposal claim not found"

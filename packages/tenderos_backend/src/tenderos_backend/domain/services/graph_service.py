@@ -412,7 +412,9 @@ def evaluate_evidence_coverage(
     valid_until, selected}. `knowledge_item_status`/`selected` come back
     None when the evidence is a bare document excerpt with no backing
     knowledge item (PROVIDES was never created for it in the projector -
-    see cypher/relationships.py's own comment on this).
+    see cypher/relationships.py's own comment on this). A company document
+    has no node either, but its status and last day come back, so it is
+    judged as a fact is and an archived one does not count.
 
     Steps:
     1. For each row, decide whether it counts as a currently-valid support

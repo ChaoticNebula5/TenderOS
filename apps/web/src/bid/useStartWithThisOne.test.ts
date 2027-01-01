@@ -8,6 +8,7 @@ import type {
   ComplianceResponse,
   GateResponse,
   GateType,
+  MoneyPaperRead,
   PricingFindingResponse,
   RedteamFindingResponse,
   RequirementDetailResponse,
@@ -95,6 +96,10 @@ function answer(
     automated_reasoning_summary: null,
     automated_lowered_because: null,
     question: null,
+    money_papers: [],
+    answer_closed: false,
+    latest_closed: false,
+    question_closed: false,
     decided_by: "analysis",
     confidence: 0.8,
     human_approved: false,
@@ -152,6 +157,27 @@ const openedAgain = (n: number) =>
 // blocks.
 const noProof = (n: number, over: Partial<ComplianceResponse> = {}) =>
   met(n, { blocks: ["compliant_decision_without_valid_evidence"], ...over });
+
+// Written after TenderOS read a money paper, as somebody is served it whose role may
+// not open that paper.
+const moneyPaper = (name: string): MoneyPaperRead => ({
+  document_id: `doc-${name}`,
+  name,
+  kind: "audited_accounts",
+  in_effect: true,
+  read_for_latest: true,
+  cited: false,
+  cited_by_latest: false,
+});
+const closed = (entry: ComplianceResponse, over: Partial<ComplianceResponse> = {}) => ({
+  ...entry,
+  reasoning_summary: null,
+  automated_reasoning_summary: null,
+  money_papers: [moneyPaper("Audited accounts 2025-26")],
+  answer_closed: true,
+  latest_closed: true,
+  ...over,
+});
 
 const STOPS = "It can stop the sign-off";
 const FALSE_ALL_CLEAR = "Nothing here stops the sign-off";
@@ -296,6 +322,40 @@ describe("pickCompliance", () => {
     ).toBeNull();
   });
 
+  describe("when an answer is closed to this person", () => {
+    it("takes the first of their own, also over one that blocks", () => {
+      const requirements = [req(1), optional(2), req(3)];
+      const entries = [closed(stops(1, "non_compliant")), notMet(2, "partially_compliant"), met(3)];
+      expect(pickCompliance(requirements, entries)).toMatchObject({
+        requirement: { id: "req-2" },
+        why: "not_met",
+      });
+      // One side closed is enough: to choose between the two answers takes both.
+      const latest = closed(openedAgain(1), { answer_closed: false });
+      expect(pickCompliance(requirements, [latest, ...entries.slice(1)])).toMatchObject({
+        requirement: { id: "req-2" },
+      });
+    });
+
+    it("counts one with no answer among their own", () => {
+      const pick = pickCompliance([req(1), req(2)], [closed(stops(1, "non_compliant"))]);
+      expect(pick).toMatchObject({ requirement: { id: "req-2" }, entry: null });
+    });
+
+    it("takes a closed one when nothing else is left, in the same order", () => {
+      const requirements = [optional(1), req(2), req(3)];
+      const entries = [
+        closed(notMet(1, "partially_compliant")),
+        closed(stops(2, "non_compliant")),
+        met(3),
+      ];
+      expect(pickCompliance(requirements, entries)).toMatchObject({
+        requirement: { id: "req-2" },
+        why: "blocks",
+      });
+    });
+  });
+
   // The api's rule reads live requirements only.
   it("does not look at a requirement that was set aside", () => {
     const aside = req(1, { rejected_at: WHEN });
@@ -396,6 +456,54 @@ describe("complianceStart", () => {
       expect(start).toMatchObject({ kind: "requirement", heading: "Start with this one." });
       expect(JSON.stringify(start)).not.toContain(STOPS);
     }
+  });
+
+  describe("when the only one left is closed to this person", () => {
+    it("does not say to start with it, and says what TenderOS read and that it can stop the sign-off", () => {
+      expect(complianceStart([req(1)], [closed(stops(1, "non_compliant"))])).toEqual({
+        kind: "requirement",
+        heading: "This one waits for somebody else. It can stop the sign-off.",
+        requirementId: "req-1",
+        pill: { tone: "alarm", label: "Not met" },
+        words:
+          "REQ-001, mandatory. TenderOS read Audited accounts 2025-26 for it, and your role cannot open it.",
+        colleague: "answer",
+      });
+    });
+
+    it("says nothing of the sign-off where it does not stop it", () => {
+      const start = complianceStart([optional(1)], [closed(notMet(1, "non_compliant"))]);
+      expect(start).toMatchObject({
+        heading: "This one waits for somebody else.",
+        words:
+          "REQ-001, optional. TenderOS read Audited accounts 2025-26 for it, and your role cannot open it.",
+      });
+    });
+
+    it("names several papers", () => {
+      const two = closed(stops(1, "non_compliant"), {
+        money_papers: [moneyPaper("Audited accounts 2025-26"), moneyPaper("Bank guarantee 2026")],
+      });
+      expect(complianceStart([req(1)], [two])).toMatchObject({
+        words:
+          "REQ-001, mandatory. TenderOS read Audited accounts 2025-26 and Bank guarantee 2026 for it, and your role cannot open them.",
+      });
+    });
+
+    it("keeps the heading of one that is approved already, which a colleague can change", () => {
+      const start = complianceStart([req(1)], [closed(approvedStop(1, "non_compliant"))]);
+      expect(start).toMatchObject({
+        heading: "This one can still stop the sign-off. It is approved as it stands.",
+        words:
+          "REQ-001, mandatory. TenderOS read Audited accounts 2025-26 for it, and your role cannot open it.",
+        colleague: "change",
+      });
+    });
+
+    it("asks no colleague for one that this person can answer", () => {
+      const start = complianceStart([req(1)], [stops(1, "non_compliant")]);
+      expect(start).not.toHaveProperty("colleague");
+    });
   });
 
   it("says every answer is met when nothing is picked and each one is", () => {

@@ -29,6 +29,7 @@ from tenderos_backend.agents.knowledge.relationships import (
     WorkedOnCandidate,
 )
 from tenderos_backend.agents.schemas.knowledge import ExtractedEmployeeProfile
+from tenderos_backend.core.document_kinds import opens_to_every_member
 from tenderos_backend.core.enums import Role
 from tenderos_backend.core.evidence_validity import today_utc
 from tenderos_backend.core.hashing import sha256_hex
@@ -105,6 +106,52 @@ _EMPLOYEE_STATUS_TO_KNOWLEDGE_ITEM_STATUS = {
 }
 
 
+# The library's three actions (domain/policies/rbac.py). Which one an item
+# needs, to be changed or to be chosen for a bid, is said here and nowhere
+# else.
+MANAGE_PEOPLE_RECORDS = "manage_people_records"
+MANAGE_COMPANY_PAPERS = "manage_company_papers"
+MANAGE_MONEY_PAPERS = "manage_money_papers"
+_PEOPLE_ITEM_TYPES = frozenset({"employee", "certification"})
+# The one item type whose kind is its document's.
+_COMPANY_DOCUMENT = "company_document"
+# The import that reads a capability statement. Every other import type reads
+# people's papers.
+_CAPABILITY_STATEMENT_IMPORT = "manual"
+
+
+def manage_action_for(item_type: str, document_kind: str | None = None) -> str:
+    """The action that changes an item of this type or chooses it for a bid.
+
+    `document_kind` is asked of a company document only: the kind its file
+    has now. One with no file, or of a kind the code does not know, needs the
+    money papers' action, as nobody outside that group could open it
+    either."""
+    if item_type in _PEOPLE_ITEM_TYPES:
+        return MANAGE_PEOPLE_RECORDS
+    if item_type == _COMPANY_DOCUMENT and (
+        document_kind is None or not opens_to_every_member(document_kind)
+    ):
+        return MANAGE_MONEY_PAPERS
+    # A project and a capability are the company's: both are read from its
+    # capability statement.
+    return MANAGE_COMPANY_PAPERS
+
+
+def manage_action_for_import(import_type: str) -> str:
+    """The action that reads and decides an import of this type."""
+    if import_type == _CAPABILITY_STATEMENT_IMPORT:
+        return MANAGE_COMPANY_PAPERS
+    return MANAGE_PEOPLE_RECORDS
+
+
+async def _manage_action(uow: UnitOfWork, item: KnowledgeItem) -> str:
+    kind = None
+    if item.item_type == _COMPANY_DOCUMENT:
+        kind = await uow.knowledge.company_document_kind(item.id)
+    return manage_action_for(item.item_type, kind)
+
+
 # The knowledge item types whose graph node carries knowledge_items.title
 # (graph_projection/projector.py: certification_rows, project_rows,
 # capability_rows; employee_rows use the employee's own name).
@@ -156,6 +203,17 @@ logger = logging.getLogger(__name__)
 
 class KnowledgeItemNotFoundError(Exception):
     pass
+
+
+class RoleMayNotManageItemError(Exception):
+    """The caller is a member, and their role may not change this item or
+    choose it for a bid (manage_action_for)."""
+
+
+class CompanyPaperEditError(Exception):
+    """A company document was sent to the edit every other item has. Its
+    archive has to say what replaced it and its kind decides who may read
+    what was written from it, so it is changed by its own acts only."""
 
 
 class EmployeeNotFoundError(Exception):
@@ -1864,6 +1922,19 @@ async def get_knowledge_item(knowledge_item_id: uuid.UUID) -> KnowledgeItem | No
         return await uow.knowledge.get_knowledge_item(knowledge_item_id)
 
 
+async def manage_action_for_item(
+    knowledge_item_id: uuid.UUID, organization_id: uuid.UUID
+) -> str | None:
+    """The action a member of this organization needs to change this item or
+    choose it for a bid. None when the organization has no such item: one of
+    another organization reads the same as one that does not exist."""
+    async with UnitOfWork() as uow:
+        item = await uow.knowledge.get_knowledge_item(knowledge_item_id)
+        if item is None or item.organization_id != organization_id:
+            return None
+        return await _manage_action(uow, item)
+
+
 async def document_kinds_for(document_ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
     """Each of these documents' kind, in one query; an id with no row is
     absent. The redaction of personal details asks this for the source
@@ -1894,6 +1965,10 @@ async def patch_knowledge_item(
     employee's email go through patch_employee_profile below, since those
     live on the child table, not knowledge_items itself). Same
     before/after audit-event shape as requirement_service.patch_requirement.
+
+    Any item but a company document (CompanyPaperEditError), whoever asks.
+    Which role may change which item is the caller's to check
+    (manage_action_for_item), as it always was.
     """
     async with UnitOfWork() as uow:
         # Plan item 59, fix 7: locked before "before" is taken, so a second
@@ -1904,6 +1979,8 @@ async def patch_knowledge_item(
         item = await uow.knowledge.get_knowledge_item_for_update(knowledge_item_id)
         if item is None:
             raise KnowledgeItemNotFoundError()
+        if item.item_type == _COMPANY_DOCUMENT:
+            raise CompanyPaperEditError()
 
         before = {"title": item.title, "status": item.status}
         fields: dict[str, object] = {}
@@ -2205,11 +2282,18 @@ def _compute_batch_progress(
     )
 
 
-async def list_import_batches(organization_id: uuid.UUID) -> list[ImportBatchProgress]:
+async def list_import_batches(
+    organization_id: uuid.UUID, *, actions: Container[str]
+) -> list[ImportBatchProgress]:
+    """The organization's imports that a member holding these actions may
+    read and decide. The others are left out, not refused: the page lists
+    one queue, and a talent reviewer's holds people's papers."""
     async with UnitOfWork() as uow:
         batches = await uow.knowledge.list_import_batches_for_org(organization_id)
         progress: list[ImportBatchProgress] = []
         for batch in batches:
+            if manage_action_for_import(batch.import_type) not in actions:
+                continue
             items = await uow.knowledge.list_import_items_for_batch(batch.id)
             progress.append(_compute_batch_progress(batch, items))
         return progress
@@ -3486,16 +3570,17 @@ async def set_knowledge_selection(
     caller (a different route, a worker, admin tooling) passes in, rather
     than depending on every future caller re-implementing the route's own
     authorization resolution correctly.
+
+    Which role may choose an item goes by the item (manage_action_for): a
+    person, one of the company's papers, or a money paper. Asked here as well
+    as in the route, in this transaction, by the kind the document has now.
     """
     async with UnitOfWork() as uow:
         tender = await uow.tenders.get(tender_id)
         if tender is None:
             raise TenderNotFoundError()
         membership = await uow.memberships.get(tender.organization_id, actor_user_id)
-        if (
-            membership is None
-            or Role(membership.role) not in ACTION_ROLES["manage_organization_knowledge"]
-        ):
+        if membership is None:
             logger.warning(
                 "unauthorized knowledge selection attempt: actor=%s tender=%s (org=%s)",
                 actor_user_id,
@@ -3535,6 +3620,9 @@ async def set_knowledge_selection(
                 knowledge_item.organization_id,
             )
             raise CrossOrganizationKnowledgeItemError()
+        action = await _manage_action(uow, knowledge_item)
+        if Role(membership.role) not in ACTION_ROLES[action]:
+            raise RoleMayNotManageItemError()
 
         updated = await record_knowledge_selection_in_uow(
             uow, tender, knowledge_item_id, selected, actor_user_id, change_reason

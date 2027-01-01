@@ -97,6 +97,16 @@ class ComplianceReviewSummary(BaseModel):
     blocking_count: int | None = None
 
 
+class LiveComplianceReviewSummary(ComplianceReviewSummary):
+    """The counts as they are now, with one that is the caller's own. Not in
+    the class above, which is a snapshot's too and is shown to everybody."""
+
+    # Of needs_judgement_count, those the caller may not read, and so cannot
+    # answer (ComplianceResponse.answer_closed or latest_closed): these wait
+    # for somebody else.
+    closed_needs_judgement_count: int
+
+
 class ResourceSelectionSummary(BaseModel):
     role_count: int
     # Both count (role, candidate) matches, not people or roles.
@@ -224,7 +234,7 @@ class RequirementReviewGateResponse(_GateResponseBase):
 class ComplianceReviewGateResponse(_GateResponseBase):
     gate_type: Literal["compliance_review"]
     summary: ComplianceReviewSummary
-    live_summary: ComplianceReviewSummary | None = None
+    live_summary: LiveComplianceReviewSummary | None = None
 
 
 class ResourceSelectionGateResponse(_GateResponseBase):

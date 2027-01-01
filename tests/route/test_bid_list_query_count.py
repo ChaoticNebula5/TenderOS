@@ -10,12 +10,18 @@ before_cursor_execute, as test_user_names_query_count.py counts.
 
 A load per bid would add at least 27 statements to the long list; a names
 query per bid would show more than one names statement.
+
+A list whose bids all wait at their compliance review makes one load more,
+which none of those makes: the answers that are closed to the caller. It is
+counted in a list of its own, as a member it closes some to.
 """
 
 import uuid
 
 import pytest
+from company_papers import check_reading, paper
 from fastapi.testclient import TestClient
+from proof_world import NOT_MET, new_bid, requirement
 from sqlalchemy import event
 from tenderos_backend.db import session as db_session
 from tenderos_backend.db.models.document import Document
@@ -120,8 +126,25 @@ async def _bids(org_id: str, rows: int) -> None:
         await uow.commit()
 
 
-def _counted_get(client: TestClient, path: str, headers: dict) -> tuple[list[dict], int, int]:
-    """(items returned, statements sent, names statements sent) for one GET."""
+async def _compliance_reviews(org_id: str, rows: int) -> None:
+    """Bids that wait at their compliance review, each with one answer that
+    is not met and was written after reading the accounts."""
+    accounts = await paper(uuid.UUID(org_id))
+    for _ in range(rows):
+        bid = await new_bid(org_id=uuid.UUID(org_id))
+        await check_reading(bid, await requirement(bid), NOT_MET, read=[accounts])
+        async with UnitOfWork() as uow:
+            run = await uow.workflow.create_run(bid.tender, "v1", {})
+            counts = ("compliance_entry_count", "pending_count", "high_risk_count")
+            await _gate(uow, bid.tender, run.id, "compliance_review", dict.fromkeys(counts, 1))
+            await uow.workflow.update_run_status(
+                run.id, "waiting_for_human", step="awaiting_compliance_review"
+            )
+            await uow.commit()
+
+
+def _recorded_get(client: TestClient, path: str, headers: dict) -> tuple[list[dict], list[str]]:
+    """(items returned, statements sent) for one GET."""
     statements: list[str] = []
 
     def _record(conn, cursor, statement, parameters, context, executemany):
@@ -136,8 +159,14 @@ def _counted_get(client: TestClient, path: str, headers: dict) -> tuple[list[dic
     finally:
         event.remove(app_engine, "before_cursor_execute", _record)
     assert response.status_code == 200, response.text
+    return response.json(), statements
+
+
+def _counted_get(client: TestClient, path: str, headers: dict) -> tuple[list[dict], int, int]:
+    """(items returned, statements sent, names statements sent) for one GET."""
+    items, statements = _recorded_get(client, path, headers)
     names = sum(1 for s in statements if s.lstrip().startswith(_NAMES_STATEMENT))
-    return response.json(), len(statements), names
+    return items, len(statements), names
 
 
 @pytest.mark.asyncio
@@ -164,3 +193,23 @@ async def test_the_bid_list_costs_the_same_for_3_bids_as_for_30(client: TestClie
 
     assert counts[3][1] == counts[30][1] == 1, counts
     assert counts[30][0] == counts[3][0], counts
+
+
+@pytest.mark.asyncio
+async def test_the_answers_closed_to_the_caller_are_one_statement_for_the_whole_list(
+    client: TestClient, register_actor, add_member_with_role
+):
+    sent = {}
+    for rows in (3, 30):
+        admin, _, org_id = register_actor()
+        email = f"{uuid.uuid4()}@example.com"
+        architect, _, _ = register_actor(email=email)
+        add_member_with_role(admin, org_id, email, "solution_architect")
+        await _compliance_reviews(org_id, rows)
+        items, statements = _recorded_get(client, f"/organizations/{org_id}/tenders", architect)
+        # Each bid's own, so the one statement really answers for all of them.
+        assert [item["open_gate"]["closed_needs_judgement_count"] for item in items] == [1] * rows
+        assert len([s for s in statements if "compliance_entry_papers" in s]) == 1
+        sent[rows] = len(statements)
+
+    assert sent[30] == sent[3], sent

@@ -3,22 +3,19 @@ from contextlib import contextmanager
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from tenderos_backend.db.models.compliance import ComplianceEntry
-from tenderos_backend.db.models.user import User
+from tenderos_backend.core.document_kinds import TextAccess
 from tenderos_backend.domain.services import (
     compliance_answers,
     compliance_service,
     manual_analysis_service,
 )
+from tenderos_backend.domain.services.compliance_answers import AnswerNow
 
-from tenderos_api.dependencies import (
-    AuthorizedActor,
-    require_permission,
-    require_permission_with_org,
-)
+from tenderos_api.dependencies import AuthorizedActor, require_permission_with_org
 from tenderos_api.errors import (
     BidClosedAPIError,
     ComplianceAnswerNotOfferedAPIError,
+    ComplianceAnswerRestrictedAPIError,
     ComplianceEntryChangedAPIError,
     ComplianceNothingToChangeAPIError,
     ComplianceReasonRequiredAPIError,
@@ -28,7 +25,7 @@ from tenderos_api.errors import (
     RequirementSetAsideAPIError,
 )
 from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
-from tenderos_api.redaction import text_access
+from tenderos_api.redaction import reader_for
 from tenderos_api.schemas.compliance import (
     ApproveComplianceRequest,
     ComplianceResponse,
@@ -45,21 +42,35 @@ from tenderos_api.user_names import display_names
 router = APIRouter(tags=["compliance"])
 
 
-async def _responses(entries: Sequence[ComplianceEntry]) -> list[ComplianceResponse]:
+async def _text(actor: AuthorizedActor) -> TextAccess:
+    """What this member may read: asked for every response and every act on
+    an answer here, so what is served and what may be decided on agree."""
+    return (await reader_for(actor.organization_id, actor.role)).text
+
+
+async def _responses(answers: Sequence[AnswerNow], access: TextAccess) -> list[ComplianceResponse]:
     """These answers of one bid as every compliance route serves them: the
-    facts beside each row (compliance_answers.facts_for) and the names of
-    those who decided, in a fixed number of statements however many
-    answers."""
-    facts = await compliance_answers.facts_for(entries)
+    facts beside each row (compliance_answers.py), its texts as this member
+    may read them, and the names of those who decided, in a fixed number of
+    statements however many answers."""
     names = await display_names(
-        f.last_decision.user_id for f in facts.values() if f.last_decision is not None
+        answer.facts.last_decision.user_id
+        for answer in answers
+        if answer.facts.last_decision is not None
     )
-    return [ComplianceResponse.from_entry(e, facts[e.id], names) for e in entries]
+    return [ComplianceResponse.from_answer(answer, names, access=access) for answer in answers]
 
 
-async def _response(entry: ComplianceEntry) -> ComplianceResponse:
-    (response,) = await _responses([entry])
-    return response
+async def _response(compliance_id: UUID, access: TextAccess) -> ComplianceResponse:
+    """The answer as it is now, read afresh after an act on it: the row and
+    the papers that decide who reads it come from one snapshot. 404 when it
+    has gone, also between the act and this read."""
+    responses = await _responses(await compliance_answers.answers_now([compliance_id]), access)
+    if not responses:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Compliance entry not found"
+        )
+    return responses[0]
 
 
 @contextmanager
@@ -74,6 +85,8 @@ def _refusals() -> Iterator[None]:
         ) from exc
     except compliance_service.ComplianceEntryChangedError as exc:
         raise ComplianceEntryChangedAPIError(exc.current_status) from exc
+    except compliance_service.ComplianceAnswerClosedError as exc:
+        raise ComplianceAnswerRestrictedAPIError([paper.name for paper in exc.papers]) from exc
     except compliance_service.ComplianceReasonRequiredError as exc:
         raise ComplianceReasonRequiredAPIError() from exc
     except compliance_service.ComplianceNothingToChangeError as exc:
@@ -85,25 +98,21 @@ def _refusals() -> Iterator[None]:
 @router.get("/tenders/{tender_id}/compliance", response_model=list[ComplianceResponse])
 async def list_compliance(
     tender_id: UUID,
-    current_user: User = Depends(require_permission("view_bid")),
+    actor: AuthorizedActor = Depends(require_permission_with_org("view_bid")),
 ) -> list[ComplianceResponse]:
     # PR 47: every member reads compliance (talent reviewer, commercial
     # reviewer and proposal writer could not); PATCH and approve stay
-    # approve_compliance.
-    return await _responses(await compliance_service.list_compliance_entries_for_tender(tender_id))
+    # approve_compliance. Every answer is in the list for every member. One
+    # written after reading a paper they may not open comes without its text.
+    return await _responses(await compliance_answers.answers_of_bid(tender_id), await _text(actor))
 
 
 @router.get("/compliance/{compliance_id}", response_model=ComplianceResponse)
 async def get_compliance(
     compliance_id: UUID,
-    current_user: User = Depends(require_permission("view_bid")),
+    actor: AuthorizedActor = Depends(require_permission_with_org("view_bid")),
 ) -> ComplianceResponse:
-    entry = await compliance_service.get_compliance_entry(compliance_id)
-    if entry is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Compliance entry not found"
-        )
-    return await _response(entry)
+    return await _response(compliance_id, await _text(actor))
 
 
 @router.post(
@@ -171,7 +180,7 @@ async def check_compliance(
 async def patch_compliance(
     compliance_id: UUID,
     body: PatchComplianceRequest,
-    current_user: User = Depends(require_permission("approve_compliance")),
+    actor: AuthorizedActor = Depends(require_permission_with_org("approve_compliance")),
 ) -> ComplianceResponse:
     """A human directly overriding the proposed status and/or reasoning -
     audited whenever it changes the entry (PR 52: a repeat that changes
@@ -182,59 +191,66 @@ async def patch_compliance(
     an override - a human overriding the system's own proposal is exactly
     the "explicit human-approved exception" PRD 8.4 itself carves out.
 
-    Refused with nothing written: 404; 409 COMPLIANCE_ENTRY_CHANGED; 422
-    COMPLIANCE_REASON_REQUIRED; 422 COMPLIANCE_NOTHING_TO_CHANGE.
+    Refused with nothing written: 404; 409 COMPLIANCE_ENTRY_CHANGED; 403
+    ANSWER_RESTRICTED when either of its two answers is closed to this
+    person; 422 COMPLIANCE_REASON_REQUIRED; 422 COMPLIANCE_NOTHING_TO_CHANGE.
     """
+    access = await _text(actor)
     with _refusals():
-        updated = await compliance_service.override_compliance_entry(
+        await compliance_service.override_compliance_entry(
             compliance_id,
-            current_user.id,
+            actor.user.id,
             shown_updated_at=body.updated_at,
+            access=access,
             status=body.status,
             reasoning_summary=body.reasoning_summary,
         )
-    return await _response(updated)
+    return await _response(compliance_id, access)
 
 
 @router.post("/compliance/{compliance_id}/approve", response_model=ComplianceResponse)
 async def approve_compliance(
     compliance_id: UUID,
     body: ApproveComplianceRequest,
-    current_user: User = Depends(require_permission("approve_compliance")),
+    actor: AuthorizedActor = Depends(require_permission_with_org("approve_compliance")),
 ) -> ComplianceResponse:
-    """Refused with nothing written: 404; 409 COMPLIANCE_ENTRY_CHANGED."""
+    """Refused with nothing written: 404; 409 COMPLIANCE_ENTRY_CHANGED; 403
+    ANSWER_RESTRICTED when the answer in effect is closed to this person."""
+    access = await _text(actor)
     with _refusals():
-        updated = await compliance_service.approve_compliance_entry(
-            compliance_id, current_user.id, shown_updated_at=body.updated_at
+        await compliance_service.approve_compliance_entry(
+            compliance_id, actor.user.id, shown_updated_at=body.updated_at, access=access
         )
-    return await _response(updated)
+    return await _response(compliance_id, access)
 
 
 @router.post("/compliance/{compliance_id}/take-tenderos-answer", response_model=ComplianceResponse)
 async def take_tenderos_answer(
     compliance_id: UUID,
     body: TakeTenderosAnswerRequest,
-    current_user: User = Depends(require_permission("approve_compliance")),
+    actor: AuthorizedActor = Depends(require_permission_with_org("approve_compliance")),
 ) -> ComplianceResponse:
     """Put TenderOS's latest answer in effect in place of the one a person
     gave, approved by this person (compliance_service.take_tenderos_answer).
     It is TenderOS's answer afterwards, so the next check may write it.
 
-    Refused with nothing written: 404; 409 COMPLIANCE_ENTRY_CHANGED; 409
-    COMPLIANCE_ANSWER_NOT_OFFERED, details.reason "already_tenderos_answer"
-    or "for_older_words"."""
+    Refused with nothing written: 404; 409 COMPLIANCE_ENTRY_CHANGED; 403
+    ANSWER_RESTRICTED when TenderOS's latest answer is closed to this person;
+    409 COMPLIANCE_ANSWER_NOT_OFFERED, details.reason
+    "already_tenderos_answer" or "for_older_words"."""
+    access = await _text(actor)
     with _refusals():
-        updated = await compliance_service.take_tenderos_answer(
-            compliance_id, current_user.id, shown_updated_at=body.updated_at
+        await compliance_service.take_tenderos_answer(
+            compliance_id, actor.user.id, shown_updated_at=body.updated_at, access=access
         )
-    return await _response(updated)
+    return await _response(compliance_id, access)
 
 
 @router.post("/tenders/{tender_id}/compliance/confirm", response_model=ConfirmComplianceResponse)
 async def confirm_compliance(
     tender_id: UUID,
     body: ConfirmComplianceRequest,
-    current_user: User = Depends(require_permission("approve_compliance")),
+    actor: AuthorizedActor = Depends(require_permission_with_org("approve_compliance")),
 ) -> ConfirmComplianceResponse:
     """Approve many met answers at once, in one transaction. One that cannot
     be confirmed this way is left out with its reason and stops no other
@@ -243,11 +259,16 @@ async def confirm_compliance(
 
     No Idempotency-Key: the same list again confirms nothing a second time
     and says "already_confirmed" for each."""
+    access = await _text(actor)
     done = await compliance_service.confirm_compliance_entries(
-        tender_id, current_user.id, {entry.id: entry.updated_at for entry in body.entries}
+        tender_id,
+        actor.user.id,
+        {entry.id: entry.updated_at for entry in body.entries},
+        access=access,
     )
+    confirmed = await compliance_answers.answers_now([entry.id for entry in done.confirmed])
     return ConfirmComplianceResponse(
-        confirmed=await _responses(done.confirmed),
+        confirmed=await _responses(confirmed, access),
         left_out=[LeftOutAnswer.model_validate(one) for one in done.left_out],
     )
 
@@ -258,11 +279,12 @@ async def trace_compliance(
     actor: AuthorizedActor = Depends(require_permission_with_org("view_compliance_trace")),
 ) -> ComplianceTraceResponse:
     # PR 53 (decision 0149): each excerpt by the caller's role. A resume's
-    # is served with contact details hidden; a pricing note's and a
-    # workbook's are withheld from a role without view_pricing.
+    # is served with contact details hidden; a pricing note's, a workbook's
+    # and a money paper's are withheld from a role that may not open one. The
+    # two sentences go by the papers that were read for them.
     try:
         trace = await compliance_service.get_compliance_trace(
-            compliance_id, access=text_access(actor.role)
+            compliance_id, access=await _text(actor)
         )
     except compliance_service.ComplianceEntryNotFoundError as exc:
         raise HTTPException(

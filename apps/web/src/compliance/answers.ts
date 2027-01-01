@@ -1,6 +1,7 @@
 import type { ComplianceResponse, RequirementResponse } from "../api/client";
 import type { Findable } from "../requirementList/find";
 import { answerReason, isForNowWords, tenderosReason } from "./answerWords";
+import { isClosed } from "./closedAnswers";
 
 // The Compliance page's rows: each live requirement beside its answer, or
 // beside none. And how each one stands, which its group, its chip and its words
@@ -89,7 +90,8 @@ export function standingOf({ entry }: Row): Standing {
 }
 
 // The sentence under the requirement, without the page's words before it.
-// Nothing where the page says how it stands in its own words alone.
+// Nothing where the page says how it stands in its own words alone, and nothing
+// where the api keeps it from this person.
 export function reasonShown(row: Row, mode: AnswerMode): string | null {
   const { entry } = row;
   if (entry === null) return null;
@@ -114,6 +116,12 @@ export const isAgain = ({ entry }: Row) =>
 // have it checked.
 export const needsPerson = ({ entry }: Row) => entry === null || entry.needs_look !== null;
 
+// The same, for somebody who answers them: their own, and those that wait for a
+// colleague because the answer is closed to them (closedAnswers.ts). Nobody is
+// sent to one of the others, and no count that says "you" has one.
+export const needsMe = (row: Row) => needsPerson(row) && !isClosed(row.entry);
+export const waitsForOthers = (row: Row) => needsPerson(row) && isClosed(row.entry);
+
 export const blocksSignOff = ({ one, entry }: Row) =>
   entry === null ? one.mandatory : entry.blocks.length > 0;
 
@@ -137,6 +145,16 @@ export const isMetIn = (row: Row, mode: AnswerMode) =>
     ? row.entry?.status === "fully_compliant" && !hasNoValidProof(row)
     : isMetNow(row);
 
+// The row that stands open as the page opens: the first that needs somebody, else the
+// first that blocks the sign-off, else the first. Somebody who answers them is brought
+// to one that is closed to them only when nothing of their own is left.
+export function firstToOpen<R extends Row>(rows: readonly R[], mode: AnswerMode): R | undefined {
+  if (mode === "kept") return rows[0];
+  const own = mode === "change" ? rows.filter(({ entry }) => !isClosed(entry)) : rows;
+  const asks = (some: readonly R[]) => some.find(needsPerson) ?? some.find(blocksSignOff);
+  return asks(own) ?? asks(rows) ?? own[0] ?? rows[0];
+}
+
 // ------------------------------------------------------------ the chips
 
 export type AnswerChip = "all" | "need" | "blocks" | "met";
@@ -146,7 +164,7 @@ export function matchesChip(chip: AnswerChip, row: Row, mode: AnswerMode): boole
     case "all":
       return true;
     case "need":
-      return mode !== "kept" && needsPerson(row);
+      return mode === "change" ? needsMe(row) : mode === "look" && needsPerson(row);
     case "blocks":
       return mode !== "kept" && blocksSignOff(row);
     case "met":

@@ -1,6 +1,6 @@
 import type { BidListItemResponse } from "../api/client";
 import { formatDaysLeft, formatDueInFull } from "../format/date";
-import { capital } from "../home/homeWords";
+import { capital, countWord, waitOnOthers } from "../home/homeWords";
 
 // What the Bid page's words are made of, whichever file says them: the large
 // line with its band, a sentence with bold runs, a button. bidWords.ts says
@@ -79,6 +79,13 @@ export function mine(name: string | null, before: string, marked: string, after 
 }
 
 export const theirs = (words: string): LargeLine => ({ before: words, marked: null, after: "" });
+
+// "Priya, two answers wait for somebody else." Of a compliance review that is theirs
+// with no answer left that they can give: nothing is in the band.
+export function waitLine(name: string | null, count: number): LargeLine {
+  const words = `${countWord(count)} ${count === 1 ? "answer" : "answers"} ${waitOnOthers(count)}.`;
+  return theirs(name === null ? capital(words) : `${name}, ${words}`);
+}
 
 // "Nothing for you to do now, Asha."
 export const nothing = (name: string | null) =>

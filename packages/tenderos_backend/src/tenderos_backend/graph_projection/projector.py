@@ -43,8 +43,11 @@ from tenderos_backend.graph_projection.cypher import cleanup, nodes, relationshi
 
 # D1 (Build Guide :1848-1863) defines graph nodes for only four of the seven
 # knowledge item types. These three have no node label, so they are not
-# projected - by spec, not by omission. Any type outside both sets is a
-# schema change this file has not been taught about and fails loudly.
+# projected - by spec, not by omission. The proof that names one carries the
+# item's status and last day on its own Evidence node instead, because the
+# readers judge every library item by those two and today. Any type outside
+# both sets is a schema change this file has not been taught about and fails
+# loudly.
 _UNPROJECTED_ITEM_TYPES = frozenset({"company_document", "client_reference", "partner"})
 
 
@@ -150,6 +153,7 @@ async def project_tender(
     certifications: dict[uuid.UUID, tuple[KnowledgeItem, Certification]] = {}
     projects: dict[uuid.UUID, tuple[KnowledgeItem, PastProject]] = {}
     capabilities: dict[uuid.UUID, tuple[KnowledgeItem, Capability]] = {}
+    items_without_a_node: dict[uuid.UUID, KnowledgeItem] = {}
     for kid in reachable_ids:
         item = await uow.knowledge.get_knowledge_item(kid)
         if item is None:
@@ -180,7 +184,9 @@ async def project_tender(
                     kid, "item_type 'capability' but no capabilities row"
                 )
             capabilities[kid] = (item, capability)
-        elif item.item_type not in _UNPROJECTED_ITEM_TYPES:
+        elif item.item_type in _UNPROJECTED_ITEM_TYPES:
+            items_without_a_node[kid] = item
+        else:
             raise ProjectionIntegrityError(kid, f"unknown item_type {item.item_type!r}")
 
     holder_ids = {
@@ -350,9 +356,12 @@ async def project_tender(
             for r in requirements
         ],
     )
-    await nodes.merge_evidence_nodes(
-        neo4j_session,
-        [
+    evidence_rows: list[dict[str, object]] = []
+    for ev in evidence_links:
+        # Null for proof with no item, and for proof whose item has a node of
+        # its own: that node holds them (evidence_validity.EVIDENCE_COUNTS_CYPHER).
+        named = ev.knowledge_item_id and items_without_a_node.get(ev.knowledge_item_id)
+        evidence_rows.append(
             {
                 "id": str(ev.id),
                 "tender_id": tid,
@@ -360,10 +369,11 @@ async def project_tender(
                 "verified": ev.verified,
                 "validity_status": ev.validity_status,
                 "confidence": ev.confidence,
+                "item_status": named.status if named else None,
+                "item_valid_until": named.valid_until if named else None,
             }
-            for ev in evidence_links
-        ],
-    )
+        )
+    await nodes.merge_evidence_nodes(neo4j_session, evidence_rows)
     requirement_by_id = {r.id: r for r in requirements}
     compliance_rows = []
     for entry in compliance_entries:

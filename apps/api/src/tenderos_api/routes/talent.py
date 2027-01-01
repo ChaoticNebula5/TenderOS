@@ -12,7 +12,7 @@ from tenderos_api.dependencies import (
 )
 from tenderos_api.errors import ArchivedEmployeeSelectionAPIError
 from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
-from tenderos_api.redaction import text_access
+from tenderos_api.redaction import reader_for
 from tenderos_api.schemas.sources import SourceCitation
 from tenderos_api.schemas.talent import (
     RoleMatchResponse,
@@ -37,7 +37,8 @@ async def list_roles(
     # caller's role: one statement for the list. A role read from the
     # pricing workbook keeps its place and loses its text for a role without
     # view_pricing.
-    sources = await talent_service.sources_for_roles(roles, access=text_access(actor.role))
+    reader = await reader_for(actor.organization_id, actor.role)
+    sources = await talent_service.sources_for_roles(roles, access=reader.text)
     return [
         RoleRequirementResponse.model_validate(r, from_attributes=True).model_copy(
             update={

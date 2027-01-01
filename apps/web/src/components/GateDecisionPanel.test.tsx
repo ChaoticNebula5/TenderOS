@@ -814,7 +814,12 @@ describe("plan item 73: live counts, then the snapshot taken when the gate opene
     const gate: ComplianceReviewGateResponse = {
       ...complianceReviewGate(),
       summary: { compliance_entry_count: 2, pending_count: 2, high_risk_count: 1 },
-      live_summary: { compliance_entry_count: 2, pending_count: 0, high_risk_count: 0 },
+      live_summary: {
+        compliance_entry_count: 2,
+        pending_count: 0,
+        high_risk_count: 0,
+        closed_needs_judgement_count: 0,
+      },
     };
     const { container } = render(<GateDecisionPanel gate={gate} onDecided={vi.fn()} />);
 
@@ -838,7 +843,8 @@ describe("plan item 73: live counts, then the snapshot taken when the gate opene
     const gate: ComplianceReviewGateResponse = {
       ...complianceReviewGate(),
       summary: counts,
-      live_summary: { ...counts },
+      // The live counts have one more than the stored ones, and the panel draws none.
+      live_summary: { ...counts, closed_needs_judgement_count: 1 },
     };
     const { container } = render(<GateDecisionPanel gate={gate} onDecided={vi.fn()} />);
 
@@ -853,7 +859,12 @@ describe("plan item 73: live counts, then the snapshot taken when the gate opene
       ...complianceReviewGate(),
       status: "approved",
       decided_at: "2026-01-02T00:00:00Z",
-      live_summary: { compliance_entry_count: 9, pending_count: 9, high_risk_count: 9 },
+      live_summary: {
+        compliance_entry_count: 9,
+        pending_count: 9,
+        high_risk_count: 9,
+        closed_needs_judgement_count: 9,
+      },
     };
     const { container } = render(<GateDecisionPanel gate={gate} onDecided={vi.fn()} />);
 

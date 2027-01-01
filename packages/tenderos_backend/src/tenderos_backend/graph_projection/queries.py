@@ -14,8 +14,8 @@ from typing import Any
 from neo4j import AsyncResult, AsyncSession
 
 from tenderos_backend.core.evidence_validity import (
+    EVIDENCE_COUNTS_CYPHER,
     FACT_COUNTS_CYPHER,
-    STORED_EVIDENCE_COUNTS_CYPHER,
     today_utc,
 )
 from tenderos_backend.graph_projection.driver import NODE_KEYS
@@ -209,8 +209,10 @@ async def find_unsupported_grounded_claim_contradictions(
     # the Cypher twin of core/evidence_validity.py: status, valid_until
     # against $today, an Employee's profile review); the Evidence node's
     # stored copy of the link's verified/validity_status is not read for it.
-    # Evidence with no fact (a document excerpt) keeps the stored copy. A date
-    # passing needs no re-projection: valid_until is on the fact node and is
+    # Evidence whose item has no node (a company document) goes by the item's
+    # status and last day on the Evidence node, by the same rule; evidence
+    # with no item (a document excerpt) keeps the stored copy. A date passing
+    # needs no re-projection: valid_until is on one of the two nodes and is
     # compared with today here. A status or profile change bumps the bid, so
     # this reads stale until a re-projection, and the red team skips it until
     # then.
@@ -228,8 +230,8 @@ async def find_unsupported_grounded_claim_contradictions(
         "MATCH (claim:ProposalClaim {tender_id: $tenderId, grounding_status: 'grounded'}) "
         "OPTIONAL MATCH (claim)<-[:CITED_IN]-(evidence:Evidence) "
         "OPTIONAL MATCH (fact)-[:PROVIDES]->(evidence) "
-        "WITH claim, evidence, fact, CASE WHEN evidence IS NULL THEN null WHEN fact IS NULL "
-        f"THEN {STORED_EVIDENCE_COUNTS_CYPHER} ELSE {FACT_COUNTS_CYPHER} END AS evidence_counts "
+        "WITH claim, evidence, fact, CASE WHEN evidence IS NULL THEN null "
+        f"ELSE {EVIDENCE_COUNTS_CYPHER} END AS evidence_counts "
         "WITH claim, count(CASE WHEN evidence_counts THEN 1 END) AS valid_evidence_count, "
         "count(CASE WHEN evidence_counts = false THEN 1 END) AS failing_evidence_count "
         "WHERE valid_evidence_count = 0 "
@@ -255,9 +257,11 @@ async def evidence_coverage_rows(
     knowledge item's own status/valid_until and current USED_IN.selected.
     Document-excerpt evidence with no knowledge_item_id has no fact node, so
     those 3 fields come back null - still a valid (if permanently unowned)
-    evidence row for the decision function to see. Plan items 89 and 91:
-    also whether the fact is an Employee and its profile review status, so
-    the fact can be judged by the one definition.
+    evidence row for the decision function to see. An item with no node of
+    its own (a company document) gives its status and last day from the
+    Evidence node, and no selection: the graph has no edge for one. Plan
+    items 89 and 91: also whether the fact is an Employee and its profile
+    review status, so the fact can be judged by the one definition.
     """
     result = await session.run(
         "MATCH (evidence:Evidence)-[:SUPPORTS]->(compliance:Compliance {id: $complianceId}) "
@@ -265,7 +269,10 @@ async def evidence_coverage_rows(
         "OPTIONAL MATCH (fact)-[u:USED_IN]->(:Tender {id: compliance.tender_id}) "
         "RETURN evidence.id AS evidence_id, evidence.verified AS verified, "
         "evidence.validity_status AS validity_status, "
-        "fact.status AS knowledge_item_status, fact.valid_until AS valid_until, "
+        # Never both: the projector gives an Evidence node the two only when
+        # its item has no node.
+        "coalesce(fact.status, evidence.item_status) AS knowledge_item_status, "
+        "coalesce(fact.valid_until, evidence.item_valid_until) AS valid_until, "
         "coalesce(fact:Employee, false) AS fact_is_employee, "
         "fact.profile_review_status AS profile_review_status, "
         "u.selected AS selected",

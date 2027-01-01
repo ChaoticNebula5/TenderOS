@@ -17,10 +17,11 @@ knowledge_service/the repository layer, the same "call the real service
 function, not a live worker" convention test_workflow_routes.py and
 test_gates_routes.py already established for their own modules.
 
-Every write and the import queue's reads are gated on the single
-`manage_organization_knowledge` action (routes/knowledge.py's own
-`_MANAGE` constant); this file proves that boundary once (one write,
-narrower role rejected) rather than repeating it. Since PR 47 (item 66,
+Every write and the import queue's reads are gated on what they touch:
+people's records, the company's papers or its money papers
+(knowledge_service.manage_action_for). This file proves that boundary once
+(one write, narrower role rejected) rather than repeating it; every role
+against every act is in test_company_paper_roles.py. Since PR 47 (item 66,
 decision 0142) the talent library's reads and the bid's knowledge
 selections are every member's (`_VIEW`, view_knowledge), with personal
 details hidden by role: who reads what is pinned in
@@ -406,8 +407,8 @@ async def test_get_employee_rejects_an_employee_from_another_organization(
     # knowledge_item_id's REAL owning org and checks membership there
     # before this route ever runs - traced by reading dependencies.py,
     # not previously proven by a real request. This is that proof: an
-    # Admin of org B (a real, permitted manage_organization_knowledge
-    # role - just in the wrong org) must not reach org A's employee.
+    # Admin of org B (a role that may read and manage employees - just in
+    # the wrong org) must not reach org A's employee.
     _headers, _, org_id = register_actor()
     item_id = await _seed_employee(org_id, name="Org A Employee")
 
@@ -843,20 +844,20 @@ async def test_knowledge_selection_routes_reject_a_caller_outside_the_organizati
 
 
 # ----------------------------------------------------------------------
-# RBAC boundary - proven once, not per-route (every route in this module
-# shares the same manage_organization_knowledge action).
+# RBAC boundary - proven once here, on one route. Every role against every
+# route that manages the library is in test_company_paper_roles.py.
 # ----------------------------------------------------------------------
 
 
-async def test_knowledge_routes_reject_a_role_outside_manage_organization_knowledge(
+async def test_knowledge_routes_reject_a_role_that_does_not_manage_peoples_records(
     client: TestClient, register_actor, add_member_with_role
 ):
-    # manage_organization_knowledge's own ACTION_ROLES row (rbac.py) is
+    # manage_people_records' own ACTION_ROLES row (rbac.py) is
     # {bid_manager, solution_architect, talent_reviewer, admin} -
     # commercial_reviewer is a real member but not in that set. PR 47: the
     # commercial reviewer now reads the library (view_knowledge), so the
-    # refusal is asserted on editing an item, a write that stays on
-    # _MANAGE; the read is asserted to succeed.
+    # refusal is asserted on editing an employee's item; the read is
+    # asserted to succeed.
     admin_headers, _, org_id = register_actor()
     item_id = await _seed_employee(org_id)
     member_email = f"{uuid.uuid4()}@example.com"

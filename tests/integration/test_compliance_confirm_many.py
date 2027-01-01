@@ -16,6 +16,7 @@ import uuid
 from datetime import datetime
 
 import pytest
+from all_text import ALL_TEXT
 from compliance_acts import approve, change, shown_at
 from proof_world import (
     MET,
@@ -59,7 +60,7 @@ async def _page(*entry_ids: uuid.UUID) -> dict[uuid.UUID, datetime]:
 
 async def _confirm(bid: Bid, page: dict[uuid.UUID, datetime], actor: uuid.UUID | None = None):
     return await compliance_service.confirm_compliance_entries(
-        bid.tender, actor or uuid.uuid4(), page
+        bid.tender, actor or uuid.uuid4(), page, access=ALL_TEXT
     )
 
 
@@ -185,5 +186,8 @@ async def test_the_same_list_sent_twice_confirms_each_once():
 async def test_a_bid_that_is_not_there():
     with pytest.raises(ComplianceEntryNotFoundError):
         await compliance_service.confirm_compliance_entries(
-            uuid.uuid4(), uuid.uuid4(), {uuid.uuid4(): datetime.now().astimezone()}
+            uuid.uuid4(),
+            uuid.uuid4(),
+            {uuid.uuid4(): datetime.now().astimezone()},
+            access=ALL_TEXT,
         )

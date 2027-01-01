@@ -19,7 +19,15 @@ import { bidMoment } from "./bidMoment";
 import { REDO_ALWAYS_REOPENS, REDO_REOPENS, redoReopens } from "./redoReopens";
 import type { SignOffNow } from "./signOffNow";
 import { NO_COUNTS, blockers, unchanged } from "./testSignOff";
-import { checkedOnce, latest, liveSummary, redoSentence, STEP_PATH, trail } from "./trail";
+import {
+  checkedOnce,
+  latest,
+  liveSummary,
+  redoSentence,
+  STEP_PATH,
+  trail,
+  whoseAnswers,
+} from "./trail";
 import type { StepKey, StepState, TrailFacts, TrailStep } from "./trail";
 
 // The bid, start to finish: the eight steps in their three groups, each one
@@ -88,6 +96,14 @@ const SUMMARY: { [T in GateType]: GateOf<T>["summary"] } = {
   cost_budget: { accumulated_cost_usd: 12, budget_usd: 10, overage_usd: 2 },
   final_readiness: { ready: true, blockers: [], counts: null, degraded_stages: [] },
 };
+
+// The compliance counts as they are now: so many need a person, and so many of those
+// are closed to whoever reads the page.
+const liveAnswers = (needs: number, closed: number) => ({
+  ...SUMMARY.compliance_review,
+  needs_judgement_count: needs,
+  closed_needs_judgement_count: closed,
+});
 
 // A review as the reviews read serves it: approved by Asha Rao on 9 Dec unless
 // a test says otherwise.
@@ -212,7 +228,7 @@ const requirementsOpen = (fields: Partial<OpenFields> = {}) =>
     ...fields,
   });
 
-const complianceOpen = (fields: Partial<OpenFields> = {}) =>
+const complianceOpen = (fields: Partial<OpenOf<"compliance_review">> = {}) =>
   complianceGate(null, {
     requested_at: AT_1012,
     deciders: [ASHA],
@@ -747,6 +763,26 @@ describe("trail: Compliance", () => {
     );
     // Every met one needs a person: "0 met" would say that none is.
     expect(at(complianceOpen(), 40, 34)).toBe("40 are waiting for you.");
+  });
+
+  it("now, with some that are closed to this person: it says for whom each one waits", () => {
+    const at = (needs: number, closed: number, openGate: BidOpenGate = complianceOpen()) =>
+      line(waiting(openGate, "awaiting_compliance_review", 2), {
+        gates: [
+          REQUIREMENTS,
+          pending("compliance_review", {}, { live_summary: liveAnswers(needs, closed) }),
+        ],
+      }).compliance.words;
+    expect(at(4, 2)).toBe("34 met. Two are waiting for you, and two for somebody else.");
+    expect(at(2, 1)).toBe("34 met. One is waiting for you, and one for somebody else.");
+    expect(at(2, 2)).toBe("34 met. Two are waiting for somebody else.");
+    expect(at(1, 1)).toBe("34 met. One is waiting for somebody else.");
+    // Nothing waits for anybody.
+    expect(at(0, 0)).toBe("34 met. Ready for you to confirm.");
+    // To somebody whose review it is not it says what it always did.
+    expect(at(4, 2, complianceOpen(theirs(VIKRAM, DECIDER)))).toBe(
+      "34 met, 4 to judge. With Vikram Menon or Meera Iyer since 10:12 today.",
+    );
   });
 
   it("after: who confirmed the answers, and the count from when the review opened", () => {
@@ -1805,6 +1841,38 @@ describe("liveSummary", () => {
     expect(liveSummary("compliance_review", [], openGate)).toEqual(stored);
     expect(liveSummary("resource_selection", [], openGate)).toBeNull();
     expect(liveSummary("compliance_review", [], null)).toBeNull();
+  });
+});
+
+describe("whoseAnswers", () => {
+  const withLive = (needs: number, closed: number) => [
+    pending("compliance_review", {}, { live_summary: liveAnswers(needs, closed) }),
+  ];
+
+  it("splits those that are left: this person's own, and a colleague's", () => {
+    expect(whoseAnswers(withLive(4, 1), null)).toEqual({ mine: 3, others: 1 });
+    expect(whoseAnswers(withLive(4, 0), null)).toEqual({ mine: 4, others: 0 });
+  });
+
+  it("goes by the reviews read, and by the bid's own before it is there", () => {
+    const openGate = complianceOpen({ closed_needs_judgement_count: 3 });
+    expect(whoseAnswers(withLive(4, 1), openGate)).toEqual({ mine: 3, others: 1 });
+    expect(whoseAnswers([], openGate)).toEqual({ mine: 1, others: 3 });
+    // The review is there, and its counts of this moment are not.
+    expect(whoseAnswers([pending("compliance_review")], openGate)).toEqual({ mine: 1, others: 3 });
+  });
+
+  it("never has more of them than there are", () => {
+    const openGate = complianceOpen({ closed_needs_judgement_count: 9 });
+    expect(whoseAnswers([], openGate)).toEqual({ mine: 0, others: 4 });
+  });
+
+  it("is nothing when nobody has counted those that are left", () => {
+    const older = { ...SUMMARY.compliance_review, needs_judgement_count: undefined };
+    expect(whoseAnswers([pending("compliance_review", {}, { summary: older })], null)).toBeNull();
+    expect(whoseAnswers([], null)).toBeNull();
+    // No compliance review is open, and the one that is says nothing of answers.
+    expect(whoseAnswers([COMPLIANCE], open("resource_selection"))).toEqual({ mine: 4, others: 0 });
   });
 });
 

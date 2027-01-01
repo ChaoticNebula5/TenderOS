@@ -1654,7 +1654,9 @@ any other in the app (Title steps), and what needs the person is in the band
   use: a review they may decide, documents to add, a file to fix, a run to
   start. `home/bidState.ts` decides each bid's card and row, so Home and Bids
   never disagree. A review's counts are the snapshot from when it opened, and
-  its sentence says so.
+  its sentence says so. How many answers wait for somebody else is of this
+  moment and this person's own, so it is a sentence by itself, and the button
+  then claims no number.
 - **A card's title takes the section step** (22px, 400), not the card step:
   the cards are the main things on the page. Under the title, one line names
   the bid, its client and the time; then the sentence, the tally and the
@@ -1675,7 +1677,10 @@ any other in the app (Title steps), and what needs the person is in the band
   may be out of date.
 - **First time** (`home/FirstTime.tsx`) is Home while the organisation has no
   bid in any state, for everyone in it, with only the steps each person can
-  take. Its title is "Welcome, {name}."; the lead begins "Here is how to set
+  take. The company's own papers and its people's are two lists of roles, so a
+  person can have one of those steps without the other, and the first bid's
+  words count only the steps that stand before it.
+  Its title is "Welcome, {name}."; the lead begins "Here is how to set
   up {organisation}." Steps are numbered when there are two or more, each
   number on its title's line, and the first is the one primary button. A
   step's title takes the section step, as Home's cards do. "Bring your team
@@ -1787,7 +1792,10 @@ the value (The serif).
 - **Whose move it is.** The large line, one sentence, the buttons, and under
   them who else can decide and since when. One or two people who can decide
   are in the line by name; three or more, the line is about the review, and
-  the people are in the sentence.
+  the people are in the sentence. An open compliance review counts only the
+  answers this person can give. Those that are closed to them are said beside
+  it, and with none of their own left nothing is in the band: "Priya, two
+  answers wait for somebody else."
 - **What that rests on,** beside it: the tender's own sentence on a paper
   figure, or the bid's files, or the spend, or the sign-off's record, or each
   part of the pack against what was signed off.
@@ -2061,8 +2069,22 @@ may only look are as on Requirements, from the same code (`requirementList/`).
   the page still says what blocks, and why.
 - **The list goes by what an answer costs the bid:** those that need a person again,
   those not checked, those that block the sign-off, those that need a look and block
-  nothing, then the met ones by the groups of the Requirements page. A row that is
-  settled stays where it was, so a heading counts only those it is still true of.
+  nothing, those that wait for somebody else, then the met ones by the groups of the
+  Requirements page. A row that is settled stays where it was, so a heading counts
+  only those it is still true of.
+- **An answer that is closed to the reader says so in the place of its reason.**
+  TenderOS read a money paper for it, and their role cannot open that paper. The
+  status, the papers' names and the tender's words stay. The sentence says what
+  happened ("TenderOS read Audited accounts 2025-26 for this answer, and your role
+  cannot open it.") and never that the answer is about money, which the page does not
+  know. Under it stands who can answer, from the api's own list of roles. Nothing is
+  in alarm: it is no failure.
+- **Nobody is sent to an answer that is closed to them.** The title, the chip "Need
+  you", the row that opens first and the one that opens next, "Confirm all" and the
+  finish box go by what this person can answer, and say beside it how many wait for
+  somebody else. "Block the sign-off" counts all of them, because all of them do. A
+  button the api would refuse is not there. Somebody who can read such an answer is
+  told who cannot, and so why a colleague left it.
 - **The pills are for whoever has to act.** "Met" is a word with no pill, or 34 of them
   would be louder than the four that need a person. "Not met", "No proof" and "No
   valid proof" are in alarm. "Partly met", "Look again", "Ask the client" and "Not
@@ -2090,7 +2112,8 @@ may only look are as on Requirements, from the same code (`requirementList/`).
 - **"Confirm all" confirms what the person saw:** the met ones that need nobody, as they
   were when the question opened. A read that comes meanwhile takes some out and adds
   none. What was left out is named with its reason, in plain words and not in alarm:
-  it is what came of it, and no failure.
+  it is what came of it, and no failure. When some are closed to this person the
+  button has both numbers, "Confirm 31 of these 33".
 - **"What to ask the client"** has the question on `--sunk`, and copies it. When the
   browser refuses, the words are selected instead. TenderOS sends nothing to anybody,
   and nothing here sounds as if it did.

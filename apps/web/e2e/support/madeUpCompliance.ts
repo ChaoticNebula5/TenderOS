@@ -1,7 +1,16 @@
 import type { Page, Route } from "@playwright/test";
 
-import { ASHA, BID_ID, BID_PAGES, KAVYA, MEERA, personId } from "./madeUpBid.js";
-import type { MadeUpBidPage, MadeUpReview, Person, Seen } from "./madeUpBid.js";
+import {
+  ACCOUNTS,
+  ASHA,
+  BID_ID,
+  BID_PAGES,
+  KAVYA,
+  MEERA,
+  papersBehind,
+  personId,
+} from "./madeUpBid.js";
+import type { MadeUpBidPage, MadeUpPaper, MadeUpReview, Person, Seen } from "./madeUpBid.js";
 import { istAt } from "./madeUpBids.js";
 import { idOf } from "./madeUpDocuments.js";
 import {
@@ -23,7 +32,8 @@ import type { Role } from "./people.js";
 // What an answer needs and blocks is worked out here once, as the api does it
 // (domain/compliance_look.py), so that no state shows an answer that cannot be.
 // The proofs are of the kinds the library can hold today: a capability
-// statement, a person, a person's certificate and a past project.
+// statement, a person, a person's certificate and a past project. The one more is a
+// money paper of the company's own, which no route puts there yet.
 
 type Status =
   | "fully_compliant"
@@ -34,7 +44,7 @@ type Status =
 
 export type MadeUpProof = {
   // Left out: a part of the capability statement.
-  kind?: "employee" | "certification" | "past_project";
+  kind?: "employee" | "certification" | "past_project" | "company_document";
   title: string;
   file: string;
   // A file with no page to name has its headings.
@@ -46,7 +56,7 @@ export type MadeUpProof = {
   state?: "expired" | "invalid" | "unknown";
   unverified?: true;
   // Who can read its text, for a role that cannot.
-  onlyFor?: "pricing" | "personal_details";
+  onlyFor?: "pricing" | "personal_details" | "money_papers";
   changed?: "replaced" | "text gone";
   project?: { client: string; from: string; to: string | null };
 };
@@ -61,8 +71,11 @@ export type MadeUpAnswer = {
   proofs: MadeUpProof[];
   lowered?: "none_cited" | "expired" | "unverified" | "withdrawn" | "none_valid";
   question?: string;
-  // A person's own answer, in its place, and what that rests on.
-  theirs?: { status: Status; why: string; proofs: MadeUpProof[] };
+  // The money papers TenderOS was given for it, cited or not. Left out: none.
+  read?: MadeUpPaper[];
+  // A person's own answer, in its place, and what that rests on. The papers are those
+  // of both answers, as they were then: whoever wrote it could read them.
+  theirs?: { status: Status; why: string; proofs: MadeUpProof[]; read?: MadeUpPaper[] };
   // The last thing a person did to it.
   by?: [Did, Person, When];
   // Their yes does not stand any more. Left out: nobody has to look again.
@@ -124,6 +137,20 @@ const person = (name: string, text: string): MadeUpProof => ({
   file: `CV_${name.replace(" ", "_")}.pdf`,
   at: { page: 2, of: 3 },
   text,
+});
+
+// The company's own money papers. ACCOUNTS is the one that is also a proof.
+const TURNOVER: MadeUpPaper = {
+  name: "Turnover certificate 2025-26",
+  kind: "turnover_certificate",
+};
+const inAccounts = (page: number, text: string): MadeUpProof => ({
+  kind: "company_document",
+  title: ACCOUNTS.name,
+  file: "Audited_accounts_2025_26.pdf",
+  at: { page, of: 64 },
+  text,
+  onlyFor: "money_papers",
 });
 
 // ---------------------------------------------------------------- the look's 38
@@ -279,6 +306,30 @@ const answering = (changes: Changes, all = ALL_ANSWERS): Record<string, MadeUpAn
       .filter(([code]) => !(code in changes) || changes[code] !== undefined)
       .map(([code, one]) => [code, { ...one, ...changes[code] }]),
   );
+
+// TenderOS's answer on the turnover, out of the accounts.
+export const TURNOVER_TOO_LOW: MadeUpAnswer = {
+  status: "non_compliant",
+  why: "Your turnover averaged ₹31 crore over the last three years. They ask for ₹48 crore.",
+  proofs: [
+    inAccounts(
+      14,
+      "Note 21. Revenue from operations was ₹28.4 crore, ₹30.9 crore and ₹33.7 crore in the three years ending 31 March 2026.",
+    ),
+  ],
+  read: [ACCOUNTS],
+};
+// It read money papers for four of the 38: two cite the accounts, and for the other
+// two it only read them. Two of the four need a person.
+const AFTER_ACCOUNTS = answering({
+  "ELIG-002": TURNOVER_TOO_LOW,
+  "ELIG-003": {
+    proofs: [inAccounts(9, "Net worth on 31 March 2026 was ₹37.1 crore.")],
+    read: [ACCOUNTS],
+  },
+  "ELIG-005": { read: [ACCOUNTS, TURNOVER] },
+  "COM-004": { read: [ACCOUNTS] },
+});
 
 // Asha said yes to these on 19 Dec.
 const ON_19_DEC: When = [4, "16:10"];
@@ -521,6 +572,32 @@ export const COMPLIANCE_PAGES = {
     ),
     confirmed(isNotMet),
   ),
+  // For an architect, who may not open money papers: three need them, and two wait
+  // for somebody else. Then with their own three answered.
+  closed: pageOf(OPEN, AFTER_ACCOUNTS),
+  closedLeft: pageOf(
+    OPEN,
+    confirmed((code) => ["EXP-003", "SEC-001", "TECH-005"].includes(code), AFTER_ACCOUNTS),
+  ),
+  // They had said partly met, and TenderOS has read the accounts since.
+  closedNewer: pageOf(
+    OPEN,
+    answering(
+      {
+        "ELIG-002": {
+          ...TURNOVER_TOO_LOW,
+          theirs: {
+            status: "partially_compliant",
+            why: "The year that ends in March brings it over ₹48 crore.",
+            proofs: ALL_ANSWERS["ELIG-002"].proofs,
+          },
+          by: ["changed", ASHA, ON_19_DEC],
+          again: "opened_again",
+        },
+      },
+      ALL_CONFIRMED,
+    ),
+  ),
   // A list that has a search.
   seventy: {
     bid: OPEN,
@@ -572,18 +649,28 @@ function blocksOf(one: MadeUpAnswer, mandatory: boolean): string[] {
   return blocks;
 }
 
+const papersOf = (one: MadeUpAnswer, seen: Seen) => {
+  const readFor = ({ read = [], proofs }: Pick<MadeUpAnswer, "read" | "proofs">) =>
+    read.map((paper) => ({ ...paper, cited: proofs.some(({ title }) => title === paper.name) }));
+  return papersBehind(readFor(one.theirs ?? one), readFor(one), seen);
+};
+
 function entryOf(code: string, one: MadeUpAnswer, mandatory: boolean, seen: Seen) {
   const { status, why } = one.theirs ?? one;
   const isLeft = one.theirs === undefined && !isYes(one) && status !== YES;
+  const papers = papersOf(one, seen);
+  const question = one.question ?? null;
   return {
     id: answerId(code),
     requirement_id: requirementId(code),
     status,
-    reasoning_summary: why,
+    reasoning_summary: papers.answer_closed ? null : why,
     automated_status: one.status,
-    automated_reasoning_summary: one.why,
+    automated_reasoning_summary: papers.latest_closed ? null : one.why,
     automated_lowered_because: one.lowered ?? null,
-    question: one.question ?? null,
+    question: papers.latest_closed ? null : question,
+    ...papers,
+    question_closed: papers.latest_closed && question !== null,
     decided_by: one.theirs === undefined ? "analysis" : "reviewer",
     confidence: 0.9,
     human_approved: isYes(one),
@@ -608,7 +695,7 @@ function entryOf(code: string, one: MadeUpAnswer, mandatory: boolean, seen: Seen
 // What a person did to one answer, as compliance_service.py leaves it. A yes keeps
 // the proof the answer has. TenderOS's own is taken with what it cites now. Another
 // status, or any change of one that was opened again, rests on TenderOS's latest
-// proof when there is any.
+// proof when there is any, and every change on the papers of both answers.
 type Change = { status?: Status; why?: string };
 type Act = "approve" | "take-tenderos-answer" | Change;
 const JUST_NOW: When = [0, "14:00"];
@@ -624,7 +711,28 @@ function after(one: MadeUpAnswer, act: Act, by: Person): MadeUpAnswer {
   const { status = now.status, why = now.why } = act;
   const isOnLatest = status !== now.status || one.again === "opened_again";
   const proofs = isOnLatest && one.proofs.length > 0 ? one.proofs : now.proofs;
-  return { ...next, theirs: { status, why, proofs }, by: ["changed", by, JUST_NOW] };
+  const read = [...new Set([...(now.read ?? []), ...(one.read ?? [])])];
+  return { ...next, theirs: { status, why, proofs, read }, by: ["changed", by, JUST_NOW] };
+}
+
+// The papers that close what this person asks for, as the api refuses it: a yes is
+// about the answer in effect, taking TenderOS's about its latest, a change about both.
+function closingPapers(one: MadeUpAnswer, act: Act, seen: Seen): string[] {
+  if (seen.opensMoneyPapers) return [];
+  return papersOf(one, seen)
+    .money_papers.filter(
+      (paper) =>
+        (act !== "take-tenderos-answer" && paper.in_effect) ||
+        (act !== "approve" && paper.read_for_latest),
+    )
+    .map(({ name }) => name);
+}
+
+// Somebody corrects the kind of a paper that TenderOS read for this answer, while this
+// person has the page open: it was put in as a policy, and it is the accounts. The
+// answer itself has not changed, so its time stays.
+export function closesNow(made: CompliancePage, code: string): void {
+  made.answers[code] = { ...made.answers[code], read: [ACCOUNTS] };
 }
 
 // Vikram Menon did this to one of them while this person had the page open.
@@ -633,11 +741,12 @@ export function colleagueAnswers(made: CompliancePage, code: string, act: Act): 
 }
 
 // Why confirming many leaves this one out, in the api's order. Null: it does not.
-function leftOut(one: MadeUpAnswer | undefined, isShown: boolean): string | null {
+function leftOut(one: MadeUpAnswer | undefined, isShown: boolean, seen: Seen): string | null {
   if (one === undefined) return "gone";
   const { status, proofs } = one.theirs ?? one;
   if (status === YES && isYes(one)) return "already_confirmed";
   if (!isShown) return "changed";
+  if (closingPapers(one, "approve", seen).length > 0) return "proof_is_closed";
   if (one.again !== undefined) return one.again;
   if (status !== YES) return "not_met";
   return proofs.some(counts) ? null : "proof_does_not_count";
@@ -670,12 +779,14 @@ const KINDS = {
   past_project: "capability_statement",
   employee: "resume",
   certification: "certification_documents",
+  company_document: ACCOUNTS.kind,
 };
 
 function proofOf(proof: MadeUpProof, code: string, seen: Seen, readsPeople: boolean) {
   const { at: place, project, onlyFor } = proof;
   const isWithheld =
     (onlyFor === "pricing" && !seen.readsPrices) ||
+    (onlyFor === "money_papers" && !seen.opensMoneyPapers) ||
     (onlyFor === "personal_details" && !readsPeople);
   return {
     // The same proof has the same id in both of the answer's sets.
@@ -756,6 +867,12 @@ export async function showCompliance(
       asked === undefined
         ? { status: body.status as Status | undefined, why: body.reasoning_summary as string }
         : (asked as "approve" | "take-tenderos-answer");
+    const papers = closingPapers(made.answers[code], did, seen);
+    if (papers.length > 0) {
+      const details = { restricted_to: "money_papers", papers };
+      const error = { code: "ANSWER_RESTRICTED", message: "", details };
+      return route.fulfill({ status: 403, json: { error } });
+    }
     made.answers[code] = after(made.answers[code], did, ASHA);
     return route.fulfill({ json: entry(code, seen) });
   }
@@ -769,7 +886,7 @@ export async function showCompliance(
       const code = codeOf(id);
       const one: MadeUpAnswer | undefined = made.answers[code];
       const isShown = one !== undefined && savedAt(one, seen) === updated_at;
-      return { id, code, reason: leftOut(one, isShown) };
+      return { id, code, reason: leftOut(one, isShown, seen) };
     });
     const yes = each.filter(({ reason }) => reason === null);
     for (const { code } of yes) {
@@ -836,6 +953,9 @@ export async function showCompliance(
                 automated_reasoning_summary: its.automated_reasoning_summary,
                 decided_by: its.decided_by,
                 automated_evidence: set(one.proofs),
+                money_papers: its.money_papers,
+                answer_closed: its.answer_closed,
+                latest_closed: its.latest_closed,
                 updated_at,
               },
             });

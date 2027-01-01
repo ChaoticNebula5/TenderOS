@@ -22,13 +22,18 @@ READS_PERSONAL_DETAILS = frozenset(
 )
 
 
-def test_every_talent_library_manager_reads_personal_details():
+@pytest.mark.parametrize("action", ["manage_people_records", "manage_company_papers"])
+def test_every_talent_library_manager_reads_personal_details(action: str):
     # The talent library's write routes (patch profile, verify, replace
-    # resume) and the import queue answer with personal details unhidden.
-    # That is safe only while every role allowed to call them also reads
-    # personal details. If the two sets ever part, those responses have to
-    # be redacted too before this is changed.
-    assert ACTION_ROLES["manage_organization_knowledge"] <= ACTION_ROLES["view_personal_details"]
+    # resume, change an item) and the import queue answer with personal
+    # details unhidden. That is safe only while every role allowed to call
+    # them also reads personal details. If the sets ever part, those
+    # responses have to be redacted too before this is changed.
+    #
+    # Not manage_money_papers, whose commercial reviewer reads none: the one
+    # answer it opens is the choice of a company document for a bid, and that
+    # says nothing of a person's record.
+    assert ACTION_ROLES[action] <= ACTION_ROLES["view_personal_details"]
 
 
 def _assert_employee_as_seen_by(body: dict, role: str, world: ReadWorld) -> None:

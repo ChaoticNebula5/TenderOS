@@ -23,9 +23,10 @@ Also here:
 
 import itertools
 import uuid
+from typing import Any
 
 import pytest
-from tenderos_api.redaction import text_access
+from readers import text_access
 from tenderos_backend.core.contact_masking import MARKER
 from tenderos_backend.core.document_kinds import DOCUMENT_KINDS
 from tenderos_backend.core.enums import Role
@@ -74,9 +75,10 @@ async def _chunk(
     tender_id: uuid.UUID | None = None,
     organization_id: uuid.UUID | None = None,
     origin: str = CHUNK_ORIGIN_PARSED,
+    **place: Any,
 ) -> tuple[uuid.UUID, uuid.UUID]:
     """(document id, chunk id): one chunk on a new document of this kind, on
-    the bid or in the library."""
+    the bid or in the library. `place`: its page, headings or sheet."""
     name = f"{uuid.uuid4().hex[:8]}.pdf"
     document = await uow.documents.create(
         side="client" if tender_id is not None else "company",
@@ -96,6 +98,7 @@ async def _chunk(
         normalized_text=text.lower(),
         content_hash=uuid.uuid4().hex,
         origin=origin,
+        **place,
     )
     return document.id, chunk.id
 
@@ -124,9 +127,10 @@ async def test_the_sql_loads_text_exactly_where_the_rule_does_not_withhold_it():
             )
             links[link.id] = chunk_id
         await uow.commit()
-    # 12 kinds (the 11 the code writes, bidder_document since PR 57, and one
-    # it does not know) by parsed or synthetic by on a bid or in the library.
-    assert len(cases) == 48
+    # 21 kinds (the 20 the code writes, the company's own nine papers among
+    # them, and one it does not know) by parsed or synthetic by on a bid or in
+    # the library.
+    assert len(cases) == 84
 
     withheld_somewhere = served_somewhere = 0
     for role in Role:
@@ -182,6 +186,62 @@ async def test_a_read_for_places_only_loads_no_text_and_still_says_what_is_withh
         assert sources[workbook_chunk].text_withheld is (not pricing)
         assert sources[workbook_chunk].text_restricted_to == (None if pricing else "pricing")
         assert sources[rfp_chunk].text_withheld is False
+
+
+@pytest.mark.parametrize(
+    ("kind", "role", "text_served", "place_served"),
+    [
+        ("audited_accounts", Role.SOLUTION_ARCHITECT, False, False),
+        ("company_unsorted", Role.TALENT_REVIEWER, False, False),
+        ("audited_accounts", Role.COMMERCIAL_REVIEWER, True, True),
+        ("company_policy", Role.SOLUTION_ARCHITECT, True, True),
+        # Any other kind's place is served whatever becomes of its text.
+        ("pricing_workbook", Role.SOLUTION_ARCHITECT, False, True),
+        (UNKNOWN_KIND, Role.ADMIN, False, True),
+    ],
+)
+async def test_a_closed_money_papers_headings_and_sheet_go_with_its_text(
+    kind: str, role: Role, text_served: bool, place_served: bool
+):
+    """They are the paper's own words, and can hold the figure. The page's
+    number says nothing of it and stays, in both reads."""
+    org_id, tender_id = await _org_and_tender()
+    async with UnitOfWork() as uow:
+        _, chunk_id = await _chunk(
+            uow,
+            kind=kind,
+            text="Revenue 31 crore",
+            organization_id=org_id,
+            page_num=14,
+            heading_path=["Note 24: 31 crore"],
+            sheet_name="Average 31 crore",
+        )
+        links = [
+            await uow.compliance.create_evidence_link(
+                tender_id=tender_id,
+                source_kind="company_document",
+                content_fingerprint=uuid.uuid4().hex,
+                source_chunk_id=chunk_id,
+                excerpt=excerpt,
+            )
+            # The second has no excerpt, so nothing of it reads as withheld,
+            # and its place is closed all the same.
+            for excerpt in ("Revenue 31 crore", None)
+        ]
+        await uow.commit()
+
+    access = text_access(role)
+    async with UnitOfWork() as uow:
+        cited = await cited_sources_in_uow(uow, [chunk_id], access=access, with_text=True)
+        evidence = await evidence_sources_in_uow(uow, [link.id for link in links], access=access)
+
+    source, (quoted, unquoted) = cited[chunk_id], (evidence[link.id] for link in links)
+    assert (source.text is not None, quoted.excerpt is not None) == (text_served, text_served)
+    assert unquoted.text_withheld is False
+    for read in (source, quoted, unquoted):
+        assert bool(read.heading_path) is place_served, read
+        assert bool(read.sheet_name) is place_served, read
+        assert read.page_num == 14
 
 
 async def test_a_note_on_a_bid_document_needs_view_pricing_whatever_the_kind():

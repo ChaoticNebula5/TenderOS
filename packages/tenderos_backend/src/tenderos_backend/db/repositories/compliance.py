@@ -9,15 +9,15 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tenderos_backend.core.document_kinds import TextAccess
+from tenderos_backend.core.document_kinds import MONEY_PAPER_KINDS, TextAccess
 from tenderos_backend.db.models.compliance import (
-    DOCUMENT_EXCERPT,
+    COPIED_FROM_A_DOCUMENT,
     ComplianceEntry,
     ComplianceEvidence,
     EvidenceLink,
 )
 from tenderos_backend.db.models.document import CHUNK_ORIGIN_SYNTHETIC, Document, DocumentChunk
-from tenderos_backend.db.models.knowledge import KnowledgeItem, PastProject
+from tenderos_backend.db.models.knowledge import CompanyDocument, KnowledgeItem, PastProject
 from tenderos_backend.db.models.requirement import Requirement
 from tenderos_backend.db.repositories.documents import loadable_text
 
@@ -69,6 +69,15 @@ class ProofLink:
     knowledge_item_id: uuid.UUID | None
     verified: bool
     validity_status: str
+
+
+@dataclass(frozen=True)
+class CitedIn:
+    """In which of an answer's two sets of proof a document is cited, as
+    ComplianceRepository.list_cited_documents read it."""
+
+    in_effect: bool
+    by_latest: bool
 
 
 class ComplianceRepository:
@@ -200,6 +209,40 @@ class ComplianceRepository:
         result = await self._session.execute(select(EvidenceLink).where(EvidenceLink.id.in_(ids)))
         by_id = {link.id: link for link in result.scalars().all()}
         return [by_id[link_id] for link_id in ids if link_id in by_id]
+
+    async def money_papers_behind(
+        self, evidence_link_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, str]:
+        """Those of these links whose excerpt is out of one of the company's
+        money papers, each with the paper's name: the library item's title,
+        which every member may read, or the file's own name. By the kind the
+        document has now, in one statement; an empty list queries nothing.
+
+        For whoever gives an excerpt to a model that writes for everybody
+        (proposal_service.py): the words of these stay out."""
+        if not evidence_link_ids:
+            return {}
+        rows = await self._session.execute(
+            select(EvidenceLink.id, sa.func.coalesce(KnowledgeItem.title, Document.filename))
+            .outerjoin(DocumentChunk, DocumentChunk.id == EvidenceLink.source_chunk_id)
+            .outerjoin(
+                CompanyDocument,
+                CompanyDocument.knowledge_item_id == EvidenceLink.knowledge_item_id,
+            )
+            .outerjoin(KnowledgeItem, KnowledgeItem.id == EvidenceLink.knowledge_item_id)
+            .join(
+                Document,
+                or_(
+                    Document.id == DocumentChunk.document_id,
+                    Document.id == CompanyDocument.document_id,
+                ),
+            )
+            .where(
+                EvidenceLink.id.in_(evidence_link_ids),
+                Document.doc_type.in_(MONEY_PAPER_KINDS),
+            )
+        )
+        return {link_id: name for link_id, name in rows}
 
     async def get_evidence_link_by_fingerprint(
         self, tender_id: uuid.UUID, content_fingerprint: str
@@ -450,6 +493,18 @@ class ComplianceRepository:
         )
         return result.scalar_one_or_none()
 
+    async def compliance_entries_by_ids(
+        self, compliance_entry_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, ComplianceEntry]:
+        """These answers by id, in one statement. One that is not there (its
+        requirement was joined into another) is not in the mapping."""
+        if not compliance_entry_ids:
+            return {}
+        result = await self._session.execute(
+            select(ComplianceEntry).where(ComplianceEntry.id.in_(compliance_entry_ids))
+        )
+        return {entry.id: entry for entry in result.scalars()}
+
     async def requirement_ids_with_entries(
         self, requirement_ids: list[uuid.UUID]
     ) -> set[uuid.UUID]:
@@ -688,20 +743,21 @@ class ComplianceRepository:
         the live chunk, at request time, so a document re-kinded later is
         judged by its kind now.
 
-        A link with no chunk has no document to judge it by. One with a
-        knowledge item (a sentence talent_service wrote) is read as stored.
-        PR 57b: a document excerpt with no chunk is withheld from every
-        role and its excerpt is never selected: it is text copied from a
-        document nobody can name, so no rule can say who may read it.
-        Migration 060 keeps a link's chunk from being deleted, so this is
-        the second guard, not the first.
+        A link with no chunk has no document to judge it by. One that is a
+        sentence of ours about a knowledge item (talent_service) is read as
+        stored. PR 57b: a document's own passage with no chunk
+        (COPIED_FROM_A_DOCUMENT) is withheld from every role and its excerpt
+        is never selected: it is text copied from a document nobody can
+        name, so no rule can say who may read it. Migration 060 keeps a
+        link's chunk from being deleted, so this is the second guard, not
+        the first.
         """
         ids = set(evidence_link_ids)
         if not ids:
             return {}
         on_bid = Document.tender_id.is_not(None)
         no_chunk = DocumentChunk.id.is_(None)
-        stranded = sa.and_(no_chunk, EvidenceLink.source_kind == DOCUMENT_EXCERPT)
+        stranded = sa.and_(no_chunk, EvidenceLink.source_kind.in_(COPIED_FROM_A_DOCUMENT))
         excerpt = sa.case(
             (
                 sa.or_(
@@ -805,6 +861,30 @@ class ComplianceRepository:
                 ProofLink(row.knowledge_item_id, row.verified, row.validity_status)
             )
         return proof
+
+    async def list_cited_documents(
+        self, compliance_entry_ids: Collection[uuid.UUID]
+    ) -> dict[tuple[uuid.UUID, uuid.UUID], CitedIn]:
+        """Which documents each of these answers cites a page of, by
+        (answer, document), and in which of its two sets, in one statement.
+        For saying whether an answer rests on a paper or was only written
+        after reading it: it judges no proof."""
+        rows = await self._session.execute(
+            select(
+                ComplianceEvidence.compliance_entry_id,
+                DocumentChunk.document_id,
+                sa.func.bool_or(ComplianceEvidence.in_effect).label("in_effect"),
+                sa.func.bool_or(ComplianceEvidence.cited_by_latest).label("by_latest"),
+            )
+            .join(EvidenceLink, EvidenceLink.id == ComplianceEvidence.evidence_link_id)
+            .join(DocumentChunk, DocumentChunk.id == EvidenceLink.source_chunk_id)
+            .where(ComplianceEvidence.compliance_entry_id.in_(compliance_entry_ids))
+            .group_by(ComplianceEvidence.compliance_entry_id, DocumentChunk.document_id)
+        )
+        return {
+            (row.compliance_entry_id, row.document_id): CitedIn(row.in_effect, row.by_latest)
+            for row in rows
+        }
 
     async def list_evidence_for_compliance_entries(
         self, compliance_entry_ids: list[uuid.UUID]

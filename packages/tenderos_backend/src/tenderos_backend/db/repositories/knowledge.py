@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tenderos_backend.core.evidence_validity import ItemValidity, evidence_validity
 from tenderos_backend.db.models.compliance import EvidenceLink
+from tenderos_backend.db.models.document import Document
 from tenderos_backend.db.models.knowledge import (
     Capability,
     Certification,
@@ -33,8 +34,10 @@ from tenderos_backend.db.repositories.talent import role_in_scope
 
 # The knowledge item types the graph has a node for (D1): the projector's four
 # typed branches (graph_projection/projector.py). The other types
-# (company_document, client_reference, partner) are never projected, so a
-# change to one makes no graph stale (plan item 95).
+# (company_document, client_reference, partner) have none; the graph holds an
+# item of theirs only as the status and last day on the proof that names it,
+# so a change to one makes stale the graphs of the bids with such proof
+# (list_tender_ids_projecting below).
 # tests/integration/test_projection_reach.py keeps the two in step.
 PROJECTED_KNOWLEDGE_ITEM_TYPES = frozenset(
     {"employee", "certification", "past_project", "capability"}
@@ -624,12 +627,20 @@ class KnowledgeRepository:
         4. a proposal claim naming the employee;
         5. for an employee, holding a certification the bid reaches by 1 to 4
            (the projector pulls a reached certificate's holder in for HOLDS).
-        An item of a type the projector has no node for reaches no bid.
+        An item of a type the projector has no node for is reached by the
+        second alone: its status and last day are on the proof that names it.
         tests/integration/test_projection_reach.py ties this to the projector.
         """
         item = await self._session.get(KnowledgeItem, knowledge_item_id)
-        if item is None or item.item_type not in PROJECTED_KNOWLEDGE_ITEM_TYPES:
+        if item is None:
             return []
+        if item.item_type not in PROJECTED_KNOWLEDGE_ITEM_TYPES:
+            naming = await self._session.execute(
+                select(EvidenceLink.tender_id)
+                .where(EvidenceLink.knowledge_item_id == knowledge_item_id)
+                .distinct()
+            )
+            return sorted(naming.scalars())
         tender_ids = await self._tender_ids_reaching({knowledge_item_id})
         if item.item_type == "employee":
             held = await self._session.execute(
@@ -1136,6 +1147,16 @@ class KnowledgeRepository:
         self._session.add(company_document)
         await self._session.flush()
         return knowledge_item, company_document
+
+    async def company_document_kind(self, knowledge_item_id: uuid.UUID) -> str | None:
+        """The kind a company document's file has now. None for an item that
+        is not a company document."""
+        result = await self._session.execute(
+            select(Document.doc_type)
+            .join(CompanyDocument, CompanyDocument.document_id == Document.id)
+            .where(CompanyDocument.knowledge_item_id == knowledge_item_id)
+        )
+        return result.scalar_one_or_none()
 
     # ------------------------------------------------------------------
     # knowledge_relationships (WORKED_ON / DEMONSTRATES)

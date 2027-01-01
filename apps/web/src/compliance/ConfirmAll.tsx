@@ -2,15 +2,16 @@ import { Button } from "../components/ui/Button";
 import { Question } from "../documents/page/Question";
 import { RowSays } from "../requirementList/RowSays";
 import type { AnswerRow } from "./answers";
-import { confirmable, hasConfirmed } from "./confirmMany";
-import { allWords, askWords } from "./confirmWords";
+import { confirmable } from "./confirmMany";
+import { allWords, askWords, besideThem } from "./confirmWords";
 import { CONFIRM_ALL_ID } from "./useConfirmAll";
 import type { ConfirmAllWork } from "./useConfirmAll";
 import "./ConfirmAll.css";
 
 // Under the heading of the met answers: the button that confirms all that nobody
-// has confirmed, its question in the button's place, and what was left out. One
-// press opens the question, and only its answer sends (useConfirmAll.ts).
+// has confirmed and this person can, its question in the button's place, and what
+// was left out. One press opens the question, and only its answer sends
+// (useConfirmAll.ts).
 
 interface ConfirmAllProps {
   bidId: string;
@@ -24,9 +25,9 @@ interface ConfirmAllProps {
 export function ConfirmAll({ bidId, work, every, held }: ConfirmAllProps) {
   const { asked, sending, left } = work;
   const count = confirmable(every).length;
-  const isRest = hasConfirmed(every);
+  const beside = besideThem(every);
   if (asked !== null) {
-    const words = askWords(asked, isRest);
+    const words = askWords(asked, beside);
     return (
       <div className="confirm-all__question">
         <Question
@@ -68,7 +69,7 @@ export function ConfirmAll({ bidId, work, every, held }: ConfirmAllProps) {
         ))}
       {isThere && (
         <Button id={CONFIRM_ALL_ID} disabled={held || sending !== null} onClick={work.ask}>
-          {allWords(count, isRest)}
+          {allWords(count, beside)}
         </Button>
       )}
     </div>

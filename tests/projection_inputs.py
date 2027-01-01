@@ -57,7 +57,18 @@ PROJECTED_PROPERTIES: dict[str, frozenset[str]] = {
         {"id", "tender_id", "display_code", "category", "mandatory", "verified"}
     ),
     "Evidence": frozenset(
-        {"id", "tender_id", "source_kind", "verified", "validity_status", "confidence"}
+        {
+            "id",
+            "tender_id",
+            "source_kind",
+            "verified",
+            "validity_status",
+            "confidence",
+            # The status and last day of a library item that has no node of
+            # its own (a company document); null for any other proof.
+            "item_status",
+            "item_valid_until",
+        }
     ),
     "Compliance": frozenset({"id", "tender_id", "status", "human_approved", "confidence"}),
     "Role": frozenset({"id", "tender_id", "role_name", "min_experience_years"}),
@@ -198,7 +209,8 @@ NOT_PROJECTED_WRITES: dict[str, str] = {
         "reads tenders.state_version in its condition (plan item 93); writes the gate"
     ),
     "KnowledgeRepository.create_company_document": (
-        "a company_document item has no graph node (D1)"
+        "a company_document item has no graph node (D1); it is in a graph only through the "
+        "proof that names it, and nothing names a new one"
     ),
     "ProposalRepository.rewrite_draft_section": (
         "writes only a draft section's content, which the projector does not copy; the "

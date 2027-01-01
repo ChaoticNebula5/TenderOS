@@ -18,8 +18,8 @@ and fails on one that is in none of the three, so a pointer added later is
 counted or placed on purpose, never forgotten.
 
 The library's pointers cannot name a bid document today (each is written
-by a library import); they are counted anyway, so the rule holds without
-that being true.
+by a library import, or names a paper of the company's library that a check
+read); they are counted anyway, so the rule holds without that being true.
 
 The pricing finding is the one pointer not read through its foreign key
 alone: a cross-sheet finding has no sheet of its own and names its two
@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
 from tenderos_backend.db.models.commercial import PricingDocument, PricingFinding
-from tenderos_backend.db.models.compliance import EvidenceLink
+from tenderos_backend.db.models.compliance import ComplianceEntryPaper, EvidenceLink
 from tenderos_backend.db.models.document import DocumentChunk
 from tenderos_backend.db.models.knowledge import (
     CompanyDocument,
@@ -88,6 +88,8 @@ POINTERS: tuple[Pointer, ...] = (
     Pointer("knowledge_import_batch", KnowledgeImportBatch.source_document_id, "document"),
     Pointer("knowledge_import_item", KnowledgeImportItem.source_document_id, "document"),
     Pointer("company_document", CompanyDocument.document_id, "document"),
+    # Its key has no cascade, so the database refuses the deletion too.
+    Pointer("compliance_paper", ComplianceEntryPaper.document_id, "document"),
 )
 
 # (table, column) of the rows removed with the document by cascade.

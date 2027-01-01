@@ -24,6 +24,8 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 from file_world import (
+    BID_KINDS,
+    LIBRARY_KINDS,
     ROLES,
     build_file_world,
     file_audit_rows,
@@ -47,21 +49,34 @@ EVERY_MEMBER = frozenset(
 )
 PRICING = frozenset({"admin", "approver", "bid_manager", "commercial_reviewer"})
 PERSONAL = frozenset({"admin", "bid_manager", "solution_architect", "talent_reviewer"})
+# The same four as PRICING today, and a list of its own: a company will choose
+# the two apart.
+MONEY = frozenset({"admin", "approver", "bid_manager", "commercial_reviewer"})
 NOBODY: frozenset[str] = frozenset()
 
 # kind -> (the roles that open the file, the word a refusal carries)
 WHO_OPENS: dict[str, tuple[frozenset[str], str | None]] = {
     "amendment": (EVERY_MEMBER, None),
     "annexure": (EVERY_MEMBER, None),
+    "audited_accounts": (MONEY, "money_papers"),
+    "bank_guarantee": (MONEY, "money_papers"),
     # PR 57: the bidder's own file on a bid (a brochure, a signed form).
     "bidder_document": (EVERY_MEMBER, None),
     "capability_statement": (EVERY_MEMBER, None),
     "certification_documents": (EVERY_MEMBER, None),
     "clarification": (EVERY_MEMBER, None),
+    "company_certificate": (EVERY_MEMBER, None),
+    "company_policy": (EVERY_MEMBER, None),
+    "company_registration": (EVERY_MEMBER, None),
+    # A paper nobody has sorted yet is kept as close as the accounts.
+    "company_unsorted": (MONEY, "money_papers"),
+    "completion_certificate": (EVERY_MEMBER, None),
     "employee_master": (PERSONAL, "personal_details"),
     "pricing_workbook": (PRICING, "pricing"),
     "resume": (PERSONAL, "personal_details"),
     "rfp": (EVERY_MEMBER, None),
+    "tax_paper": (MONEY, "money_papers"),
+    "turnover_certificate": (MONEY, "money_papers"),
     "unclassified": (EVERY_MEMBER, None),
 }
 # A kind the code does not write and no rule names.
@@ -70,6 +85,7 @@ UNKNOWN_KIND = "site_photographs"
 
 async def test_the_table_names_every_kind_and_every_role():
     assert set(WHO_OPENS) == set(DOCUMENT_KINDS), "a kind has no row in this test's table"
+    assert BID_KINDS | LIBRARY_KINDS == set(DOCUMENT_KINDS), "a kind has no place in file_world"
     assert frozenset(ROLES) == EVERY_MEMBER, "a role was added: decide what it opens"
     assert UNKNOWN_KIND not in DOCUMENT_KINDS
 

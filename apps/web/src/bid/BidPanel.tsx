@@ -231,6 +231,7 @@ function PanelBody({
           open={bid.open_gate}
           counts={counts}
           signOff={facts.signOff}
+          roles={facts.roles}
           onRedrawn={onRedrawn}
         />
       );

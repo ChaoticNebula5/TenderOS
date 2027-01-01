@@ -1,7 +1,7 @@
 import logging
 import struct
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Literal
@@ -36,6 +36,13 @@ from tenderos_backend.domain.compliance_look import (
 )
 from tenderos_backend.domain.services import claim_regrounding
 from tenderos_backend.domain.services.cited_sources import EvidenceSource, evidence_sources_in_uow
+from tenderos_backend.domain.services.closed_answers import (
+    AnswersAskedOf,
+    PaperRead,
+    as_read,
+    closing_papers,
+    papers_read,
+)
 from tenderos_backend.domain.services.compliance_proof import proof_in_effect
 from tenderos_backend.domain.services.requirement_service import (
     _mark_decision_predates_edit,
@@ -77,6 +84,10 @@ LeftOutBecause = Literal[
     "already_confirmed",
     # Written after the person's page read it.
     "changed",
+    # Written after reading a company paper this person may not open
+    # (closed_answers.py). Asked before the rest: whatever else it needs, it
+    # is not theirs to confirm.
+    "proof_is_closed",
     # The three that need a person (domain/compliance_look.py).
     "wording_changed",
     "opened_again",
@@ -106,6 +117,16 @@ class ComplianceEntryChangedError(Exception):
     def __init__(self, current_status: str) -> None:
         super().__init__(f"the entry changed; its status is now {current_status!r}")
         self.current_status = current_status
+
+
+class ComplianceAnswerClosedError(Exception):
+    """A person's act on an answer they may not read: it was written after
+    reading `papers`, which their role may not open. Nothing is written; the
+    route answers 403 ANSWER_RESTRICTED with the papers' names."""
+
+    def __init__(self, papers: "list[PaperRead]") -> None:
+        super().__init__(f"written after reading {len(papers)} papers closed to this role")
+        self.papers = papers
 
 
 class ComplianceReasonRequiredError(Exception):
@@ -397,6 +418,7 @@ async def persist_compliance_decision(
     materialized_evidence: list[MaterializedEvidence],
     *,
     evaluated_text: str | None = None,
+    documents_read: Collection[uuid.UUID] = (),
 ) -> ComplianceEntry:
     """Writes (or re-writes, on retry) the one compliance_entries row a
     requirement is allowed to have (requirement_id UNIQUE), makes the
@@ -433,6 +455,13 @@ async def persist_compliance_decision(
     every call (null without text), so the entry says which wording the
     analysis's answer is for. tests/unit/test_persist_callers_pass_text.py
     holds every caller outside tests to passing the text.
+
+    documents_read is every document the model was given a page of, cited or
+    not. The company's papers among them are stored with the sentence, in
+    this transaction and under the entry's row lock, so there is no moment
+    when the sentence is there and nothing says what it was written from
+    (migration 069): who may read it goes by them (closed_answers.py). The
+    same test holds every caller outside tests to passing them.
     """
     async with UnitOfWork() as uow:
         # Plan item 59: locked, so an approval or override committing while
@@ -604,6 +633,11 @@ async def persist_compliance_decision(
             entry.id, {e.id for e in materialized_evidence}, in_effect=not reviewer_decided
         ):
             materially_changed = True
+        # Migration 069: and it was written after reading these. No state
+        # version moves for them: no graph node carries what was read.
+        await uow.compliance_papers.set_latest_papers(
+            entry.id, documents_read, in_effect=not reviewer_decided
+        )
 
         # Part C's state-version invariant, same "compliance change"/
         # "evidence change" pair approve_compliance_entry/override_compliance_entry
@@ -771,10 +805,18 @@ async def evaluate_compliance_for_requirement(
 
     materialized = await materialize_evidence(tender_id, prepared, proposal.evidence_refs)
     sufficiency = enforce_evidence_sufficiency(proposal, materialized)
+    # Every candidate, not the cited ones: the model wrote its sentence with
+    # all of them in front of it.
+    documents_read = {p.result.document_id for p in prepared}
 
     try:
         return await persist_compliance_decision(
-            requirement_id, proposal, sufficiency, materialized, evaluated_text=requirement_text
+            requirement_id,
+            proposal,
+            sufficiency,
+            materialized,
+            evaluated_text=requirement_text,
+            documents_read=documents_read,
         )
     except IntegrityError as exc:
         if violated_constraint(exc) != _ONE_ENTRY_PER_REQUIREMENT:
@@ -785,7 +827,12 @@ async def evaluate_compliance_for_requirement(
             requirement_id,
         )
     return await persist_compliance_decision(
-        requirement_id, proposal, sufficiency, materialized, evaluated_text=requirement_text
+        requirement_id,
+        proposal,
+        sufficiency,
+        materialized,
+        evaluated_text=requirement_text,
+        documents_read=documents_read,
     )
 
 
@@ -795,7 +842,12 @@ async def evaluate_compliance_for_requirement(
 
 
 async def _shown_answer(
-    uow: UnitOfWork, compliance_entry_id: uuid.UUID, shown_updated_at: datetime
+    uow: UnitOfWork,
+    compliance_entry_id: uuid.UUID,
+    shown_updated_at: datetime,
+    *,
+    access: TextAccess,
+    answers: AnswersAskedOf,
 ) -> tuple[ComplianceEntry, Requirement, Tender]:
     """The entry a person's act is about, its row locked, with its
     requirement and bid.
@@ -804,13 +856,26 @@ async def _shown_answer(
     it. It is compared under the row lock, so an act never lands on another
     answer than the one they saw: another status, other proof, a colleague's
     other reason, or other words of the requirement. Another time raises
-    ComplianceEntryChangedError before anything is written. Lock order for
-    every caller: the entry, then the tender (the bump)."""
+    ComplianceEntryChangedError before anything is written.
+
+    `access` is what the person may read, and `answers` which of the entry's
+    answers the act speaks for. One of those written after reading a paper
+    they may not open raises ComplianceAnswerClosedError, before anything is
+    written: nobody acts on a reason they cannot read. Under the row lock
+    too, which every writer of the entry's papers holds; the kind of each
+    paper is the one it has at this moment. After the time: a page that is
+    out of date is told so first, as confirming many does.
+
+    Lock order for every caller: the entry, then the tender (the bump)."""
     entry = await uow.compliance.get_compliance_entry_for_update(compliance_entry_id)
     if entry is None:
         raise ComplianceEntryNotFoundError()
     if entry.updated_at != shown_updated_at:
         raise ComplianceEntryChangedError(entry.status)
+    papers = await papers_read(uow, [entry.id])
+    closing = closing_papers(papers[entry.id], access, answers=answers)
+    if closing:
+        raise ComplianceAnswerClosedError(closing)
     requirement = await uow.requirements.get(entry.requirement_id)
     if requirement is None:
         raise RequirementNotFoundError()
@@ -826,6 +891,7 @@ async def approve_compliance_entry_in_uow(
     actor_user_id: uuid.UUID,
     *,
     shown_updated_at: datetime,
+    access: TextAccess,
 ) -> ComplianceEntry:
     """The transaction-open, no-commit core of approve_compliance_entry,
     which (below) opens its own UnitOfWork, calls this and commits once. It
@@ -833,7 +899,9 @@ async def approve_compliance_entry_in_uow(
     several such writes in one transaction; PR 16 removed those (a decision
     decides the gate only), so G7's own route is the one caller.
 
-    `shown_updated_at` names the answer the person saw (_shown_answer).
+    `shown_updated_at` names the answer the person saw, and `access` is what
+    they may read: the answer in effect has to be open to them
+    (_shown_answer).
 
     PR 52 (decision 0148): an entry already approved changes nothing, so it
     writes no audit row (compliance_approve is in the bid's history, where a
@@ -842,7 +910,9 @@ async def approve_compliance_entry_in_uow(
     one writer of requirement_changed_at (requirement_service.
     _mark_decision_predates_edit) clears the approval in the same write.
     """
-    entry, _, tender = await _shown_answer(uow, compliance_entry_id, shown_updated_at)
+    entry, _, tender = await _shown_answer(
+        uow, compliance_entry_id, shown_updated_at, access=access, answers="in_effect"
+    )
 
     before = {"human_approved": entry.human_approved, "status": entry.status}
     # Plan item 127 (Q7 a): a person approving the decision now, with the
@@ -879,11 +949,19 @@ async def approve_compliance_entry_in_uow(
 
 
 async def approve_compliance_entry(
-    compliance_entry_id: uuid.UUID, actor_user_id: uuid.UUID, *, shown_updated_at: datetime
+    compliance_entry_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    *,
+    shown_updated_at: datetime,
+    access: TextAccess,
 ) -> ComplianceEntry:
     async with UnitOfWork() as uow:
         updated = await approve_compliance_entry_in_uow(
-            uow, compliance_entry_id, actor_user_id, shown_updated_at=shown_updated_at
+            uow,
+            compliance_entry_id,
+            actor_user_id,
+            shown_updated_at=shown_updated_at,
+            access=access,
         )
         await uow.commit()
         return updated
@@ -910,6 +988,7 @@ def _left_out_because(
     requirement: Requirement | None,
     *,
     shown_updated_at: datetime,
+    is_closed: bool,
     has_valid_proof: bool,
 ) -> LeftOutBecause | None:
     """The first reason not to confirm this answer with the others, or None.
@@ -917,13 +996,16 @@ def _left_out_because(
     Only a met answer that needs nothing else is confirmed this way.
     "already_confirmed" is asked before "changed": a list sent twice holds
     the times from before the first one, and must not read as if somebody
-    had changed every answer in between."""
+    had changed every answer in between. `is_closed`: the person may not read
+    the answer in effect."""
     if entry is None or requirement is None or requirement.rejected_at is not None:
         return "gone"
     if entry.status == MET and entry.human_approved:
         return "already_confirmed"
     if entry.updated_at != shown_updated_at:
         return "changed"
+    if is_closed:
+        return "proof_is_closed"
     look = needs_look(requirement, entry)
     if look is not None:
         return look
@@ -936,11 +1018,16 @@ def _left_out_because(
 
 
 async def confirm_compliance_entries(
-    tender_id: uuid.UUID, actor_user_id: uuid.UUID, shown: Mapping[uuid.UUID, datetime]
+    tender_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    shown: Mapping[uuid.UUID, datetime],
+    *,
+    access: TextAccess,
 ) -> ConfirmedMany:
     """Approve every one of these answers of the bid that is met and needs
     nothing else, and name the others with their reason. `shown` is each
-    answer's id and its updated_at as the person's page read it.
+    answer's id and its updated_at as the person's page read it, and `access`
+    what the person may read: an answer closed to them is left out.
 
     One transaction. Every row is locked, in id order, before any is judged,
     so a check, an edit or a colleague's act on one of them comes before or
@@ -959,15 +1046,18 @@ async def confirm_compliance_entries(
         # After the locks: an edit or a merge that held one has committed.
         requirements = await uow.requirements.by_ids({e.requirement_id for e in entries.values()})
         proof = await proof_in_effect(uow, entries)
+        papers = await papers_read(uow, entries)
 
         to_confirm: list[ComplianceEntry] = []
         left_out: list[LeftOut] = []
         for entry_id, shown_updated_at in shown.items():
             entry = entries.get(entry_id)
+            closing = closing_papers(papers.get(entry_id, []), access, answers="in_effect")
             reason = _left_out_because(
                 entry,
                 None if entry is None else requirements.get(entry.requirement_id),
                 shown_updated_at=shown_updated_at,
+                is_closed=bool(closing),
                 has_valid_proof=proof.has_valid(entry_id),
             )
             if reason is not None or entry is None:
@@ -1005,7 +1095,11 @@ async def confirm_compliance_entries(
 
 
 async def take_tenderos_answer(
-    compliance_entry_id: uuid.UUID, actor_user_id: uuid.UUID, *, shown_updated_at: datetime
+    compliance_entry_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    *,
+    shown_updated_at: datetime,
+    access: TextAccess,
 ) -> ComplianceEntry:
     """A person gives up the answer a person gave, for TenderOS's latest: its
     status, its reasoning and what it cites, also when that is nothing. The
@@ -1016,9 +1110,13 @@ async def take_tenderos_answer(
     ComplianceAnswerNotOfferedError when the answer in effect is TenderOS's
     already, and when TenderOS has not answered the words the requirement has
     now. `shown_updated_at` names the answer the person saw (_shown_answer),
-    and TenderOS's beside it: a check moves the same time."""
+    and TenderOS's beside it: a check moves the same time. `access`: what the
+    person may read, and it is TenderOS's latest that has to be open to them,
+    the one they put in effect."""
     async with UnitOfWork() as uow:
-        entry, requirement, tender = await _shown_answer(uow, compliance_entry_id, shown_updated_at)
+        entry, requirement, tender = await _shown_answer(
+            uow, compliance_entry_id, shown_updated_at, access=access, answers="latest"
+        )
         if entry.decided_by != "reviewer":
             raise ComplianceAnswerNotOfferedError("already_tenderos_answer")
         if not analysed_current_wording(entry, requirement.requirement_text):
@@ -1034,6 +1132,7 @@ async def take_tenderos_answer(
             requirement_changed_at=None,
         )
         proof_moved = await uow.compliance.rest_on_latest_evidence(entry.id)
+        await uow.compliance_papers.rest_on_latest_papers(entry.id)
         # Always a change: whose answer it is.
         await uow.audit.create(
             organization_id=tender.organization_id,
@@ -1078,6 +1177,7 @@ async def override_compliance_entry(
     actor_user_id: uuid.UUID,
     *,
     shown_updated_at: datetime,
+    access: TextAccess,
     status: str | None = None,
     reasoning_summary: str | None = None,
 ) -> ComplianceEntry:
@@ -1110,6 +1210,11 @@ async def override_compliance_entry(
     opened again (_opened_again). When the latest cites nothing, the proof
     in effect stays: a person does not lose valid proof by answering. A new
     reason alone, on an answer not opened again, leaves the proof as it is.
+
+    `access` is what the person may read. Both of the entry's answers have to
+    be open to them, because both are in front of whoever writes a reason.
+    So their reason is taken to speak of every paper either was written from
+    (migration 069), whatever it says and whatever the proof does.
     """
     reason = None if reasoning_summary is None else reasoning_summary.strip()
     if reason == "":
@@ -1117,7 +1222,9 @@ async def override_compliance_entry(
     if reason is None and status is None:
         raise ComplianceNothingToChangeError()
     async with UnitOfWork() as uow:
-        entry, requirement, tender = await _shown_answer(uow, compliance_entry_id, shown_updated_at)
+        entry, requirement, tender = await _shown_answer(
+            uow, compliance_entry_id, shown_updated_at, access=access, answers="both"
+        )
         if reason is None:
             if status != entry.status:
                 raise ComplianceReasonRequiredError()
@@ -1147,6 +1254,7 @@ async def override_compliance_entry(
             opened_again or before["status"] != updated.status
         ) and await uow.compliance.list_latest_evidence_link_ids(entry.id):
             await uow.compliance.rest_on_latest_evidence(entry.id)
+        await uow.compliance_papers.rest_on_every_paper(entry.id)
         await _settle_questions(uow, updated)
         after = _decision_snapshot(updated)
         if after != before:
@@ -1182,11 +1290,6 @@ async def override_compliance_entry(
 async def get_compliance_entry(compliance_entry_id: uuid.UUID) -> ComplianceEntry | None:
     async with UnitOfWork() as uow:
         return await uow.compliance.get_compliance_entry(compliance_entry_id)
-
-
-async def list_compliance_entries_for_tender(tender_id: uuid.UUID) -> list[ComplianceEntry]:
-    async with UnitOfWork() as uow:
-        return await uow.compliance.list_compliance_entries_for_tender(tender_id)
 
 
 def analysed_current_wording(entry: ComplianceEntry, current_text: str | None) -> bool:
@@ -1266,6 +1369,12 @@ class ComplianceTrace:
     # `evidence` unless a person's answer is in effect and TenderOS has
     # answered since.
     automated_evidence: list[EvidenceSource]
+    # Migration 069: the money papers read for it, whoever asks, and which of
+    # its two answers they close to this caller. The two sentences above are
+    # then None (closed_answers.as_read).
+    money_papers: list[PaperRead]
+    answer_closed: bool
+    latest_closed: bool
     # The entry's own, so a page can tell that this proof and the answer in
     # its list are the same answer.
     updated_at: datetime
@@ -1287,8 +1396,13 @@ async def get_compliance_trace(
     now (plan items 89 and 91, through item_validity there), and a fixed
     number of statements however many links the entry has: both sets of
     proof are read through it in one go, by the same role.
+
+    The two sentences go by the papers they were written from
+    (closed_answers.as_read). One snapshot for the whole trace: a check that
+    commits between two of its reads would pair the old sentence with the new
+    answer's papers.
     """
-    async with UnitOfWork() as uow:
+    async with UnitOfWork(snapshot=True) as uow:
         entry = await uow.compliance.get_compliance_entry(compliance_entry_id)
         if entry is None:
             raise ComplianceEntryNotFoundError()
@@ -1299,18 +1413,24 @@ async def get_compliance_trace(
         link_ids = await uow.compliance.list_evidence_link_ids_for_compliance_entry(entry.id)
         latest_ids = await uow.compliance.list_latest_evidence_link_ids(entry.id)
         sources = await evidence_sources_in_uow(uow, {*link_ids, *latest_ids}, access=access)
+        papers = await papers_read(uow, [entry.id])
 
+    # The trace carries no question, so there is none to hide.
+    read = as_read(entry, papers[entry.id], None, access=access)
     return ComplianceTrace(
         requirement_id=requirement.id,
         requirement_text=requirement.requirement_text,
         compliance_entry_id=entry.id,
         status=entry.status,
-        reasoning_summary=entry.reasoning_summary,
+        reasoning_summary=read.reasoning_summary,
         human_approved=entry.human_approved,
         evidence=[sources[link_id] for link_id in link_ids if link_id in sources],
         automated_status=entry.automated_status,
-        automated_reasoning_summary=entry.automated_reasoning_summary,
+        automated_reasoning_summary=read.automated_reasoning_summary,
         decided_by=entry.decided_by,
         automated_evidence=[sources[link_id] for link_id in latest_ids if link_id in sources],
+        money_papers=read.money_papers,
+        answer_closed=read.answer_closed,
+        latest_closed=read.latest_closed,
         updated_at=entry.updated_at,
     )

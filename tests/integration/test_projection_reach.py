@@ -7,7 +7,9 @@
    fully populated bid, the lookup returns the bid for the knowledge items the
    projector puts in its graph, and for no other. Each of the five reach
    paths is the only path for at least one item here, so dropping any one of
-   them fails this test.
+   them fails this test. An item with no node of its own (a company document)
+   is in the graph as the status and last day on the proof that names it, and
+   the lookup returns the bids with such proof.
 3. A rejected requirement is out of scope (plan item 97, PROJECTION_SCOPE):
    the projector leaves out its node, its compliance node, the edges into it
    and a role whose every source is rejected, and the reach lookup leaves out
@@ -18,6 +20,7 @@ these tests read exactly the rows it would send, with no graph store.
 """
 
 import uuid
+from datetime import date
 from typing import Any
 
 import pytest
@@ -33,6 +36,7 @@ from tenderos_backend.graph_projection import projector
 pytestmark = pytest.mark.asyncio
 
 _FACT_LABELS = ("Employee", "Certification", "Project", "Capability")
+LAST_DAY = date(2031, 3, 31)
 
 
 class _Count:
@@ -155,24 +159,32 @@ async def _populated_bid() -> dict[str, Any]:
             category="operations",
         )
         ids["deselected_capability"] = capability.id  # path 1: a selected=false row
-        document = await uow.documents.create(
-            side="company",
-            doc_type="company_profile",
-            filename="profile.pdf",
-            storage_key=f"test/{uuid.uuid4()}",
-            sha256=uuid.uuid4().hex,
-            mime_type="application/pdf",
-            file_size_bytes=10,
-            organization_id=org_id,
-        )
-        company_doc, _ = await uow.knowledge.create_company_document(
-            organization_id=org_id,
-            title="Company Profile",
-            content_fingerprint=uuid.uuid4().hex,
-            document_id=document.id,
-            doc_subtype="profile",
-        )
-        ids["company_document"] = company_doc.id  # selected, but never projected
+
+        async def company_document(title: str) -> uuid.UUID:
+            document = await uow.documents.create(
+                side="company",
+                doc_type="company_policy",
+                filename=f"{title}.pdf",
+                storage_key=f"test/{uuid.uuid4()}",
+                sha256=uuid.uuid4().hex,
+                mime_type="application/pdf",
+                file_size_bytes=10,
+                organization_id=org_id,
+            )
+            item, _ = await uow.knowledge.create_company_document(
+                organization_id=org_id,
+                title=title,
+                content_fingerprint=uuid.uuid4().hex,
+                document_id=document.id,
+                doc_subtype="policy",
+            )
+            item.valid_until = LAST_DAY
+            return item.id
+
+        # Selected, and no proof names it: nothing of it is in the graph.
+        ids["company_document"] = await company_document("Leave Policy")
+        # Path 2 only: the proof that names it carries its status and day.
+        ids["cited_company_document"] = await company_document("Quality Policy")
 
         # Tender-scoped rows.
         chunk_document = await uow.documents.create(
@@ -211,10 +223,20 @@ async def _populated_bid() -> dict[str, Any]:
             validity_status="valid",
             confidence=0.9,
         )
+        company_evidence = await uow.compliance.create_evidence_link(
+            tender_id=tender.id,
+            source_kind="company_document",
+            content_fingerprint=uuid.uuid4().hex,
+            knowledge_item_id=ids["cited_company_document"],
+            verified=True,
+            validity_status="valid",
+            confidence=0.9,
+        )
         entry = await uow.compliance.create_compliance_entry(
             requirement_id=requirement.id, status="fully_compliant"
         )
         await uow.compliance.link_evidence(entry.id, evidence.id)
+        await uow.compliance.link_evidence(entry.id, company_evidence.id)
         role = await uow.talent.create_role_requirement(
             tender_id=tender.id,
             role_name="Lead",
@@ -274,6 +296,8 @@ async def _populated_bid() -> dict[str, Any]:
         await uow.proposal.link_claim_requirement(claim.id, rejected.id)
         ids.update(
             requirement=requirement.id,
+            evidence=evidence.id,
+            company_evidence=company_evidence.id,
             entry=entry.id,
             role=role.id,
             claim=claim.id,
@@ -369,6 +393,45 @@ async def test_the_reach_lookup_matches_the_fact_nodes_the_projector_writes():
         assert await uow.knowledge.list_tender_ids_projecting(ids["other_bid_employee"]) == [
             ids["other"]
         ]
+
+
+async def test_an_item_with_no_node_is_in_the_graph_on_the_proof_that_names_it():
+    """A company document has no node, so what the graph's readers judge it
+    by, its status and last day, is written on the Evidence node. A change to
+    either makes that bid's graph stale, so the lookup returns the bid."""
+    ids = await _populated_bid()
+    session = await _project(ids["tender"])
+    held = {
+        row["id"]: (row["item_status"], row["item_valid_until"])
+        for row in session.node_rows("Evidence")
+    }
+    assert held == {
+        str(ids["company_evidence"]): ("active", LAST_DAY),
+        # The certificate has a node of its own, and that holds the two.
+        str(ids["evidence"]): (None, None),
+    }
+
+    def statements_naming(item_id: uuid.UUID) -> list[str]:
+        return [
+            query
+            for query, params in session.calls
+            if any(str(item_id) in map(str, row.values()) for row in params.get("rows", []))
+        ]
+
+    assert statements_naming(ids["company_document"]) == []
+    # The edge from a fact to its proof is asked for whatever the item is. It
+    # looks the fact's node up and makes none, so for this one it writes
+    # nothing.
+    [edge] = statements_naming(ids["cited_company_document"])
+    assert "MATCH (fact {knowledge_item_id: row.knowledge_item_id})" in edge
+    assert "MERGE (fact)-[r:PROVIDES]->(evidence)" in edge
+
+    async with UnitOfWork() as uow:
+        assert await uow.knowledge.list_tender_ids_projecting(ids["cited_company_document"]) == [
+            ids["tender"]
+        ]
+        assert await uow.knowledge.list_tender_ids_projecting(ids["company_document"]) == []
+        assert await uow.knowledge.list_tender_ids_projecting(uuid.uuid4()) == []
 
 
 async def test_a_rejected_requirement_and_what_hangs_off_it_are_not_projected():

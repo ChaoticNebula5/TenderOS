@@ -1,9 +1,11 @@
 """Plan items 89 and 91 (user decisions Q3 and addition 1): the graph's
 unsupported-grounded-claim check (D6) judges each cited evidence by its
 fact now, with today passed in, and reads the Evidence node's stored copy
-only for evidence with no fact. Built on real Neo4j nodes under one test
-tender id each, the shapes the projector writes (a fact PROVIDES an
-Evidence, which is CITED_IN a ProposalClaim)."""
+only for evidence with no library item. A company document has no node, so
+its status and last day are on the Evidence node, and are judged the same
+way: one that was archived does not support a claim any more. Built on real
+Neo4j nodes under one test tender id each, the shapes the projector writes (a
+fact PROVIDES an Evidence, which is CITED_IN a ProposalClaim)."""
 
 import uuid
 from datetime import date
@@ -80,6 +82,14 @@ STORED_INVALID = {"verified": False, "validity_status": "expired"}
         (STORED_VALID, ("Employee", {"status": "active", "profile_review_status": "stale"}), True),
         (STORED_VALID, None, False),
         (STORED_INVALID, None, True),
+        ({**STORED_VALID, "item_status": "archived"}, None, True),
+        (
+            {**STORED_VALID, "item_status": "active", "item_valid_until": date(2026, 11, 17)},
+            None,
+            True,
+        ),
+        ({**STORED_VALID, "item_status": "active", "item_valid_until": TODAY}, None, False),
+        ({**STORED_INVALID, "item_status": "active"}, None, False),
     ],
     ids=[
         "in date",
@@ -93,6 +103,10 @@ STORED_INVALID = {"verified": False, "validity_status": "expired"}
         "employee stale",
         "excerpt stored valid",
         "excerpt stored invalid",
+        "company document archived",
+        "company document, date passed",
+        "company document, its last day",
+        "company document stored invalid, valid now",
     ],
 )
 async def test_the_claim_check_judges_the_fact_now(evidence, fact, flagged):

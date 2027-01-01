@@ -1,6 +1,13 @@
 import { useLayoutEffect } from "react";
 import { Link } from "react-router-dom";
-import type { BidOpenGate, GateResponse, GateType, SourceCitation } from "../api/client";
+import type {
+  BidOpenGate,
+  GateResponse,
+  GateType,
+  RolePermissionsResponse,
+  SourceCitation,
+} from "../api/client";
+import { whoCan } from "../compliance/closedAnswerWords";
 import { Button } from "../components/ui/Button";
 import { PaperFigure } from "../components/ui/PaperFigure";
 import { Pill } from "../components/ui/Pill";
@@ -25,6 +32,8 @@ interface StartWithThisOneProps {
   counts: string;
   // What the page knows of an open sign-off; null at any other review.
   signOff: SignOffNow | null;
+  // The api's role table; null when it is not to hand.
+  roles: readonly RolePermissionsResponse[] | null;
   // This panel reads for itself and redraws without the page. "Check again"
   // goes as it does, so the page is told, and finds focus a place.
   onRedrawn: () => void;
@@ -37,6 +46,7 @@ export function StartWithThisOne({
   open,
   counts,
   signOff,
+  roles,
   onRedrawn,
 }: StartWithThisOneProps) {
   const { start, citation, failed, readAgain } = useStartWithThisOne(
@@ -122,7 +132,10 @@ export function StartWithThisOne({
           {citation !== null && <Sentence citation={citation} />}
           <p className="bid-start__answer">
             {start.pill !== null && <Pill tone={start.pill.tone}>{start.pill.label}</Pill>}
-            <span>{start.words}</span>
+            <span>
+              {start.words}
+              {start.colleague !== undefined && whoCan(roles, start.colleague)}
+            </span>
           </p>
         </>
       );

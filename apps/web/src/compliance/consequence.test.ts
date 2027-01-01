@@ -14,18 +14,24 @@ import {
 } from "./consequence";
 import type { AnswerAct, AnswerNow } from "./consequence";
 import {
+  ACCOUNTS,
+  IN_EFFECT_ONLY,
+  LATEST_ONLY,
   READER,
   VIKRAM,
   answered,
   changed,
+  closed,
   confirmed,
   openedAgain,
+  paper,
   proof,
   reworded,
   rowOf,
   traceFor,
   unchecked,
   withoutProof,
+  wroteAfter,
 } from "./testCompliance";
 import type { Pair, Status } from "./testCompliance";
 
@@ -306,6 +312,21 @@ describe("the sentence for an answer opened again", () => {
     const looked = "It blocks the sign-off until somebody has looked.";
     expect(plain(says(pair))).toBe(looked);
     expect(plain(says(pair, "look", (row) => traceFor(row)))).toBe(looked);
+  });
+
+  // "Keep your answer or take the new one" is no advice to somebody who may not.
+  it("says only that somebody has to look to one to whom either of the two is closed", () => {
+    const pair = openedAgain("A-1", "fully_compliant");
+    const read = (one: Pair) => plain(says(one, "change", (row) => traceFor(row)));
+    for (const side of [{}, LATEST_ONLY, IN_EFFECT_ONLY]) {
+      const papers = paper(ACCOUNTS, side);
+      expect(read(closed(pair, papers))).toBe("It blocks the sign-off until somebody has looked.");
+      expect(read(wroteAfter(pair, papers))).toBe(read(pair));
+    }
+    // What one answer costs the bid is as true for them as for anybody.
+    expect(read(closed(answered("A-1", "non_compliant")))).toBe(
+      "It blocks the sign-off until you meet it, or an approver waives it.",
+    );
   });
 
   it("is the same once TenderOS has answered changed words against a person's answer", () => {

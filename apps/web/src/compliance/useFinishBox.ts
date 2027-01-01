@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { FinishBox } from "../components/ui/ReviewBar";
 import type { AnswerRow } from "./answers";
-import { confirmable, hasConfirmed, leftOverWords, stillAsked } from "./confirmMany";
+import { confirmable, leftOverWords, stillAsked } from "./confirmMany";
 import type { Asked } from "./confirmMany";
-import { boxWords } from "./confirmWords";
+import { besideThem, boxWords } from "./confirmWords";
 import type { ConfirmAllWork } from "./useConfirmAll";
 
 // "Confirm the 34 met ones too." in the question that finishes the review
@@ -48,7 +48,7 @@ export function useFinishBox({ every, send, isSending }: FinishBoxFacts): Finish
   return {
     box: isThere
       ? {
-          words: boxWords(asked, hasConfirmed(every)),
+          words: boxWords(asked, besideThem(every)),
           ticked: set.ticked,
           onTick: (ticked) => setSet({ ...set, ticked }),
         }

@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 import pytest
+from all_text import ALL_TEXT
 from compliance_acts import REASON, approve, change, shown_at
 from proof_world import (
     MET,
@@ -143,24 +144,31 @@ Act = Callable[[uuid.UUID, datetime], Awaitable[ComplianceEntry]]
 
 async def _approve(entry_id: uuid.UUID, shown: datetime) -> ComplianceEntry:
     return await compliance_service.approve_compliance_entry(
-        entry_id, uuid.uuid4(), shown_updated_at=shown
+        entry_id, uuid.uuid4(), shown_updated_at=shown, access=ALL_TEXT
     )
 
 
 async def _change(entry_id: uuid.UUID, shown: datetime) -> ComplianceEntry:
     return await compliance_service.override_compliance_entry(
-        entry_id, uuid.uuid4(), shown_updated_at=shown, status=NOT_MET, reasoning_summary=REASON
+        entry_id,
+        uuid.uuid4(),
+        shown_updated_at=shown,
+        access=ALL_TEXT,
+        status=NOT_MET,
+        reasoning_summary=REASON,
     )
 
 
 async def _take(entry_id: uuid.UUID, shown: datetime) -> ComplianceEntry:
     return await compliance_service.take_tenderos_answer(
-        entry_id, uuid.uuid4(), shown_updated_at=shown
+        entry_id, uuid.uuid4(), shown_updated_at=shown, access=ALL_TEXT
     )
 
 
 async def _confirm(bid: Bid, shown: dict[uuid.UUID, datetime]):
-    return await compliance_service.confirm_compliance_entries(bid.tender, uuid.uuid4(), shown)
+    return await compliance_service.confirm_compliance_entries(
+        bid.tender, uuid.uuid4(), shown, access=ALL_TEXT
+    )
 
 
 async def _everything(answer: Answer) -> dict[str, object]:

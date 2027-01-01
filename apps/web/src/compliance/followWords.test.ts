@@ -5,12 +5,16 @@ import type { OperationResponse } from "../api/client";
 import { operation } from "../requirements/testRequirements";
 import { checkEnded, checkingWords } from "./followWords";
 import {
+  ACCOUNTS,
+  LATEST_ONLY,
   READER,
   VIKRAM,
   answered,
   changed,
+  closed,
   confirmed,
   openedAgain,
+  paper,
   withoutProof,
 } from "./testCompliance";
 import type { Pair } from "./testCompliance";
@@ -51,6 +55,20 @@ describe("what came of it", () => {
       changed("A-1", "fully_compliant", { by: VIKRAM }),
       openedAgain("A-1", "fully_compliant", { by: VIKRAM }),
       "TenderOS checked it again and says something else than Vikram Menon did. It needs you.",
+    ],
+    // TenderOS read a money paper this time. They asked for the check, and may not
+    // choose between the two.
+    [
+      "against this person's answer, and closed to them",
+      changed("A-1", "fully_compliant"),
+      closed(openedAgain("A-1", "fully_compliant"), paper(ACCOUNTS, LATEST_ONLY)),
+      "TenderOS checked it again and says something else than you did. It waits for somebody else.",
+    ],
+    [
+      "the same as this person, and closed to them",
+      changed("A-1", "fully_compliant", { tenderos: "evidence_unavailable", noProof: true }),
+      closed(openedAgain("A-1", "fully_compliant", { tenderos: "fully_compliant" })),
+      "TenderOS checked it again and says met now too. It waits for somebody else.",
     ],
     // A person said met without proof, and now TenderOS says met too.
     [
