@@ -18,7 +18,15 @@ from tenderos_backend.core.config import settings
 # connection invalidated by something outside the pool's own visibility,
 # reproduced live via a real cancelled-sibling test before adding this,
 # not spec'd from the docs alone.
-engine = create_async_engine(settings.postgres_dsn, pool_pre_ping=True)
+#
+# hide_parameters: an error in a statement prints the values it was sent, and
+# the workers log it with its traceback. Those values are answers written
+# from the company's accounts, people's resumes, a page's own words, and a
+# log has no rule about who reads them. The statement is still printed. This
+# is the server's one engine
+# (tests/integration/test_database_errors_hide_values.py). What the database
+# itself says of the row it refused is not covered.
+engine = create_async_engine(settings.postgres_dsn, pool_pre_ping=True, hide_parameters=True)
 
 async_session_factory = async_sessionmaker(engine, expire_on_commit=False)
 

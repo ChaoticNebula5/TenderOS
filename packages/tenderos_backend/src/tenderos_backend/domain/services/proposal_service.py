@@ -193,11 +193,16 @@ async def _prepare_evidence_facts(
     not in the order the read returned them (it has no ORDER BY), so the
     labels, the prompt and its cache key do not move between two identical
     calls. The fingerprint is unique on a bid (uq_evidence_link_fingerprint).
+
+    One of the company's money papers is offered by its name, never by its
+    words (_money_paper_fact): every member reads the proposal, and few of
+    them may open the accounts. A person who may can write the figure in.
     """
     live = await uow.knowledge.item_validity(
         (link.knowledge_item_id for link in links if link.knowledge_item_id is not None),
         today_utc(),
     )
+    money_papers = await uow.compliance.money_papers_behind([link.id for link in links])
     prepared: list[PreparedFact] = []
     for link in sorted(links, key=lambda candidate: (candidate.content_fingerprint, candidate.id)):
         if link.content_fingerprint in excluded_fingerprints:
@@ -216,11 +221,26 @@ async def _prepare_evidence_facts(
             PreparedFact(
                 label=f"evidence_{start_index + len(prepared)}",
                 kind="evidence",
-                excerpt=link.excerpt or "(no excerpt available)",
+                excerpt=_money_paper_fact(money_papers[link.id])
+                if link.id in money_papers
+                else link.excerpt or "(no excerpt available)",
                 evidence_link_id=link.id,
             )
         )
     return prepared
+
+
+def _money_paper_fact(name: str) -> str:
+    """What drafting is told of a money paper: that the company has it, and
+    that it is proof of what stands before it in the list, where the builder
+    puts each requirement ahead of its proof. It says that the words are
+    missing, so the model has no gap to fill with a figure of its own. The
+    name is a person's own words, and is fenced as untrusted content with the
+    rest of the fact (draft_section._format_facts)."""
+    return (
+        f"{_collapsed(name)}. A document of the company's own, on file as proof of the "
+        "requirement above. What it says is not given here."
+    )
 
 
 async def _facts_from_compliance(
@@ -476,13 +496,15 @@ async def _team_people_in_uow(uow: UnitOfWork, tender_id: uuid.UUID) -> dict[uui
     return people
 
 
-def _stored_excerpts(links: list[EvidenceLink]) -> list[str]:
+async def _stored_excerpts(uow: UnitOfWork, links: list[EvidenceLink]) -> list[str]:
     """The stored excerpts of these evidence links, for the team check's
     vocabulary. The caller passes only links that count now (drafting's
     offered facts, regrounding's still-valid ones). A link with no excerpt
     gives nothing: the prompt's "(no excerpt available)" stand-in is not a
-    fact."""
-    return [link.excerpt for link in links if link.excerpt]
+    fact. Nor does a money paper's: the model was never given it
+    (_prepare_evidence_facts)."""
+    money_papers = await uow.compliance.money_papers_behind([link.id for link in links])
+    return [link.excerpt for link in links if link.excerpt and link.id not in money_papers]
 
 
 # ----------------------------------------------------------------------
@@ -847,8 +869,8 @@ async def persist_section_and_claims(
                 claim_draft.claim_text,
                 cited=employee_ids,
                 people_on_bid=people_on_bid,
-                evidence_excerpts=_stored_excerpts(
-                    await uow.compliance.get_evidence_links(evidence_ids)
+                evidence_excerpts=await _stored_excerpts(
+                    uow, await uow.compliance.get_evidence_links(evidence_ids)
                 ),
             )
 
@@ -1543,7 +1565,7 @@ async def _persisted_claim_team_check(
         claim.claim_text,
         cited=[link.employee_knowledge_item_id for link in linked],
         people_on_bid=people_on_bid,
-        evidence_excerpts=_stored_excerpts(counting_links),
+        evidence_excerpts=await _stored_excerpts(uow, counting_links),
     )
 
 

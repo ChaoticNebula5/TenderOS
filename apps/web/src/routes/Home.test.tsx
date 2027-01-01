@@ -7,6 +7,7 @@ import type {
   BidListItemResponse,
   BidListState,
   MeResponse,
+  PermissionAction,
   RolePermissionsResponse,
 } from "../api/client";
 import { AuthContext } from "../auth/authContextValue";
@@ -254,6 +255,38 @@ describe("Home: First time", () => {
     expect(steps[1]).toHaveTextContent("Add your people");
     expect(screen.queryByRole("link", { name: "New bid" })).toBeNull();
     expect(listMembers).not.toHaveBeenCalled();
+  });
+
+  // The company's papers and people's are two lists of roles, and a talent reviewer is
+  // on the second alone.
+  it("offers a talent reviewer the people, and not the company's record", async () => {
+    serve([], []);
+    renderHome(someone("talent_reviewer"));
+    await screen.findByRole("heading", { level: 1, name: "Welcome, Pat." });
+    const [step, ...others] = within(screen.getByRole("list")).getAllByRole("listitem");
+    expect(others).toEqual([]);
+    expect(step).toHaveTextContent(/^Add your people/);
+    expect(within(step).getByRole("link")).toHaveAttribute("href", "/talent/import");
+    expect(screen.queryByText("Add your company's record")).toBeNull();
+  });
+
+  it("the first bid names the steps before it that this person sees", async () => {
+    const firstBid = async (...actions: PermissionAction[]) => {
+      serve([], []);
+      renderHome(person({}, [membership({ actions })]));
+      await screen.findByRole("heading", { level: 1, name: "Welcome, Pat." });
+      const steps = within(screen.getByRole("list")).getAllByRole("listitem");
+      const text = steps[steps.length - 1].textContent;
+      cleanup();
+      return text;
+    };
+    expect(await firstBid("manage_company_papers", "manage_people_records", "create_bid")).toMatch(
+      /You can begin before steps 1 and 2, but answers will have little evidence behind them\./,
+    );
+    // No role is like these two today; the actions come from the served role table.
+    const ONE = /You can begin before step 1, but answers will have little evidence behind them\./;
+    expect(await firstBid("manage_people_records", "create_bid")).toMatch(ONE);
+    expect(await firstBid("manage_company_papers", "create_bid")).toMatch(ONE);
   });
 
   it("does not number a step alone, nor name steps the person cannot see", async () => {

@@ -42,6 +42,16 @@ CASES = [
     (("parsed", "bidder_document", 5, 5), "not_a_requirement_source"),
     (("parsed", "bidder_document", 0, 0), "not_a_requirement_source"),
     (("parsed", "a_kind_added_later", 4, 4), "not_a_requirement_source"),
+    # The company's own papers, in its library.
+    (("parsed", "company_registration", 2, 2), "not_a_requirement_source"),
+    (("parsed", "company_certificate", 2, 2), "not_a_requirement_source"),
+    (("parsed", "company_policy", 2, 2), "not_a_requirement_source"),
+    (("parsed", "completion_certificate", 2, 2), "not_a_requirement_source"),
+    (("parsed", "audited_accounts", 60, 60), "not_a_requirement_source"),
+    (("parsed", "turnover_certificate", 1, 1), "not_a_requirement_source"),
+    (("parsed", "bank_guarantee", 1, 1), "not_a_requirement_source"),
+    (("parsed", "tax_paper", 2, 2), "not_a_requirement_source"),
+    (("parsed", "company_unsorted", 2, 2), "not_a_requirement_source"),
     # The two the list must not lose: a name that says nothing, and the
     # client's answers.
     (("parsed", "unclassified", 3, 3), "not_read"),
@@ -82,16 +92,26 @@ def test_the_table_covers_every_state_and_the_skipped_kind():
         "read",
     }
     # PR 57: written out. Before it this was the pricing workbook alone;
-    # every known kind that is not a source is skipped now.
+    # every known kind that is not a source is skipped now. The company's own
+    # papers are such kinds too.
     assert (
         frozenset(
             {
+                "audited_accounts",
+                "bank_guarantee",
                 "bidder_document",
                 "capability_statement",
                 "certification_documents",
+                "company_certificate",
+                "company_policy",
+                "company_registration",
+                "company_unsorted",
+                "completion_certificate",
                 "employee_master",
                 "pricing_workbook",
                 "resume",
+                "tax_paper",
+                "turnover_certificate",
             }
         )
         == NOT_REQUIREMENT_SOURCES

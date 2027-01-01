@@ -1,20 +1,34 @@
 import { describe, expect, it } from "vitest";
 
 import type { ComplianceResponse } from "../api/client";
-import { chipsOf, isMetIn, rowsOf, standingOf } from "./answers";
-import type { Standing } from "./answers";
 import {
+  chipsOf,
+  firstToOpen,
+  isMetIn,
+  needsMe,
+  rowsOf,
+  standingOf,
+  waitsForOthers,
+} from "./answers";
+import type { AnswerMode, Standing } from "./answers";
+import {
+  ACCOUNTS,
+  IN_EFFECT_ONLY,
+  LATEST_ONLY,
   VIKRAM,
   answered,
   changed,
+  closed,
   confirmed,
   met,
   openedAgain,
+  paper,
   reworded,
   rowOf,
   rowsFrom,
   unchecked,
   withoutProof,
+  wroteAfter,
 } from "./testCompliance";
 import type { Pair } from "./testCompliance";
 import { setAside } from "../requirements/testRequirements";
@@ -57,6 +71,16 @@ describe("the rows", () => {
     expect(says(again, "kept")).toBe("A person says why of SEC-001.");
     expect(says(unchecked("SEC-001"))).toBeNull();
     expect(says(withoutProof(answered("SEC-001")))).toBeNull();
+  });
+
+  // What the page writes in its place names the paper, and is nobody's reason.
+  it("gives the search nothing of a reason that is closed to them", () => {
+    const again = openedAgain("SEC-001", "fully_compliant");
+    expect(rowOf(closed(answered("SEC-001"))).says).toBeNull();
+    expect(rowOf(closed(again, paper(ACCOUNTS, LATEST_ONLY))).says).toBeNull();
+    expect(rowOf(closed(again, paper(ACCOUNTS, LATEST_ONLY)), "kept").says).toBe(
+      "A person says why of SEC-001.",
+    );
   });
 });
 
@@ -127,6 +151,59 @@ describe("met, needing you and blocking", () => {
   });
 });
 
+// A person is sent only to what they can answer, and a closed one that needs a
+// person is never lost either: it waits for a colleague.
+describe("needing you, or somebody else", () => {
+  const notMet = (code: string) => answered(code, "non_compliant");
+  const again = openedAgain("A-1", "fully_compliant");
+
+  it.each<[string, Pair, "me" | "others" | null]>([
+    ["not met", notMet("A-1"), "me"],
+    ["papers were read, and they can open them", wroteAfter(notMet("A-1")), "me"],
+    ["closed", closed(notMet("A-1")), "others"],
+    // To choose between two answers takes both.
+    ["only TenderOS's newer one is closed", closed(again, paper(ACCOUNTS, LATEST_ONLY)), "others"],
+    ["only the one in effect is", closed(again, paper(ACCOUNTS, IN_EFFECT_ONLY)), "others"],
+    ["closed, and needing nobody", closed(answered("A-1")), null],
+    ["not checked", unchecked("A-1"), "me"],
+  ])("%s", (_name, pair, whose) => {
+    const row = rowOf(pair);
+    expect([needsMe(row), waitsForOthers(row)]).toEqual([whose === "me", whose === "others"]);
+  });
+
+  describe("the first to open", () => {
+    const first = (pairs: Pair[], mode: AnswerMode = "change") =>
+      firstToOpen(rowsFrom(pairs, mode), mode)?.display_code;
+    const settled = (code: string) => confirmed(notMet(code), VIKRAM);
+
+    it("is the first they can answer, and a closed one is passed over", () => {
+      expect(first([...met(1), closed(notMet("A-1")), notMet("A-2")])).toBe("A-2");
+    });
+
+    it("then the first of theirs that blocks the sign-off", () => {
+      expect(first([...met(1), closed(notMet("A-1")), settled("A-2")])).toBe("A-2");
+    });
+
+    it("then a closed one that needs a person, and one that blocks", () => {
+      expect(first([...met(1), closed(answered("A-0")), closed(notMet("A-1"))])).toBe("A-1");
+      expect(first([...met(1), closed(settled("A-1"))])).toBe("A-1");
+    });
+
+    it("then the first that they can read, and the first when they can read none", () => {
+      expect(first([closed(answered("A-1")), answered("A-2")])).toBe("A-2");
+      expect(first([closed(answered("A-1")), closed(answered("A-2"))])).toBe("A-1");
+      expect(first([])).toBeUndefined();
+    });
+
+    // To somebody who answers none of them they are all alike.
+    it("is as before for somebody who only looks, and on a list that is kept", () => {
+      const pairs = [...met(1), closed(notMet("A-1")), notMet("A-2")];
+      expect(first(pairs, "look")).toBe("A-1");
+      expect(first(pairs, "kept")).toBe("TECH-001");
+    });
+  });
+});
+
 describe("the chips", () => {
   const rows = rowsFrom([
     ...met(4),
@@ -148,6 +225,17 @@ describe("the chips", () => {
       "Block the sign-off 1",
       "Met 4",
     ]);
+  });
+
+  it("says 'you' of none that is closed to them, and still counts that it blocks", () => {
+    const shut = rowsFrom([
+      ...met(2),
+      answered("SEC-001", "non_compliant"),
+      closed(answered("SEC-002", "non_compliant")),
+    ]);
+    expect(said(shut, "change")).toEqual(["All 4", "Need you 1", "Block the sign-off 2", "Met 2"]);
+    expect(said(shut, "look")[1]).toBe("Need a person 2");
+    expect(said(shut.slice(3), "change")).toEqual(["All 1", "Block the sign-off 1"]);
   });
 
   it("has only All and Met on a list that nobody can answer any more", () => {

@@ -17,6 +17,7 @@ from tenderos_api.dependencies import (
     require_permission,
     require_permission_with_org,
 )
+from tenderos_api.redaction import reader_for
 from tenderos_api.routes.organizations import bid_items, tender_responses
 from tenderos_api.schemas.history import (
     BidHistoryEntry,
@@ -43,7 +44,8 @@ async def get_tender(
     the same code, so the bid page and Home agree on its phase, its open
     review and its last run's outcome."""
     # PR 47: every member reads the bid; editing it stays create_bid.
-    summary = await bid_list_service.get_bid(tender_id, actor.role)
+    reader = await reader_for(actor.organization_id, actor.role)
+    summary = await bid_list_service.get_bid(tender_id, actor.role, reader.text)
     if summary is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tender not found")
     [response] = await bid_items([summary])

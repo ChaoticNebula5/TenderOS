@@ -5,17 +5,25 @@ import type { AnswerMode } from "./answers";
 import { decidedBy, saidWords, tenderosReason, whoOf } from "./answerWords";
 import { answerState, openWords, questionOf, rowMeta, rowSentence } from "./rowWords";
 import {
+  ACCOUNTS,
+  CITED,
+  GUARANTEE,
+  IN_EFFECT_ONLY,
+  LATEST_ONLY,
   READER,
   VIKRAM,
   answered,
   changed,
+  closed,
   confirmed,
   decision,
   openedAgain,
+  paper,
   reworded,
   rowOf,
   unchecked,
   withoutProof,
+  wroteAfter,
 } from "./testCompliance";
 import type { Pair } from "./testCompliance";
 import { place } from "../requirements/testRequirements";
@@ -289,6 +297,212 @@ describe("what the open row adds", () => {
     // A yes to the requirement changes no word of it.
     const yes = { ...one.last_review!, what: "confirmed" as const };
     expect(open({ one: { ...one, last_review: yes }, entry })[0]).toBe(nobody);
+  });
+});
+
+// What stands in place of a reason that this person may not read. Asha is a solution
+// architect here.
+describe("an answer that is closed to whoever reads it", () => {
+  const both = [paper(ACCOUNTS, CITED), paper(GUARANTEE)];
+  const READ = `TenderOS read ${ACCOUNTS} for this answer, and your role cannot open it.`;
+  const FOR_THAT = `It read ${ACCOUNTS} for that, and your role cannot open it.`;
+
+  it.each<[string, Pair, string]>([
+    ["a paper was read for it", closed(answered("A-1", "non_compliant")), READ],
+    [
+      "several were",
+      closed(answered("A-1", "non_compliant"), paper(ACCOUNTS), paper(GUARANTEE)),
+      `TenderOS read ${ACCOUNTS} and ${GUARANTEE} for this answer, and your role cannot open them.`,
+    ],
+    [
+      "one is among its proof: then it is that one",
+      closed(answered("A-1", "non_compliant"), ...both),
+      `This answer rests on ${ACCOUNTS}, which your role cannot open.`,
+    ],
+    ["met", closed(confirmed(answered("A-1"))), READ],
+    [
+      "a colleague's reason: nobody knows that it speaks of them",
+      closed(changed("A-1", "fully_compliant", { by: VIKRAM })),
+      `Vikram Menon's reason may mention ${ACCOUNTS}, which your role cannot open.`,
+    ],
+    [
+      "one's own, in another role now",
+      closed(changed("A-1", "fully_compliant")),
+      `Your reason may mention ${ACCOUNTS}, which your role cannot open.`,
+    ],
+    [
+      "of somebody who has no account any more",
+      closed(changed("A-1", "fully_compliant", { by: GONE })),
+      `Their reason may mention ${ACCOUNTS}, which your role cannot open.`,
+    ],
+    [
+      "its words changed",
+      closed(reworded(answered("A-1"))),
+      `Its words changed after it was answered. ${READ}`,
+    ],
+    [
+      "and TenderOS has answered the new ones",
+      closed(reworded(answered("A-1"), { answers: true })),
+      `TenderOS has answered the new words. ${FOR_THAT}`,
+    ],
+    [
+      "TenderOS's newer one alone",
+      closed(openedAgain("A-1", "fully_compliant", { by: VIKRAM }), paper(ACCOUNTS, LATEST_ONLY)),
+      `Vikram Menon said met on 19 Dec. TenderOS now says partly met. ${FOR_THAT}`,
+    ],
+    [
+      "and it says the same",
+      closed(
+        openedAgain("A-1", "fully_compliant", { tenderos: "fully_compliant" }),
+        paper(ACCOUNTS, LATEST_ONLY),
+        paper(GUARANTEE, LATEST_ONLY),
+      ),
+      `You said met on 19 Dec. TenderOS says met now too. It read ${ACCOUNTS} and ${GUARANTEE} for that, and your role cannot open them.`,
+    ],
+    [
+      "TenderOS's for the new words, against a person's",
+      closed(
+        reworded(changed("A-1", "fully_compliant"), { answers: true }),
+        paper(ACCOUNTS, LATEST_ONLY),
+      ),
+      `You said met on 19 Dec, before its words changed. TenderOS says not met for the new words. ${FOR_THAT}`,
+    ],
+    [
+      "the person's alone: TenderOS's newer one is read",
+      closed(openedAgain("A-1", "fully_compliant"), paper(ACCOUNTS, IN_EFFECT_ONLY)),
+      `You said met on 19 Dec. TenderOS now says partly met: ${WHY}`,
+    ],
+    // Everybody reads the same of these two: nothing is missing.
+    [
+      "no proof counts behind it",
+      closed(withoutProof(answered("A-1"))),
+      "This is answered met, but no proof that counts stands behind it.",
+    ],
+    [
+      "TenderOS had to lower it",
+      closed(
+        answered("A-1", "evidence_unavailable", { automated_lowered_because: "expired" }),
+        paper(ACCOUNTS, CITED),
+      ),
+      "What TenderOS found as proof has run out.",
+    ],
+  ])("%s", (_name, pair, words) => {
+    expect(sentence(pair)).toBe(words);
+  });
+
+  it("names only the papers that were read for that side of it", () => {
+    const pair = closed(
+      openedAgain("A-1", "fully_compliant"),
+      paper(ACCOUNTS, LATEST_ONLY),
+      paper(GUARANTEE, IN_EFFECT_ONLY),
+    );
+    expect(sentence(pair)).toBe(
+      `You said met on 19 Dec. TenderOS now says partly met. ${FOR_THAT}`,
+    );
+    expect(open(pair)).toEqual([
+      `Your reason may mention ${GUARANTEE}, which your role cannot open.`,
+    ]);
+  });
+
+  it("names three papers at most, and how many more there are", () => {
+    const five = ["A", "B", "C", "D", "E"].map((name) => paper(name));
+    expect(sentence(closed(answered("A-1", "non_compliant"), ...five))).toBe(
+      "TenderOS read A, B, C and two more for this answer, and your role cannot open them.",
+    );
+  });
+
+  it("is said of the answer alone on a list that nobody can answer any more", () => {
+    expect(sentence(closed(reworded(answered("A-1"))), "kept")).toBe(READ);
+    const pair = closed(openedAgain("A-1", "fully_compliant"), paper(ACCOUNTS, LATEST_ONLY));
+    expect(sentence(pair, "kept")).toBe(THEIRS);
+    expect(open(pair, "kept")).toEqual([`TenderOS says partly met. ${FOR_THAT}`]);
+  });
+
+  describe("open", () => {
+    it("says nothing twice", () => {
+      expect(open(closed(answered("A-1", "non_compliant")))).toEqual([]);
+    });
+
+    it("what TenderOS says beside a person's own", () => {
+      expect(open(closed(changed("A-1", "fully_compliant", { by: VIKRAM })))).toEqual([
+        `TenderOS says not met. ${FOR_THAT}`,
+      ]);
+      expect(open(closed(changed("A-1", "non_compliant"), paper(ACCOUNTS, LATEST_ONLY)))).toEqual([
+        `TenderOS says the same. ${FOR_THAT}`,
+      ]);
+    });
+
+    it("a person's own behind which no proof counts", () => {
+      const pair = withoutProof(changed("A-1", "fully_compliant", { by: VIKRAM }));
+      expect(open(closed(pair))).toEqual([
+        `Vikram Menon said met on 19 Dec. Vikram Menon's reason may mention ${ACCOUNTS}, which your role cannot open.`,
+        `TenderOS says not met. ${FOR_THAT}`,
+      ]);
+    });
+
+    // They read all there is to read, and find fewer buttons under it.
+    it("that it is closed, to somebody who answers, where the page has its own words for why", () => {
+      const noProof = closed(withoutProof(answered("A-1")));
+      expect(open(noProof)).toEqual([READ]);
+      const lowered = closed(
+        answered("A-1", "evidence_unavailable", { automated_lowered_because: "expired" }),
+        paper(ACCOUNTS, CITED),
+      );
+      expect(open(lowered)).toEqual([
+        `This answer rests on ${ACCOUNTS}, which your role cannot open.`,
+      ]);
+      const { one, entry } = openedAgain("A-1", "fully_compliant", {
+        tenderos: "evidence_unavailable",
+      });
+      const again = closed(
+        { one, entry: { ...entry!, automated_lowered_because: "expired" } },
+        paper(ACCOUNTS, LATEST_ONLY),
+      );
+      expect(open(again)).toEqual([
+        `Your reason: ${THEIRS}`,
+        `TenderOS read ${ACCOUNTS} for its own answer, and your role cannot open it.`,
+      ]);
+      // Its answer to the older words is on nobody's page, closed or not.
+      const older = reworded({ one, entry: again.entry! });
+      expect(open(older)).toEqual([
+        "You changed its words today.",
+        "TenderOS has not checked the new words yet.",
+      ]);
+      for (const mode of ["look", "kept"] as const) {
+        expect(open(noProof, mode)).toEqual([]);
+        expect(open(lowered, mode)).toEqual([]);
+      }
+      // What everybody reads is not said to be closed to somebody who can open it.
+      expect(open(withoutProof(answered("A-1")))).toEqual([]);
+    });
+
+    it("that there is a question for the client, where there is one", () => {
+      const ask = answered("A-1", "clarification_required", { question: "Which turnover?" });
+      const CLOSED = "There is a question for the client. It is closed for the same reason.";
+      expect(open(closed(ask))).toEqual([CLOSED]);
+      expect(open(closed(ask), "kept")).toEqual([CLOSED]);
+      expect(questionOf(rowOf(closed(ask)))).toBeNull();
+      expect(open(closed(answered("A-1", "clarification_required")))).toEqual([]);
+      // Somebody has answered otherwise: it is not something to do.
+      const { one, entry } = changed("A-1", "fully_compliant", {
+        tenderos: "clarification_required",
+      });
+      expect(
+        open(closed({ one, entry: { ...entry!, question: "Which turnover?" } })),
+      ).not.toContain(CLOSED);
+    });
+  });
+
+  it("to somebody who may open the papers it reads as any other", () => {
+    for (const pair of [
+      answered("A-1", "non_compliant"),
+      changed("A-1", "fully_compliant"),
+      openedAgain("A-1", "fully_compliant"),
+      withoutProof(answered("A-1")),
+    ]) {
+      expect(sentence(wroteAfter(pair))).toBe(sentence(pair));
+      expect(open(wroteAfter(pair))).toEqual(open(pair));
+    }
   });
 });
 

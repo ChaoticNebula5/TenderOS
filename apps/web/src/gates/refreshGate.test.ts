@@ -27,7 +27,12 @@ function gate(status: string, pending: number): GateResponse {
     status,
     targets: [],
     summary: { compliance_entry_count: 2, pending_count: 2, high_risk_count: 0 },
-    live_summary: { compliance_entry_count: 2, pending_count: pending, high_risk_count: 0 },
+    live_summary: {
+      compliance_entry_count: 2,
+      pending_count: pending,
+      high_risk_count: 0,
+      closed_needs_judgement_count: 0,
+    },
     allowed_decisions: ["approve", "reject", "request_changes"],
     decision_payload: null,
     decided_by: null,
@@ -59,6 +64,7 @@ describe("refreshPendingGate", () => {
       compliance_entry_count: 2,
       pending_count: 0,
       high_risk_count: 0,
+      closed_needs_judgement_count: 0,
     });
   });
 
@@ -100,6 +106,7 @@ describe("refreshPendingGate", () => {
       compliance_entry_count: 2,
       pending_count: 2,
       high_risk_count: 0,
+      closed_needs_judgement_count: 0,
     });
   });
 });

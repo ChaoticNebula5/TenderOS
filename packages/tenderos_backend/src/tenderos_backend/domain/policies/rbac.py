@@ -42,9 +42,18 @@ ACTION_ROLES: dict[str, frozenset[Role]] = {
         }
     ),
     "final_readiness_approval": frozenset({Role.APPROVER, Role.ADMIN}),
-    "manage_organization_knowledge": frozenset(
+    # The library, by what an item is about. One action covered all of it
+    # until company papers could be in it, and then a talent reviewer could
+    # have archived the accounts. People's papers and records (employees,
+    # certificates, resumes) are the first; the company's ordinary papers, the
+    # capability statement and the projects and capabilities read from it are
+    # the second; the money papers are the third. Which one an item needs is
+    # knowledge_service.manage_action_for_item's to say.
+    "manage_people_records": frozenset(
         {Role.BID_MANAGER, Role.SOLUTION_ARCHITECT, Role.TALENT_REVIEWER, Role.ADMIN}
     ),
+    "manage_company_papers": frozenset({Role.BID_MANAGER, Role.SOLUTION_ARCHITECT, Role.ADMIN}),
+    "manage_money_papers": frozenset({Role.BID_MANAGER, Role.COMMERCIAL_REVIEWER, Role.ADMIN}),
     "manage_users_roles": frozenset({Role.ADMIN}),
     # Not in Part H's matrix - added in B3 alongside POST /workflow-runs/{id}/cancel
     # (G3 lists the route, I6 defines cancellation semantics, but no RBAC row
@@ -258,6 +267,15 @@ ACTION_ROLES: dict[str, frozenset[Role]] = {
     "view_pricing": frozenset(
         {Role.BID_MANAGER, Role.COMMERCIAL_REVIEWER, Role.APPROVER, Role.ADMIN}
     ),
+    # Audited accounts, bank letters, tax papers and any company paper nobody
+    # has sorted: opening one, and reading what TenderOS wrote after reading
+    # one. The same four roles as view_pricing today, and an action of its own
+    # because who sees prices and who opens the accounts are to be set apart
+    # later. Asked through tenderos_api.redaction.reader_for, never here, so
+    # that setting has one place to go.
+    "view_money_papers": frozenset(
+        {Role.BID_MANAGER, Role.COMMERCIAL_REVIEWER, Role.APPROVER, Role.ADMIN}
+    ),
     # PR 47: the talent library and the bid's knowledge selections, for every
     # member (names, titles, experience, fit). Personal details inside these
     # responses are hidden unless the caller also holds view_personal_details.
@@ -274,10 +292,10 @@ ACTION_ROLES: dict[str, frozenset[Role]] = {
     ),
     # PR 47 (user, 2026-12-02): an employee's email, professional location
     # and resume file are need-to-know, readable by the roles that manage the
-    # talent library. The same set as manage_organization_knowledge today,
-    # kept as its own read action so the two can change apart without one
-    # silently moving the other. Not a route guard: tenderos_api.redaction
-    # reads it to decide which fields a response hides.
+    # talent library. The same set as manage_people_records today, kept as its
+    # own read action so the two can change apart without one silently moving
+    # the other. Not a route guard: tenderos_api.redaction reads it to decide
+    # which fields a response hides.
     "view_personal_details": frozenset(
         {Role.BID_MANAGER, Role.SOLUTION_ARCHITECT, Role.TALENT_REVIEWER, Role.ADMIN}
     ),
@@ -297,10 +315,12 @@ ACTION_ROLES: dict[str, frozenset[Role]] = {
     ),
     # PR 61: the submission pack carries the pricing workbooks and the
     # selected people's resumes as uploaded, contact details included, so
-    # both building it and reading it need both need-to-know reads. Only the
-    # roles in view_pricing AND view_personal_details hold that: the bid
-    # manager and the admin (test_pack_roles_hold_pricing_and_personal_details
-    # keeps each a subset of that intersection).
+    # both building it and reading it need both need-to-know reads. Its
+    # compliance statement prints every answer's sentence, one written after
+    # reading a money paper too, so they need view_money_papers as well. Only
+    # the bid manager and the admin hold all three
+    # (test_pack_roles_hold_pricing_and_personal_details keeps each a subset
+    # of that intersection).
     "build_submission_pack": frozenset({Role.BID_MANAGER, Role.ADMIN}),
     "view_submission_pack": frozenset({Role.BID_MANAGER, Role.ADMIN}),
     # PR 63: Check again, when the proposal's claims could not be grounded
@@ -320,6 +340,7 @@ READ_ACTIONS: frozenset[str] = frozenset(
     {
         "view_bid",
         "view_pricing",
+        "view_money_papers",
         "view_knowledge",
         "view_graph",
         "view_readiness",

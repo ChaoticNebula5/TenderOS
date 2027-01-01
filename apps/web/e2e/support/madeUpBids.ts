@@ -19,6 +19,8 @@ type Gate = {
   status_counts: Record<string, number>;
   requestedAt: string;
   deciders: { name: string; me?: true }[];
+  // How many that need a person are closed to this one. Left out: none.
+  closed?: number;
 };
 
 export type MadeUpBid = {
@@ -217,6 +219,7 @@ export function bidItem(bid: MadeUpBid, i: number, me: { id: string }, today: Da
       high_risk_count: 1,
       status_counts: bid.gate.status_counts,
     },
+    closed_needs_judgement_count: bid.gate.closed ?? 0,
   };
   return {
     id,

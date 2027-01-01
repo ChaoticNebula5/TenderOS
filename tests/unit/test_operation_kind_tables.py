@@ -42,11 +42,18 @@ def test_the_submission_pack_is_a_bid_wide_kind_with_its_own_numbers():
 def test_pack_roles_hold_pricing_and_personal_details():
     """The pack holds the pricing workbooks and the selected people's
     resumes as uploaded: whoever builds or opens it must hold both reads.
-    Each action is inside that intersection, and today is exactly the bid
-    manager and the admin (written out, so widening either fails here)."""
-    both = ACTION_ROLES["view_pricing"] & ACTION_ROLES["view_personal_details"]
+    It also prints what TenderOS wrote of each requirement, from the
+    company's money papers too, with nothing left out: whoever builds or
+    opens it must be able to open those. Each action is inside that
+    intersection, and today is exactly the bid manager and the admin
+    (written out, so widening either fails here)."""
+    all_three = (
+        ACTION_ROLES["view_pricing"]
+        & ACTION_ROLES["view_personal_details"]
+        & ACTION_ROLES["view_money_papers"]
+    )
     for action in ("build_submission_pack", "view_submission_pack"):
-        assert ACTION_ROLES[action] <= both, action
+        assert ACTION_ROLES[action] <= all_three, action
         assert ACTION_ROLES[action] == frozenset({Role.BID_MANAGER, Role.ADMIN}), action
     assert "view_submission_pack" in READ_ACTIONS
     assert "build_submission_pack" not in READ_ACTIONS

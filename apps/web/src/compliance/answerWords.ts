@@ -3,8 +3,10 @@ import type {
   ComplianceLoweredBecause,
   ComplianceResponse,
 } from "../api/client";
+import { listed } from "../bid/wordParts";
 import { formatWhen } from "../format/date";
 import type { DateView } from "../format/date";
+import { countWord } from "../home/homeWords";
 
 // The five answers in words, whose each is, and why TenderOS gave it. Every
 // other file of words on the Compliance page is made of these.
@@ -79,6 +81,13 @@ export function theySaid(entry: ComplianceResponse, reader: Reader): string {
   return `${whoOf(last, reader)} said ${saidWords(entry.status)}${when}`;
 }
 
+// Before "reason": "Your", "Vikram Menon's", and "Their" for a person who has no
+// account any more.
+export function whose(decision: ComplianceLastDecision | null, reader: Reader): string {
+  const who = whoOf(decision, reader);
+  return who === "You" ? "Your" : who === "Somebody" ? "Their" : `${who}'s`;
+}
+
 // "confirmed by you", "changed by Vikram Menon". Taking TenderOS's answer is a
 // yes to it.
 export function decidedBy(decision: ComplianceLastDecision, reader: Reader): string {
@@ -86,3 +95,18 @@ export function decidedBy(decision: ComplianceLastDecision, reader: Reader): str
   const who = whoOf(decision, reader);
   return `${did} by ${who === "You" ? "you" : who === "Somebody" ? "somebody" : who}`;
 }
+
+// ------------------------------------------------------------ several of them
+
+const MOST_NAMED = 3;
+
+// Codes and papers by name: "ELIG-002", "ELIG-002 and EXP-001", "A, B, C and four
+// more".
+export const named = (names: readonly string[]): string =>
+  listed(
+    names.length <= MOST_NAMED
+      ? names
+      : [...names.slice(0, MOST_NAMED), `${countWord(names.length - MOST_NAMED)} more`],
+  );
+
+export const itOrThem = (count: number) => (count === 1 ? "it" : "them");

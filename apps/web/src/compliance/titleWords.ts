@@ -2,7 +2,7 @@ import type { BidListItemResponse, GateResponse, RolePermissionsResponse } from 
 import { whoMay } from "../bid/bidWords";
 import { closedLine } from "../bid/closedLine";
 import { STEP_PATH, redoSentence } from "../bid/trail";
-import { mine, theirs } from "../bid/wordParts";
+import { mine, theirs, waitLine } from "../bid/wordParts";
 import type { LargeLine, Rich } from "../bid/wordParts";
 import { formatWhen } from "../format/date";
 import type { DateView } from "../format/date";
@@ -11,20 +11,33 @@ import { outcomeWords } from "../gates/outcomeWords";
 import { whoConfirms } from "../gates/people";
 import { openedAgain } from "../gates/sentBack";
 import type { Actions } from "../home/bidState";
-import { capital, countWord } from "../home/homeWords";
+import { capital, countWord, waitOnOthers } from "../home/homeWords";
 import type { TitleButton, TitleWords } from "../requirementList/ReqsNow";
-import { blocksSignOff, hasNoValidProof, isAgain, isMetIn, needsPerson } from "./answers";
+import {
+  blocksSignOff,
+  hasNoValidProof,
+  isAgain,
+  isMetIn,
+  needsMe,
+  needsPerson,
+  waitsForOthers,
+} from "./answers";
 import type { AnswerRow } from "./answers";
-import { isMine, saidWords, whoOf } from "./answerWords";
+import { isMine, itOrThem, saidWords, whoOf } from "./answerWords";
+import { readForThem, whoAnswers } from "./closedAnswerWords";
+import { isClosed } from "./closedAnswers";
+import { closedMet } from "./confirmMany";
 import type { ComplianceGate, PageMoment } from "./pageMoment";
 import { wordsChangedBy } from "./rowWords";
 
 // The Compliance page's title, the sentence under it and its button, for each
 // moment pageMoment.ts knows.
 //
-// Three rules run through all of it, and titleWords.test.ts walks every
+// Four rules run through all of it, and titleWords.test.ts walks every
 // combination for them:
 // - the band is there only when this person can do the thing now;
+// - what "needs you" is what they can answer, and one that is closed to them is
+//   said beside it, with who can;
 // - "met" here is met with proof that counts, needing nobody: the same rows
 //   that stand under that heading in the list;
 // - what blocks the sign-off is said by the real reason, which is not always a
@@ -71,6 +84,10 @@ export interface Counts {
   need: number;
   unchecked: number;
   again: number;
+  // The same for somebody who answers them: their own, and the others, which are
+  // closed to them.
+  mine: number;
+  waiting: number;
   blocks: number;
 }
 
@@ -82,8 +99,21 @@ export function countsOf(rows: readonly AnswerRow[]): Counts {
     need: count(needsPerson),
     unchecked: count(({ entry }) => entry === null),
     again: count(isAgain),
+    mine: count(needsMe),
+    waiting: count(waitsForOthers),
     blocks: count(blocksSignOff),
   };
+}
+
+// "Three answers still block the sign-off." One that was never checked blocks too,
+// and has no answer.
+export function blockingWords(rows: readonly AnswerRow[]): string | null {
+  const blocking = rows.filter(blocksSignOff);
+  if (blocking.length === 0) return null;
+  const what = blocking.some(({ entry }) => entry === null) ? "requirement" : "answer";
+  return blocking.length === 1
+    ? `One ${what} still blocks the sign-off.`
+    : `${Word(blocking.length)} ${what}s still block the sign-off.`;
 }
 
 // "34 of the 38 requirements are met, each with proof from your library."
@@ -299,7 +329,11 @@ function openWords(facts: TitleFacts, gate: ComplianceGate): Said {
       },
     };
   }
-  if (counts.need > 0) return needWords(facts, counts, gate.deciders ?? []);
+  if (counts.need > 0) {
+    return may && counts.mine === 0
+      ? waitWords(facts, "You can still finish the review.")
+      : needWords(facts, counts, gate.deciders ?? []);
+  }
   if (counts.met === counts.all) return allMetWords(facts, counts);
 
   const others = rows.filter((row) => !isMetIn(row, "change"));
@@ -312,7 +346,7 @@ function openWords(facts: TitleFacts, gate: ComplianceGate): Said {
           ? ["None of them blocks the sign-off. Finish the review when you are ready."]
           : [
               { b: `${Word(counts.blocks)} still ${blocks(counts.blocks)} the sign-off.` },
-              ` ${finishAndComeBack(counts.blocks)}`,
+              ` ${finishAndComeBack(rows)}`,
             ],
     };
   }
@@ -322,7 +356,7 @@ function openWords(facts: TitleFacts, gate: ComplianceGate): Said {
       line: may
         ? mine(name, "nothing needs you, but ", still)
         : theirs(`Nothing is left to answer, but ${still}.`),
-      lead: [join(whyItBlocks(facts), may && finishAndComeBack(counts.blocks))],
+      lead: [join(whyItBlocks(facts), may && finishAndComeBack(rows))],
     };
   }
   return {
@@ -337,22 +371,35 @@ function openWords(facts: TitleFacts, gate: ComplianceGate): Said {
   };
 }
 
-const finishAndComeBack = (count: number) =>
-  `Finish the review when you are ready, and come back to ${count === 1 ? "it" : "them"} later.`;
+// The ones that block, one of which they cannot come back to.
+const isBlockerClosed = (rows: readonly AnswerRow[]) =>
+  rows.some((row) => blocksSignOff(row) && isClosed(row.entry));
+
+function finishAndComeBack(rows: readonly AnswerRow[]): string {
+  if (isBlockerClosed(rows)) return "Finish the review when you are ready.";
+  const count = rows.filter(blocksSignOff).length;
+  return `Finish the review when you are ready, and come back to ${itOrThem(count)} later.`;
+}
 
 function allMetWords(facts: TitleFacts, { all }: Counts): Said {
   const { rows, name } = facts;
   const may = mayAnswer(facts);
   const left = rows.filter(({ entry }) => !entry!.human_approved).length;
+  const needsYes = mine(name, "", "the review needs your yes");
+  const words = `${allOf(all)} ${all === 1 ? "is" : "are"} met`;
   if (left === 0) {
     return {
-      line: may
-        ? mine(name, "", "the review needs your yes")
-        : theirs("The review is waiting for a yes."),
-      lead: [`${capital(allOf(all))} ${all === 1 ? "is" : "are"} met and confirmed.`],
+      line: may ? needsYes : theirs("The review is waiting for a yes."),
+      lead: [`${capital(words)} and confirmed.`],
     };
   }
-  const words = `${allOf(all)} ${all === 1 ? "is" : "are"} met`;
+  const closed = may ? closedMet(rows) : [];
+  if (closed.length > 0) {
+    const waiting = `${waitOnOthers(closed.length)}: ${readForThem(closed)}.`;
+    return closed.length === left
+      ? { line: needsYes, lead: [`${capital(words)}. ${nobodyHas(left, all)} ${waiting}`] }
+      : { line: mine(name, "", words), lead: [someAreClosed(left, closed.length, all), waiting] };
+  }
   const proof = `${all === 1 ? "It" : "Each"} has proof from your library.`;
   const which =
     left < all
@@ -366,6 +413,21 @@ function allMetWords(facts: TitleFacts, { all }: Counts): Said {
     line: may ? mine(name, "", words) : theirs(`${capital(words)}.`),
     lead: [may ? `${proof} Confirm ${which} below, or finish the review.` : proof],
   };
+}
+
+// Before "wait for somebody else", when that is so of all that nobody has confirmed.
+function nobodyHas(left: number, all: number): string {
+  if (left < all) return `${Word(left)} that nobody has confirmed`;
+  return left === 1 ? "Nobody has confirmed it, and it" : "Nobody has confirmed them, and they";
+}
+
+// The same, when this person can confirm the rest.
+function someAreClosed(left: number, closed: number, all: number): string {
+  const own = countWord(left - closed);
+  const proof = "Each has proof from your library.";
+  return left < all
+    ? `${proof} Confirm ${own} of the other ${countWord(left)} below, or finish the review. ${Word(closed)} `
+    : `${proof} Confirm ${own} of them below, or finish the review. The other ${closed === 1 ? "one" : countWord(closed)} `;
 }
 
 // Why one still blocks, though nobody has to look at it.
@@ -401,10 +463,61 @@ type Deciders = Parameters<typeof whoConfirms>[0];
 
 function needWords(facts: TitleFacts, counts: Counts, deciders: Deciders): Said {
   const may = mayAnswer(facts);
+  // Somebody who answers them is asked for their own, and the others stand beside.
+  const asked = facts.rows.filter(may ? needsMe : needsPerson);
+  const own = { ...counts, need: asked.length, again: asked.filter(isAgain).length };
   return {
-    line: needLine(counts, may, facts.name),
-    lead: [...needLead(facts, counts), may ? "" : confirms(facts, deciders, counts.need)],
+    line: needLine(own, may, facts.name),
+    lead: [
+      ...needLead(facts, own, asked),
+      may ? othersWait(facts) : confirms(facts, deciders, asked),
+    ],
   };
+}
+
+// " Two more wait for somebody else: TenderOS read papers for them that your role
+// cannot open. A bid manager, an approver or an admin can answer them."
+function othersWait(facts: TitleFacts): string {
+  const waiting = facts.rows.filter(waitsForOthers);
+  const count = waiting.length;
+  return count === 0
+    ? ""
+    : ` ${Word(count)} more ${waitOnOthers(count)}: ${readForThem(waiting)}.${canAnswer(facts, count)}`;
+}
+
+function canAnswer({ roles }: TitleFacts, count: number): string {
+  const who = whoAnswers(roles);
+  return who === null ? "" : ` ${who} can answer ${itOrThem(count)}.`;
+}
+
+// Nothing is left that this person can answer, and some wait for a colleague. So
+// nothing is in the band. `then`: what they can still do.
+function waitWords(facts: TitleFacts, then: string | null): Said {
+  const waiting = facts.rows.filter(waitsForOthers);
+  const count = waiting.length;
+  const block = whetherTheyBlock(waiting, facts.rows);
+  return {
+    line: waitLine(facts.name, count),
+    lead: [
+      `${readForThem(waiting)}.${canAnswer(facts, count)}`,
+      ...(block === null ? [] : [" ", { b: block }]),
+      ...(then === null ? [] : [` ${then}`]),
+    ],
+  };
+}
+
+function whetherTheyBlock(
+  waiting: readonly AnswerRow[],
+  rows: readonly AnswerRow[],
+): string | null {
+  const count = waiting.filter(blocksSignOff).length;
+  // Some that nobody has to look at do too, and the number is of all of them.
+  if (rows.filter(blocksSignOff).length > count) return blockingWords(rows);
+  if (count === 0) return null;
+  if (waiting.length === 1) return "It blocks the sign-off.";
+  const which =
+    count < waiting.length ? `${Word(count)} of them` : count === 2 ? "Both" : "All of them";
+  return `${which} ${blocks(count)} the sign-off.`;
 }
 
 function needLine(counts: Counts, may: boolean, name: string | null): LargeLine {
@@ -425,21 +538,30 @@ function needLine(counts: Counts, may: boolean, name: string | null): LargeLine 
   return say(`${what} ${needs} you`, `${what} still ${needs} a person`);
 }
 
-function needLead(facts: TitleFacts, counts: Counts): Rich {
+function needLead(facts: TitleFacts, counts: Counts, asked: readonly AnswerRow[]): Rich {
   const { need, unchecked, again } = counts;
   if (unchecked === need) return uncheckedLead(facts, counts);
-  if (again === need) return againLead(facts);
+  if (again === need) return againLead(facts, asked);
   const says = blockingPart(counts);
   // Somebody who may only look is told who can do it, and the chips count the rest.
   if (!mayAnswer(facts)) return [metPart(counts)];
   return [`${metPart(counts)} `, counts.blocks === 0 ? says : { b: says }];
 }
 
-// " Asha Rao or Vikram Menon confirms them.", for somebody who may not.
-function confirms(facts: TitleFacts, deciders: Deciders, count: number): string {
-  const may = whoMay(facts.roles, "approve_compliance");
-  const says = whoConfirms(deciders, facts.myId, may, count);
-  return says === null ? "" : ` ${says}`;
+// " Asha Rao or Vikram Menon confirms them.", for somebody who may not. One of those
+// who finish the review may not open the money papers, and cannot answer what was
+// written after reading one. So of those it says which roles can.
+function confirms(facts: TitleFacts, deciders: Deciders, asked: readonly AnswerRow[]): string {
+  const { roles, myId } = facts;
+  const may = whoMay(roles, "approve_compliance");
+  const says = whoConfirms(deciders, myId, may, asked.length);
+  const confirm = says === null ? "" : ` ${says}`;
+  const count = asked.filter(({ entry }) => entry !== null && entry.money_papers.length > 0).length;
+  const who = whoAnswers(roles);
+  if (count === 0 || who === null || who === may) return confirm;
+  const isAll = count === asked.length;
+  const has = ` ${who} has to answer ${isAll ? itOrThem(count) : `${countWord(count)} of them`}.`;
+  return isAll ? has : `${confirm}${has}`;
 }
 
 // "TenderOS checked the other 37. This one is mandatory, so it blocks the
@@ -467,8 +589,7 @@ function uncheckedBlocks(unchecked: number, must: number): string {
 }
 
 // Why each of them needs somebody once more, when that is all that is left.
-function againLead(facts: TitleFacts): Rich {
-  const again = facts.rows.filter(isAgain);
+function againLead(facts: TitleFacts, again: readonly AnswerRow[]): Rich {
   const until = mayAnswer(facts) ? "until you look" : "until somebody has looked";
   const them = again.length === 1 ? "It blocks" : again.length === 2 ? "Both block" : "They block";
   return [`${whyAgain(again, facts)} `, { b: `${them} the sign-off ${until}.` }];
@@ -578,13 +699,16 @@ function decidedWords(facts: TitleFacts, gate: ComplianceGate, isGoing: boolean)
             words: "Go to the team",
             to: `/tenders/${bid.id}/${STEP_PATH.team}`,
             // Unless a row that needs a person has that button.
-            primary: counts.need === 0 || !may,
+            primary: counts.mine === 0 || !may,
           }
         : null;
 
   // An answer that has to be looked at again is news: it holds up the sign-off.
   if (counts.again > 0 && counts.again === counts.need) {
-    const { line, lead } = needWords(facts, counts, gate.deciders ?? []);
+    const { line, lead } =
+      may && counts.mine === 0
+        ? waitWords(facts, null)
+        : needWords(facts, counts, gate.deciders ?? []);
     return {
       line,
       lead: [...lead, ` The review is finished, and that stands.${runSays}`],
@@ -609,7 +733,7 @@ function decidedWords(facts: TitleFacts, gate: ComplianceGate, isGoing: boolean)
           ]
         : []),
       " ",
-      ...afterwards(counts, may),
+      ...afterwards(counts, may && !isBlockerClosed(rows)),
       runSays,
     ],
     saysWho: true,
@@ -618,11 +742,12 @@ function decidedWords(facts: TitleFacts, gate: ComplianceGate, isGoing: boolean)
 }
 
 // What blocks the sign-off once the review is over, and what can still be done.
-function afterwards({ all, need, blocks: count }: Counts, may: boolean): Rich {
+// `mayChange`: this person can answer every one of those.
+function afterwards({ all, need, blocks: count }: Counts, mayChange: boolean): Rich {
   if (all === 0) return [NOTHING_HERE];
   if (count === 0) return ["None of the answers blocks the sign-off."];
-  const it = count === 1 ? "it" : "them";
-  const change = may
+  const it = itOrThem(count);
+  const change = mayChange
     ? `You can still change ${it} here`
     : `${count === 1 ? "It" : "They"} can still be changed here`;
   const says = `${Word(count)} ${blocks(count)} the sign-off.`;

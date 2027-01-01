@@ -33,7 +33,7 @@ from tenderos_api.errors import (
     PricingCheckRunningAPIError,
     SubmissionPackBuildingAPIError,
 )
-from tenderos_api.redaction import document_restricted_to, may_read_document
+from tenderos_api.redaction import document_restricted_to, reader_for
 from tenderos_api.schemas.documents import (
     DocumentKindRequest,
     DocumentResponse,
@@ -300,15 +300,16 @@ async def _one(document_id: UUID) -> DocumentResponse | None:
     return response
 
 
-def _may_leave_for(actor: AuthorizedActor) -> Callable[[str], bool]:
+async def _may_leave_for(actor: AuthorizedActor) -> Callable[[str], bool]:
     """Whether the caller may leave a document of this kind behind (give it
     another kind, replace it, remove it): the kind opens to every member,
-    or the caller's role may open it now. The file route's own rule
-    (redaction.may_read_document), asked by the service about the kind as
-    stored under the row's lock."""
+    or the caller may open it now. The file route's own rule
+    (redaction.reader_for), asked by the service about the kind as stored
+    under the row's lock."""
+    reader = await reader_for(actor.organization_id, actor.role)
 
     def may_leave(kind: str) -> bool:
-        return document_restricted_to(kind) is None or may_read_document(kind, actor.role)
+        return document_restricted_to(kind) is None or reader.may_open(kind)
 
     return may_leave
 
@@ -425,9 +426,9 @@ async def set_document_kind(
     One more check for a kind not every member can open (a pricing
     workbook, a resume, the employee file): changing AWAY from it would
     open the file to everyone, so the caller's role must be able to open it
-    now. The rule is the file route's own (redaction.may_read_document), and
-    the service asks it about the kind as stored under the row's lock, not
-    as this request first read it. 403 DOCUMENT_RESTRICTED, PR 54's code and
+    now. The rule is the file route's own (redaction.reader_for), and the
+    service asks it about the kind as stored under the row's lock, not as
+    this request first read it. 403 DOCUMENT_RESTRICTED, PR 54's code and
     words, otherwise.
 
     A change TO such a kind closes the older versions of the file with it.
@@ -441,7 +442,7 @@ async def set_document_kind(
     SUBMISSION_PACK_BUILDING; 404 for a
     document that does not exist or is the library's.
     """
-    may_leave = _may_leave_for(actor)
+    may_leave = await _may_leave_for(actor)
     try:
         changed = await document_service.set_document_kind(
             document_id,
@@ -545,7 +546,7 @@ async def replace_document(
             content=content,
             mime_type=validated_content_type(filename),
             kind=kind or None,
-            may_leave=_may_leave_for(actor),
+            may_leave=await _may_leave_for(actor),
         )
     except document_service.DocumentKindInvalidError as exc:
         raise DocumentKindInvalidAPIError() from exc
@@ -594,7 +595,7 @@ async def remove_document(
             document_id,
             actor.organization_id,
             actor.user.id,
-            may_leave=_may_leave_for(actor),
+            may_leave=await _may_leave_for(actor),
         )
     except document_service.DocumentKindRestrictedError as exc:
         raise DocumentRestrictedError(document_restricted_to(exc.kind) or "nobody") from exc

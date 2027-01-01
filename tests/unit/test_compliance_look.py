@@ -203,6 +203,7 @@ def _shown_and_now(shown: datetime, answer: ComplianceEntry | None, **where: Any
         answer,
         _requirement(set_aside=where.get("set_aside", False)),
         shown_updated_at=shown,
+        is_closed=where.get("closed", False),
         has_valid_proof=where.get("proof", True),
     )
 
@@ -212,12 +213,31 @@ def _shown_and_now(shown: datetime, answer: ComplianceEntry | None, **where: Any
     [
         (_answer(MET, updated_at=NOW), {}, None),
         (None, {}, "gone"),
-        (_answer(MET, updated_at=NOW, **APPROVED), {"set_aside": True}, "gone"),
-        (_answer(MET, updated_at=LATER, **APPROVED), {"proof": False}, "already_confirmed"),
+        (
+            _answer(MET, updated_at=NOW, **APPROVED),
+            {"set_aside": True, "closed": True},
+            "gone",
+        ),
+        (
+            _answer(MET, updated_at=LATER, **APPROVED),
+            {"proof": False, "closed": True},
+            "already_confirmed",
+        ),
         # A person's own "met" is confirmed as much as TenderOS's.
         (_answer(MET, "reviewer", updated_at=NOW, **APPROVED), {}, "already_confirmed"),
         (_answer(MET, updated_at=LATER), {}, "changed"),
-        (_answer(NOT_MET, "reviewer", updated_at=LATER, **MARKED), {"proof": False}, "changed"),
+        (
+            _answer(NOT_MET, "reviewer", updated_at=LATER, **MARKED),
+            {"proof": False, "closed": True},
+            "changed",
+        ),
+        (_answer(MET, updated_at=NOW), {"closed": True}, "proof_is_closed"),
+        # It is not theirs, whatever else it needs.
+        (
+            _answer(NOT_MET, "reviewer", updated_at=NOW, **MARKED),
+            {"proof": False, "closed": True},
+            "proof_is_closed",
+        ),
         (
             _answer(NOT_MET, "reviewer", updated_at=NOW, **MARKED),
             {"proof": False},
@@ -238,6 +258,8 @@ def _shown_and_now(shown: datetime, answer: ComplianceEntry | None, **where: Any
         "a-persons-own",
         "changed",
         "changed-before-what-needs-a-person",
+        "written-from-a-paper-they-may-not-open",
+        "closed-before-what-needs-a-person",
         "older-words-before-opened-again",
         "opened-again-before-not-met",
         "not-met-before-its-proof",
@@ -270,6 +292,7 @@ def test_confirming_many_names_its_reasons_in_the_order_it_asks_them():
         "gone",
         "already_confirmed",
         "changed",
+        "proof_is_closed",
         *get_args(ComplianceNeedsLook),
         "proof_does_not_count",
     )

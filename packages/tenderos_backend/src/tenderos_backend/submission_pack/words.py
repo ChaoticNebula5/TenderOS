@@ -94,6 +94,15 @@ DOCUMENT_KIND: dict[str, str] = {
     "resume": "Résumé",
     "capability_statement": "Capability statement",
     "bidder_document": "Bidder's document",
+    "company_registration": "Registration",
+    "company_certificate": "Company certificate",
+    "company_policy": "Policy",
+    "completion_certificate": "Completion certificate",
+    "audited_accounts": "Audited accounts",
+    "turnover_certificate": "Turnover certificate",
+    "bank_guarantee": "Bank guarantee or bank letter",
+    "tax_paper": "Tax paper",
+    "company_unsorted": "Not sorted yet",
 }
 
 EVIDENCE_KIND: dict[str, str] = {

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as apiClient from "../api/client";
 import type { ComplianceLeftOutBecause } from "../api/client";
 import {
+  closedMet,
   confirmMany,
   confirmable,
   hasConfirmed,
@@ -12,19 +13,25 @@ import {
   stillAsked,
 } from "./confirmMany";
 import type { Asked, ManyEnd } from "./confirmMany";
-import { allWords, askWords, boxWords } from "./confirmWords";
+import { allWords, askWords, besideThem, boxWords } from "./confirmWords";
+import type { Beside } from "./confirmWords";
 import {
   ASHA,
+  CITED,
+  LATEST_ONLY,
   VIKRAM,
   answered,
   changed,
+  closed,
   confirmed,
   met,
   openedAgain,
+  paper,
   reworded,
   rowsFrom,
   unchecked,
   withoutProof,
+  wroteAfter,
 } from "./testCompliance";
 
 vi.mock("../api/client", async (importOriginal) => ({
@@ -64,6 +71,25 @@ describe("which they are", () => {
     expect(hasConfirmed(rowsFrom(met(2)))).toBe(false);
     // A person's own yes is one that is confirmed.
     expect(hasConfirmed(rowsFrom([changed("A-1", "fully_compliant")]))).toBe(true);
+  });
+
+  it("leaves out one whose answer is closed to this person, and says which those are", () => {
+    const rows = rowsFrom([
+      answered("A-1"),
+      closed(answered("A-2")),
+      // Read and named as proof, or only read: closed either way.
+      closed(answered("A-3"), paper("Accounts", CITED)),
+      // Somebody who may open the paper reads the same answer.
+      wroteAfter(answered("A-4")),
+    ]);
+    expect(confirmable(rows).map(({ code }) => code)).toEqual(["A-1", "A-4"]);
+    expect(closedMet(rows).map(({ display_code }) => display_code)).toEqual(["A-2", "A-3"]);
+  });
+
+  it("one that is closed while the question is open is not sent", () => {
+    const asked = askedOf(met(2));
+    const rows = rowsFrom([closed(answered("TECH-001")), ...met(2).slice(1)]);
+    expect(stillAsked(asked, rows).map(({ code }) => code)).toEqual(["TECH-002"]);
   });
 
   it("a later read takes out one that is another now, and never adds one", () => {
@@ -212,6 +238,17 @@ describe("no answer came", () => {
     listIs(confirmed(first), confirmed(second), withoutProof(third));
     const other = await confirmMany("b1", askedOf([first, second, third]), ASHA.id);
     expect(other.leftOut).toEqual([{ code: "TECH-003", because: "proof_does_not_count" }]);
+    // A paper's kind was corrected, which does not touch the answer's time.
+    listIs(confirmed(first), confirmed(second), closed(third));
+    const last = await confirmMany("b1", askedOf([first, second, third]), ASHA.id);
+    expect(last.leftOut).toEqual([{ code: "TECH-003", because: "proof_is_closed" }]);
+    // And one that was checked again is another answer first, as the api says it.
+    const again = answered("TECH-003", "fully_compliant", {
+      updated_at: "2026-12-22T04:00:00.000001Z",
+    });
+    listIs(confirmed(first), confirmed(second), closed(again));
+    const both = await confirmMany("b1", askedOf([first, second, third]), ASHA.id);
+    expect(both.leftOut).toEqual([{ code: "TECH-003", because: "changed" }]);
   });
 
   it("and the list cannot be read: nobody knows", async () => {
@@ -253,6 +290,11 @@ describe("why some were left out", () => {
       "changed",
       "ELIG-002 was checked again or changed while you were looking.",
       "ELIG-002 and EXP-001 were checked again or changed while you were looking.",
+    ],
+    [
+      "proof_is_closed",
+      "TenderOS read a paper for ELIG-002 that your role cannot open.",
+      "TenderOS read papers for ELIG-002 and EXP-001 that your role cannot open.",
     ],
     [
       "wording_changed",
@@ -302,17 +344,18 @@ describe("why some were left out", () => {
 
 describe("what it asks", () => {
   const asked = (count: number) => askedOf(met(count));
+  const beside = (isRest: boolean, others = 0): Beside => ({ isRest, closed: others });
 
   it("counts them, and the rest beside those that are confirmed", () => {
-    expect(allWords(34, false)).toBe("Confirm all 34");
-    expect(allWords(2, false)).toBe("Confirm both");
-    expect(allWords(12, true)).toBe("Confirm the other 12");
-    expect(askWords(asked(3), false)).toEqual({
+    expect(allWords(34, beside(false))).toBe("Confirm all 34");
+    expect(allWords(2, beside(false))).toBe("Confirm both");
+    expect(allWords(12, beside(true))).toBe("Confirm the other 12");
+    expect(askWords(asked(3), beside(false))).toEqual({
       question: "Confirm all three as met?",
       says: "Your name goes on each one. You can still change any of them later.",
       yes: "Confirm all three",
     });
-    expect(askWords(asked(1), true)).toEqual({
+    expect(askWords(asked(1), beside(true))).toEqual({
       question: "Confirm TECH-001 as met?",
       says: "Your name goes on it. You can still change it later.",
       yes: "Confirm TECH-001",
@@ -320,8 +363,58 @@ describe("what it asks", () => {
   });
 
   it("is asked in the bar's question too", () => {
-    expect(boxWords(asked(34), false)).toBe("Confirm the 34 met ones too. Nobody has yet.");
-    expect(boxWords(asked(12), true)).toBe("Confirm the other 12 met ones too. Nobody has yet.");
-    expect(boxWords(asked(1), true)).toBe("Confirm TECH-001 as met too. Nobody has yet.");
+    expect(boxWords(asked(34), beside(false))).toBe("Confirm the 34 met ones too. Nobody has yet.");
+    expect(boxWords(asked(12), beside(true))).toBe(
+      "Confirm the other 12 met ones too. Nobody has yet.",
+    );
+    expect(boxWords(asked(1), beside(true))).toBe("Confirm TECH-001 as met too. Nobody has yet.");
+  });
+
+  describe("when some of them are closed to this person", () => {
+    it("says how many of how many, and never that it is all of them", () => {
+      expect(allWords(12, beside(false, 2))).toBe("Confirm 12 of these 14");
+      expect(allWords(12, beside(true, 2))).toBe("Confirm 12 of the other 14");
+      expect(allWords(2, beside(false, 1))).toBe("Confirm two of these three");
+    });
+
+    it("says in its question what happens to the others", () => {
+      expect(askWords(asked(12), beside(false, 2))).toEqual({
+        question: "Confirm 12 of these 14 as met?",
+        says: "Your name goes on each one. You can still change any of them later. The other two stay as they are.",
+        yes: "Confirm 12",
+      });
+      expect(askWords(asked(2), beside(true, 1))).toEqual({
+        question: "Confirm two of the other three as met?",
+        says: "Your name goes on each one. You can still change any of them later. The other one stays as it is.",
+        yes: "Confirm two",
+      });
+    });
+
+    it("says in the bar's question whom the others wait for", () => {
+      expect(boxWords(asked(12), beside(false, 2))).toBe(
+        "Confirm 12 of the 14 met ones too. Nobody has yet. The other two wait for somebody else.",
+      );
+      expect(boxWords(asked(12), beside(true, 1))).toBe(
+        "Confirm 12 of the other 13 met ones too. Nobody has yet. The other one waits for somebody else.",
+      );
+      expect(boxWords(asked(1), beside(false, 3))).toBe(
+        "Confirm TECH-001 as met too. Nobody has yet. The other three wait for somebody else.",
+      );
+    });
+
+    it("counts beside them those alone that nobody has confirmed and only a colleague can", () => {
+      const rows = rowsFrom([
+        ...met(2),
+        closed(answered("A-1")),
+        closed(answered("A-2")),
+        // It asks for a colleague in the list above, and is not a met one.
+        closed(answered("A-3", "non_compliant")),
+        closed(confirmed(answered("A-4"))),
+        // TenderOS's own newer answer is closed, and the person's is not.
+        closed(changed("A-5", "fully_compliant"), paper("Accounts", LATEST_ONLY)),
+      ]);
+      expect(besideThem(rows)).toEqual({ isRest: true, closed: 2 });
+      expect(besideThem(rowsFrom(met(3)))).toEqual({ isRest: false, closed: 0 });
+    });
   });
 });

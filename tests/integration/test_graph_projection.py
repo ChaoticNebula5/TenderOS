@@ -15,13 +15,15 @@ becomes a fourth instance instead of after.
 """
 
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 import pytest_asyncio
 from claim_rows import NOT_LOCATED
+from company_papers import POLICY, paper
 from compliance_acts import approve
 from sqlalchemy import text
+from tenderos_backend.core.evidence_validity import today_utc
 from tenderos_backend.core.ist import END_OF_DAY, IST, end_of_day_ist
 from tenderos_backend.db.models.organization import Organization
 from tenderos_backend.db.models.tender import Tender
@@ -510,6 +512,56 @@ async def test_a_grounded_claim_is_judged_by_its_source_fact_now():
         if c["category"] == "unsupported_grounded_claim"
     }
     assert flagged == {str(claims["archived"]), str(claims["expired"])}
+
+
+async def test_both_readers_judge_a_company_document_by_what_it_is_now():
+    """A company document has no node of its own, and the graph used to judge
+    proof that names one by the link's stored copy, which nothing rewrites
+    when the paper is archived or its last day passes. Each link here is
+    stored verified and valid, and only the paper still in use counts: for
+    the contradiction (a grounded claim with no proof left) and for the
+    coverage of an answer alike."""
+    org_id, tender_id = await _org_and_tender("CompanyDocument")
+    chunk_id = await _chunk(tender_id, "req")
+    today = today_utc()
+    papers = {
+        "in use": {},
+        "its last day is today": {"valid_until": today},
+        "archived": {"status": "archived"},
+        "ran out yesterday": {"valid_until": today - timedelta(days=1)},
+    }
+    claims: dict[str, uuid.UUID] = {}
+    entries: dict[str, uuid.UUID] = {}
+    for case, now in papers.items():
+        policy = await paper(org_id, POLICY, f"Policy, {case}", words=f"We work so: {case}.")
+        evidence_id = await _evidence_link(tender_id, policy.item)
+        requirement_id = await _requirement(tender_id, chunk_id)
+        entries[case] = await _compliance_entry(requirement_id, [evidence_id])
+        claims[case] = await _proposal_claim(tender_id, f"S {case}", evidence_id=evidence_id)
+        if now:
+            async with UnitOfWork() as uow:
+                await uow.knowledge.update_knowledge_item(policy.item, **now)
+                await uow.commit()
+
+    await graph_service.project_tender(tender_id)
+
+    flagged = {
+        c["claim"]["id"]
+        for c in await graph_service.find_contradictions(tender_id)
+        if c["category"] == "unsupported_grounded_claim"
+    }
+    counting: dict[str, int] = {}
+    async with get_neo4j_session() as session:
+        for case, entry_id in entries.items():
+            rows = await queries.evidence_coverage_rows(session, str(entry_id))
+            counting[case] = graph_service.evaluate_evidence_coverage(rows).valid_path_count
+    assert flagged == {str(claims["archived"]), str(claims["ran out yesterday"])}
+    assert counting == {
+        "in use": 1,
+        "its last day is today": 1,
+        "archived": 0,
+        "ran out yesterday": 0,
+    }
 
 
 # ----------------------------------------------------------------------

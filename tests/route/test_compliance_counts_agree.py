@@ -154,8 +154,11 @@ async def _live_counts(client: TestClient, headers: dict, bid: Bid) -> dict:
         await uow.commit()
     response = client.get(f"/gates/{gate_id}", headers=headers)
     assert response.status_code == 200, response.text
-    assert response.json()["summary"] == response.json()["live_summary"]
-    return response.json()["live_summary"]
+    live = response.json()["live_summary"]
+    # One count more than the snapshot, the reader's own
+    # (test_closed_answers_counted.py). Nothing is closed to an admin.
+    assert live == {**response.json()["summary"], "closed_needs_judgement_count": 0}
+    return live
 
 
 async def test_everything_that_says_it_says_the_same(client: TestClient, register_actor):

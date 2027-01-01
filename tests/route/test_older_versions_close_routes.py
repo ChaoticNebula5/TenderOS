@@ -30,8 +30,8 @@ import pytest
 from fastapi.testclient import TestClient
 from file_world import PDF, XLSX, FileWorld, build_file_world
 from openpyxl import Workbook
+from readers import text_access
 from sqlalchemy import select, update
-from tenderos_api.redaction import text_access
 from tenderos_backend.core.enums import Role
 from tenderos_backend.db.models.audit import AuditEvent
 from tenderos_backend.db.models.document import Document

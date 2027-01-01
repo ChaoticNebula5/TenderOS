@@ -8,7 +8,10 @@ apps/ and scripts/ and holds it:
 - the one read of the other set is called by the trace, which shows it beside
   the answer, and by a person's change, which decides whether to rest on it;
 - the junction is named in the repository only, and each function there that
-  reads or writes it is known, so a new one is a moment to say which set.
+  reads or writes it is known, so a new one is a moment to say which set;
+- one read gives both sets, and says which is which on each row: whether an
+  answer cites a company paper it was written after reading. It judges no
+  proof, and only closed_answers.py asks it.
 """
 
 import ast
@@ -54,6 +57,19 @@ def test_the_latest_set_is_read_by_the_trace_and_by_a_persons_change():
     }
 
 
+def test_the_read_of_both_sets_is_asked_by_the_closed_answers_only():
+    readers = {
+        f"{path}::{function.name}"
+        for path, source in SOURCES.items()
+        for function in _functions(source)
+        if _names(function, "list_cited_documents")
+    }
+    assert readers == {
+        "packages/tenderos_backend/src/tenderos_backend/domain/services/"
+        "closed_answers.py::papers_read"
+    }
+
+
 def test_the_junction_is_named_in_the_repository_only():
     using = {
         path for path, source in SOURCES.items() if _names(ast.parse(source), "ComplianceEvidence")
@@ -92,8 +108,12 @@ def test_each_function_that_uses_the_junction_names_a_set():
         "list_evidence_for_compliance_entries",
         "list_proof_in_effect",
         "list_latest_evidence_link_ids",
+        "list_cited_documents",
     }
     reads = {name: function for name, function in using.items() if name.startswith("list_")}
+    # The two sets are two fields of each of its rows.
+    both = reads.pop("list_cited_documents")
+    assert _names(both, "in_effect") and _names(both, "cited_by_latest")
     assert {name for name, function in reads.items() if _names(function, "cited_by_latest")} == {
         "list_latest_evidence_link_ids"
     }

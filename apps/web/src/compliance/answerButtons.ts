@@ -3,6 +3,7 @@ import { hasNoValidProof, standingOf } from "./answers";
 import type { AnswerRow } from "./answers";
 import { isForNowWords, isMine, saidWords } from "./answerWords";
 import type { Reader } from "./answerWords";
+import { mayDo } from "./closedAnswers";
 import { isTakingFreer } from "./consequence";
 
 // What can be done with an open row, for somebody who may answer: which buttons,
@@ -148,9 +149,13 @@ function buttonsAndBold(row: AnswerRow, facts: ButtonFacts): [Plain[], RowAct | 
   }
 }
 
-// The first that is not the bold one has a border, and the rest are words.
+// The first that is not the bold one has a border, and the rest are words. What the
+// api would refuse, because the answer is closed to this person, is not offered: the
+// row says who can do it (closedAnswerWords.ts), and no other button turns bold for it.
 export function answerButtons(row: AnswerRow, facts: ButtonFacts): AnswerButton[] {
-  const [buttons, bold] = buttonsAndBold(row, facts);
+  const [all, bold] = buttonsAndBold(row, facts);
+  const { entry } = row;
+  const buttons = entry === null ? all : all.filter(({ act }) => mayDo(act, entry));
   const second = buttons.find(({ act }) => act !== bold)?.act;
   return buttons.map((one) => ({
     ...one,

@@ -4,6 +4,7 @@ import type { Rich } from "../bid/wordParts";
 import { barSays, finishConsequence, sendBackWords } from "./barWords";
 import {
   answered,
+  closed,
   confirmed,
   met,
   openCompliance,
@@ -31,6 +32,37 @@ it.each<[string, Pair[], string, string]>([
   [
     "none",
     [...met(3), confirmed(notMet("A-1"))],
+    "Nothing is left to look at.",
+    "Nothing is left to look at.",
+  ],
+  // Those that are closed to somebody who answers stand beside their own.
+  [
+    "some of theirs, and some that wait for somebody else",
+    [...met(1), notMet("A-1"), notMet("A-2"), closed(notMet("A-3")), closed(notMet("A-4"))],
+    "Two still need you, and two wait for somebody else.",
+    "Four still need a person.",
+  ],
+  [
+    "one of each",
+    [notMet("A-1"), closed(notMet("A-2"))],
+    "One still needs you, and one waits for somebody else.",
+    "Two still need a person.",
+  ],
+  [
+    "none of theirs, and two that wait",
+    [...met(1), closed(notMet("A-1")), closed(notMet("A-2"))],
+    "Nothing else needs you. Two wait for somebody else.",
+    "Two still need a person.",
+  ],
+  [
+    "none of theirs, and one that waits",
+    [closed(notMet("A-1"))],
+    "Nothing else needs you. One waits for somebody else.",
+    "One still needs a person.",
+  ],
+  [
+    "a closed one that needs nobody",
+    [...met(1), closed(answered("A-1"))],
     "Nothing is left to look at.",
     "Nothing is left to look at.",
   ],
@@ -79,6 +111,24 @@ describe("what finishing leads to", () => {
     expect(bold(said)).toEqual(["Two still need you."]);
     expect(plain(finish([notMet("A-1")]))).toMatch(
       /^One still needs you\. It stays as it is\. One/,
+    );
+  });
+
+  it("says beside them how many wait for somebody else", () => {
+    const shut = [closed(notMet("B-1")), closed(notMet("B-2"))];
+    const both = finish([...met(3), notMet("A-1"), notMet("A-2"), ...shut]);
+    expect(plain(both)).toBe(
+      "Two still need you, and two wait for somebody else. They stay as they are. Four answers still block the sign-off. You can change an answer later. The team is next.",
+    );
+    expect(bold(both)).toEqual(["Two still need you, and two wait for somebody else."]);
+    const none = finish([...met(3), ...shut]);
+    expect(plain(none)).toBe(
+      "Two wait for somebody else. They stay as they are. Two answers still block the sign-off. You can change an answer later. The team is next.",
+    );
+    expect(bold(none)).toEqual(["Two wait for somebody else."]);
+    // One of one, and there is none that they could change.
+    expect(plain(finish([closed(notMet("B-1"))]))).toBe(
+      "One waits for somebody else. It stays as it is. One answer still blocks the sign-off. An answer can still be changed later. The team is next.",
     );
   });
 

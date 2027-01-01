@@ -31,6 +31,16 @@ NOT_SOURCES = {
     "employee_master",
     "capability_statement",
     "bidder_document",
+    # The company's own papers: in its library, never on a bid.
+    "company_registration",
+    "company_certificate",
+    "company_policy",
+    "completion_certificate",
+    "audited_accounts",
+    "turnover_certificate",
+    "bank_guarantee",
+    "tax_paper",
+    "company_unsorted",
 }
 SETTABLE = {
     "rfp",
@@ -94,8 +104,20 @@ def test_the_one_exception_is_a_pricing_word_in_a_name_that_is_not_a_workbook():
 
 def test_the_kinds_a_person_may_set():
     assert set(BID_SETTABLE_KINDS) == SETTABLE
-    # The library's import is not a bid document's kind.
-    assert set(DOCUMENT_KINDS) - set(BID_SETTABLE_KINDS) == {"capability_statement"}
+    # The library's import and the company's own papers are not a bid
+    # document's kinds.
+    assert set(DOCUMENT_KINDS) - set(BID_SETTABLE_KINDS) == {
+        "capability_statement",
+        "company_registration",
+        "company_certificate",
+        "company_policy",
+        "completion_certificate",
+        "audited_accounts",
+        "turnover_certificate",
+        "bank_guarantee",
+        "tax_paper",
+        "company_unsorted",
+    }
 
 
 @pytest.mark.parametrize("kind", sorted(SETTABLE - {"pricing_workbook"}))

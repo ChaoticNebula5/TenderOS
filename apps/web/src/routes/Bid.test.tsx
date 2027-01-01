@@ -2310,6 +2310,73 @@ describe("what the Bid page asks the api for on opening", () => {
     expect(api.getRequirement).toHaveBeenCalledTimes(1);
   });
 
+  describe("at a compliance review whose last answer is closed to this person", () => {
+    const answers: PermissionAction = "approve_compliance";
+    const opens: PermissionAction = "view_money_papers";
+    const closedReview = () => {
+      served = bid({
+        ...atTheirReview(),
+        open_gate: complianceGate(undefined, { closed_needs_judgement_count: 1 }),
+      });
+      const summary = { ...complianceGate().summary, needs_judgement_count: 1 };
+      gates = [
+        gate("compliance_review", "pending", {
+          gate_id: "gate-1",
+          summary,
+          live_summary: { ...summary, closed_needs_judgement_count: 1 },
+        }),
+      ];
+      api.listRequirements.mockResolvedValue([
+        { id: "req-1", display_code: "ELIG-002", mandatory: true, rejected_at: null },
+      ] as never);
+      api.listCompliance.mockResolvedValue([
+        {
+          id: "ans-1",
+          requirement_id: "req-1",
+          status: "non_compliant",
+          human_approved: false,
+          needs_look: "not_met",
+          blocks: ["mandatory_requirement_not_met"],
+          reasoning_summary: null,
+          answer_closed: true,
+          latest_closed: true,
+          money_papers: [{ document_id: "d-1", name: "Audited accounts 2025-26" }],
+        },
+      ] as never);
+      api.getRequirement.mockResolvedValue({ id: "req-1", citations: [] } as never);
+    };
+    const panel = () => document.querySelector(".bid-panel")!;
+
+    it("says for whom it waits, on the line, the trail and the panel, and who can answer it", async () => {
+      api.listRolePermissions.mockResolvedValue([
+        { role: "bid_manager", actions: [answers, opens] },
+        { role: "solution_architect", actions: [answers] },
+        { role: "commercial_reviewer", actions: [opens] },
+        { role: "admin", actions: [answers, opens] },
+      ]);
+      closedReview();
+      await show();
+      await settle();
+      expect(largeLine()).toHaveTextContent("Asha, one answer waits for somebody else.");
+      expect(largeLine().querySelector("mark")).toBeNull();
+      expect(document.body).toHaveTextContent("One is waiting for somebody else.");
+      expect(panel()).toHaveTextContent(
+        "This one waits for somebody else. It can stop the sign-off.",
+      );
+      expect(panel()).toHaveTextContent(
+        "ELIG-002, mandatory. TenderOS read Audited accounts 2025-26 for it, and your role cannot open it. A bid manager or an admin can answer it.",
+      );
+    });
+
+    it("leaves who can out when the role table is not to hand", async () => {
+      api.listRolePermissions.mockRejectedValue(new ApiError(503, {}));
+      closedReview();
+      await show();
+      await settle();
+      expect(panel()).toHaveTextContent(/your role cannot open it\.$/);
+    });
+  });
+
   it("does not ask about background checks before compliance has been checked", async () => {
     served = bid({
       id: "b1",

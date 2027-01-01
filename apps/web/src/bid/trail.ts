@@ -560,6 +560,26 @@ export function liveSummary<T extends keyof Counts>(
 const liveOf = <T extends keyof Counts>(type: T, worked: Worked) =>
   liveSummary(type, worked.gates, worked.facts.bid.open_gate);
 
+// The answers that still need somebody, by whose they are: this person's own, and
+// those that are closed to them because TenderOS read a money paper for them
+// (compliance/closedAnswers.ts), which wait for a colleague. Null when nobody has
+// counted them.
+//
+// The second number is always of this moment, and before the reviews are read the
+// first can be from when the review opened: so it is never more than there are.
+export function whoseAnswers(
+  gates: readonly Gate[],
+  open: BidListItemResponse["open_gate"],
+): { mine: number; others: number } | null {
+  const now = liveSummary("compliance_review", gates, open);
+  const left = now?.needs_judgement_count ?? null;
+  if (left === null) return null;
+  const live = latest(gates, "compliance_review")?.live_summary;
+  const closed = live ?? (open?.gate_type === "compliance_review" ? open : null);
+  const others = Math.min(left, closed?.closed_needs_judgement_count ?? 0);
+  return { mine: left - others, others };
+}
+
 // The met answers that need nobody. Beside "9 to judge" it is this number that
 // adds up, since a met answer opened again, or given for older words, is among
 // the nine. Null when it is not known, and when every met answer needs a
@@ -784,7 +804,7 @@ const WORDS: Readonly<Record<StepKey, WordsOf>> = {
             ? "Waiting for you."
             : left === 0
               ? "Ready for you to confirm."
-              : `${capital(countWord(left))} ${left === 1 ? "is" : "are"} waiting for you.`;
+              : whomTheyWaitFor(whoseAnswers(worked.gates, open)!);
         return `${met === null ? "" : `${met} met. `}${waiting}${again}`;
       }
       const counts =
@@ -994,6 +1014,15 @@ const WORDS: Readonly<Record<StepKey, WordsOf>> = {
     return redo === null ? "Being prepared now." : "Being prepared again now.";
   },
 };
+
+// "Four are waiting for you.", "Two are waiting for you, and two for somebody else."
+function whomTheyWaitFor({ mine, others }: { mine: number; others: number }): string {
+  const waiting = (count: number) =>
+    `${capital(countWord(count))} ${count === 1 ? "is" : "are"} waiting for`;
+  if (others === 0) return `${waiting(mine)} you.`;
+  if (mine === 0) return `${waiting(others)} somebody else.`;
+  return `${waiting(mine)} you, and ${countWord(others)} for somebody else.`;
+}
 
 // Before "Waiting for you.", at a sign-off that is this person's.
 function blockersNow(signOff: SignOffNow | null): string {

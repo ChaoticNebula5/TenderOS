@@ -18,6 +18,8 @@ import type {
   RequirementResponse,
   SourceCitation,
 } from "../api/client";
+import { closedToStart } from "../compliance/closedAnswerWords";
+import { isClosed } from "../compliance/closedAnswers";
 import type { PillTone } from "../components/ui/Pill";
 import { countWord } from "../home/homeWords";
 import { TONE_COLOUR, describeStatus } from "../status/statusMap";
@@ -51,6 +53,9 @@ export type StartWith =
       pill: Pilled | null;
       // "REQ-014, mandatory. Nothing in your library names a subcontractor."
       words: string;
+      // The answer is closed to this person, and a colleague can do this with it.
+      // The panel says who, from the role table.
+      colleague?: "answer" | "change";
     }
   | { kind: "finding"; heading: string; pill: Pilled | null; words: string }
   // The sign-off's first blocker, in the api's words. more: "And two more on
@@ -97,6 +102,9 @@ export interface CompliancePick {
 // again; then the first that is not met and not approved. What blocks and what
 // needs a look is the api's to say. Null when there is none. A requirement set
 // aside is not looked at.
+//
+// Nobody is sent to an answer that is closed to them: one of those is picked only
+// when there is nothing else, and its words say who can answer it.
 export function pickCompliance(
   requirements: readonly RequirementResponse[],
   entries: readonly ComplianceResponse[],
@@ -107,7 +115,10 @@ export function pickCompliance(
     requirement,
     entry: entryOf.get(requirement.id) ?? null,
   }));
+  return firstOf(pairs.filter(({ entry }) => !isClosed(entry))) ?? firstOf(pairs);
+}
 
+function firstOf(pairs: readonly Omit<CompliancePick, "why">[]): CompliancePick | null {
   const blocking = pairs.filter(({ requirement, entry }) =>
     entry === null ? requirement.mandatory : entry.blocks.some((one) => FIRST.has(one)),
   );
@@ -124,6 +135,8 @@ export function pickCompliance(
   }
   return null;
 }
+
+const WAITS = "This one waits for somebody else.";
 
 const COMPLIANCE_HEADING: Readonly<Record<Why, string>> = {
   blocks: `${HEADING} It can stop the sign-off.`,
@@ -159,7 +172,7 @@ export function complianceStart(
   }
   const { requirement, entry, why } = pick;
   const status = entry === null ? null : describeStatus("compliance", entry.status);
-  return {
+  const start: StartWith & { kind: "requirement" } = {
     kind: "requirement",
     heading: COMPLIANCE_HEADING[why],
     requirementId: requirement.id,
@@ -169,6 +182,12 @@ export function complianceStart(
         : { tone: TONE_COLOUR[status.tone], label: status.label },
     words: requirementWords(requirement, entry?.reasoning_summary ?? null),
   };
+  if (entry === null || !isClosed(entry)) return start;
+  const words = requirementWords(requirement, closedToStart(entry));
+  // One that needs nobody has its answer already, and its heading is true as it is.
+  if (entry.needs_look === null) return { ...start, words, colleague: "change" };
+  const stops = entry.blocks.length > 0 ? " It can stop the sign-off." : "";
+  return { ...start, heading: `${WAITS}${stops}`, words, colleague: "answer" };
 }
 
 // Why a requirement needs a look, in words. The api says which.

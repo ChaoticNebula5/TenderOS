@@ -15,17 +15,13 @@ import { AnswerForm } from "../compliance/AnswerForm";
 import { AnswerList } from "../compliance/AnswerList";
 import { AnswerOpen } from "../compliance/AnswerOpen";
 import { AnswerRow } from "../compliance/AnswerRow";
-import {
-  blocksSignOff,
-  chipCounts,
-  chipsOf,
-  matchesChip,
-  needsPerson,
-} from "../compliance/answers";
+import { chipCounts, chipsOf, firstToOpen, matchesChip } from "../compliance/answers";
 import { isMetIn, rowsOf } from "../compliance/answers";
 import type { AnswerChip, AnswerRow as Row } from "../compliance/answers";
 import type { Reader } from "../compliance/answerWords";
 import { REVIEW, barSays, finishConsequence, sendBackWords } from "../compliance/barWords";
+import { mayDo } from "../compliance/closedAnswers";
+import { whoCannot, whoInstead } from "../compliance/closedAnswerWords";
 import { ConfirmAll } from "../compliance/ConfirmAll";
 import { consequenceWords } from "../compliance/consequence";
 import {
@@ -270,10 +266,7 @@ function CompliancePage({ shown, reads, actions }: PageProps & { actions: Action
 
   const openRow = useOpenRow({
     rows,
-    first:
-      returned ??
-      (mode === "kept" ? undefined : (rows.find(needsPerson) ?? rows.find(blocksSignOff))) ??
-      rows[0],
+    first: returned ?? firstToOpen(rows, mode),
     order: reads.order,
     isFinding,
     stays: (id) => work.draftOf(id) !== null,
@@ -316,16 +309,19 @@ function CompliancePage({ shown, reads, actions }: PageProps & { actions: Action
     if (replaced !== "") readDocs(replaced);
   }, [replaced, readDocs]);
 
-  const mayAdd = actions.has("manage_organization_knowledge");
+  const mayAdd = actions.has("manage_people_records");
   const draft = openOne === null ? null : work.draftOf(openOne.id);
   const isSending = work.sending !== null || many.sending !== null;
+  // Its form is there. Not once the answer is closed to them, which correcting the
+  // kind of a paper does under their hands: the api would refuse what it saves.
+  const isWriting = draft !== null && mode === "change" && entry !== null && mayDo("change", entry);
   // What can be done with the open row now. Nothing while TenderOS checks it, and
   // its form stands in the place of the buttons.
   const buttonFacts = { mayAdd, trace, failed: proof.failed, reader };
   const canAct =
     openOne !== null &&
     mode === "change" &&
-    draft === null &&
+    !isWriting &&
     (checks.of(openOne.id)?.now ?? null) === null;
 
   const isWide = useWide(SHEETS_BESIDE_FROM);
@@ -351,7 +347,8 @@ function CompliancePage({ shown, reads, actions }: PageProps & { actions: Action
             onAgain={proof.again}
             none={noProof(openOne, mode, {
               mayAdd,
-              who: whoMay(roles, "manage_organization_knowledge"),
+              mayAddCompany: actions.has("manage_company_papers"),
+              who: whoMay(roles, "manage_people_records"),
             })}
             check={
               canAct && checksOnSheet(openOne, buttonFacts) ? (
@@ -419,8 +416,13 @@ function CompliancePage({ shown, reads, actions }: PageProps & { actions: Action
     const act = isMine ? work.sending!.act : null;
     // Another change on the page, or a look at what became of the last one.
     const held = many.sending !== null || (work.sending !== null && !isMine) || act === "again";
+    const buttons = mode === "change" ? answerButtons(one, buttonFacts) : [];
+    // Who can do what this person cannot, or what a colleague cannot.
+    const who =
+      whoInstead(one, mode, { roles, reader, offered: buttons.map(({ act: each }) => each) }) ??
+      whoCannot(one, mode, roles);
     const form =
-      draft !== null && answer !== null && mode === "change" ? (
+      isWriting && draft !== null && answer !== null ? (
         <AnswerForm
           row={{ ...one, entry: answer }}
           trace={trace}
@@ -444,7 +446,7 @@ function CompliancePage({ shown, reads, actions }: PageProps & { actions: Action
       <AnswerOpen
         id={id}
         bidId={bid.id}
-        says={openWords(one, mode, reader)}
+        says={[...openWords(one, mode, reader), ...(who === null ? [] : [[who]])]}
         checking={check?.now == null ? null : checkingWords(check.now)}
         result={check?.end ?? null}
         sheets={isWide ? null : sheets}
@@ -455,7 +457,7 @@ function CompliancePage({ shown, reads, actions }: PageProps & { actions: Action
         unsent={
           draft !== null && form === null ? typedWords(draft.base, draft.typed) || null : null
         }
-        buttons={canAct ? answerButtons(one, buttonFacts) : []}
+        buttons={canAct ? buttons : []}
         busy={act === "save" || act === "again" ? null : act}
         held={held}
         onAct={(which) => work.act(one, which)}

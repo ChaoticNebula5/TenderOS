@@ -4502,7 +4502,8 @@ edits, not code bugs.
      `ACTION_ROLES["manage_organization_knowledge"]` - deriving and
      verifying the caller's real authorization internally, from
      `actor_user_id` and `tender_id` alone, trusting no argument a caller
-     might supply.
+     might supply. (Since 2027-01-01 that action is three, and the check
+     asks for the one the item needs: `manage_action_for`.)
   2. **`set_candidate_selection` - NOT resolved by the fix this entry
      previously described; genuinely resolved now, during B12.** Audited
      as "found and fixed the same way" as instance 1's *first* fix attempt
@@ -6044,7 +6045,9 @@ edits, not code bugs.
   `list_bid_eligible_employees` already returns this exact
   `EmployeeResponse` shape under this exact 4-role action with no prior
   finding that the scope is wrong - reusing it is consistency with this
-  module's own existing design, not an oversight to fix.
+  module's own existing design, not an oversight to fix. (The action is
+  gone since 2027-01-01, split into three. This route had left it before:
+  every member reads the library, with personal details hidden by role.)
 - **The third Part G/code drift this block has found, not an isolated
   miss:** `POST /tenders/{tender_id}/impact-preview` (G6) was documented
   but never built (the real capability lives at `POST .../graph/impact`
@@ -14592,3 +14595,26 @@ What this leaves open:
 - **Words not saved are lost on leaving the page,** as on the Requirements page. Inside it they are kept, and the row says "Not saved".
 - **With the keyboard the page can still move a little when a row's button gets focus.** When that button is over the window's edge, the page comes just far enough to show it, as it does for every control on a page with a finish bar. With the mouse nothing moves.
 - **Not tried:** a screen reader, a real iPhone or Safari, and answers written by a live model about a tender of several hundred pages.
+
+## [Phase 4 api, 2027-01-01] The company's own papers, who may read what was written from them: what stays open
+
+A company's own papers have nine kinds in two groups. Every member opens a registration, a company certificate, a policy and a completion certificate. Audited accounts, a turnover certificate, a bank guarantee, a tax paper and a paper nobody has sorted yet are money papers: a bid manager, a commercial reviewer, an approver and an admin open them. A compliance answer stores which of these papers TenderOS was given for it. If one is a money paper by the kind it has now, TenderOS's sentence, a person's reason and the question for the client are closed to the other roles, whether the paper was cited or not, and those roles cannot confirm, change or take the answer. Met or not met, the proof's name and the papers' names stay open to every member. Drafting is given a money paper's name and never its words. The action that covered the whole library is three: people's records, the company's papers, its money papers. The graph judges a company paper by its status and last day. Migration 069. No route puts such a paper in the library yet, so nothing is closed today.
+
+The pages go by the same rule. On the Compliance page a closed answer names the papers in the place of its reason and says who can answer it, has none of the buttons the api would refuse, and stands in a group of its own. The title, "Confirm all", the finish box and the row that opens next count only what this person can answer, and say how many wait for somebody else. So do the Bid page, its trail and the card on Home, from a second number the api counts for each reader when the page is read. It is never stored with a review. On the old Talent page and the knowledge selections a control that is not the person's is not there.
+
+What this leaves open:
+
+- **An answer is closed for a paper that was only read.** The model writes after reading every paper it was given, and names only those it relied on. So some answers that say nothing about money are closed as well. That is on purpose: no rule about words or figures decides it.
+- **Met and not met can say something about a figure.** "A turnover of 48 crore: not met" says that it is less.
+- **A paper of the wrong kind is open until somebody corrects it.** Accounts put in as a policy are every member's until then. The answers written from them close at once with the correction. A proposal drafted in between keeps what it took.
+- **What a person types is not looked at:** a figure in the proposal, in a review's note or in the name of a paper. The names are open to every member.
+- **A money paper uploaded on a bid** as the bidder's own document is open to every member, as before. Only the library has the two groups.
+- **The submission pack prints every sentence.** Only a bid manager and an admin build it and open it, and both open money papers. Once a company can choose who opens them, the pack has to follow that choice.
+- **A money paper's text goes to the model provider** when the search offers it for a requirement, as every other document's does.
+- **Taking a company paper off a bid changes nothing in the graph.** It has no node there, so the check that finds a deselected item still in use does not see it.
+- **A database error can quote part of a row in the server's log.** The values a statement was sent are not printed any more, for any statement. What PostgreSQL itself says of a row it refused still is.
+- **Going back before migration 069 is refused while an answer was written from a money paper,** because the code of before shows every sentence to every member. Going back with ordinary papers only forgets which answers they were read for.
+- **The card on Home has two times in it.** Its counts are from when the review opened, and how many answers wait for somebody else is of now. So it gives no number for what is left for this person, and its button reads "Open the review". The Bid page and the Compliance page have that number.
+- **An answer that closes while the page is open stays in its group** until the page is opened again. Its words and buttons change at once, and the title, the chips and the bar count it as closed.
+- **On the knowledge selections "Confirm select" on a company document needs both actions,** for the company's papers and for its money papers, because the list does not serve a document's kind. So a solution architect has no button there for an ordinary one. It has to follow the kind once the list serves it.
+- **Nothing tells the others that an answer waits for them.** The page says which roles can give it. No message goes to anybody, and Home shows them the review as it does today.

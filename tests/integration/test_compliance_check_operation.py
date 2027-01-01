@@ -212,7 +212,8 @@ async def _edit(bid: dict, requirement_id: uuid.UUID, wording: str) -> None:
 
 async def _flag(entry: ComplianceEntry) -> bool:
     """analysis_for_current_wording as the compliance routes serve it."""
-    return (await compliance_answers.facts_for([entry]))[entry.id].analysis_for_current_wording
+    [answer] = await compliance_answers.answers_now([entry.id])
+    return answer.facts.analysis_for_current_wording
 
 
 # --- the ten transitions -----------------------------------------------------

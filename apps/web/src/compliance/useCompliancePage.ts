@@ -113,6 +113,14 @@ const isWritten = (before: MomentOf, now: MomentOf) =>
   !isWaiting(now) &&
   (isWaiting(before) || (reviewOf(now) !== undefined && reviewOf(now) !== reviewOf(before)));
 
+// The proof and the answer are of one moment. Correcting the kind of a paper closes an
+// answer, or opens it, and does not touch its time.
+type OfAMoment = Pick<ComplianceResponse, "updated_at" | "answer_closed" | "latest_closed">;
+const isSameAnswer = (one: OfAMoment, other: OfAMoment) =>
+  one.updated_at === other.updated_at &&
+  one.answer_closed === other.answer_closed &&
+  one.latest_closed === other.latest_closed;
+
 const busyFor = (err: unknown): number | null =>
   err instanceof ApiError && err.status === 429
     ? err.retryAfterSeconds === null
@@ -396,9 +404,10 @@ export function useCompliancePage(tenderId: string): ComplianceReads {
         for (let round = 0; round < 2; round += 1) {
           const trace = await patiently(() => getComplianceTrace(id));
           if (!here.current) return null;
-          const isOfThisOne = () =>
-            latest.current?.entries.find((entry) => entry.id === id)?.updated_at ===
-            trace.updated_at;
+          const isOfThisOne = () => {
+            const entry = latest.current?.entries.find((one) => one.id === id);
+            return entry !== undefined && isSameAnswer(entry, trace);
+          };
           if (!isOfThisOne()) {
             await readEntry(id);
             if (!here.current) return null;
@@ -470,7 +479,7 @@ export function useCompliancePage(tenderId: string): ComplianceReads {
     traceOf: useCallback(
       (entry: ComplianceResponse) => {
         const kept = traces.get(entry.id);
-        return kept?.updated_at === entry.updated_at ? kept : null;
+        return kept !== undefined && isSameAnswer(entry, kept) ? kept : null;
       },
       [traces],
     ),

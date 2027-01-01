@@ -13,7 +13,9 @@ tests/route/test_bid_list_query_count.py pins it):
 4. those runs' extraction tasks and failed tasks;
 5. each bid's documents by parse status;
 6. the organization's members who may decide each gate type (one query,
-   only when some bid has an open review).
+   only when some bid has an open review);
+7. the answers closed to the caller, of the bids whose compliance review is
+   open (one query, only when there is such a bid).
 
 Names are added by the API in one more query (tenderos_api.user_names).
 """
@@ -22,6 +24,7 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+from tenderos_backend.core.document_kinds import TextAccess
 from tenderos_backend.core.enums import Role
 from tenderos_backend.db.models.tender import Tender
 from tenderos_backend.db.models.user import User
@@ -39,6 +42,7 @@ from tenderos_backend.domain.bid_progress import (
     sign_off_sent_back,
 )
 from tenderos_backend.domain.services import gate_service, tender_service
+from tenderos_backend.domain.services.closed_answers import closed_that_need_a_person
 from tenderos_backend.orchestration.gates import SEND_BACK_GATE_TYPES
 
 
@@ -56,6 +60,10 @@ class OpenGate:
     gate: GateBrief
     deciders: list[tuple[User, Role]]
     can_decide: bool
+    # A compliance review's: how many answers need a person and are closed to
+    # the caller, now. The gate's own summary is from when it opened and is
+    # everybody's. None for any other review.
+    closed_needs_judgement_count: int | None = None
 
 
 @dataclass(frozen=True)
@@ -94,9 +102,11 @@ async def bid_summaries(
     tenders: Sequence[Tender],
     organization_id: uuid.UUID,
     caller_role: Role | str | None,
+    access: TextAccess,
 ) -> list[BidSummary]:
     """Each bid with its phase, latest run, open review and outcome, in the
-    order given."""
+    order given. `access` is the caller's, for the one count that is their
+    own (OpenGate)."""
     if not tenders:
         return []
     tender_ids = [tender.id for tender in tenders]
@@ -127,6 +137,15 @@ async def bid_summaries(
                 open_gates[latest.id] = pending[-1]
         deciders = (
             await gate_service.deciders_by_gate_type(uow, organization_id) if open_gates else {}
+        )
+        closed = await closed_that_need_a_person(
+            uow,
+            [
+                run.tender_id
+                for run in runs.values()
+                if run.id in open_gates and open_gates[run.id].gate_type == "compliance_review"
+            ],
+            access=access,
         )
 
     summaries = []
@@ -162,6 +181,7 @@ async def bid_summaries(
                 gate=gate,
                 deciders=deciders[gate.gate_type],
                 can_decide=gate_service.can_decide(caller_role, gate),
+                closed_needs_judgement_count=closed.get(tender.id),
             )
         if outcome is not None and outcome.decided_by is not None:
             user_ids.append(outcome.decided_by)
@@ -201,18 +221,20 @@ async def bid_summaries(
 
 
 async def list_bids(
-    organization_id: uuid.UUID, state: str, caller_role: Role | str | None
+    organization_id: uuid.UUID, state: str, caller_role: Role | str | None, access: TextAccess
 ) -> list[BidSummary]:
     """The organization's bids in `state` (open, closed or all), closest
     due first (TenderRepository.list_for_organization)."""
     tenders = await tender_service.list_tenders(organization_id, state)
-    return await bid_summaries(tenders, organization_id, caller_role)
+    return await bid_summaries(tenders, organization_id, caller_role, access)
 
 
-async def get_bid(tender_id: uuid.UUID, caller_role: Role | str | None) -> BidSummary | None:
+async def get_bid(
+    tender_id: uuid.UUID, caller_role: Role | str | None, access: TextAccess
+) -> BidSummary | None:
     """One bid, built exactly as the list builds it."""
     tender = await tender_service.get_tender(tender_id)
     if tender is None:
         return None
-    [summary] = await bid_summaries([tender], tender.organization_id, caller_role)
+    [summary] = await bid_summaries([tender], tender.organization_id, caller_role, access)
     return summary

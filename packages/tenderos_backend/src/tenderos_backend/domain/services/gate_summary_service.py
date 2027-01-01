@@ -13,6 +13,10 @@ moved on ("Pending approval 2" next to two approved rows). Now:
 One function per gate type, so a snapshot and a live reading of the same
 data can never disagree because two copies of a count drifted.
 
+One count is not in the snapshot: how many of the answers that need a person
+are closed to whoever asks (closed_answers). It is a member's own and the
+snapshot is everybody's, so live_summary adds it.
+
 The final readiness gate has no live summary: its counts are a readiness
 report's, and the Readiness page shows the latest report itself.
 
@@ -23,11 +27,13 @@ direction is orchestration -> domain services, never the reverse.
 import uuid
 
 from tenderos_backend.core.config import settings
+from tenderos_backend.core.document_kinds import TextAccess
 from tenderos_backend.db.models.compliance import COMPLIANCE_ENTRY_STATUSES
 from tenderos_backend.db.models.workflow import ApprovalGate
 from tenderos_backend.db.unit_of_work import UnitOfWork
 from tenderos_backend.domain import compliance_look
 from tenderos_backend.domain.requirement_look import needs_look
+from tenderos_backend.domain.services.closed_answers import closed_that_need_a_person
 from tenderos_backend.domain.services.compliance_proof import proof_in_effect
 
 # "High risk" means a status PRD 8.4 would never let stand unapproved
@@ -192,17 +198,25 @@ async def cost_budget_summary(uow: UnitOfWork, workflow_run_id: uuid.UUID) -> di
     }
 
 
-async def live_summary(gate: ApprovalGate) -> dict | None:
+async def live_summary(gate: ApprovalGate, access: TextAccess) -> dict | None:
     """The gate's counts as they are now, or None: for a decided gate (its
     snapshot is the record of what was decided on) and for the final
-    readiness gate (see the module docstring)."""
+    readiness gate (see the module docstring).
+
+    `access` is the reader's. The compliance review has one count more than
+    its snapshot, `closed_needs_judgement_count`: those of the answers that
+    need a person that this reader may not read, and so cannot answer."""
     if gate.status != "pending":
         return None
     async with UnitOfWork() as uow:
         if gate.gate_type == "requirement_review":
             return await requirement_review_summary(uow, gate.tender_id)
         if gate.gate_type == "compliance_review":
-            return await compliance_review_summary(uow, gate.tender_id)
+            closed = await closed_that_need_a_person(uow, [gate.tender_id], access=access)
+            return {
+                **await compliance_review_summary(uow, gate.tender_id),
+                "closed_needs_judgement_count": closed[gate.tender_id],
+            }
         if gate.gate_type == "resource_selection":
             return await resource_selection_summary(uow, gate.tender_id)
         if gate.gate_type == "commercial_approval":

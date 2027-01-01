@@ -1,4 +1,5 @@
 import type {
+  ComplianceResponse,
   ComplianceTraceResponse,
   EvidenceTraceResponse,
   TextRestrictedTo,
@@ -16,6 +17,7 @@ import { countWord } from "../home/homeWords";
 import type { AnswerMode, AnswerRow } from "./answers";
 import { isMine } from "./answerWords";
 import type { Reader } from "./answerWords";
+import { mayDo } from "./closedAnswers";
 import { proofCounts } from "./consequence";
 
 // What the sheet "You have" says: of each proof, of several together, and where
@@ -75,6 +77,7 @@ function firstOf(proof: EvidenceTraceResponse, place: DocumentPlace, view: DateV
 
 const WITHHELD: Readonly<Record<TextRestrictedTo, string>> = {
   pricing: "Only the people who see your prices can read this.",
+  money_papers: "Only the people who open your money papers can read this.",
   personal_details: "Only the people who see personal details can read this.",
   nobody: "This text cannot be shown.",
 };
@@ -199,13 +202,19 @@ const TAKES =
   "For now the library takes a capability statement, résumés and your people's certificates.";
 
 export interface Library {
+  // People's papers, and the company's own: two lists of roles.
   mayAdd: boolean;
+  mayAddCompany: boolean;
   // Who may, for somebody who may not: "A bid manager or an admin". Null when
   // the role table is not to hand.
   who: string | null;
 }
 
-export function noProof({ entry }: AnswerRow, mode: AnswerMode, { mayAdd, who }: Library): NoProof {
+export function noProof(
+  { entry }: AnswerRow,
+  mode: AnswerMode,
+  { mayAdd, mayAddCompany, who }: Library,
+): NoProof {
   if (entry === null) {
     return mode === "kept"
       ? { title: "Not checked", says: "TenderOS did not check this one against your library." }
@@ -219,11 +228,19 @@ export function noProof({ entry }: AnswerRow, mode: AnswerMode, { mayAdd, who }:
   const more = mayAdd
     ? `${TAKES} ${
         mode === "change"
-          ? "Add one of those and check this again. For anything else, change the answer and say why."
-          : "You can add one of those."
+          ? addAndCheck(entry)
+          : `You can add ${mayAddCompany ? "one of those" : "a résumé or a certificate"}.`
       }`
     : who === null
       ? ""
       : `${who} can add to it.`;
   return { title: "You have nothing yet", says: `${FOUND_NOTHING} ${more}`.trim() };
+}
+
+// An answer that is closed to them they can have checked, and not change.
+function addAndCheck(entry: ComplianceResponse): string {
+  const check = "Add one of those and check this again.";
+  return mayDo("change", entry)
+    ? `${check} For anything else, change the answer and say why.`
+    : check;
 }

@@ -8,12 +8,22 @@ from tenderos_backend.domain.services import document_service, knowledge_service
 
 from tenderos_api.dependencies import (
     AuthorizedActor,
+    require_manage_import_permission,
+    require_manage_item_permission,
     require_permission,
     require_permission_with_org,
 )
-from tenderos_api.errors import ImportItemDecisionError
+from tenderos_api.errors import (
+    ImportItemDecisionError,
+    RoleNotPermittedError,
+    UseCompanyPapersAPIError,
+)
 from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
-from tenderos_api.redaction import hide_employee_personal_details, hide_resume_sources
+from tenderos_api.redaction import (
+    hide_employee_personal_details,
+    hide_resume_sources,
+    reader_for,
+)
 from tenderos_api.routes.documents import (
     EMPLOYEE_MASTER_TYPES,
     UPLOAD_TYPES,
@@ -45,16 +55,20 @@ from tenderos_api.user_names import add_names
 
 router = APIRouter(tags=["knowledge"])
 
-# One RBAC action for every G6 write - Part H already locks
-# manage_organization_knowledge (BID_MANAGER/SOLUTION_ARCHITECT/
-# TALENT_REVIEWER/ADMIN) for exactly this surface; no new action key needed.
-_MANAGE = "manage_organization_knowledge"
+# Who changes the library goes by what an item is about
+# (knowledge_service.manage_action_for). A route about people's records or
+# papers names that action, and the capability statement's upload the
+# company's. A route that takes any item, or any import, asks by what it
+# finds: require_manage_item_permission, require_manage_import_permission.
+_PEOPLE = knowledge_service.MANAGE_PEOPLE_RECORDS
+_COMPANY = knowledge_service.MANAGE_COMPANY_PAPERS
 # PR 47 (item 66, decision 0142): the talent library and the bid's knowledge
 # selections are read by every member, with personal details hidden from the
 # roles that do not hold view_personal_details (tenderos_api.redaction). The
-# import queue's reads stay on _MANAGE (user, 2026-12-02: import review is
-# unchanged). The writes stay on _MANAGE and answer unredacted, which is safe
-# only while every _MANAGE role also reads personal details;
+# import queue's reads stay with those who decide on it (user, 2026-12-02:
+# import review is unchanged). The writes answer unredacted, which is safe
+# only while every role that manages people's records or the company's
+# ordinary papers also reads personal details;
 # test_personal_details_routes.py fails the day that stops being true.
 _VIEW = "view_knowledge"
 # PR 49 (decision 0145): the names each response carries beside its user ids
@@ -71,7 +85,7 @@ _SELECTION_NAMES = {"selected_by": "selected_by_name", "deselected_by": "deselec
 async def upload_employee_master(
     org_id: UUID,
     file: UploadFile = File(...),
-    current_user: User = Depends(require_permission(_MANAGE)),
+    current_user: User = Depends(require_permission(_PEOPLE)),
 ) -> ImportBatchResponse:
     """G6's bulk employee-master upload. 202: the actual row parsing runs on
     the worker (process_knowledge_document_import), never inside this
@@ -132,7 +146,7 @@ async def upload_employee_master(
 async def upload_certifications(
     org_id: UUID,
     file: UploadFile = File(...),
-    current_user: User = Depends(require_permission(_MANAGE)),
+    current_user: User = Depends(require_permission(_PEOPLE)),
 ) -> ImportBatchResponse:
     filename = file.filename or "certifications.xlsx"
     content = await _read_and_validate_upload(file, filename, file.content_type, UPLOAD_TYPES)
@@ -166,7 +180,7 @@ async def upload_certifications(
 async def upload_resumes(
     org_id: UUID,
     files: list[UploadFile] = File(...),
-    current_user: User = Depends(require_permission(_MANAGE)),
+    current_user: User = Depends(require_permission(_PEOPLE)),
 ) -> ImportBatchResponse:
     """G6's bulk resume upload - "one import item per file" (B6 build
     list). One batch, one document + one KnowledgeDocumentUploaded event
@@ -218,7 +232,7 @@ async def upload_resumes(
 async def upload_knowledge_document(
     org_id: UUID,
     file: UploadFile = File(...),
-    current_user: User = Depends(require_permission(_MANAGE)),
+    current_user: User = Depends(require_permission(_COMPANY)),
 ) -> ImportBatchResponse:
     """G6's generic org-knowledge document upload - the capability
     statement's route (Part C's import_type enum has no dedicated value
@@ -228,6 +242,8 @@ async def upload_knowledge_document(
     routes do (it answered with no body before), so the talent library
     can follow GET /knowledge/import-batches/{id} and re-read
     GET /organizations/{org_id}/knowledge once the batch has finished.
+    The statement is the company's own paper, so a role that manages only
+    people's records can neither send one nor read its import.
     """
     filename = file.filename or "document.docx"
     content = await _read_and_validate_upload(file, filename, file.content_type, UPLOAD_TYPES)
@@ -256,15 +272,19 @@ async def upload_knowledge_document(
     "/organizations/{org_id}/knowledge/import-batches", response_model=list[ImportBatchResponse]
 )
 async def list_import_batches(
-    org_id: UUID, current_user: User = Depends(require_permission(_MANAGE))
+    org_id: UUID, actor: AuthorizedActor = Depends(require_permission_with_org(_PEOPLE))
 ) -> list[ImportBatchResponse]:
-    batches = await knowledge_service.list_import_batches(org_id)
+    """The imports this member may decide on. The capability statement's is
+    left out for a role that does not manage the company's papers: opening it
+    would be refused."""
+    reader = await reader_for(org_id, actor.role)
+    batches = await knowledge_service.list_import_batches(org_id, actions=reader.actions)
     return [ImportBatchResponse.model_validate(b, from_attributes=True) for b in batches]
 
 
 @router.get("/knowledge/import-batches/{batch_id}", response_model=ImportBatchResponse)
 async def get_import_batch(
-    batch_id: UUID, current_user: User = Depends(require_permission(_MANAGE))
+    batch_id: UUID, actor: AuthorizedActor = Depends(require_manage_import_permission)
 ) -> ImportBatchResponse:
     batch = await knowledge_service.get_import_batch(batch_id)
     if batch is None:
@@ -276,7 +296,7 @@ async def get_import_batch(
     "/knowledge/import-batches/{batch_id}/items", response_model=list[ImportItemDetailResponse]
 )
 async def list_import_items(
-    batch_id: UUID, current_user: User = Depends(require_permission(_MANAGE))
+    batch_id: UUID, actor: AuthorizedActor = Depends(require_manage_import_permission)
 ) -> list[ImportItemDetailResponse]:
     rows = await knowledge_service.list_import_items_with_targets(batch_id)
     candidates = await knowledge_service.list_resume_candidates(batch_id)
@@ -309,7 +329,7 @@ async def list_import_items(
     response_model=list[CertificateHolderResponse],
 )
 async def list_certificate_holders(
-    batch_id: UUID, current_user: User = Depends(require_permission(_MANAGE))
+    batch_id: UUID, actor: AuthorizedActor = Depends(require_manage_import_permission)
 ) -> list[CertificateHolderResponse]:
     """Plan item 112: the employees a certification batch's items can be
     given to (the organization's live employees); [] for other batches."""
@@ -336,7 +356,7 @@ async def _import_item_organization_id(item_id: UUID) -> tuple[KnowledgeImportIt
 async def approve_import_item(
     item_id: UUID,
     body: ApproveImportItemRequest | None = None,
-    current_user: User = Depends(require_permission(_MANAGE)),
+    actor: AuthorizedActor = Depends(require_manage_import_permission),
 ) -> ImportItemResponse:
     """Plan item 80: a resume item merges into its employee
     (knowledge_service.approve_import_item); the refusals are coded. Plan
@@ -347,7 +367,7 @@ async def approve_import_item(
         updated = await knowledge_service.approve_import_item(
             item_id,
             org_id,
-            current_user.id,
+            actor.user.id,
             target_fingerprint=body.target_fingerprint if body is not None else None,
             target_employee_id=body.target_employee_id if body is not None else None,
             candidates_fingerprint=body.candidates_fingerprint if body is not None else None,
@@ -379,14 +399,14 @@ async def approve_import_item(
 async def import_item_as_new_employee(
     item_id: UUID,
     body: ImportAsNewEmployeeRequest,
-    current_user: User = Depends(require_permission(_MANAGE)),
+    actor: AuthorizedActor = Depends(require_manage_import_permission),
 ) -> ImportItemResponse:
     """Plan item 111: a resume item in review becomes a new employee
     (knowledge_service.import_item_as_new_employee); the refusals are coded."""
     _item, org_id = await _import_item_organization_id(item_id)
     try:
         updated = await knowledge_service.import_item_as_new_employee(
-            item_id, org_id, current_user.id, body.candidates_fingerprint
+            item_id, org_id, actor.user.id, body.candidates_fingerprint
         )
     except knowledge_service.ImportItemNotInReviewError as exc:
         raise ImportItemDecisionError.not_in_review(exc.status) from exc
@@ -408,7 +428,7 @@ async def import_item_as_new_employee(
 @router.post("/knowledge/import-items/{item_id}/retry", response_model=ImportItemResponse)
 async def retry_import_item(
     item_id: UUID,
-    current_user: User = Depends(require_permission(_MANAGE)),
+    actor: AuthorizedActor = Depends(require_manage_import_permission),
 ) -> ImportItemResponse:
     """Plan item 122 (Q1 a): re-queue one failed resume. The item goes back
     to pending under a new import event (knowledge_service.retry_import_item);
@@ -417,7 +437,7 @@ async def retry_import_item(
     queues a second paid call."""
     _item, org_id = await _import_item_organization_id(item_id)
     try:
-        updated = await knowledge_service.retry_import_item(item_id, org_id, current_user.id)
+        updated = await knowledge_service.retry_import_item(item_id, org_id, actor.user.id)
     except knowledge_service.ImportItemNotFailedError as exc:
         raise ImportItemDecisionError.not_failed(exc.status) from exc
     except knowledge_service.ImportItemTypeUnsupportedError as exc:
@@ -432,7 +452,7 @@ async def retry_import_item(
 )
 async def retry_project_links(
     item_id: UUID,
-    current_user: User = Depends(require_permission(_MANAGE)),
+    actor: AuthorizedActor = Depends(require_manage_import_permission),
 ) -> ImportItemResponse:
     """Plan item 128 (Q3 a): link an imported resume's employee to the
     organization's past projects again, after the WORKED_ON call failed. The
@@ -444,7 +464,7 @@ async def retry_project_links(
     call."""
     _item, org_id = await _import_item_organization_id(item_id)
     try:
-        updated = await knowledge_service.retry_project_links(item_id, org_id, current_user.id)
+        updated = await knowledge_service.retry_project_links(item_id, org_id, actor.user.id)
     except knowledge_service.ImportItemTypeUnsupportedError as exc:
         raise ImportItemDecisionError.retry_unsupported() from exc
     except knowledge_service.ProjectLinksNotFailedError as exc:
@@ -464,12 +484,12 @@ async def retry_project_links(
 async def reject_import_item(
     item_id: UUID,
     body: RejectImportItemRequest,
-    current_user: User = Depends(require_permission(_MANAGE)),
+    actor: AuthorizedActor = Depends(require_manage_import_permission),
 ) -> ImportItemResponse:
     _item, org_id = await _import_item_organization_id(item_id)
     try:
         updated = await knowledge_service.reject_import_item(
-            item_id, org_id, current_user.id, body.reason
+            item_id, org_id, actor.user.id, body.reason
         )
     except knowledge_service.ImportItemNotInReviewError as exc:
         raise ImportItemDecisionError.not_in_review(exc.status) from exc
@@ -530,20 +550,26 @@ async def get_knowledge_item(
 async def patch_knowledge_item(
     knowledge_item_id: UUID,
     body: PatchKnowledgeItemRequest,
-    current_user: User = Depends(require_permission(_MANAGE)),
+    actor: AuthorizedActor = Depends(require_manage_item_permission),
 ) -> KnowledgeItemResponse:
+    """The title or the status of a person's record, a certificate, a project
+    or a capability, by a role that manages that kind of item. A company
+    document is refused here for every role, with USE_COMPANY_PAPERS."""
     item = await knowledge_service.get_knowledge_item(knowledge_item_id)
     if item is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Knowledge item not found"
         )
-    updated = await knowledge_service.patch_knowledge_item(
-        knowledge_item_id,
-        item.organization_id,
-        current_user.id,
-        title=body.title,
-        status=body.status,
-    )
+    try:
+        updated = await knowledge_service.patch_knowledge_item(
+            knowledge_item_id,
+            item.organization_id,
+            actor.user.id,
+            title=body.title,
+            status=body.status,
+        )
+    except knowledge_service.CompanyPaperEditError as exc:
+        raise UseCompanyPapersAPIError() from exc
     return KnowledgeItemResponse.model_validate(updated, from_attributes=True)
 
 
@@ -561,11 +587,11 @@ async def get_employee(
     same function before mutating) - this exposes them as their own read,
     it does not add a capability.
 
-    B13 kept it on _MANAGE because the response is personnel data. PR 47
-    (user, 2026-12-02) splits that: the profile (name, title, experience,
-    availability) is every member's, and only the personal details in it
-    (email, professional location, resume file) stay need-to-know, hidden
-    by role in tenderos_api.redaction.
+    B13 kept it with those who manage the library because the response is
+    personnel data. PR 47 (user, 2026-12-02) splits that: the profile
+    (name, title, experience, availability) is every member's, and only the
+    personal details in it (email, professional location, resume file) stay
+    need-to-know, hidden by role in tenderos_api.redaction.
     """
     employee = await knowledge_service.get_employee(knowledge_item_id)
     if employee is None:
@@ -592,7 +618,7 @@ async def _employee_response(employee: Employee) -> EmployeeResponse:
 async def patch_employee_profile(
     knowledge_item_id: UUID,
     body: PatchEmployeeProfileRequest,
-    current_user: User = Depends(require_permission(_MANAGE)),
+    current_user: User = Depends(require_permission(_PEOPLE)),
 ) -> EmployeeResponse:
     employee = await knowledge_service.get_employee(knowledge_item_id)
     if employee is None:
@@ -616,7 +642,7 @@ async def patch_employee_profile(
 async def verify_employee(
     knowledge_item_id: UUID,
     body: VerifyEmployeeRequest,
-    current_user: User = Depends(require_permission(_MANAGE)),
+    current_user: User = Depends(require_permission(_PEOPLE)),
 ) -> EmployeeResponse:
     employee = await knowledge_service.get_employee(knowledge_item_id)
     if employee is None:
@@ -644,7 +670,7 @@ async def verify_employee(
 async def replace_employee_resume(
     knowledge_item_id: UUID,
     file: UploadFile = File(...),
-    current_user: User = Depends(require_permission(_MANAGE)),
+    current_user: User = Depends(require_permission(_PEOPLE)),
 ) -> EmployeeResponse:
     employee = await knowledge_service.get_employee(knowledge_item_id)
     if employee is None:
@@ -688,7 +714,7 @@ async def set_knowledge_selection(
     tender_id: UUID,
     knowledge_item_id: UUID,
     body: SetKnowledgeSelectionRequest,
-    current_user: User = Depends(require_permission(_MANAGE)),
+    actor: AuthorizedActor = Depends(require_manage_item_permission),
     idempotency: IdempotencyContext = Depends(
         get_idempotency_context("knowledge_selection_change", required=True)
     ),
@@ -728,9 +754,12 @@ async def set_knowledge_selection(
             tender_id,
             knowledge_item_id,
             body.selected,
-            current_user.id,
+            actor.user.id,
             body.change_reason,
         )
+    except knowledge_service.RoleMayNotManageItemError as exc:
+        # The item's kind changed since the dependency asked.
+        raise RoleNotPermittedError() from exc
     except (
         knowledge_service.TenderNotFoundError,
         knowledge_service.CrossOrganizationTenderError,

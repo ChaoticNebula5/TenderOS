@@ -1,5 +1,5 @@
 """PR 57: migration 059's copied lists are the application's lists. PR 57b:
-and migration 060's.
+and migration 060's. And 069's list of the company's money papers.
 
 A migration imports no application code, so 059 holds its own copy of the
 kinds requirement extraction reads, a workbook's units and the reasons a
@@ -16,6 +16,7 @@ from tenderos_backend.core import document_kinds
 from tenderos_backend.core.document_kinds import (
     DOC_TYPE_PRICING_WORKBOOK,
     DOCUMENT_KINDS,
+    MONEY_PAPER_KINDS,
     REQUIREMENT_SOURCES,
 )
 from tenderos_backend.db.models.document import AMOUNT_UNITS, Document
@@ -33,10 +34,18 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 VERSIONS = REPO_ROOT / "packages/tenderos_backend/src/tenderos_backend/db/migrations/versions"
 MIGRATION = VERSIONS / "059_document_kinds.py"
 MIGRATION_060 = VERSIONS / "060_document_versions.py"
+MIGRATION_069 = VERSIONS / "069_compliance_entry_papers.py"
 
 # Written by hand.
 THE_FIVE_SOURCES = {"rfp", "amendment", "clarification", "annexure", "unclassified"}
 THE_THREE_UNITS = ("rupees", "lakhs", "crores")
+THE_FIVE_MONEY_PAPERS = {
+    "audited_accounts",
+    "turnover_certificate",
+    "bank_guarantee",
+    "tax_paper",
+    "company_unsorted",
+}
 
 
 def _migration(path: Path = MIGRATION):
@@ -72,6 +81,15 @@ def test_the_migrations_guessed_kinds_are_everything_the_file_name_guess_can_giv
     )
     assert set(_migration()._GUESSED_KINDS) == guessed
     assert guessed == THE_FIVE_SOURCES | {DOC_TYPE_PRICING_WORKBOOK}
+
+
+def test_the_money_papers_069_will_not_go_back_from_are_the_codes_own():
+    """069's downgrade is refused while an answer was written after reading
+    a money paper, by its own copy of the list. A kind missing from the copy
+    would let the older code serve that answer to everybody."""
+    copied = _migration(MIGRATION_069)._MONEY_PAPER_KINDS
+    assert len(copied) == 5
+    assert set(copied) == THE_FIVE_MONEY_PAPERS == MONEY_PAPER_KINDS
 
 
 def test_a_workbooks_units_are_the_same_three():

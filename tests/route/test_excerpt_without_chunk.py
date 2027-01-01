@@ -1,21 +1,22 @@
-"""PR 57b: a document excerpt that has lost its chunk is withheld from every
-role.
+"""PR 57b: a document's own passage that has lost its chunk is withheld from
+every role.
 
-An evidence link's excerpt is text copied from a document, and who may read
-it is decided by that document's kind, read through the link's chunk. A
-link with no chunk has no document to judge it by. Before PR 57b such a
-link was served as stored; a chunk deleted under a link (the old SET NULL)
-would then hand a workbook's or a resume's text to every role.
+An evidence link's excerpt can be text copied from a document: an excerpt of
+a bid's document, or a page of one of the company's own papers. Who may read
+it is decided by that document's kind, read through the link's chunk. A link
+with no chunk has no document to judge it by. Before PR 57b such a link was
+served as stored; a chunk deleted under a link (the old SET NULL) would then
+hand a workbook's, a resume's or the accounts' text to every role.
 
-Migration 060 keeps a link's chunk from being deleted, so this is the
-second guard. A document excerpt with no chunk is withheld from everyone
-and its excerpt is never selected; a chunkless link of any other kind (a
-sentence talent_service wrote about a knowledge item) is served as before.
+Migration 060 keeps a link's chunk from being deleted, so this is the second
+guard. A document's passage with no chunk is withheld from everyone and its
+excerpt is never selected; a chunkless link of any other kind (a sentence
+talent_service wrote about a knowledge item) is served as before.
 
-ck_evidence_link_has_source requires a knowledge item or a chunk, so the
-stranded excerpt here has a knowledge item, as one stranded by the old
-SET NULL would. The two links differ only in their kind, which is the
-condition under test.
+ck_evidence_link_has_source requires a knowledge item or a chunk, so each
+stranded passage here has a knowledge item, as one stranded by the old SET
+NULL would, and as a company paper's always has. The links differ only in
+their kind, which is the condition under test.
 
 Both layers are checked: the repository (the excerpt never leaves the
 database) and both traces as each of the seven roles (the rule, and the
@@ -30,13 +31,17 @@ from citation_seed import chunk_on_new_document, new_bid
 from claim_rows import NOT_LOCATED
 from fastapi.testclient import TestClient
 from read_world import ROLES
-from tenderos_api.redaction import text_access
+from readers import text_access
 from tenderos_backend.core.enums import Role
 from tenderos_backend.db.unit_of_work import UnitOfWork
 
 pytestmark = pytest.mark.asyncio
 
-STRANDED = "Stranded excerpt marker 4417."
+# By the source kind of the link that holds it.
+STRANDED = {
+    "document_excerpt": "Stranded excerpt marker 4417.",
+    "company_document": "Stranded paper marker 6283.",
+}
 SENTENCE = "Written by the service, marker 9921."
 
 
@@ -101,7 +106,7 @@ async def _world(org_id: str) -> dict[str, str]:
             return str(row.id)
 
         ids = {
-            "stranded": await link("document_excerpt", STRANDED),
+            **{kind: await link(kind, excerpt) for kind, excerpt in STRANDED.items()},
             "sentence": await link("capability", SENTENCE),
             "compliance_id": str(entry.id),
             "claim_id": str(claim.id),
@@ -112,16 +117,16 @@ async def _world(org_id: str) -> dict[str, str]:
 
 async def test_the_repository_never_selects_a_stranded_excerpt():
     world = await _world(str((await review_world.bid())["org"]))
-    links = [uuid.UUID(world["stranded"]), uuid.UUID(world["sentence"])]
+    links = [uuid.UUID(world[name]) for name in (*STRANDED, "sentence")]
 
     for role in Role:
         async with UnitOfWork() as uow:
             rows = await uow.compliance.evidence_sources(links, access=text_access(role))
-        stranded = rows[uuid.UUID(world["stranded"])]
-        sentence = rows[uuid.UUID(world["sentence"])]
-        assert stranded.excerpt is None, role
-        assert stranded.has_excerpt is True, role
-        assert sentence.excerpt == SENTENCE, role
+        for kind in STRANDED:
+            stranded = rows[uuid.UUID(world[kind])]
+            assert stranded.excerpt is None, (role, kind)
+            assert stranded.has_excerpt is True, (role, kind)
+        assert rows[uuid.UUID(world["sentence"])].excerpt == SENTENCE, role
 
 
 async def test_every_role_is_refused_a_stranded_excerpt_on_both_traces(
@@ -144,14 +149,15 @@ async def test_every_role_is_refused_a_stranded_excerpt_on_both_traces(
         ):
             response = client.get(path, headers=role_headers)
             assert response.status_code == 200, (role, path, response.text)
-            assert STRANDED not in response.text, (role, path)
             by_id = {entry["evidence_link_id"]: entry for entry in response.json()["evidence"]}
 
-            stranded = by_id[world["stranded"]]
-            assert stranded["excerpt"] is None, (role, path)
-            assert stranded["text_withheld"] is True, (role, path)
-            assert stranded["text_restricted_to"] == "nobody", (role, path)
-            assert stranded["document_id"] is None, (role, path)
+            for kind, text in STRANDED.items():
+                assert text not in response.text, (role, path, kind)
+                stranded = by_id[world[kind]]
+                assert stranded["excerpt"] is None, (role, path, kind)
+                assert stranded["text_withheld"] is True, (role, path, kind)
+                assert stranded["text_restricted_to"] == "nobody", (role, path, kind)
+                assert stranded["document_id"] is None, (role, path, kind)
 
             sentence = by_id[world["sentence"]]
             assert sentence["excerpt"] == SENTENCE, (role, path)

@@ -69,13 +69,15 @@ export function changedWords(place: DocumentPlace): string | null {
 // (text_restricted_to); no screen works it out.
 export const WITHHELD_WORDS: Readonly<Record<TextRestrictedTo, string>> = {
   pricing: "Only pricing roles can read this text.",
+  money_papers: "Only roles that open money papers can read this text.",
   personal_details: "Only roles that read personal details can read this text.",
   nobody: "This text cannot be shown.",
 };
 
-// The same three for opening the file.
+// The same four for opening the file.
 export const REFUSED_WORDS: Readonly<Record<DocumentRestrictedTo, string>> = {
   pricing: "Only pricing roles can open this file.",
+  money_papers: "Only roles that open money papers can open this file.",
   personal_details: "Only roles that read personal details can open this file.",
   nobody: "This file cannot be opened.",
 };

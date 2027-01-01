@@ -12,7 +12,13 @@ import {
   showBids,
 } from "./madeUpBids.js";
 import type { MadeUpBid } from "./madeUpBids.js";
-import { COMPLIANCE_PAGES, colleagueAnswers, showCompliance } from "./madeUpCompliance.js";
+import {
+  closesNow,
+  colleagueAnswers,
+  COMPLIANCE_PAGES,
+  showCompliance,
+  TURNOVER_TOO_LOW,
+} from "./madeUpCompliance.js";
 import type { CompliancePage } from "./madeUpCompliance.js";
 import { DOCUMENTS_PAGES, isClients, showDocuments } from "./madeUpDocuments.js";
 import type { DocumentsPage } from "./madeUpDocuments.js";
@@ -204,6 +210,11 @@ const homeState = (
   reach: (page: Page) => Promise<void>,
   page: string[],
 ): ScreenState => ({ id, checkedBy: HARNESS_SPEC, reach, stops: [...HEADER, ACCOUNT, ...page] });
+
+// The canvas's bids, when two answers of the review are closed to this person.
+const WITH_CLOSED = CANVAS_BIDS.map((bid) =>
+  bid.gate === undefined ? bid : { ...bid, gate: { ...bid.gate, closed: 2 } },
+);
 
 async function homeWith(page: Page, answers: Parameters<typeof showBids>[1]): Promise<void> {
   await showBids(page, answers);
@@ -494,6 +505,8 @@ const steps = (...names: string[]) => names.map((name) => `link "${name}"`);
 // From the first compliance review on, the team is proposed and pricing is
 // checked, so both are links though their own reviews have not opened.
 const CHECKED_STEPS = ["Documents", "Requirements", "Compliance", "Team", "Pricing"];
+// Who does not see prices has no link to them.
+const ARCHITECTS_STEPS = CHECKED_STEPS.filter((name) => name !== "Pricing");
 // The tender's own sentence, on its paper: the button that opens its page.
 const SENTENCE_PAGE = 'button "Open p. 67 in the document"';
 const EVERY_STEP = [
@@ -1140,6 +1153,30 @@ const PARTLY: ComplianceStops = {
   ask: [sheetOpens(4, ANNEXURE_FILE)],
   have: [sheetOpens(37, STATEMENT_FILE), sheetOpens(4, METRO_FILE)],
 };
+// An architect answers others and may not open the company's accounts, which
+// TenderOS read for this one. So nothing that decides it is offered, and its text is
+// not in the second sheet.
+const ARCHITECT = { role: "solution_architect" } as const;
+const CLOSED: ComplianceStops = {
+  chips: [38, 3, 4, 33],
+  row: {
+    words:
+      "The bidder must have an average annual turnover of at least ₹48 crore over the last three financial years.",
+    state: "Not met",
+    says: "This answer rests on Audited accounts 2025-26, which your role cannot open.",
+    at: "p. 11 · ELIG-002 · Mandatory",
+  },
+  buttons: [CHECK_IT],
+  confirmAll: [confirms("31 of these 33")],
+  ask: [sheetOpens(11, LOOK_TENDER)],
+  have: [],
+};
+// As that page opens: on the first that they can answer.
+const ASK_BESIDE_CLOSED: ComplianceStops = {
+  ...ASK_THE_CLIENT,
+  chips: CLOSED.chips,
+  confirmAll: CLOSED.confirmAll,
+};
 
 // Gives the bid as the api now has it.
 async function complianceWith(
@@ -1342,6 +1379,26 @@ export const SCREENS: Screen[] = [
           await page.getByText("Konark Infra Systems has no bids yet.").waitFor();
         },
         [],
+      ),
+      // A talent reviewer adds people, and not the company's own papers.
+      homeState(
+        "first-time-people-only",
+        async (page) => {
+          const actions = ["manage_people_records"];
+          await showBids(page, { open: [], role: "talent_reviewer", actions });
+          await page.getByText("Add your people").waitFor();
+        },
+        ['link "Add people"'],
+      ),
+      // The compliance review's card, when two of the four wait for somebody else. Only
+      // a solution architect answers others and cannot open the company's money papers.
+      homeState(
+        "some-wait",
+        (page) => {
+          const actions = ["approve_compliance", "review_requirements", "upload_client_docs"];
+          return homeWith(page, { open: WITH_CLOSED, role: "solution_architect", actions });
+        },
+        ['link "Open the review"', 'button "browse"', ...WITH_CLOSED.map(row)],
       ),
       // The documents card's drop zone, waiting.
       homeState("canvas", (page) => homeWith(page, { open: CANVAS_BIDS }), [
@@ -1683,6 +1740,40 @@ export const SCREENS: Screen[] = [
           ...steps(...CHECKED_STEPS),
           ...bidLinks(true),
         ],
+      ),
+      // The review of an architect, who may not open the company's accounts.
+      // TenderOS read them for two of the four, so it starts with one of theirs.
+      bidState(
+        "yours-some-closed",
+        async (page) => {
+          await bidWith(page, BID_PAGES.someClosed, ARCHITECT);
+          await page.getByText("The certificate covers two of the three sites.").waitFor();
+          await page.getByText("The Bidder shall hold an ISO 27001 certificate").waitFor();
+        },
+        [
+          'link "Review the two"',
+          'button "Open p. 29 in the document"',
+          ...steps(...ARCHITECTS_STEPS),
+          ...bidLinks(true),
+        ],
+        "cannot edit",
+      ),
+      // And for all four: it names one that waits for somebody else, and who can
+      // answer it.
+      bidState(
+        "yours-all-closed",
+        async (page) => {
+          await bidWith(page, BID_PAGES.allClosed, ARCHITECT);
+          await page.getByText("This one waits for somebody else.").waitFor();
+          await page.getByText("The Bidder shall name every subcontractor").waitFor();
+        },
+        [
+          'link "Review compliance"',
+          SENTENCE_PAGE,
+          ...steps(...ARCHITECTS_STEPS),
+          ...bidLinks(true),
+        ],
+        "cannot edit",
       ),
       // The other reviews that are this person's, each with what it starts
       // with: a requirement that failed its check, a critical finding, and the
@@ -4108,6 +4199,107 @@ export const SCREENS: Screen[] = [
             "commercial_reviewer",
           )),
         { ...NOT_MET, looks: true, buttons: [], confirmAll: [], bar: [] },
+      ),
+      // TenderOS read the company's accounts for it, which this person may not open.
+      // It stands with those that wait for somebody else.
+      complianceState(
+        "closed",
+        async (page) =>
+          void (await complianceAt(page, COMPLIANCE_PAGES.closed, "ELIG-002", ARCHITECT.role)),
+        CLOSED,
+      ),
+      // Their own answer, and TenderOS's newer one is closed: they can keep theirs.
+      complianceState(
+        "closed-newer",
+        async (page) =>
+          void (await complianceAt(page, COMPLIANCE_PAGES.closedNewer, "ELIG-002", ARCHITECT.role)),
+        {
+          ...CLOSED,
+          chips: [38, 0, 4, 33],
+          row: {
+            ...CLOSED.row!,
+            state: "Look again",
+            says: "You said partly met on 19 Dec. TenderOS now says not met. It read Audited accounts 2025-26 for that, and your role cannot open it.",
+          },
+          buttons: ['button "Keep my answer, partly met"'],
+          confirmAll: [],
+          have: [sheetOpens(8, STATEMENT_FILE)],
+        },
+      ),
+      // Everything that is theirs is answered, and two wait for somebody else. It opens
+      // on one of theirs that still blocks.
+      complianceState(
+        "closed-left",
+        async (page) => void (await complianceWith(page, COMPLIANCE_PAGES.closedLeft, ARCHITECT)),
+        {
+          ...ASK_BESIDE_CLOSED,
+          chips: [38, 0, 4, 33],
+          row: { ...ASK_THE_CLIENT.row!, at: `${ASK_THE_CLIENT.row!.at} · confirmed by you` },
+          buttons: [CHANGE_ANSWER, CHECK_IT],
+        },
+      ),
+      // The kind of a paper was corrected after the page was read, so the api refuses.
+      complianceState(
+        "closed-since",
+        async (page) => {
+          const made = await complianceAt(page, COMPLIANCE_PAGES.closed, "SEC-001", ARCHITECT.role);
+          closesNow(made, "SEC-001");
+          await pressUntil(
+            page,
+            "Confirm it is not met",
+            page.getByText("Nothing was saved.").first(),
+          );
+          await requirementsRead(page);
+        },
+        {
+          ...CLOSED,
+          chips: [38, 2, 4, 33],
+          row: {
+            ...LOGS_ROW,
+            says: "TenderOS read Audited accounts 2025-26 for this answer, and your role cannot open it.",
+          },
+          ask: NOT_MET.ask,
+          have: NOT_MET.have,
+        },
+      ),
+      // Two of the met ones are closed, so neither question sends them.
+      complianceState(
+        "confirm-some-asked",
+        async (page) => {
+          await complianceWith(page, COMPLIANCE_PAGES.closed, ARCHITECT);
+          await pressIn(page, "Confirm 31 of these 33");
+          await page.getByText("Confirm 31 of these 33 as met?").waitFor();
+        },
+        { ...ASK_BESIDE_CLOSED, confirmAll: ['button "Not yet"', confirms("31")] },
+      ),
+      complianceState(
+        "finish-with-closed-asked",
+        async (page) => {
+          await complianceWith(page, COMPLIANCE_PAGES.closed, ARCHITECT);
+          await pressIn(page, "Finish review");
+          await page.clock.fastForward(550);
+          await page.getByRole("checkbox").check();
+        },
+        {
+          ...ASK_BESIDE_CLOSED,
+          bar: [
+            'checkbox "Confirm 31 of the 33 met ones too. Nobody has yet. The other two wait for somebody else." [checked]',
+            ...FINISH_ASKED,
+          ],
+        },
+      ),
+      // The same answer for somebody who can read it, and why an architect has left it.
+      complianceState(
+        "closed-to-a-colleague",
+        async (page) => void (await complianceAt(page, COMPLIANCE_PAGES.closed, "ELIG-002")),
+        {
+          ...CLOSED,
+          chips: [38, 5, 4, 33],
+          row: { ...CLOSED.row!, says: TURNOVER_TOO_LOW.why },
+          buttons: [confirms("it is not met"), CHANGE_ANSWER, CHECK_IT],
+          confirmAll: [confirms("all 33")],
+          have: [sheetOpens(14, "Audited_accounts_2025_26.pdf")],
+        },
       ),
       // The answers can still be read, and changed.
       complianceState(

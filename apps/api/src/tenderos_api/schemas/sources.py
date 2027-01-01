@@ -30,7 +30,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-RestrictedTo = Literal["pricing", "personal_details", "nobody"]
+RestrictedTo = Literal["pricing", "personal_details", "money_papers", "nobody"]
 
 
 class SourceLocation(BaseModel):

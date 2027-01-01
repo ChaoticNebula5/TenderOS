@@ -240,6 +240,7 @@ export const USED_BY: Readonly<Record<string, Rests>> = {
   knowledge_import_batch: LIBRARY,
   knowledge_import_item: LIBRARY,
   company_document: LIBRARY,
+  compliance_paper: LIBRARY,
 };
 
 export const IN_USE = { title: "This file has to stay.", leave: "Leave it" } as const;

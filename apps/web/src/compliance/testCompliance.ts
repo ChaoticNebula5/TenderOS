@@ -6,6 +6,7 @@ import type {
   ComplianceTraceResponse,
   EvidenceTraceResponse,
   GateResponse,
+  MoneyPaperRead,
   PermissionAction,
   RequirementDetailResponse,
   RolePermissionsResponse,
@@ -82,6 +83,10 @@ export function answered(
       automated_reasoning_summary: reason,
       automated_lowered_because: null,
       question: null,
+      money_papers: [],
+      answer_closed: false,
+      latest_closed: false,
+      question_closed: false,
       decided_by: "analysis",
       confidence: 0.9,
       human_approved: false,
@@ -233,6 +238,57 @@ export const withoutProof = ({ one, entry }: Pair): Pair => ({
   entry: { ...entry!, blocks: [...entry!.blocks, NO_VALID] },
 });
 
+// ------------------------------------------------------------ money papers
+
+export const ACCOUNTS = "Audited accounts 2025-26";
+export const GUARANTEE = "Bank guarantee 2026";
+
+// One that was read for both of an answer's sides and named as proof of neither.
+export const paper = (
+  name = ACCOUNTS,
+  facts: Partial<Omit<MoneyPaperRead, "name">> = {},
+): MoneyPaperRead => ({
+  document_id: `d-${name}`,
+  name,
+  kind: "audited_accounts",
+  in_effect: true,
+  read_for_latest: true,
+  cited: false,
+  cited_by_latest: false,
+  ...facts,
+});
+
+export const CITED = { cited: true, cited_by_latest: true };
+// TenderOS read it for its newer answer, after a person gave theirs.
+export const LATEST_ONLY = { in_effect: false };
+// It was read for what a person's answer goes by, and not since.
+export const IN_EFFECT_ONLY = { read_for_latest: false };
+
+// Written after reading them, as the api serves it to somebody who may open them.
+export const wroteAfter = ({ one, entry }: Pair, ...papers: MoneyPaperRead[]): Pair => ({
+  one,
+  entry: { ...entry!, money_papers: papers.length === 0 ? [paper()] : papers },
+});
+
+// The same to somebody who may not (domain/services/closed_answers.py).
+export const closedEntry = (entry: ComplianceResponse): ComplianceResponse => {
+  const answer = entry.money_papers.some((each) => each.in_effect);
+  const latest = entry.money_papers.some((each) => each.read_for_latest);
+  return {
+    ...entry,
+    answer_closed: answer,
+    latest_closed: latest,
+    question_closed: latest && entry.question !== null,
+    ...(answer && { reasoning_summary: null }),
+    ...(latest && { automated_reasoning_summary: null, question: null }),
+  };
+};
+
+export function closed(pair: Pair, ...papers: MoneyPaperRead[]): Pair {
+  const { one, entry } = wroteAfter(pair, ...papers);
+  return { one, entry: closedEntry(entry!) };
+}
+
 // ------------------------------------------------------------ many of them
 
 export const met = (count: number, prefix = "TECH"): Pair[] =>
@@ -294,6 +350,9 @@ export const traceFor = (
   automated_reasoning_summary: entry!.automated_reasoning_summary,
   decided_by: entry!.decided_by,
   automated_evidence: automated,
+  money_papers: entry!.money_papers,
+  answer_closed: entry!.answer_closed,
+  latest_closed: entry!.latest_closed,
   updated_at: entry!.updated_at,
 });
 
@@ -330,16 +389,21 @@ export const READER: Reader = { myId: ASHA.id, view: VIEW };
 // The api's role table, as far as this page reads it (domain/policies/rbac.py).
 const ANSWERS: PermissionAction = "approve_compliance";
 const REVIEWS: PermissionAction = "review_requirements";
-const LIBRARY: PermissionAction = "manage_organization_knowledge";
+const PEOPLES: PermissionAction = "manage_people_records";
+const COMPANYS: PermissionAction = "manage_company_papers";
+const MONEY: PermissionAction = "view_money_papers";
 export const ROLES: RolePermissionsResponse[] = [
-  { role: "bid_manager", actions: [REVIEWS, ANSWERS, LIBRARY] },
-  { role: "solution_architect", actions: [REVIEWS, ANSWERS, LIBRARY] },
-  { role: "talent_reviewer", actions: [LIBRARY] },
-  { role: "commercial_reviewer", actions: [] },
+  { role: "bid_manager", actions: [REVIEWS, ANSWERS, PEOPLES, COMPANYS, MONEY] },
+  { role: "solution_architect", actions: [REVIEWS, ANSWERS, PEOPLES, COMPANYS] },
+  { role: "talent_reviewer", actions: [PEOPLES] },
+  { role: "commercial_reviewer", actions: [MONEY] },
   { role: "proposal_writer", actions: [REVIEWS] },
-  { role: "approver", actions: [ANSWERS] },
-  { role: "admin", actions: [REVIEWS, ANSWERS, LIBRARY] },
+  { role: "approver", actions: [ANSWERS, MONEY] },
+  { role: "admin", actions: [REVIEWS, ANSWERS, PEOPLES, COMPANYS, MONEY] },
 ];
+// Of a sentence about reading, and of one about answering.
+export const WHO_READS = "A bid manager, a commercial reviewer, an approver or an admin";
+export const WHO_ANSWERS = "A bid manager, an approver or an admin";
 export const actionsOf = (role: string): PermissionAction[] =>
   ROLES.find((one) => one.role === role)!.actions;
 export const can = (role: string): Actions => new Set(actionsOf(role));

@@ -556,6 +556,15 @@ def test_every_kind_that_is_not_read_has_words():
         "employee_master": "an employee file",
         "capability_statement": "a capability statement",
         "bidder_document": "one of your own documents",
+        "company_registration": "a registration",
+        "company_certificate": "a company certificate",
+        "company_policy": "a policy",
+        "completion_certificate": "a completion certificate",
+        "audited_accounts": "a set of audited accounts",
+        "turnover_certificate": "a turnover certificate",
+        "bank_guarantee": "a bank guarantee or bank letter",
+        "tax_paper": "a tax paper",
+        "company_unsorted": "a company paper that is not sorted yet",
     }
     for kind, words in KIND_WORDS.items():
         sentence = _source_sentence(2, kind)

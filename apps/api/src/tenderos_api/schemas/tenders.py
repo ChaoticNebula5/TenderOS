@@ -220,6 +220,9 @@ class OpenRequirementReview(_OpenGateBase):
 class OpenComplianceReview(_OpenGateBase):
     gate_type: Literal["compliance_review"]
     summary: ComplianceReviewSummary
+    # Not the snapshot's: how many answers need a person now and are closed
+    # to the caller (LiveComplianceReviewSummary).
+    closed_needs_judgement_count: int
 
 
 class OpenResourceSelection(_OpenGateBase):

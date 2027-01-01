@@ -3,12 +3,13 @@ import {
   COMPLIANCE_REASON_REQUIRED,
   answerNotOffered,
   apiErrorCode,
+  papersThatCloseIt,
 } from "../api/client";
 import type { ApiError, ComplianceResponse } from "../api/client";
 import { BUSY } from "../requirementList/checkWords";
 import type { Refusal } from "../requirementList/checkWords";
 import { hasNoValidProof } from "./answers";
-import { isMine, saidWords, whoOf } from "./answerWords";
+import { isMine, named, saidWords, whoOf } from "./answerWords";
 import type { Reader } from "./answerWords";
 import type { AnswerChange } from "./changeAnswer";
 import { SAY_WHY, SAY_WHY_OR_LEAVE } from "./formRules";
@@ -39,6 +40,10 @@ export const NOT_ALLOWED = "Your role cannot answer these any more.";
 export const LOOK_ONCE_MORE =
   "This was checked again or changed while you were looking. Read it again before you decide.";
 
+// An answer of the api's that names no paper is still said.
+const closedSince = (papers: readonly string[]): string =>
+  `Your role cannot open ${papers.length === 0 ? "a paper" : named(papers)}, which TenderOS read for this answer. So somebody else has to answer it. Nothing was saved.`;
+
 export function answerRefused(err: ApiError, act: Act): AnswerRefusal {
   switch (answerNotOffered(err)) {
     case "already_tenderos_answer":
@@ -53,6 +58,10 @@ export function answerRefused(err: ApiError, act: Act): AnswerRefusal {
     case COMPLIANCE_NOTHING_TO_CHANGE:
       return { words: SAY_WHY_OR_LEAVE, behind: null, isAboutWhy: true };
   }
+  // A paper's kind was corrected after the page was read. The role is as it was, and
+  // the answer is read again: it is closed now.
+  const papers = papersThatCloseIt(err);
+  if (papers !== null) return { words: closedSince(papers), behind: "one" };
   if (err.status === 403) return { words: NOT_ALLOWED, behind: "roles" };
   // Its row says this until the list is read, and goes with it or has another answer.
   if (err.status === 404) return { words: LOOK_ONCE_MORE, behind: "list" };

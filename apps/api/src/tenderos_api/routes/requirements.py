@@ -2,7 +2,6 @@ from collections.abc import Collection, Sequence
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from tenderos_backend.core.enums import Role
 from tenderos_backend.core.unset import UNSET
 from tenderos_backend.db.models.requirement import Requirement, SubmissionItem
 from tenderos_backend.domain.requirement_look import needs_look
@@ -29,7 +28,7 @@ from tenderos_api.errors import (
     SubmissionItemDocumentNotOnBidAPIError,
 )
 from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
-from tenderos_api.redaction import text_access
+from tenderos_api.redaction import reader_for
 from tenderos_api.schemas.operations import OperationResponse
 from tenderos_api.schemas.requirements import (
     LastReviewResponse,
@@ -47,10 +46,11 @@ from tenderos_api.user_names import display_names
 router = APIRouter(tags=["requirements"])
 
 # PR 53 (decision 0149): every route here that answers with a requirement
-# takes the caller's role (require_permission_with_org, or the merge route's
-# own dependency) and reads the citations through text_access(role). The
-# writes too: a role that may edit a requirement does not for that reason
-# read the pricing workbook it cites.
+# takes the caller with their role and organization
+# (require_permission_with_org, or the merge route's own dependency) and
+# reads the citations through redaction.reader_for. The writes too: a role
+# that may edit a requirement does not for that reason read the pricing
+# workbook it cites.
 
 
 async def _last_reviews(
@@ -88,15 +88,14 @@ def _check_reasoning(requirement: Requirement, cited: Sequence[CitedSource]) -> 
 
 
 async def _locations(
-    tender_id: UUID, requirements: Sequence[Requirement], role: Role
+    tender_id: UUID, requirements: Sequence[Requirement], actor: AuthorizedActor
 ) -> list[RequirementResponse]:
     """The list: each requirement with every chunk it was found in (plan
     item 125) and where each is (PR 53), with no source text. A fixed number
     of statements for the whole list, and no text loaded."""
     ids = [r.id for r in requirements]
-    cited = await requirement_service.cited_sources_for(
-        ids, access=text_access(role), with_text=False
-    )
+    reader = await reader_for(actor.organization_id, actor.role)
+    cited = await requirement_service.cited_sources_for(ids, access=reader.text, with_text=False)
     # PR 55: one more statement for the whole list.
     checked = await requirement_service.compliance_checked_for(ids)
     # The bid's own rows, not named one by one: every live one is wanted.
@@ -119,15 +118,14 @@ async def _locations(
 
 
 async def _details(
-    requirements: Sequence[Requirement], role: Role
+    requirements: Sequence[Requirement], actor: AuthorizedActor
 ) -> list[RequirementDetailResponse]:
     """One requirement, or the few of one bid a write answers with: each
-    citation with its text as this role may read it, and why the last check
-    said what it said only for a role that reads the page as written."""
+    citation with its text as this person may read it, and why the last
+    check said what it said only for one who reads the page as written."""
     ids = [r.id for r in requirements]
-    cited = await requirement_service.cited_sources_for(
-        ids, access=text_access(role), with_text=True
-    )
+    reader = await reader_for(actor.organization_id, actor.role)
+    cited = await requirement_service.cited_sources_for(ids, access=reader.text, with_text=True)
     checked = await requirement_service.compliance_checked_for(ids)
     reviews = await _last_reviews(requirements[0].tender_id, ids)
     return [
@@ -148,8 +146,8 @@ async def _details(
     ]
 
 
-async def _detail(requirement: Requirement, role: Role) -> RequirementDetailResponse:
-    (response,) = await _details([requirement], role)
+async def _detail(requirement: Requirement, actor: AuthorizedActor) -> RequirementDetailResponse:
+    (response,) = await _details([requirement], actor)
     return response
 
 
@@ -169,7 +167,7 @@ async def list_requirements(
     requirements = await requirement_service.list_requirements_for_tender(
         tender_id, include_set_aside=include_set_aside
     )
-    return await _locations(tender_id, requirements, actor.role)
+    return await _locations(tender_id, requirements, actor)
 
 
 @router.get("/requirements/{requirement_id}", response_model=RequirementDetailResponse)
@@ -180,7 +178,7 @@ async def get_requirement(
     requirement = await requirement_service.get_requirement(requirement_id)
     if requirement is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Requirement not found")
-    return await _detail(requirement, actor.role)
+    return await _detail(requirement, actor)
 
 
 @router.patch("/requirements/{requirement_id}", response_model=RequirementDetailResponse)
@@ -206,7 +204,7 @@ async def patch_requirement(
         action=body.action,
         notes=body.notes,
     )
-    return await _detail(updated, actor.role)
+    return await _detail(updated, actor)
 
 
 @router.post(
@@ -318,7 +316,7 @@ async def merge_requirements(
             }
         ) from exc
 
-    return await _detail(merged, actor.role)
+    return await _detail(merged, actor)
 
 
 @router.post("/requirements/{requirement_id}/split", response_model=list[RequirementDetailResponse])
@@ -351,13 +349,16 @@ async def split_requirement(
         raise RequirementRejectedAPIError(exc.display_codes) from exc
     except requirement_service.RequirementTextChangedError as exc:
         raise RequirementTextChangedAPIError() from exc
-    return await _details(created, actor.role)
+    return await _details(created, actor)
 
 
-async def _items(items: Sequence[SubmissionItem], role: Role) -> list[SubmissionItemResponse]:
+async def _items(
+    items: Sequence[SubmissionItem], actor: AuthorizedActor
+) -> list[SubmissionItemResponse]:
     """Each item with where the tender asks for it: a place and no text, as
-    this role may see it, the PATCH's answer included."""
-    places = await requirement_service.submission_item_places(items, access=text_access(role))
+    this person may see it, the PATCH's answer included."""
+    reader = await reader_for(actor.organization_id, actor.role)
+    places = await requirement_service.submission_item_places(items, access=reader.text)
     return [
         SubmissionItemResponse.model_validate(i, from_attributes=True).model_copy(
             update={
@@ -390,7 +391,7 @@ async def list_submission_items(
     actor: AuthorizedActor = Depends(require_permission_with_org("view_bid")),
 ) -> list[SubmissionItemResponse]:
     items = await requirement_service.list_submission_items_for_tender(tender_id)
-    return await _items(items, actor.role)
+    return await _items(items, actor)
 
 
 @router.patch("/submission-items/{submission_item_id}", response_model=SubmissionItemResponse)
@@ -427,5 +428,5 @@ async def patch_submission_item(
         )
     except requirement_service.SubmissionItemDocumentNotOnBidError as exc:
         raise SubmissionItemDocumentNotOnBidAPIError() from exc
-    (response,) = await _items([updated], actor.role)
+    (response,) = await _items([updated], actor)
     return response

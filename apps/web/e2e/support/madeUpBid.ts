@@ -49,6 +49,9 @@ export type MadeUpReview = {
   summary: Record<string, unknown>;
   // The counts as they are now, on a pending review. Left out: the summary.
   live?: Record<string, unknown>;
+  // A pending compliance review: how many of the answers that need a person
+  // TenderOS read a money paper for. Left out: none.
+  closed?: number;
   // Pending: who can decide, and since when: [days ago, "HH:MM" IST].
   deciders?: Person[];
   since?: [number, string];
@@ -93,12 +96,18 @@ export type MadeUpTask = {
   provider?: true;
 };
 
+// A paper of the company's own that not every role may open.
+export type MadeUpPaper = { name: string; kind: "audited_accounts" | "turnover_certificate" };
+export const ACCOUNTS: MadeUpPaper = { name: "Audited accounts 2025-26", kind: "audited_accounts" };
+
 // One requirement and TenderOS's answer to it.
 export type MadeUpAnswer = {
   code: string;
   mandatory: boolean;
   status: string;
   why?: string;
+  // The money papers it was written after reading. Left out: none.
+  read?: MadeUpPaper[];
   // TenderOS could not match the requirement to its page.
   checkFailed?: true;
 };
@@ -276,6 +285,42 @@ const signedOff = (daysAgo: number): MadeUpReview => ({
   by: MEERA,
   when: [daysAgo, "16:20"],
   notes: "Pricing holds and every mandatory answer has its proof. Good to go.",
+});
+
+// A compliance review that is this person's: 01 in the look.
+const YOURS = {
+  bid: {
+    ...KMRC,
+    phase: 2,
+    run: { status: "waiting_for_human", step: "awaiting_compliance_review" },
+  },
+  number: NUMBER,
+  files: SIX_FILES,
+  reviews: [
+    decided("requirement_review", REQUIREMENTS, 4),
+    {
+      type: "compliance_review",
+      status: "pending",
+      summary: COMPLIANCE,
+      deciders: [ASHA, VIKRAM, MEERA, DEV],
+      since: [0, "10:12"],
+    },
+  ],
+  answers: ANSWERS,
+  sentence: {
+    file: "KMRC_RFP.pdf",
+    page: 67,
+    of: 240,
+    text: "The Bidder shall name every subcontractor proposed for the telecom works and attach its written consent.",
+  },
+} satisfies MadeUpBidPage;
+// The same after TenderOS read the company's accounts for these of the four.
+const afterAccounts = (...codes: string[]): MadeUpBidPage => ({
+  ...YOURS,
+  reviews: YOURS.reviews.map((review) =>
+    review.type === "compliance_review" ? { ...review, closed: codes.length } : review,
+  ),
+  answers: ANSWERS.map((one) => (codes.includes(one.code) ? { ...one, read: [ACCOUNTS] } : one)),
 });
 
 const spendCap = (deciders: Person[]): MadeUpBidPage => ({
@@ -640,33 +685,19 @@ export const BID_PAGES = {
       },
     ],
   },
-  // A compliance review that is this person's: 01 in the look.
-  yours: {
-    bid: {
-      ...KMRC,
-      phase: 2,
-      run: { status: "waiting_for_human", step: "awaiting_compliance_review" },
-    },
-    number: NUMBER,
-    files: SIX_FILES,
-    reviews: [
-      decided("requirement_review", REQUIREMENTS, 4),
-      {
-        type: "compliance_review",
-        status: "pending",
-        summary: COMPLIANCE,
-        deciders: [ASHA, VIKRAM, MEERA, DEV],
-        since: [0, "10:12"],
-      },
-    ],
-    answers: ANSWERS,
+  yours: YOURS,
+  // For an architect, who may not open the accounts: both that can stop the
+  // sign-off wait for somebody else, and REQ-007 is theirs. Then none of the four is.
+  someClosed: {
+    ...afterAccounts("REQ-014", "REQ-021"),
     sentence: {
       file: "KMRC_RFP.pdf",
-      page: 67,
+      page: 29,
       of: 240,
-      text: "The Bidder shall name every subcontractor proposed for the telecom works and attach its written consent.",
+      text: "The Bidder shall hold an ISO 27001 certificate for each site it will work from.",
     },
   },
+  allClosed: afterAccounts("REQ-007", "REQ-014", "REQ-021", "REQ-030"),
   // The sign-off, with two people who can decide: 10 in the look.
   theirs: {
     bid: {
@@ -928,13 +959,43 @@ type Me = {
   memberships: { organization_id: string; role: Role; actions: string[] }[];
 };
 
-// readsPrices: the role shown may read pricing, from the api's own table. Who
-// is signed in is known once the page has asked, so it is read as each answer
-// is given.
-export type Seen = { me: { id: string }; organisation: string; today: Date; readsPrices: boolean };
+// readsPrices, opensMoneyPapers: what the role shown may read, from the api's own
+// table. Who is signed in is known once the page has asked, so it is read as each
+// answer is given.
+export type Seen = {
+  me: { id: string };
+  organisation: string;
+  today: Date;
+  readsPrices: boolean;
+  opensMoneyPapers: boolean;
+};
 
 export const personId = (person: Person, seen: Seen) =>
   person.me ? seen.me.id : `made-up-${person.name.toLowerCase().replaceAll(" ", "-")}`;
+
+// The money papers behind an answer, as the api names them to everybody: those of
+// the answer in effect and those of TenderOS's latest, by name. And which of the two
+// they close to the role shown (domain/services/closed_answers.py).
+type PaperRead = MadeUpPaper & { cited?: boolean };
+export function papersBehind(inEffect: PaperRead[], latest: PaperRead[], seen: Seen) {
+  const byName = new Map([...inEffect, ...latest].map((one) => [one.name, one]));
+  const of = (papers: PaperRead[], name: string) => papers.find((one) => one.name === name);
+  return {
+    money_papers: [...byName.values()]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map(({ name, kind }) => ({
+        document_id: `${BID_ID}-paper-${name}`,
+        name,
+        kind,
+        in_effect: of(inEffect, name) !== undefined,
+        read_for_latest: of(latest, name) !== undefined,
+        cited: of(inEffect, name)?.cited ?? false,
+        cited_by_latest: of(latest, name)?.cited ?? false,
+      })),
+    answer_closed: inEffect.length > 0 && !seen.opensMoneyPapers,
+    latest_closed: latest.length > 0 && !seen.opensMoneyPapers,
+  };
+}
 
 // atLimit: the run has used its send-backs, so the api does not allow another.
 function gateOf(review: MadeUpReview, n: number, seen: Seen, atLimit: boolean) {
@@ -951,6 +1012,10 @@ function gateOf(review: MadeUpReview, n: number, seen: Seen, atLimit: boolean) {
   const payload: Record<string, unknown> = { notes: withheld ? null : (review.notes ?? null) };
   if (review.sendBackTo) payload.send_back_to = review.sendBackTo;
   if (review.closedByCancel) payload.closed_by = "run_cancelled";
+  // How many wait for somebody else is the reader's own, and of this moment only.
+  const closed = review.type === "compliance_review" && {
+    closed_needs_judgement_count: seen.opensMoneyPapers ? 0 : (review.closed ?? 0),
+  };
   return {
     gate_id: `${BID_ID}-gate-${n}`,
     workflow_run_id: RUN_ID,
@@ -975,7 +1040,9 @@ function gateOf(review: MadeUpReview, n: number, seen: Seen, atLimit: boolean) {
     send_back_number: review.reopens?.number ?? null,
     summary: review.summary,
     live_summary:
-      pending && review.type !== "final_readiness" ? (review.live ?? review.summary) : null,
+      pending && review.type !== "final_readiness"
+        ? { ...(review.live ?? review.summary), ...closed }
+        : null,
   };
 }
 
@@ -1001,6 +1068,9 @@ function openGateOf(gates: Gate[]) {
     deciders: gate.deciders,
     can_decide: gate.can_decide,
     summary,
+    ...(gate.gate_type === "compliance_review" && {
+      closed_needs_judgement_count: gate.live_summary!.closed_needs_judgement_count,
+    }),
   };
 }
 
@@ -1272,15 +1342,19 @@ const BLOCKS: Readonly<Record<string, string>> = {
 // TenderOS's own answer, that nobody has approved.
 function complianceOf(answer: MadeUpAnswer, seen: Seen) {
   const block = answer.mandatory ? BLOCKS[answer.status] : undefined;
+  const papers = papersBehind(answer.read ?? [], answer.read ?? [], seen);
+  const why = papers.answer_closed ? null : (answer.why ?? null);
   return {
     id: `${requirementId(answer.code)}-answer`,
     requirement_id: requirementId(answer.code),
     status: answer.status,
-    reasoning_summary: answer.why ?? null,
+    reasoning_summary: why,
     automated_status: answer.status,
-    automated_reasoning_summary: answer.why ?? null,
+    automated_reasoning_summary: why,
     automated_lowered_because: null,
     question: null,
+    ...papers,
+    question_closed: false,
     decided_by: "analysis",
     confidence: 0.9,
     human_approved: false,
@@ -1387,6 +1461,7 @@ export async function showBid(
     organisation: "made-up",
     today,
     readsPrices: true,
+    opensMoneyPapers: true,
   };
   const atLimit = (made.sendBacks ?? 0) >= MOST_SEND_BACKS;
   const gates = () => (made.reviews ?? []).map((review, n) => gateOf(review, n, seen, atLimit));
@@ -1404,6 +1479,7 @@ export async function showBid(
     const rows = (await table.json()) as { role: Role; actions: string[] }[];
     const actions = rows.find((row) => row.role === role)?.actions ?? [];
     seen.readsPrices = actions.includes("view_pricing");
+    seen.opensMoneyPapers = actions.includes("view_money_papers");
     await route.fulfill({
       response,
       json: { ...json, memberships: [{ ...here, role, actions }, ...more] },

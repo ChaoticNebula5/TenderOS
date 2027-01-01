@@ -38,13 +38,15 @@ const PEOPLE: Step = {
   to: "/talent/import",
 };
 
-function firstBid(withRecords: boolean): Step {
+// `before`: how many steps stand before it, which its words count.
+function firstBid(before: number): Step {
+  const which = before === 1 ? "step 1" : "steps 1 and 2";
   return {
     title: "Start your first bid",
     text:
       "Create the bid, add the tender documents, and start the run. " +
-      (withRecords
-        ? "You can begin before steps 1 and 2, but answers will have little evidence behind them."
+      (before > 0
+        ? `You can begin before ${which}, but answers will have little evidence behind them.`
         : "Answers have more evidence behind them once your company's record and your people are in."),
     action: "New bid",
     to: "/tenders/new",
@@ -53,9 +55,11 @@ function firstBid(withRecords: boolean): Step {
 
 /** The steps this person can take, in their order. */
 function firstTimeSteps(actions: Actions): Step[] {
-  const records = actions.has("manage_organization_knowledge");
-  const steps = records ? [COMPANY_RECORD, PEOPLE] : [];
-  if (actions.has("create_bid")) steps.push(firstBid(records));
+  const steps: Step[] = [];
+  // The company's papers and people's are two lists of roles.
+  if (actions.has("manage_company_papers")) steps.push(COMPANY_RECORD);
+  if (actions.has("manage_people_records")) steps.push(PEOPLE);
+  if (actions.has("create_bid")) steps.push(firstBid(steps.length));
   return steps;
 }
 

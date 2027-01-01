@@ -37,8 +37,8 @@ from document_versions import (
     parsed_document,
     replace,
 )
+from readers import text_access
 from sqlalchemy import select
-from tenderos_api.redaction import text_access
 from tenderos_backend.core.enums import Role
 from tenderos_backend.db.models.audit import AuditEvent
 from tenderos_backend.db.models.compliance import DOCUMENT_EXCERPT, EvidenceLink

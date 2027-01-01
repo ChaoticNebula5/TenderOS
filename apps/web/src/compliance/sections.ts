@@ -1,20 +1,23 @@
-import { capital, countWord } from "../home/homeWords";
+import { capital, countWord, waitOnOthers } from "../home/homeWords";
 import { groupName, groupOf, groupRank } from "../requirementList/groups";
 import type { JumpLine } from "../requirementList/JumpTo";
 import { headingId } from "../requirementList/rowIds";
 import { placeRows, sectionsOf, useStillPlaces } from "../requirementList/stillSections";
 import type { Section as SectionOf } from "../requirementList/stillSections";
-import { blocksSignOff, isAgain, isMetIn, needsPerson } from "./answers";
+import { blocksSignOff, isAgain, isMetIn, needsMe, needsPerson, waitsForOthers } from "./answers";
 import type { AnswerMode, AnswerRow } from "./answers";
 import { isMine } from "./answerWords";
 import type { Reader } from "./answerWords";
+import { readForThem } from "./closedAnswerWords";
+import { closedMet } from "./confirmMany";
 
 // The list in its groups, by what an answer costs the bid: those that need a
 // person again, those not checked, those that block the sign-off, those that
-// need a look and block nothing, then the met ones by what they are about. It is
-// put in order once and keeps still (requirementList/stillSections.ts), so a
-// group can hold a row that has been settled since: its heading then counts
-// only those it is still true of.
+// need a look and block nothing, those that wait for a colleague because they are
+// closed to this person, then the met ones by what they are about. It is put in
+// order once and keeps still (requirementList/stillSections.ts), so a group can
+// hold a row that has been settled since, or closed: its heading then counts only
+// those it is still true of.
 
 export type Section = SectionOf<AnswerRow>;
 
@@ -22,9 +25,11 @@ const AGAIN = "again";
 const UNCHECKED = "unchecked";
 const BLOCKS = "blocks";
 const OTHER = "other";
+// For somebody who answers: what only a colleague can, whatever it costs the bid.
+const WAITS = "waits";
 // On a list that is kept: whatever is not met with proof.
 const NOT_MET = "not_met";
-const ORDER = [AGAIN, UNCHECKED, BLOCKS, OTHER, NOT_MET];
+const ORDER = [AGAIN, UNCHECKED, BLOCKS, OTHER, WAITS, NOT_MET];
 
 // The met ones stand together under one heading, "met", and each of their
 // groups is a section: "met-security".
@@ -33,10 +38,15 @@ const metKey = (category: string) => `${MET}-${category}`;
 export const isMetSection = ({ key }: { key: string }) => key.startsWith(`${MET}-`);
 const categoryOf = (key: string) => key.slice(MET.length + 1);
 
+// It asks for a colleague and not for this person. To somebody who answers none of
+// them each one waits for a person, and there is nothing to tell apart.
+const isOthers = (row: AnswerRow, mode: AnswerMode) => mode === "change" && waitsForOthers(row);
+
 export function sectionOf(row: AnswerRow, mode: AnswerMode): string {
   if (isMetIn(row, mode)) return metKey(groupOf(row.one.category));
   if (mode === "kept") return NOT_MET;
   if (row.entry === null) return UNCHECKED;
+  if (isOthers(row, mode)) return WAITS;
   if (isAgain(row)) return AGAIN;
   return blocksSignOff(row) ? BLOCKS : OTHER;
 }
@@ -91,15 +101,29 @@ export function sectionTitle({ key, rows }: Section, facts: TitleOf): string {
     case BLOCKS:
       return blocksTitle(rows);
     case AGAIN:
-      if (!rows.some(isAgain)) return settledTitle(rows, facts.reader);
+      if (!rows.some((row) => isAgain(row) && !isOthers(row, facts.mode))) {
+        return leftTitle(rows, facts);
+      }
       return say("Look at this one again", "Look at these again");
-    default: {
-      if (!rows.some(needsPerson)) return settledTitle(rows, facts.reader);
-      if (!facts.isOpen) return say("This one still needs a look", "These still need a look");
-      const too = facts.isFirst ? "" : " too";
-      return say(`Look at this one${too}`, `Look at these${too}`);
-    }
+    case WAITS:
+      if (rows.some((row) => isOthers(row, facts.mode))) return leftTitle(rows, facts);
+      break;
   }
+  const isAsked = (row: AnswerRow) => (facts.mode === "change" ? needsMe : needsPerson)(row);
+  if (!rows.some(isAsked)) return leftTitle(rows, facts);
+  if (!facts.isOpen) return say("This one still needs a look", "These still need a look");
+  const too = facts.isFirst ? "" : " too";
+  return say(`Look at this one${too}`, `Look at these${too}`);
+}
+
+// A group with nothing in it that asks for this person: some wait for a colleague,
+// or all are settled.
+function leftTitle(rows: readonly AnswerRow[], { mode, reader }: TitleOf): string {
+  const waiting = rows.filter((row) => isOthers(row, mode)).length;
+  if (waiting === 0) return settledTitle(rows, reader);
+  if (rows.length === 1) return "This one waits for somebody else";
+  const which = waiting === rows.length ? "These" : `${Word(waiting)} of these`;
+  return `${which} ${waitOnOthers(waiting)}`;
 }
 
 function blocksTitle(rows: readonly AnswerRow[]): string {
@@ -174,12 +198,21 @@ export function metSays(
     if (byMe) return one ? "You confirmed this one." : "You confirmed all of these.";
     return one ? "This one is confirmed." : "All of these are confirmed.";
   }
+  const waiting = closedSays(mode === "change" ? closedMet(met) : [], left.length);
   if (left.length === met.length) {
     return one
-      ? "Nobody has confirmed this one yet. Open it to see its proof."
-      : "Nobody has confirmed these yet. Open one to see its proof.";
+      ? `Nobody has confirmed this one yet. Open it to see its proof.${waiting}`
+      : `Nobody has confirmed these yet. Open one to see its proof.${waiting}`;
   }
   return left.length === 1
-    ? "One of these is not confirmed yet. Open it to see its proof."
-    : `${Word(left.length)} of these are not confirmed yet. Open one to see its proof.`;
+    ? `One of these is not confirmed yet. Open it to see its proof.${waiting}`
+    : `${Word(left.length)} of these are not confirmed yet. Open one to see its proof.${waiting}`;
+}
+
+// Those of them that this person cannot confirm. `of`: how many nobody has.
+function closedSays(closed: readonly AnswerRow[], of: number): string {
+  const count = closed.length;
+  if (count === 0) return "";
+  const which = count < of ? `${Word(count)} of them` : of === 1 ? "It" : "They";
+  return ` ${which} ${waitOnOthers(count)}: ${readForThem(closed)}.`;
 }

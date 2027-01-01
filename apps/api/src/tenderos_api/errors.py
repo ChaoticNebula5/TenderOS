@@ -78,6 +78,7 @@ class RoleNotPermittedError(APIError):
 # PR 54 (decision 0150): the sentence for each answer to "who can open this
 # file", keyed by core.document_kinds.RestrictedTo.
 _DOCUMENT_RESTRICTED_MESSAGES: dict[str, str] = {
+    "money_papers": "Only roles that can see money papers can open this file.",
     "nobody": "This file cannot be opened: TenderOS does not know its kind.",
     "personal_details": "Only roles that can see personal details can open this file.",
     "pricing": "Only roles that can see pricing can open this file.",
@@ -91,7 +92,7 @@ class DocumentRestrictedError(APIError):
     # member's), so saying who can open the file tells them nothing new, and
     # the screen can show it on the lock.
     # details.restricted_to is the same word a withheld citation carries
-    # (PR 53): "pricing", "personal_details" or "nobody".
+    # (PR 53): "pricing", "personal_details", "money_papers" or "nobody".
     def __init__(self, restricted_to: str) -> None:
         super().__init__(
             403,
@@ -425,6 +426,19 @@ class ArchivedEmployeeSelectionAPIError(APIError):
         )
 
 
+class UseCompanyPapersAPIError(APIError):
+    # PATCH /knowledge/{id} was sent a company document. Its title, its last
+    # day and its archive have acts of their own, so there is one way to take
+    # one out of use.
+    def __init__(self) -> None:
+        super().__init__(
+            409,
+            "USE_COMPANY_PAPERS",
+            "This is one of your company's own papers. It is changed with the company "
+            "papers, not here.",
+        )
+
+
 class ComplianceEntryChangedAPIError(APIError):
     # An approve, a change or a take named another updated_at than the entry
     # has, so the page was read before the entry changed. Nothing was
@@ -437,6 +451,24 @@ class ComplianceEntryChangedAPIError(APIError):
             "COMPLIANCE_ENTRY_CHANGED",
             "This answer changed since the page loaded; look at it again before you decide.",
             details={"current_status": current_status},
+        )
+
+
+class ComplianceAnswerRestrictedAPIError(APIError):
+    # An approve, a change or a take of an answer the person may not read: it
+    # was written after reading company papers their role may not open.
+    # Nothing was written. Not ROLE_NOT_PERMITTED: the role may act on other
+    # answers, and every answer that can be refused so names the same papers
+    # to every member already (ComplianceResponse.money_papers).
+    # details.papers holds their names and none of their words;
+    # details.restricted_to is the word a withheld citation carries.
+    def __init__(self, papers: list[str]) -> None:
+        super().__init__(
+            403,
+            "ANSWER_RESTRICTED",
+            "This answer was written from papers your role cannot open, so your role cannot "
+            "decide on it.",
+            details={"restricted_to": "money_papers", "papers": papers},
         )
 
 

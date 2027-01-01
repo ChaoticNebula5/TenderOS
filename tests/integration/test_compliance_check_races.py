@@ -280,9 +280,10 @@ async def test_a_second_failure_on_the_same_key_is_raised(monkeypatch):
     with pytest.raises(IntegrityError):
         await _evaluate(bid["requirement"])
 
-    # The same answer and the same wording both times, and one model call.
+    # The same answer, the same wording and the same documents read (none
+    # here) both times, and one model call.
     assert len(attempts) == 2
-    assert attempts[0] == attempts[1] == {"evaluated_text": TEXT}
+    assert attempts[0] == attempts[1] == {"evaluated_text": TEXT, "documents_read": set()}
     assert len(given) == 1
 
 

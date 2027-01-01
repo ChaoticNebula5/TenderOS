@@ -9,8 +9,13 @@ ever, and nothing at run time would say so. This test reads the source
 instead: each call under packages/, apps/ and scripts/ must name the
 keyword.
 
-Tests call it directly without text on purpose (a decision written by hand
-compares nothing), so tests/ is not read.
+Migration 069: the same for documents_read, the documents the model was
+given a page of. A caller that leaves them out would store a sentence with
+nothing to say it was written from the company's accounts, and every member
+would read it.
+
+Tests call it directly without either on purpose (a decision written by hand
+compares nothing and read nothing), so tests/ is not read.
 """
 
 import ast
@@ -65,4 +70,14 @@ def test_every_call_outside_the_tests_passes_the_wording_it_evaluated():
     assert missing == [], (
         "persist_compliance_decision called without evaluated_text (the entry would not "
         f"record which wording its answer is for): {missing}"
+    )
+
+
+def test_every_call_outside_the_tests_passes_the_documents_the_model_read():
+    missing = [
+        f"{file}:{line}" for file, line, keywords in _calls() if "documents_read" not in keywords
+    ]
+    assert missing == [], (
+        "persist_compliance_decision called without documents_read (the sentence would be "
+        f"open to every member, whatever it was written from): {missing}"
     )

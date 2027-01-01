@@ -119,6 +119,15 @@ KIND_WORDS: dict[str, str] = {
     "employee_master": "an employee file",
     "capability_statement": "a capability statement",
     "bidder_document": "one of your own documents",
+    "company_registration": "a registration",
+    "company_certificate": "a company certificate",
+    "company_policy": "a policy",
+    "completion_certificate": "a completion certificate",
+    "audited_accounts": "a set of audited accounts",
+    "turnover_certificate": "a turnover certificate",
+    "bank_guarantee": "a bank guarantee or bank letter",
+    "tax_paper": "a tax paper",
+    "company_unsorted": "a company paper that is not sorted yet",
 }
 UNKNOWN_KIND = "a document of a kind TenderOS does not know"
 

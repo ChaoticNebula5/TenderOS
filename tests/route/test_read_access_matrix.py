@@ -11,7 +11,9 @@ Three tests:
   behind every route (read_world.py), a member of each role, and every row
   of the matrix called as each of them. A permitted role gets the route's
   success status; any other gets 403 ROLE_NOT_PERMITTED. One failure lists
-  every route and role that differ.
+  every route and role that differ. The bid also holds what was written after
+  reading the company's money papers (money_world.py), and each response is
+  held to the words of theirs it may give that role.
 - test_every_read_route_is_in_the_matrix: a new GET route (or a read sent by
   POST) fails until it is added here or to EXEMPT with a reason.
 - test_no_read_route_depends_on_an_authoring_action: each read's permission
@@ -28,7 +30,8 @@ from dataclasses import dataclass, field
 import pytest
 from fastapi.routing import APIRoute, RouteContext, iter_route_contexts
 from fastapi.testclient import TestClient
-from read_world import ROLES, ReadWorld, build_read_world
+from money_world import OWN, build_money_world, figures_for, planted_in
+from read_world import ROLES, ReadWorld
 from tenderos_api.main import app
 from tenderos_api.routes.operations import _KIND_ACTIONS
 from tenderos_backend.domain.policies.rbac import ACTION_ROLES, READ_ACTIONS
@@ -41,6 +44,10 @@ PRICING = frozenset({"bid_manager", "commercial_reviewer", "approver", "admin"})
 TALENT_LIBRARY = frozenset({"bid_manager", "solution_architect", "talent_reviewer", "admin"})
 # PR 54: the roles that open a resume's file (view_personal_details).
 PERSONAL_DETAILS = frozenset({"bid_manager", "solution_architect", "talent_reviewer", "admin"})
+# The company's own papers: who opens the money papers (view_money_papers),
+# and who manages the others, the capability statement's import among them.
+MONEY_PAPERS = frozenset({"bid_manager", "commercial_reviewer", "approver", "admin"})
+COMPANY_PAPERS = frozenset({"bid_manager", "solution_architect", "admin"})
 # PR 61: the submission pack holds pricing and personal details, so only the
 # roles in both PRICING and PERSONAL_DETAILS read it.
 SUBMISSION_PACK = frozenset({"bid_manager", "admin"})
@@ -86,7 +93,7 @@ READ_MATRIX: tuple[Read, ...] = (
     ),
     Read("GET", "/documents/{document_id}", lambda w: f"/documents/{w.document_id}", ALL_ROLES),
     # PR 54: a document's file, by the document's kind. One route, one row
-    # per rule (a test below holds the three). Every kind against every
+    # per rule (a test below holds the four). Every kind against every
     # role is test_document_file_access.py.
     Read(
         "GET",
@@ -109,6 +116,14 @@ READ_MATRIX: tuple[Read, ...] = (
         lambda w: f"/documents/{w.resume_document_id}/file",
         PERSONAL_DETAILS,
         note="a resume",
+        refused_with="DOCUMENT_RESTRICTED",
+    ),
+    Read(
+        "GET",
+        "/documents/{document_id}/file",
+        lambda w: f"/documents/{w.accounts_document_id}/file",
+        MONEY_PAPERS,
+        note="the company's accounts",
         refused_with="DOCUMENT_RESTRICTED",
     ),
     # Requirements
@@ -465,8 +480,10 @@ READ_MATRIX: tuple[Read, ...] = (
         lambda w: f"/tenders/{w.tender_id}/knowledge-selections",
         ALL_ROLES,
     ),
-    # The import queue: unchanged (user, 2026-12-02), the talent library's
-    # managers only
+    # The import queue (user, 2026-12-02): the talent library's managers only.
+    # The capability statement's import is the company's paper, so a talent
+    # reviewer reads people's imports and not that one. The list leaves it
+    # out for them (test_company_paper_roles.py).
     Read(
         "GET",
         "/organizations/{org_id}/knowledge/import-batches",
@@ -476,20 +493,44 @@ READ_MATRIX: tuple[Read, ...] = (
     Read(
         "GET",
         "/knowledge/import-batches/{batch_id}",
-        lambda w: f"/knowledge/import-batches/{w.batch_id}",
+        lambda w: f"/knowledge/import-batches/{w.people_batch_id}",
         TALENT_LIBRARY,
+        note="people's resumes",
+    ),
+    Read(
+        "GET",
+        "/knowledge/import-batches/{batch_id}/items",
+        lambda w: f"/knowledge/import-batches/{w.people_batch_id}/items",
+        TALENT_LIBRARY,
+        note="people's resumes",
+    ),
+    Read(
+        "GET",
+        "/knowledge/import-batches/{batch_id}/holders",
+        lambda w: f"/knowledge/import-batches/{w.people_batch_id}/holders",
+        TALENT_LIBRARY,
+        note="people's resumes",
+    ),
+    Read(
+        "GET",
+        "/knowledge/import-batches/{batch_id}",
+        lambda w: f"/knowledge/import-batches/{w.batch_id}",
+        COMPANY_PAPERS,
+        note="the capability statement",
     ),
     Read(
         "GET",
         "/knowledge/import-batches/{batch_id}/items",
         lambda w: f"/knowledge/import-batches/{w.batch_id}/items",
-        TALENT_LIBRARY,
+        COMPANY_PAPERS,
+        note="the capability statement",
     ),
     Read(
         "GET",
         "/knowledge/import-batches/{batch_id}/holders",
         lambda w: f"/knowledge/import-batches/{w.batch_id}/holders",
-        TALENT_LIBRARY,
+        COMPANY_PAPERS,
+        note="the capability statement",
     ),
     # PR 67: every role with its actions. The same for every organization, so
     # any signed-in person reads it (test_role_permissions.py has someone in
@@ -569,7 +610,8 @@ def _read_routes() -> dict[tuple[str, str], RouteContext]:
 
 def _rbac_actions(route: RouteContext) -> set[str]:
     """Every permission action the route's dependencies name
-    (dependencies.require_permission and its variants record theirs)."""
+    (dependencies.require_permission and its variants record theirs; one that
+    asks for another action by what it finds records all of them)."""
     actions: set[str] = set()
     pending = list(route.dependant.dependencies)
     while pending:
@@ -577,6 +619,7 @@ def _rbac_actions(route: RouteContext) -> set[str]:
         action = getattr(dependant.call, "rbac_action", None)
         if action is not None:
             actions.add(action)
+        actions |= getattr(dependant.call, "rbac_actions", frozenset())
         pending.extend(dependant.dependencies)
     return actions
 
@@ -593,7 +636,7 @@ def test_every_read_route_is_in_the_matrix():
 
 def test_the_file_route_has_a_row_per_rule():
     """PR 54: the file route's answer depends on the document's kind, so it
-    has a row for each of the three rules (as the operation reads have a
+    has a row for each of the four rules (as the operation reads have a
     row per kind of operation), and each says which with a note. Only it
     refuses a member with DOCUMENT_RESTRICTED."""
     file_rows = [read for read in READ_MATRIX if read.template == "/documents/{document_id}/file"]
@@ -601,6 +644,7 @@ def test_the_file_route_has_a_row_per_rule():
         ("a bid document every member opens (the RFP)", ALL_ROLES, "ROLE_NOT_PERMITTED"),
         ("a pricing workbook", PRICING, "DOCUMENT_RESTRICTED"),
         ("a resume", PERSONAL_DETAILS, "DOCUMENT_RESTRICTED"),
+        ("the company's accounts", MONEY_PAPERS, "DOCUMENT_RESTRICTED"),
     ]
     assert {read.template for read in READ_MATRIX if read.refused_with != "ROLE_NOT_PERMITTED"} == {
         "/documents/{document_id}/file"
@@ -633,7 +677,10 @@ def test_no_read_route_depends_on_an_authoring_action():
 async def test_every_read_answers_each_role_as_the_matrix_says(
     client: TestClient, register_actor, add_member_with_role
 ):
-    world = await build_read_world(client, register_actor, add_member_with_role)
+    # The read world with the company's money papers in it, so the same calls
+    # show that no response gives their words to a role that cannot open them
+    # (test_money_paper_text.py, which asks for the papers' own rows too).
+    world = (await build_money_world(client, register_actor, add_member_with_role)).read
 
     mismatches: list[str] = []
     for read in READ_MATRIX:
@@ -645,6 +692,9 @@ async def test_every_read_answers_each_role_as_the_matrix_says(
                 read.method, path, params=params, json=body, headers=world.headers[role]
             )
             label = f"{read.method} {read.template} {params or ''} as {role}"
+            came, may = planted_in(response.text), figures_for(read.template, OWN, role)
+            if came != may:
+                mismatches.append(f"{label}: gives {sorted(came)}, not {sorted(may)}")
             if role in read.allowed:
                 if response.status_code != 200:
                     mismatches.append(

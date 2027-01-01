@@ -22,7 +22,7 @@ from tenderos_api.errors import (
     UserNotFoundError,
 )
 from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
-from tenderos_api.redaction import hide_member_email
+from tenderos_api.redaction import hide_member_email, reader_for
 from tenderos_api.schemas.gates import GateDecider
 from tenderos_api.schemas.memberships import (
     AddMembershipRequest,
@@ -61,7 +61,10 @@ def _open_gate(open_gate: OpenGate) -> dict:
             "blocker_count": len(summary.get("blockers") or []),
             "counts": summary.get("counts") or None,
         }
+    # The compliance review's only: the caller's own count, read now.
+    closed = open_gate.closed_needs_judgement_count
     return {
+        **({} if closed is None else {"closed_needs_judgement_count": closed}),
         "gate_id": gate.id,
         "gate_type": gate.gate_type,
         "requested_at": gate.requested_at,
@@ -183,7 +186,8 @@ async def list_tenders(
     of queries however many bids there are (Home polls it)."""
     # PR 47: every member reads the bid list (it was create_bid, so only a
     # bid manager or admin could load Home). Creating a bid is unchanged.
-    summaries = await bid_list_service.list_bids(org_id, state, actor.role)
+    reader = await reader_for(org_id, actor.role)
+    summaries = await bid_list_service.list_bids(org_id, state, actor.role, reader.text)
     return await bid_items(summaries)
 
 

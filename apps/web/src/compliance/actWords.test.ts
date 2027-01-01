@@ -53,6 +53,29 @@ describe("why it did not go through", () => {
     expect(answerRefused(err, "take")).toEqual({ words, behind });
   });
 
+  // A paper's kind was corrected after the page was read. The role is as it was, and
+  // the answer has closed: it is the one that is read again.
+  describe("the answer is closed to them now", () => {
+    const closes = (...papers: string[]) =>
+      answerRefused(
+        refused(403, "ANSWER_RESTRICTED", { restricted_to: "money_papers", papers }),
+        "keep",
+      );
+
+    it.each([
+      [["Audited accounts 2025-26"], "Audited accounts 2025-26"],
+      [["Accounts", "Bank guarantee"], "Accounts and Bank guarantee"],
+      [["A", "B", "C", "D", "E"], "A, B, C and two more"],
+      // An answer of the api's that names none is still said.
+      [[], "a paper"],
+    ])("%j", (papers, names) => {
+      expect(closes(...papers)).toEqual({
+        words: `Your role cannot open ${names}, which TenderOS read for this answer. So somebody else has to answer it. Nothing was saved.`,
+        behind: "one",
+      });
+    });
+  });
+
   it("says that what was written is still there only where something was", () => {
     expect(answerRefused(refused(500), "change").words).toBe(
       "TenderOS could not save it. What you wrote is still here. Try again.",

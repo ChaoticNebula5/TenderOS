@@ -5,6 +5,8 @@ import { BUSY } from "../requirementList/checkWords";
 import { NOT_ALLOWED } from "./actWords";
 import type { AnswerRow } from "./answers";
 import { isMetIn } from "./answers";
+import { named } from "./answerWords";
+import { mayDo } from "./closedAnswers";
 
 // Confirming all the met answers at once: which they are, how they are sent, and
 // what came of each, in words. useConfirmAll.ts asks and shows, for the button in
@@ -22,14 +24,20 @@ export interface Asked {
 }
 
 // Met, with proof that counts, needing nobody, and nobody has confirmed them.
+const isUnconfirmed = (row: AnswerRow) => isMetIn(row, "change") && !row.entry!.human_approved;
+
+// Those that are closed to this person wait for a colleague. They are left out
+// before anything is sent, and every place that counts the others says so.
+export const isConfirmable = (row: AnswerRow) => isUnconfirmed(row) && mayDo("keep", row.entry!);
+export const closedMet = (rows: readonly AnswerRow[]) =>
+  rows.filter((row) => isUnconfirmed(row) && !isConfirmable(row));
+
 export const confirmable = (rows: readonly AnswerRow[]): Asked[] =>
-  rows
-    .filter((row) => isMetIn(row, "change") && !row.entry!.human_approved)
-    .map(({ entry, display_code }) => ({
-      id: entry!.id,
-      code: display_code,
-      updated_at: entry!.updated_at,
-    }));
+  rows.filter(isConfirmable).map(({ entry, display_code }) => ({
+    id: entry!.id,
+    code: display_code,
+    updated_at: entry!.updated_at,
+  }));
 
 // Others beside those are confirmed already: "Confirm the other 12".
 export const hasConfirmed = (rows: readonly AnswerRow[]): boolean =>
@@ -173,27 +181,22 @@ async function whatCameOfMany(
 }
 
 // The api's own reason went with its answer. It is still the answer the person saw
-// only when its proof is what stopped it.
-const whyLeft = (now: ComplianceResponse | undefined, shown: string): LeftOut["because"] =>
-  now === undefined ? "gone" : now.updated_at === shown ? "proof_does_not_count" : "changed";
+// only when its proof is what stopped it: that it does not count, or that it is
+// closed to them, which correcting a paper's kind does to an answer as it stands.
+function whyLeft(now: ComplianceResponse | undefined, shown: string): LeftOut["because"] {
+  if (now === undefined) return "gone";
+  if (now.updated_at !== shown) return "changed";
+  return now.answer_closed ? "proof_is_closed" : "proof_does_not_count";
+}
 
 // ------------------------------------------------------------ in words
-
-const MOST_NAMED = 3;
-
-// "ELIG-002", "ELIG-002 and EXP-001", "A, B, C and four more".
-function named(codes: readonly string[]): string {
-  if (codes.length === 1) return codes[0];
-  const isMore = codes.length > MOST_NAMED;
-  const first = isMore ? codes.slice(0, MOST_NAMED) : codes.slice(0, -1);
-  const last = isMore ? `${countWord(codes.length - MOST_NAMED)} more` : codes[codes.length - 1];
-  return `${first.join(", ")} and ${last}`;
-}
 
 // In the order in which they are said.
 const WHY: Readonly<Record<LeftOut["because"], (codes: string, one: boolean) => string>> = {
   changed: (codes, one) =>
     `${codes} ${one ? "was" : "were"} checked again or changed while you were looking.`,
+  proof_is_closed: (codes, one) =>
+    `TenderOS read ${one ? "a paper" : "papers"} for ${codes} that your role cannot open.`,
   wording_changed: (codes, one) =>
     `The words of ${codes} changed, so somebody has to look at ${one ? "it" : "them"}.`,
   opened_again: (codes, one) =>

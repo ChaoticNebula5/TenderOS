@@ -9,22 +9,27 @@ import { chipCounts } from "./answers";
 import { hasList, pageMoment } from "./pageMoment";
 import {
   ASHA,
+  LATEST_ONLY,
   ROLES,
   VIEW,
   VIKRAM,
+  WHO_ANSWERS,
   answered,
   can,
   changed,
+  closed,
   confirmed,
   decidedCompliance,
   met,
   openCompliance,
   openedAgain,
+  paper,
   reworded,
   rowsFrom,
   signOffBackToCompliance,
   unchecked,
   withoutProof,
+  wroteAfter,
 } from "./testCompliance";
 import type { Pair } from "./testCompliance";
 import { countsOf, titleWords } from "./titleWords";
@@ -507,6 +512,231 @@ describe("nothing needs a person", () => {
   });
 });
 
+// Asha is a solution architect here: she answers, and may not open money papers.
+describe("some answers are closed to this person", () => {
+  const SA: Case = { role: "solution_architect" };
+  const shut = (code: string) => closed(notMet(code));
+  const shutMet = (code: string) => closed(answered(code));
+  const CAN = `${WHO_ANSWERS} can answer`;
+
+  describe("some need her, and others wait", () => {
+    it("counts her own in the title, and says beside them whom the rest wait for", () => {
+      const all = [...met(3), notMet("A-1"), partly("A-2"), shut("A-3"), shut("A-4")];
+      expect(page({ all, ...SA })).toMatchObject({
+        title: "Asha, two answers need you.",
+        band: "two answers need you",
+        lead: `Three of the seven requirements are met, each with proof from your library. Three of the other four block the sign-off. Two more wait for somebody else: TenderOS read a paper for them that your role cannot open. ${CAN} them.`,
+        bold: ["Three of the other four block the sign-off."],
+      });
+      // With no role table the sentence that names them is left out.
+      expect(page({ all, ...SA, roles: null }).lead).toMatch(
+        /wait for somebody else: TenderOS read a paper for them that your role cannot open\.$/,
+      );
+    });
+
+    it("reads right for one of each, and for several papers", () => {
+      const all = [...met(1), notMet("A-1"), closed(notMet("A-2"), paper("A"), paper("B"))];
+      expect(page({ all, ...SA })).toMatchObject({
+        title: "Asha, one answer needs you.",
+        lead: `One of the three requirements is met, with proof from your library. Both of the other two block the sign-off. One more waits for somebody else: TenderOS read papers for it that your role cannot open. ${CAN} it.`,
+      });
+    });
+
+    it("says the same beside those not checked, and those to look at again", () => {
+      const first = page({ all: [...met(1), unchecked("A-1"), shut("A-2")], ...SA });
+      expect(first.title).toBe("Asha, one requirement was not checked.");
+      expect(first.lead).toBe(
+        `TenderOS checked the other two. This one is mandatory, so it blocks the sign-off. One more waits for somebody else: TenderOS read a paper for it that your role cannot open. ${CAN} it.`,
+      );
+      const again = [openedAgain("A-1", "fully_compliant"), shut("A-2")];
+      expect(page({ all: again, ...SA })).toMatchObject({
+        title: "Asha, one answer needs you again.",
+        lead: `TenderOS checked it again since and says something else now. It blocks the sign-off until you look. One more waits for somebody else: TenderOS read a paper for it that your role cannot open. ${CAN} it.`,
+      });
+      // One that is closed has to be looked at again, and it is not hers to look.
+      const theirs = [notMet("A-1"), closed(openedAgain("A-2", "fully_compliant"))];
+      expect(page({ all: theirs, ...SA }).title).toBe("Asha, one answer needs you.");
+      // Why they need a look is said of hers alone, and so is what they cost.
+      const both = [openedAgain("A-1", "fully_compliant"), closed(reworded(answered("A-2")))];
+      expect(page({ all: both, ...SA })).toMatchObject(page({ all: again, ...SA }));
+    });
+  });
+
+  describe("nothing needs her, and some wait", () => {
+    it("says so, marks nothing, and that she can still finish the review", () => {
+      const all = [...met(3), shut("A-1"), closed(partly("A-2"), paper("Another"))];
+      expect(page({ all, ...SA })).toMatchObject({
+        title: "Asha, two answers wait for somebody else.",
+        band: null,
+        lead: `TenderOS read papers for them that your role cannot open. ${CAN} them. One of them blocks the sign-off. You can still finish the review.`,
+        bold: ["One of them blocks the sign-off."],
+      });
+      expect(page({ all, ...SA, name: null }).title).toBe("Two answers wait for somebody else.");
+    });
+
+    it.each<[string, Pair[], string, string]>([
+      [
+        "one that blocks",
+        [shut("A-1")],
+        "Asha, one answer waits for somebody else.",
+        `TenderOS read a paper for it that your role cannot open. ${CAN} it. It blocks the sign-off. You can still finish the review.`,
+      ],
+      [
+        "one that does not",
+        [...met(1), closed(partly("A-1"))],
+        "Asha, one answer waits for somebody else.",
+        `TenderOS read a paper for it that your role cannot open. ${CAN} it. You can still finish the review.`,
+      ],
+      [
+        "both block",
+        [shut("A-1"), shut("A-2")],
+        "Asha, two answers wait for somebody else.",
+        `TenderOS read a paper for them that your role cannot open. ${CAN} them. Both block the sign-off. You can still finish the review.`,
+      ],
+      [
+        "all of three block",
+        [shut("A-1"), shut("A-2"), shut("A-3")],
+        "Asha, three answers wait for somebody else.",
+        `TenderOS read a paper for them that your role cannot open. ${CAN} them. All of them block the sign-off. You can still finish the review.`,
+      ],
+      // One that nobody has to look at blocks as well, and the number is of all of them.
+      [
+        "and another one blocks too",
+        [shut("A-1"), confirmed(notMet("A-2"))],
+        "Asha, one answer waits for somebody else.",
+        `TenderOS read a paper for it that your role cannot open. ${CAN} it. Two answers still block the sign-off. You can still finish the review.`,
+      ],
+    ])("%s", (_name, all, title, lead) => {
+      expect(page({ all, ...SA })).toMatchObject({ title, lead, band: null });
+    });
+  });
+
+  describe("all of them are met", () => {
+    const WAITS_FOR_THEM = "TenderOS read a paper for them that your role cannot open.";
+    const some = (own: number, others: number, done = 0) => [
+      ...met(own),
+      ...Array.from({ length: others }, (_, n) => shutMet(`ELIG-${n}`)),
+      ...met(done, "SEC").map((one) => confirmed(one)),
+    ];
+
+    it("says how many she can confirm, and whom the others wait for", () => {
+      expect(page({ all: some(36, 2), ...SA })).toMatchObject({
+        title: "Asha, all 38 are met.",
+        band: "all 38 are met",
+        lead: `Each has proof from your library. Confirm 36 of them below, or finish the review. The other two wait for somebody else: ${WAITS_FOR_THEM}`,
+      });
+      expect(page({ all: some(1, 1), ...SA }).lead).toBe(
+        "Each has proof from your library. Confirm one of them below, or finish the review. The other one waits for somebody else: TenderOS read a paper for it that your role cannot open.",
+      );
+    });
+
+    it("where others are confirmed already", () => {
+      expect(page({ all: some(12, 2, 4), ...SA }).lead).toBe(
+        `Each has proof from your library. Confirm 12 of the other 14 below, or finish the review. Two wait for somebody else: ${WAITS_FOR_THEM}`,
+      );
+    });
+
+    it("asks for her yes when the closed ones are all that is left", () => {
+      expect(page({ all: some(0, 2, 36), ...SA })).toMatchObject({
+        title: "Asha, the review needs your yes.",
+        band: "the review needs your yes",
+        lead: `All 38 are met. Two that nobody has confirmed wait for somebody else: ${WAITS_FOR_THEM}`,
+      });
+      expect(page({ all: some(0, 1, 37), ...SA }).lead).toBe(
+        "All 38 are met. One that nobody has confirmed waits for somebody else: TenderOS read a paper for it that your role cannot open.",
+      );
+      expect(page({ all: some(0, 2), ...SA }).lead).toBe(
+        `Both are met. Nobody has confirmed them, and they wait for somebody else: ${WAITS_FOR_THEM}`,
+      );
+      expect(page({ all: some(0, 1), ...SA }).lead).toBe(
+        "The one requirement is met. Nobody has confirmed it, and it waits for somebody else: TenderOS read a paper for it that your role cannot open.",
+      );
+    });
+
+    it("says nothing of them once they are confirmed", () => {
+      const all = [...some(0, 0, 3), closed(confirmed(answered("A-1")))];
+      expect(page({ all, ...SA }).lead).toBe("All four are met and confirmed.");
+    });
+  });
+
+  it("does not tell her to come back to one that she cannot answer", () => {
+    const all = [...met(3), closed(confirmed(notMet("A-1"), VIKRAM))];
+    expect(page({ all, ...SA }).lead).toBe(
+      "Vikram Menon confirmed that A-1 is not met. Finish the review when you are ready.",
+    );
+    const own = [...met(3), closed(confirmed(notMet("A-1")))];
+    expect(page({ all: own, ...SA }).lead).toBe(
+      "One still blocks the sign-off. Finish the review when you are ready.",
+    );
+  });
+
+  describe("for somebody who may only look", () => {
+    // The review names Asha Rao and Vikram Menon, and one of them can be an architect.
+    it("names the roles that can answer them, and not those who finish the review", () => {
+      const all = [...met(3), shut("A-1"), shut("A-2")];
+      expect(page({ all, ...LOOKER })).toMatchObject({
+        title: "Two answers still need a person.",
+        lead: `Three of the five requirements are met, each with proof from your library. ${WHO_ANSWERS} has to answer them.`,
+      });
+      expect(page({ all: [...met(1), shut("A-1")], ...LOOKER }).lead).toMatch(
+        /An admin has to answer it\.$|an admin has to answer it\.$/,
+      );
+    });
+
+    it("names both where only some of them are closed", () => {
+      const all = [...met(3), notMet("A-1"), shut("A-2"), shut("A-3")];
+      expect(page({ all, ...LOOKER }).lead).toBe(
+        `Three of the six requirements are met, each with proof from your library. Asha Rao or Vikram Menon confirms them. ${WHO_ANSWERS} has to answer two of them.`,
+      );
+    });
+
+    it("says what it always did where the two lists of roles are one, or not to hand", () => {
+      const all = [...met(3), shut("A-1")];
+      const AS_BEFORE =
+        "Three of the four requirements are met, each with proof from your library. Asha Rao or Vikram Menon confirms it.";
+      const one = ROLES.filter(({ role }) => role !== "solution_architect");
+      expect(page({ all, ...LOOKER, roles: one }).lead).toBe(AS_BEFORE);
+      expect(page({ all, ...LOOKER, roles: null }).lead).toBe(AS_BEFORE);
+    });
+  });
+
+  describe("after the review", () => {
+    const over = { gates: [decidedCompliance()], more: { run: at("drafting") } };
+
+    it("does not say that she can change one that is closed to her", () => {
+      const all = [...met(3), closed(confirmed(notMet("A-1"), VIKRAM))];
+      expect(page({ all, ...over, ...SA }).lead).toBe(
+        "You finished it today. One blocks the sign-off. It can still be changed here, or an approver waives it at the sign-off.",
+      );
+      const two = [...all, confirmed(notMet("A-2"), VIKRAM)];
+      expect(page({ all: two, ...over, ...SA }).lead).toBe(
+        "You finished it today. Two block the sign-off. They can still be changed here, or an approver waives them at the sign-off.",
+      );
+    });
+
+    it("says whom one waits for that has to be looked at again", () => {
+      const all = [...met(3), closed(openedAgain("A-1", "fully_compliant", { by: VIKRAM }))];
+      const TEAM = otherReview("resource_selection", { status: "pending" });
+      expect(page({ all, ...over, gates: [...over.gates, TEAM], ...SA })).toMatchObject({
+        title: "Asha, one answer waits for somebody else.",
+        band: null,
+        lead: `TenderOS read a paper for it that your role cannot open. ${CAN} it. It blocks the sign-off. The review is finished, and that stands.`,
+        button: "Go to the team",
+        primary: true,
+      });
+    });
+  });
+
+  it("somebody who may open the papers reads every title as before", () => {
+    const list = [...met(3), notMet("A-1"), partly("A-2"), openedAgain("A-3", "fully_compliant")];
+    const after = list.map((one) => wroteAfter(one));
+    for (const gates of [[openCompliance()], [decidedCompliance()]]) {
+      expect(page({ all: after, gates })).toEqual(page({ all: list, gates }));
+    }
+    expect(page({ all: met(3).map((one) => wroteAfter(one)) })).toEqual(page({ all: met(3) }));
+  });
+});
+
 describe("before the review, and while TenderOS checks", () => {
   it("has nothing yet, and leads to the requirements once they wait", () => {
     const asked = { more: { run: at("awaiting_requirement_review", "waiting_for_human") } };
@@ -803,6 +1033,21 @@ describe("the rules that hold in every one of them", () => {
     calm: [...met(1), confirmed(partly("A-1"), VIKRAM)],
     onlyRan: [ran("A-1")],
   };
+  // Some of them are closed to whoever reads, as a solution architect is served them.
+  const SHUT: Record<string, Pair[]> = {
+    beside: [...met(2), notMet("A-1"), closed(notMet("A-2")), closed(partly("A-3"))],
+    only: [...met(2), closed(notMet("A-1"))],
+    alone: [closed(partly("A-1")), closed(partly("A-2"))],
+    beforeMet: [unchecked("A-1"), closed(notMet("A-2")), closed(answered("A-3"))],
+    metSome: [...met(2), closed(answered("A-1"))],
+    metAll: [confirmed(answered("A-1")), closed(answered("A-2")), closed(answered("A-3"))],
+    again: [
+      openedAgain("A-1", "fully_compliant"),
+      closed(openedAgain("A-2", "fully_compliant"), paper("Accounts", LATEST_ONLY)),
+    ],
+    againOnly: [...met(1), closed(reworded(answered("A-1")))],
+    settled: [...met(1), closed(confirmed(notMet("A-1"), VIKRAM)), closed(ran("A-2"))],
+  };
   const REVIEWS: Record<string, GateResponse[]> = {
     none: [],
     open: [openCompliance()],
@@ -832,29 +1077,33 @@ describe("the rules that hold in every one of them", () => {
     },
     { status: "won", run: at("awaiting_final_approval", "completed") },
   ];
-  const all = Object.values(LISTS).flatMap((list) =>
-    Object.values(REVIEWS).flatMap((gates) =>
-      BIDS.flatMap((more) =>
-        [{ role: "bid_manager" }, LOOKER].flatMap((who) =>
-          ["Asha", null].map((name) => ({
-            role: who.role,
-            list,
-            is: page({ all: list, gates, more, name, ...who }),
-          })),
+  const walk = (lists: Record<string, Pair[]>, answers: string) =>
+    Object.values(lists).flatMap((list) =>
+      Object.values(REVIEWS).flatMap((gates) =>
+        BIDS.flatMap((more) =>
+          [{ role: answers }, LOOKER].flatMap((who) =>
+            ["Asha", null].map((name) => ({
+              role: who.role,
+              list,
+              is: page({ all: list, gates, more, name, ...who }),
+            })),
+          ),
         ),
       ),
-    ),
-  );
+    );
+  const shut = walk(SHUT, "solution_architect");
+  const all = [...walk(LISTS, "bid_manager"), ...shut];
 
   it("walks all of them", () => {
-    expect(all).toHaveLength(11 * 7 * 21 * 4);
+    expect(shut).toHaveLength(9 * 7 * 21 * 4);
+    expect(all).toHaveLength(11 * 7 * 21 * 4 + shut.length);
     expect(new Set(all.map(({ is }) => is.moment)).size).toBe(11);
   });
 
   it("has the band only when this person can do the thing now", () => {
     for (const { role, is } of all) {
       if (is.band === null) continue;
-      expect(role).toBe("bid_manager");
+      expect(["bid_manager", "solution_architect"]).toContain(role);
       expect(["open", "decided"]).toContain(is.moment);
     }
     const withBand = all.filter(({ is }) => is.band !== null);
@@ -912,7 +1161,38 @@ describe("the rules that hold in every one of them", () => {
         chips.need,
         chips.blocks,
       ]);
+      expect([counts.mine, counts.waiting]).toEqual([counts.need, 0]);
     }
+    for (const list of Object.values(SHUT)) {
+      const rows = rowsFrom(list);
+      const counts = countsOf(rows);
+      const chips = chipCounts(rows, "change");
+      expect([counts.met, counts.mine, counts.blocks]).toEqual([
+        chips.met,
+        chips.need,
+        chips.blocks,
+      ]);
+      expect(counts.mine + counts.waiting).toBe(counts.need);
+    }
+  });
+
+  // Nobody is sent to an answer that is closed to them, and it is not kept from them
+  // that it is there.
+  it("says “you” of their own alone, and whom the others wait for", () => {
+    const ONE_TO_THREE = ["", "one", "two", "three"];
+    let waited = 0;
+    for (const { role, list, is } of shut) {
+      if (role !== "solution_architect" || is.moment !== "open") continue;
+      const { mine, waiting } = countsOf(rowsFrom(list));
+      const needs = /(?<!nothing) (?:needs?|were|was) (?:you|not checked)\b/i.test(is.title);
+      expect(needs, is.title).toBe(mine > 0);
+      if (needs) expect(is.title.toLowerCase()).toContain(`${ONE_TO_THREE[mine]} `);
+      if (waiting === 0) continue;
+      waited += 1;
+      expect(`${is.title} ${is.lead}`).toMatch(/\bwaits? for somebody else\b/);
+      expect(is.lead).toContain(`${WHO_ANSWERS} can answer ${waiting === 1 ? "it" : "them"}.`);
+    }
+    expect(waited).toBeGreaterThan(5);
   });
 
   it("does not speak of a list that is not on the page", () => {

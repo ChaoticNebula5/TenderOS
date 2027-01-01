@@ -45,7 +45,7 @@ from tenderos_api.errors import (
 )
 from tenderos_api.idempotency import IdempotencyContext, get_idempotency_context
 from tenderos_api.readiness_view import blocker_view, blocker_views, people_in
-from tenderos_api.redaction import hide_pricing_note
+from tenderos_api.redaction import Reader, hide_pricing_note, reader_for
 from tenderos_api.schemas.gates import (
     CommercialApprovalGateResponse,
     ComplianceReviewGateResponse,
@@ -262,7 +262,7 @@ async def _gate_responses(
     caller_role: Role | None,
     *,
     uow: UnitOfWork | None = None,
-    live_counts: bool = False,
+    live_for: Reader | None = None,
 ) -> list[GateResponse]:
     """PR 49 (decision 0145): the gates as responses, each with its
     decider's name, the people who may decide it and whether the caller
@@ -270,12 +270,14 @@ async def _gate_responses(
     caller's unit of work when it has one (the decision's stored answer is
     built inside the decision's transaction).
 
-    live_counts (plan item 73): a pending gate's response also carries its
+    live_for (plan item 73): a pending gate's response also carries its
     counts as they are now (gate_summary_service.live_summary), so the panel
-    can show them above the snapshot taken when the gate opened.
+    can show them above the snapshot taken when the gate opened. One of them
+    is this reader's own, so an answer that is stored gives no reader: it can
+    be given again to the same person in another role.
 
     Whole, note included: every route here passes what it serves through
-    redaction.hide_pricing_note with the caller's role."""
+    redaction.hide_pricing_note for the caller."""
     # PR 55: a final gate's summary holds readiness blockers, which name
     # the people behind them; their names join the one names query.
     stored_blockers = {
@@ -290,7 +292,11 @@ async def _gate_responses(
         allowed = await gate_service.allowed_decisions_by_gate(session_uow, list(gates))
     responses = []
     for gate in gates:
-        live_summary = await gate_summary_service.live_summary(gate) if live_counts else None
+        live_summary = (
+            None
+            if live_for is None
+            else await gate_summary_service.live_summary(gate, live_for.text)
+        )
         responses.append(
             _gate_to_response(
                 gate,
@@ -314,8 +320,9 @@ async def list_gates(
     run_id: UUID, actor: AuthorizedActor = Depends(require_permission_with_org("view_gates"))
 ) -> list[GateResponse]:
     gates = await gate_service.list_gates_for_run(run_id)
-    responses = await _gate_responses(gates, actor.organization_id, actor.role, live_counts=True)
-    return [hide_pricing_note(response, actor.role) for response in responses]
+    reader = await reader_for(actor.organization_id, actor.role)
+    responses = await _gate_responses(gates, actor.organization_id, actor.role, live_for=reader)
+    return [hide_pricing_note(response, reader) for response in responses]
 
 
 @router.get("/gates/{gate_id}", response_model=GateResponse)
@@ -325,8 +332,9 @@ async def get_gate(
     gate = await gate_service.get_gate(gate_id)
     if gate is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gate not found")
-    [response] = await _gate_responses([gate], actor.organization_id, actor.role, live_counts=True)
-    return hide_pricing_note(response, actor.role)
+    reader = await reader_for(actor.organization_id, actor.role)
+    [response] = await _gate_responses([gate], actor.organization_id, actor.role, live_for=reader)
+    return hide_pricing_note(response, reader)
 
 
 @router.post("/gates/{gate_id}/decision", response_model=GateResponse)
@@ -348,7 +356,7 @@ async def decide_gate(
         _, cached_body = idempotency.replay_response
         response_class = _GATE_TYPE_TO_RESPONSE_CLASS[cached_body["gate_type"]]
         replayed = cast(GateResponse, response_class.model_validate(cached_body))
-        return hide_pricing_note(replayed, actor.role)
+        return hide_pricing_note(replayed, await reader_for(actor.organization_id, actor.role))
 
     gate = await gate_service.get_gate(gate_id)
     if gate is None:
@@ -556,4 +564,4 @@ async def decide_gate(
     except gate_service.SendBackStepNotOfferedError as exc:
         raise SendBackStepNotOfferedError() from exc
 
-    return hide_pricing_note(answers[-1], actor.role)
+    return hide_pricing_note(answers[-1], await reader_for(actor.organization_id, actor.role))

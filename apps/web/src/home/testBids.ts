@@ -77,6 +77,7 @@ export function complianceGate(
     ...BASE,
     gate_type: "compliance_review",
     summary: { compliance_entry_count: all, pending_count: 0, high_risk_count: 0, status_counts },
+    closed_needs_judgement_count: 0,
     ...overrides,
   };
 }
@@ -111,17 +112,23 @@ export function outcome(kind: BidOutcome["kind"], overrides: Partial<BidOutcome>
 }
 
 // What each role may do on Home and Bids, from the api's role table
-// (domain/policies/rbac.py): only the four actions these screens read.
+// (domain/policies/rbac.py): only the five actions these screens read.
 const ROLE_ACTIONS: Readonly<Record<string, readonly PermissionAction[]>> = {
   admin: [
     "create_bid",
-    "manage_organization_knowledge",
+    "manage_company_papers",
+    "manage_people_records",
     "manage_users_roles",
     "upload_client_docs",
   ],
-  bid_manager: ["create_bid", "manage_organization_knowledge", "upload_client_docs"],
-  solution_architect: ["manage_organization_knowledge", "upload_client_docs"],
-  talent_reviewer: ["manage_organization_knowledge"],
+  bid_manager: [
+    "create_bid",
+    "manage_company_papers",
+    "manage_people_records",
+    "upload_client_docs",
+  ],
+  solution_architect: ["manage_company_papers", "manage_people_records", "upload_client_docs"],
+  talent_reviewer: ["manage_people_records"],
   commercial_reviewer: ["upload_client_docs"],
   proposal_writer: ["upload_client_docs"],
   approver: [],

@@ -5,6 +5,7 @@ from tenderos_backend.db.models.base import Base
 from tenderos_backend.db.models.commercial import PricingDocument, PricingFinding, PricingLineItem
 from tenderos_backend.db.models.compliance import (
     ComplianceEntry,
+    ComplianceEntryPaper,
     ComplianceEvidence,
     EvidenceLink,
 )
@@ -72,6 +73,7 @@ __all__ = [
     "Certification",
     "ClarificationItem",
     "ComplianceEntry",
+    "ComplianceEntryPaper",
     "ComplianceEvidence",
     "CompanyDocument",
     "Document",

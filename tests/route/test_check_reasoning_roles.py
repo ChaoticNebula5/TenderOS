@@ -27,7 +27,7 @@ import pytest
 from citation_seed import chunk_on_new_document, new_bid
 from fastapi.testclient import TestClient
 from read_world import ROLES
-from tenderos_api.redaction import text_access
+from readers import text_access
 from tenderos_backend.core.enums import Role
 from tenderos_backend.db.unit_of_work import UnitOfWork
 

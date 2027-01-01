@@ -11,12 +11,13 @@ import type { Checks } from "../requirementList/useChecks";
 import { useAnnounce } from "../shell/announce";
 import { asideWords, didWords, goneWords, movedWords } from "./actWords";
 import type { RowAct } from "./answerButtons";
-import { hasNoValidProof, isMetIn, needsPerson } from "./answers";
+import { hasNoValidProof, needsMe, needsPerson } from "./answers";
 import type { AnswerRow } from "./answers";
 import type { Reader } from "./answerWords";
 import { barSays } from "./barWords";
 import { changeAnswer, whatCameOf } from "./changeAnswer";
 import type { AnswerChange, ChangeEnd } from "./changeAnswer";
+import { isConfirmable } from "./confirmMany";
 import { SET_ASIDE } from "./followWords";
 import { asItIs, isTouched, savedAs, theirChanges, typedWords } from "./formRules";
 import type { Typed } from "./formRules";
@@ -33,8 +34,8 @@ import type { ComplianceReads } from "./useCompliancePage";
 // there than the one on the screen, and then that one is shown and nothing is sent
 // again by itself (changeAnswer.ts).
 //
-// After a yes the next that needs a person opens. After a change the row stays
-// open: a person wants to see what they did.
+// After a yes the next that needs them opens, and not one that waits for somebody
+// else. After a change the row stays open: a person wants to see what they did.
 
 export interface AnswerDraft {
   code: string;
@@ -271,9 +272,8 @@ export function useAnswerWork(facts: WorkFacts): AnswerWork {
     // the news now.
     const ranOut = hasNoValidProof({ entry }) && !hasNoValidProof(row);
     const wasAsked = needsPerson(row);
-    const isNext = wasAsked
-      ? needsPerson
-      : (each: AnswerRow) => isMetIn(each, "change") && !each.entry!.human_approved;
+    // Never one that is closed to them.
+    const isNext = wasAsked ? needsMe : isConfirmable;
     const wanted = new Set(after.filter(isNext).map((each) => each.id));
     const next =
       isForm || isElsewhere || ranOut ? null : nextAfter(order, id, (each) => wanted.has(each));
@@ -293,7 +293,7 @@ export function useAnswerWork(facts: WorkFacts): AnswerWork {
     // holdRow gave a form's row the focus.
     if (!here.current || isElsewhere || isForm) return;
     if (next !== null) focus(rowId(next));
-    else if (wasAsked && counts.need === 0 && !ranOut) focus();
+    else if (wasAsked && counts.mine === 0 && !ranOut) focus();
     else focus(rowId(id));
   }
 

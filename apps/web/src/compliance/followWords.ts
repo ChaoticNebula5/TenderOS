@@ -4,6 +4,7 @@ import type { Rich } from "../bid/wordParts";
 import type { CheckEnd, CheckNow, Refusal } from "../requirementList/checkWords";
 import { saidWords, whoOf } from "./answerWords";
 import type { Reader } from "./answerWords";
+import { isClosed } from "./closedAnswers";
 
 // A check of one requirement against the library, in words: while it is going,
 // and what came of it. Why one was not begun is requirementList/checkWords.ts's,
@@ -43,10 +44,11 @@ export function checkEnded(
   if (now.needs_look === "opened_again") {
     const who = whoOf(now.last_decision, reader);
     const theirs = who === "You" ? "you" : who === "Somebody" ? "somebody" : who;
+    const needs = isClosed(now) ? "It waits for somebody else." : "It needs you.";
     return says(
       now.automated_status === now.status
-        ? `${AGAIN} and says ${answer} now too. It needs you.`
-        : `${AGAIN} and says something else than ${theirs} did. It needs you.`,
+        ? `${AGAIN} and says ${answer} now too. ${needs}`
+        : `${AGAIN} and says something else than ${theirs} did. ${needs}`,
     );
   }
   return says(

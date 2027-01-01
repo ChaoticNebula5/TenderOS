@@ -13,6 +13,11 @@ Both apply the one rule (`TextAccess.rule_for`) to every row, and both mask
 a resume's contact details here, in the function that ran the query, so the
 API layer never holds unmasked text for a role that may not read it. Text a
 caller may not read at all was never selected (the repositories' CASE).
+
+A heading and a sheet's name are the document's own words, and in a money
+paper they can hold a figure. So a caller who may not read such a paper is
+given neither, only the page's number (`_place_is_closed`). Every other
+kind's place is served as before, whatever becomes of its text.
 """
 
 import uuid
@@ -23,7 +28,7 @@ from datetime import date
 from tenderos_backend.core.contact_masking import mask_contact_details
 from tenderos_backend.core.document_kinds import RestrictedTo, TextAccess, TextRule
 from tenderos_backend.core.evidence_validity import today_utc
-from tenderos_backend.db.models.compliance import DOCUMENT_EXCERPT
+from tenderos_backend.db.models.compliance import COPIED_FROM_A_DOCUMENT
 from tenderos_backend.db.unit_of_work import UnitOfWork
 
 
@@ -93,11 +98,19 @@ class EvidenceSource:
     document_superseded: bool = False
 
 
-# PR 57b: the rule for a document excerpt that has lost its chunk. It is text
-# copied from a document nobody can name now, so no kind's rule can say who
-# may read it: nobody may. Migration 060 keeps a link's chunk from being
-# deleted; this is the second guard.
+# PR 57b: the rule for a document's passage that has lost its chunk
+# (COPIED_FROM_A_DOCUMENT). It is text copied from a document nobody can name
+# now, so no kind's rule can say who may read it: nobody may. Migration 060
+# keeps a link's chunk from being deleted; this is the second guard.
 STRANDED_EXCERPT_RULE: tuple[TextRule, RestrictedTo] = ("withheld", "nobody")
+
+
+def _place_is_closed(rule: TextRule, restricted_to: RestrictedTo | None) -> bool:
+    """Whether the headings and the sheet's name are left out with the text:
+    for a money paper this caller may not read. It goes by the rule and not
+    by whether an excerpt was recorded, so a link without one is no way
+    round."""
+    return rule == "withheld" and restricted_to == "money_papers"
 
 
 def _evidence_rule(
@@ -109,12 +122,13 @@ def _evidence_rule(
     on_bid: bool,
 ) -> tuple[TextRule, RestrictedTo | None]:
     """The rule for one evidence link. A link with a chunk follows its
-    document's kind (TextAccess.rule_for). One with no chunk and a knowledge
-    item (a sentence talent_service wrote) is read as stored. A document
-    excerpt with no chunk is withheld from everyone."""
+    document's kind (TextAccess.rule_for). One with no chunk is read as
+    stored when it is a sentence of ours about a knowledge item
+    (talent_service), and withheld from everyone when it is a document's own
+    passage: an excerpt, or a page of a company paper."""
     if document_kind is not None:
         return access.rule_for(document_kind, synthetic=synthetic, on_bid=on_bid)
-    if source_kind == DOCUMENT_EXCERPT:
+    if source_kind in COPIED_FROM_A_DOCUMENT:
         return STRANDED_EXCERPT_RULE
     return "full", None
 
@@ -150,6 +164,7 @@ async def cited_sources_in_uow(
         text, masked = row.text, False
         if rule == "masked" and text:
             text, masked = mask_contact_details(text, sorted(stored.get(row.document_id, ())))
+        place_closed = _place_is_closed(rule, restricted_to)
         sources[chunk_id] = CitedSource(
             chunk_id=row.chunk_id,
             document_id=row.document_id,
@@ -158,8 +173,8 @@ async def cited_sources_in_uow(
             page_num=row.page_num,
             # "Page 67 of 240": the count only beside a page.
             page_count=row.page_count if row.page_num is not None else None,
-            sheet_name=row.sheet_name,
-            heading_path=row.heading_path,
+            sheet_name=None if place_closed else row.sheet_name,
+            heading_path=[] if place_closed else row.heading_path,
             text_rule=rule,
             text_withheld=rule == "withheld",
             text_restricted_to=restricted_to,
@@ -190,8 +205,8 @@ async def evidence_sources_in_uow(
         today_utc(),
     )
     # A link with no chunk has no document to judge it by: shown as stored
-    # when it has a knowledge item, withheld from everyone when it is a
-    # document excerpt (see ComplianceRepository.evidence_sources).
+    # when it is a sentence of ours, withheld from everyone when it is a
+    # document's own passage (see ComplianceRepository.evidence_sources).
     rules = {
         link_id: _evidence_rule(
             access,
@@ -229,6 +244,7 @@ async def evidence_sources_in_uow(
         # Withheld means there is an excerpt and this caller may not read
         # it. A link with none recorded has nothing withheld.
         withheld = rule == "withheld" and row.has_excerpt
+        place_closed = _place_is_closed(rule, restricted_to)
         judged = live.get(row.knowledge_item_id) if row.knowledge_item_id is not None else None
         sources[link_id] = EvidenceSource(
             evidence_link_id=row.evidence_link_id,
@@ -254,8 +270,8 @@ async def evidence_sources_in_uow(
             page_num=row.page_num,
             # "Page 67 of 240": the count only beside a page.
             page_count=row.page_count if row.page_num is not None else None,
-            sheet_name=row.sheet_name,
-            heading_path=row.heading_path,
+            sheet_name=None if place_closed else row.sheet_name,
+            heading_path=None if place_closed else row.heading_path,
             text_withheld=withheld,
             text_restricted_to=restricted_to if withheld else None,
             contact_details_masked=masked,

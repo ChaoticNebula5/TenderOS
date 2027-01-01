@@ -12,9 +12,16 @@ import {
   saidWords,
   tenderosReason,
   theySaid,
-  whoOf,
+  whose,
 } from "./answerWords";
 import type { Reader } from "./answerWords";
+import {
+  CLOSED_QUESTION,
+  closedLatest,
+  closedOwn,
+  closedReason,
+  isInOwnWords,
+} from "./closedAnswerWords";
 
 // One row of the Compliance page in words: how it stands, the sentence that is
 // its news, where it is from, and what the open row adds. AnswerRow.tsx and
@@ -66,9 +73,10 @@ export function answerState(row: AnswerRow, mode: AnswerMode): AnswerState {
 // ------------------------------------------------------------ its sentence
 
 export interface RowSentence {
-  // The page's own words, before the reason: "You said met on 19 Dec."
+  // The page's own words, before the reason: "You said met on 19 Dec." Where the
+  // reason is closed to this person they say that in its place.
   before: string;
-  // TenderOS's sentence, or the person's own. Null when there is none.
+  // TenderOS's sentence, or the person's own. Null when there is none to read.
   reason: string | null;
 }
 
@@ -84,16 +92,21 @@ export function rowSentence(row: AnswerRow, mode: AnswerMode, reader: Reader): R
     return { before: NO_PROOF_COUNTS(entry.status), reason: null };
   }
   const reason = reasonShown(row, mode);
+  // In its place where this person may not read it.
+  const closed = reason === null && entry.answer_closed ? closedReason(entry, reader) : "";
   // What a person would have to look at is not said where nobody can.
-  if (mode === "kept") return { before: "", reason };
+  if (mode === "kept") return { before: closed, reason };
   // With no reason after them the words end where they are.
-  const says = (words: string): RowSentence => ({
-    before: `${words}${reason === null ? "." : ":"}`,
-    reason,
-  });
+  const says = (words: string): RowSentence => {
+    if (reason !== null) return { before: `${words}:`, reason };
+    return {
+      before: entry.latest_closed ? `${words}. ${closedLatest(entry)}` : `${words}.`,
+      reason,
+    };
+  };
   switch (standing) {
     case "words_unanswered":
-      return { before: "Its words changed after it was answered.", reason };
+      return { before: `Its words changed after it was answered. ${closed}`.trim(), reason };
     case "words_answered":
       return says("TenderOS has answered the new words");
     case "words_against_theirs":
@@ -108,7 +121,7 @@ export function rowSentence(row: AnswerRow, mode: AnswerMode, reader: Reader): R
         : says(`${theirs}, before its words changed. TenderOS says ${now} for the new words`);
     }
     default:
-      return { before: "", reason };
+      return { before: closed, reason };
   }
 }
 
@@ -153,15 +166,19 @@ function whenChanged(row: AnswerRow, reader: Reader): string {
 
 export const NEW_WORDS_NOT_CHECKED = "TenderOS has not checked the new words yet.";
 
+// "TenderOS says not met: ...". With no reason the words end where they are, and
+// where it is closed to this person that is said after them.
+const withWhy = (says: string, reason: string | null, closed: string | null) =>
+  reason !== null ? `${says}: ${reason}` : closed !== null ? `${says}. ${closed}` : `${says}.`;
+
 // What TenderOS says beside a person's own answer.
 function tenderosSays(entry: ComplianceResponse): string {
   if (!isForNowWords(entry)) return NEW_WORDS_NOT_CHECKED;
-  const reason = tenderosReason(entry);
   const says =
     entry.automated_status === entry.status
       ? "TenderOS says the same"
       : `TenderOS says ${saidWords(entry.automated_status)}`;
-  return reason === null ? `${says}.` : `${says}: ${reason}`;
+  return withWhy(says, tenderosReason(entry), entry.latest_closed ? closedLatest(entry) : null);
 }
 
 // Under the row's own sentence, each a paragraph.
@@ -183,22 +200,37 @@ export function openWords(row: AnswerRow, mode: AnswerMode, reader: Reader): Ric
   } else if (standing === "words_unanswered") {
     says.push(NEW_WORDS_NOT_CHECKED);
   }
+  if (mode === "change") says.push(...closedBesides(row, reader));
+  if (entry.status === "clarification_required" && entry.question_closed)
+    says.push(CLOSED_QUESTION);
   return says.map((words) => [words]);
 }
 
 // "You said met on 19 Dec: The client accepts the old certificate."
-function whatTheySaid(entry: ComplianceResponse, reader: Reader): string {
-  const reason = answerReason(entry);
-  return `${theySaid(entry, reader)}${reason === null ? "." : `: ${reason}`}`;
-}
+const whatTheySaid = (entry: ComplianceResponse, reader: Reader): string =>
+  withWhy(
+    theySaid(entry, reader),
+    answerReason(entry),
+    entry.answer_closed ? closedReason(entry, reader) : null,
+  );
 
 // "Your reason: ...", "Vikram Menon's reason: ...".
 function theirReason(entry: ComplianceResponse, reader: Reader): string[] {
   const reason = answerReason(entry);
-  if (reason === null) return [];
-  const who = whoOf(entry.last_decision, reader);
-  const whose = who === "You" ? "Your" : who === "Somebody" ? "Their" : `${who}'s`;
-  return [`${whose} reason: ${reason}`];
+  if (reason !== null) return [`${whose(entry.last_decision, reader)} reason: ${reason}`];
+  return entry.answer_closed ? [closedReason(entry, reader)] : [];
+}
+
+// Where the page says in its own words why an answer is what it is, everybody reads
+// the same and nothing is missing. That it is closed is said all the same to somebody
+// who answers: they find fewer buttons under it.
+function closedBesides(row: AnswerRow, reader: Reader): string[] {
+  const entry = row.entry!;
+  if (!isInOwnWords(row)) return [];
+  if (entry.decided_by === "analysis") {
+    return entry.answer_closed ? [closedReason(entry, reader)] : [];
+  }
+  return entry.latest_closed && isForNowWords(entry) ? [closedOwn(entry)] : [];
 }
 
 // ------------------------------------------------------------ the question
