@@ -278,7 +278,7 @@ def _disable_model_progress_bars() -> None:
     neither library is imported yet when an entry point calls this. Setting
     huggingface_hub's own variable is enough: it reads it when imported, and
     transformers takes its setting from huggingface_hub when imported
-    (transformers/utils/logging.py, 5.14). A default only, so an operator who
+    (transformers/utils/logging.py, 5.27). A default only, so an operator who
     sets the variable keeps their choice. If either library was imported
     first after all, its own switch is used as well."""
     os.environ.setdefault(_PROGRESS_BARS_VARIABLE, "1")

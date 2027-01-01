@@ -14618,3 +14618,76 @@ What this leaves open:
 - **An answer that closes while the page is open stays in its group** until the page is opened again. Its words and buttons change at once, and the title, the chips and the bar count it as closed.
 - **On the knowledge selections "Confirm select" on a company document needs both actions,** for the company's papers and for its money papers, because the list does not serve a document's kind. So a solution architect has no button there for an ordinary one. It has to follow the kind once the list serves it.
 - **Nothing tells the others that an answer waits for them.** The page says which roles can give it. No message goes to anybody, and Home shows them the review as it does today.
+
+## [deps, 2027-01-01, RESOLVED on the branch] transformers 5.14.1 to 5.27.1 for CVE-2026-145808, and what comes with it
+
+- **Found:** pip-audit reports transformers 5.14.1 (CVE-2026-145808,
+  GHSA-p9cj-vqc4-6qf6): a client of `transformers serve` can make it load
+  any model. TenderOS never runs that command. The advisory had a dated
+  ignore in `ci.yml`, because its fix, 5.25.0, needs huggingface-hub 2.x
+  and a new package.
+- **Fixed:** transformers 5.27.1, huggingface-hub 1.26.1 -> 2.8.0,
+  tokenizers 0.22.2 -> 0.23.3, hf-xet 1.6.0 -> 1.8.2. New: kernels 0.19.3,
+  tomlkit 0.15.3, httpx2 and httpcore2 2.18.1, truststore 0.10.5, and
+  httpx2-jsfetch 1.0 in the lock only (it is for emscripten). Nothing else
+  moved, torch 2.14.1 and sentence-transformers 5.7.0 included. `uv lock
+  -P transformers` alone stops at 5.17.0, which still has the advisory:
+  the other three have to be named with it. The ignore is gone.
+- **Why it was measured and not only tested:** transformers computes the
+  embeddings and the rerank scores. Every database holds vectors of the old
+  version, and they are compared with vectors of the new one. No test fails
+  when the numbers move; the search only gets worse.
+- **Measured, three runs each, on the Windows host and in the worker's
+  container:** 300 texts (the synthetic files' blocks, chunks and lines, an
+  empty one, one of 1,019 tokens, Hindi, rupee amounts, symbols), in batches
+  of 1, 8, 32 and 64, and 20 queries reranked against 30 candidates each.
+  Every token count, embedding and score is bit for bit what it was, so no
+  document has to be embedded again. Host and container differ from each
+  other by up to 0.0000002 in an embedding and 0.000008 in a score, before
+  and after alike. Times and the worker's memory are the same within what
+  they vary from run to run (six runs of each version side by side: 4% more
+  memory after the 300 texts, 1% less after reranking). The api and worker
+  images are 26 MB larger.
+- **kernels can download compiled code from the Hub, and transformers now
+  uses it by default.** Each model load looks for a kernel for every layer
+  that has one, and the GELU of both our models has one. Its table knows
+  only CUDA, ROCm and XPU devices, and TenderOS installs the CPU build of
+  torch, so nothing matches. Observed with connections blocked and written
+  down: no function that finds, fetches or opens a kernel runs, no code
+  comes from outside the installed packages, and the only host tried is
+  huggingface.co, for our two models' own files. With `HF_HUB_OFFLINE` and
+  `TRANSFORMERS_OFFLINE` set, as in the images, nothing is tried at all.
+- **CI's model cache** was written by the old library and its key does not
+  change. The new one reads such a cache offline, with the same numbers.
+
+What this leaves open:
+
+- **A GPU build of torch would turn the download on** wherever the two
+  offline variables are not set. `USE_HUB_KERNELS=0` turns kernels off for
+  good; nothing sets it today.
+- **Without the offline variables and without a network, the models load
+  late.** The hub library tries seven addresses six times each and waits 161
+  seconds in all before it uses its cache. The old one did not load the
+  models at all then.
+- **A download can write a signed address to the log.** `httpx2` logs every
+  request at INFO with its whole address, as `httpx` did. With the offline
+  variables unset and Xet off, the Hub sends a download on to an address
+  that carries a signature. The images download nothing, and with Xet on, as
+  it is by default, no such line is written.
+- **google-genai finds httpx2 now that it is installed.** It accepts clients
+  and answers of either library, and builds its own client on `httpx` still
+  (2.31.0). The Gemini adapter knows a timeout by `httpx.TimeoutException`.
+  Run against a local server before and after: no answer in time, 503, 429,
+  400, 404, a closed port and a good answer all end in the same errors after
+  the same number of requests. The unit tests raise `httpx.ReadTimeout`
+  themselves, so none would fail if a later google-genai built its client on
+  `httpx2` and a timeout passed the adapter by. Look at it when google-genai
+  is raised.
+- **The hub library writes its own warnings twice** when it is online, once
+  as our JSON line and once as plain text, as before. Offline it has none.
+- **The models are loaded by name, without a revision,** so an image takes
+  what the Hub has on the day its layer is built. Today's files are the same
+  as before the upgrade. The reranker's repository was renamed there, to
+  `ms-marco-MiniLM-L6-v2`; the old name is still sent on.
+- **orjson and pillow still have no fixed release.** Their exposure was
+  checked again on 2027-01-01, and their ignores now run to 2027-02-11.
